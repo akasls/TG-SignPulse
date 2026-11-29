@@ -217,6 +217,25 @@ class AccountStatusCheckResponse(BaseModel):
     results: list[AccountStatusItem]
 
 
+class SessionStringExportResponse(BaseModel):
+    account_name: str
+    session_string: str
+
+
+class SessionStringImportRequest(BaseModel):
+    account_name: str
+    session_string: str
+    remark: Optional[str] = None
+    proxy: Optional[str] = None
+    overwrite: bool = False
+
+
+class SessionStringImportResponse(BaseModel):
+    success: bool
+    message: str
+    account: AccountInfo
+
+
 # ============ API Routes ============
 
 
@@ -543,6 +562,17 @@ def get_recent_account_logs(
         limit = 200
 
     history = get_sign_task_service().get_recent_history_logs(limit=limit)
+    try:
+        from backend.services.workflows import get_workflow_service
+
+        wf_history = get_workflow_service().get_unified_history_logs(limit=limit)
+        history = sorted(
+            [*history, *wf_history],
+            key=lambda item: str(item.get("time") or ""),
+            reverse=True,
+        )[:limit]
+    except Exception:
+        pass
     logs: list[dict] = []
     for idx, item in enumerate(history):
         task_name = item.get("task_name", "Unknown Task")
@@ -561,6 +591,59 @@ def get_recent_account_logs(
             }
         )
     return logs
+
+
+@router.post("/import-session", response_model=SessionStringImportResponse)
+def import_account_session(
+    request: SessionStringImportRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """通过 Pyrogram Session String 直接导入账号"""
+    del current_user
+    try:
+        acc = get_telegram_service().import_account_session_string(
+            account_name=request.account_name,
+            session_string=request.session_string,
+            remark=request.remark,
+            proxy=request.proxy,
+            overwrite=request.overwrite,
+        )
+        return SessionStringImportResponse(
+            success=True,
+            message="账号导入成功",
+            account=AccountInfo(**acc),
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"导入账号失败: {str(e)}",
+        )
+
+
+@router.get("/{account_name}/session-string", response_model=SessionStringExportResponse)
+def export_account_session(
+    account_name: str,
+    current_user: User = Depends(get_current_user),
+):
+    """导出指定账号的 Pyrogram Session String"""
+    del current_user
+    try:
+        account_name = validate_storage_name(account_name, field_name="account_name")
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+    session_str = get_telegram_service().export_account_session_string(account_name)
+    if not session_str:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="未找到该账号的 Session String（可能尚未生成或账号不存在）",
+        )
+    return SessionStringExportResponse(
+        account_name=account_name,
+        session_string=session_str,
+    )
 
 
 @router.delete("/{account_name}", response_model=DeleteAccountResponse)
@@ -793,9 +876,16 @@ def clear_recent_account_logs(current_user: User = Depends(get_current_user)):
         from backend.services.sign_tasks import get_sign_task_service
 
         result = get_sign_task_service().clear_all_history_logs()
+        cleared = int(result.get("removed_entries", 0))
+        try:
+            from backend.services.workflows import get_workflow_service
+
+            cleared += get_workflow_service().clear_all_history_logs()
+        except Exception:
+            pass
         return ClearAccountLogsResponse(
             success=True,
-            cleared=result.get("removed_entries", 0),
+            cleared=cleared,
             message="All logs cleared",
             code="LOGS_CLEARED",
         )

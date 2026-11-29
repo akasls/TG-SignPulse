@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from backend.core.auth import get_current_user
@@ -61,6 +62,25 @@ class DeleteMessageRequest(BaseModel):
 
 class DisconnectRequest(BaseModel):
     account_name: Optional[str] = None
+
+
+class ForwardMessageRequest(BaseModel):
+    account_name: str
+    from_chat_id: int
+    message_id: int
+    to_chat_id: int
+
+
+class PinDialogRequest(BaseModel):
+    account_name: str
+    chat_id: int
+    pinned: bool = True
+
+
+class MuteDialogRequest(BaseModel):
+    account_name: str
+    chat_id: int
+    muted: bool = True
 
 
 def _raise_http(exc: Exception) -> None:
@@ -277,5 +297,122 @@ async def disconnect_web_chat(
 ) -> Dict[str, Any]:
     try:
         return await get_web_chat_service().disconnect(payload.account_name if payload else None)
+    except Exception as exc:
+        _raise_http(exc)
+
+
+@router.get("/media")
+async def download_web_chat_media(
+    account_name: str = Query(..., min_length=1),
+    chat_id: int = Query(...),
+    message_id: int = Query(...),
+    download: bool = Query(False),
+    _current_user: User = Depends(get_current_user),
+) -> Response:
+    try:
+        data, mime_type, file_name = await get_web_chat_service().download_media(
+            account_name, chat_id, message_id
+        )
+        disposition = "attachment" if download else "inline"
+        encoded_name = quote(file_name)
+        return Response(
+            content=data,
+            media_type=mime_type,
+            headers={
+                "Content-Disposition": f"{disposition}; filename*=UTF-8''{encoded_name}",
+                "Cache-Control": "private, max-age=1800",
+            },
+        )
+    except Exception as exc:
+        _raise_http(exc)
+
+
+@router.post("/send-media")
+async def send_web_chat_media(
+    account_name: str = Form(...),
+    chat_id: int = Form(...),
+    caption: str = Form(""),
+    reply_to_message_id: Optional[int] = Form(None),
+    topic_id: Optional[int] = Form(None),
+    file: UploadFile = File(...),
+    _current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    try:
+        content = await file.read()
+        return await get_web_chat_service().send_media(
+            account_name,
+            chat_id,
+            filename=file.filename or "file.bin",
+            content=content,
+            content_type=file.content_type,
+            caption=caption,
+            reply_to_message_id=reply_to_message_id,
+            topic_id=topic_id,
+        )
+    except Exception as exc:
+        _raise_http(exc)
+
+
+@router.post("/forward")
+async def forward_web_chat_message(
+    payload: ForwardMessageRequest,
+    _current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    try:
+        return await get_web_chat_service().forward_message(
+            payload.account_name,
+            payload.from_chat_id,
+            payload.message_id,
+            payload.to_chat_id,
+        )
+    except Exception as exc:
+        _raise_http(exc)
+
+
+@router.get("/search")
+async def search_web_chat_messages(
+    account_name: str = Query(..., min_length=1),
+    query: str = Query(..., min_length=1, max_length=200),
+    chat_id: Optional[int] = Query(None),
+    limit: int = Query(20, ge=1, le=50),
+    _current_user: User = Depends(get_current_user),
+) -> List[Dict[str, Any]]:
+    try:
+        return await get_web_chat_service().search_messages(
+            account_name,
+            query,
+            chat_id=chat_id,
+            limit=limit,
+        )
+    except Exception as exc:
+        _raise_http(exc)
+
+
+@router.post("/pin")
+async def pin_web_chat_dialog(
+    payload: PinDialogRequest,
+    _current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    try:
+        return await get_web_chat_service().set_pin_dialog(
+            payload.account_name,
+            payload.chat_id,
+            pinned=payload.pinned,
+        )
+    except Exception as exc:
+        _raise_http(exc)
+
+
+@router.post("/mute")
+async def mute_web_chat_dialog(
+    payload: MuteDialogRequest,
+    _current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    try:
+        return await get_web_chat_service().set_mute_dialog(
+            payload.account_name,
+            payload.chat_id,
+            muted=payload.muted,
+        )
     except Exception as exc:
         _raise_http(exc)

@@ -16,8 +16,10 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock
 from typing import Any, Callable, Dict, Iterable, List, Optional
@@ -252,11 +254,19 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
 
     step_id = str(step.get("id") or "").strip() or uuid.uuid4().hex[:10]
     enabled = bool(step.get("enabled", True))
+    try:
+        retry_count = max(0, min(int(step.get("retry_count", 0) or 0), 3))
+    except (TypeError, ValueError):
+        retry_count = 0
+    raw_on_error = str(step.get("on_error") or "stop").strip().lower()
+    on_error = "continue" if raw_on_error == "continue" else "stop"
     base: Dict[str, Any] = {
         "id": step_id,
         "type": step_type,
         "enabled": enabled,
         "delay_after": str(step.get("delay_after") or "").strip(),
+        "retry_count": retry_count,
+        "on_error": on_error,
     }
     if step.get("x") is not None:
         try:
@@ -337,11 +347,18 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
         target = str(step.get("target") or "").strip()
         if target:
             parse_bot_url(target)
+        extract_regex = str(step.get("extract_regex") or "").strip()
+        if extract_regex:
+            try:
+                re.compile(extract_regex)
+            except re.error as exc:
+                raise ValueError(f"「验证结果」提取正则语法无效: {exc}") from exc
         base.update(
             {
                 "target": target,
                 "success_keywords": str(step.get("success_keywords") or "").strip(),
                 "failure_keywords": str(step.get("failure_keywords") or "").strip(),
+                "extract_regex": extract_regex,
                 "wait_timeout": max(1.0, min(float(step.get("wait_timeout", 8) or 8), 60.0)),
             }
         )
@@ -787,6 +804,263 @@ class WorkflowService:
         except Exception as exc:
             logger.warning("Failed to save workflow history for %s: %s", workflow_id, exc)
 
+    def export_workflows(self) -> List[Dict[str, Any]]:
+        """Export clean workflow definitions for full-config backup."""
+        with _WORKFLOW_STORE_LOCK:
+            data = self._load_store_unlocked()
+            workflows = list(data.get("workflows", []))
+        exported: List[Dict[str, Any]] = []
+        for wf in workflows:
+            if not isinstance(wf, dict):
+                continue
+            item = dict(wf)
+            item.pop("is_running", None)
+            item.pop("last_run", None)
+            exported.append(item)
+        return exported
+
+    def import_workflows(
+        self,
+        items: List[Dict[str, Any]],
+        *,
+        overwrite: bool = False,
+    ) -> Dict[str, Any]:
+        """Import workflow definitions from backup JSON."""
+        imported = 0
+        skipped = 0
+        errors: List[str] = []
+        if not isinstance(items, list):
+            return {"imported": 0, "skipped": 0, "errors": ["Invalid workflows payload"]}
+
+        with _WORKFLOW_STORE_LOCK:
+            data = self._load_store_unlocked()
+            existing = list(data.get("workflows", []))
+            by_id = {str(w.get("id") or ""): idx for idx, w in enumerate(existing)}
+            by_name = {str(w.get("name") or ""): idx for idx, w in enumerate(existing)}
+
+            for raw in items:
+                if not isinstance(raw, dict):
+                    continue
+                name = str(raw.get("name") or "").strip()
+                if not name:
+                    errors.append("Skipped workflow with empty name")
+                    continue
+                try:
+                    raw_steps = raw.get("steps") or []
+                    if not raw_steps:
+                        raise ValueError("工作流缺少节点")
+                    normalized_steps = [normalize_step(step) for step in raw_steps]
+                    mode, t_sched, t_start, t_end = self._normalize_trigger(
+                        raw.get("trigger_mode", "manual"),
+                        raw.get("schedule_time", "08:00"),
+                        raw.get("range_start", "08:00"),
+                        raw.get("range_end", "09:00"),
+                    )
+                    target_bot = str(raw.get("target_bot") or "").strip()
+                    if target_bot:
+                        parse_bot_url(target_bot)
+                    wf_id = str(raw.get("id") or "").strip()
+                    if wf_id:
+                        wf_id = validate_storage_name(wf_id, field_name="workflow_id")
+                    else:
+                        wf_id = f"wf_{uuid.uuid4().hex[:12]}"
+
+                    existing_idx = by_id.get(wf_id)
+                    if existing_idx is None:
+                        existing_idx = by_name.get(name)
+                    if existing_idx is not None and not overwrite:
+                        skipped += 1
+                        continue
+
+                    now = utc_now_iso()
+                    wf_obj = {
+                        "id": existing[existing_idx]["id"] if existing_idx is not None else wf_id,
+                        "name": name[:100],
+                        "description": str(raw.get("description") or "").strip()[:300],
+                        "account_names": self._normalize_account_names(raw.get("account_names")),
+                        "account_interval": str(raw.get("account_interval") or "2-5").strip() or "2-5",
+                        "target_bot": target_bot,
+                        "auto_start_target": bool(raw.get("auto_start_target", False)),
+                        "trigger_mode": mode,
+                        "schedule_time": t_sched,
+                        "range_start": t_start,
+                        "range_end": t_end,
+                        "enabled": bool(raw.get("enabled", True)),
+                        "steps": normalized_steps,
+                        "edges": normalize_edges(raw.get("edges"), normalized_steps),
+                        "created_at": str(raw.get("created_at") or now),
+                        "updated_at": now,
+                    }
+                    if existing_idx is not None:
+                        existing[existing_idx] = wf_obj
+                    else:
+                        existing.insert(0, wf_obj)
+                        by_id = {str(w.get("id") or ""): i for i, w in enumerate(existing)}
+                        by_name = {str(w.get("name") or ""): i for i, w in enumerate(existing)}
+                    imported += 1
+                except Exception as exc:
+                    errors.append(f"Failed to import workflow '{name}': {exc}")
+
+            data["workflows"] = existing
+            self._save_store_unlocked(data)
+
+        return {"imported": imported, "skipped": skipped, "errors": errors}
+
+    @staticmethod
+    def _parse_iso_dt(value: Any) -> Optional[datetime]:
+        text = str(value or "").strip()
+        if not text:
+            return None
+        try:
+            if text.endswith("Z"):
+                text = text[:-1] + "+00:00"
+            dt = datetime.fromisoformat(text)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt
+        except ValueError:
+            return None
+
+    def cleanup_old_runs(self, retention_days: int = 7) -> int:
+        """Prune workflow run history older than retention_days."""
+        days = max(1, int(retention_days or 7))
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+        removed = 0
+        hist_dir = self._history_dir()
+        if not hist_dir.exists():
+            return 0
+        for path in hist_dir.glob("*.json"):
+            try:
+                items = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(items, list):
+                    continue
+                kept = []
+                for entry in items:
+                    ts = self._parse_iso_dt(
+                        entry.get("finished_at") or entry.get("started_at")
+                    )
+                    if ts is not None and ts < cutoff:
+                        removed += 1
+                        continue
+                    kept.append(entry)
+                if len(kept) != len(items):
+                    atomic_write_json(path, kept, indent=2)
+            except Exception as exc:
+                logger.warning("Failed to prune workflow history %s: %s", path.name, exc)
+        return removed
+
+    def clear_all_history_logs(self) -> int:
+        """Delete all saved workflow run history files."""
+        removed = 0
+        hist_dir = self._history_dir()
+        if not hist_dir.exists():
+            return 0
+        for path in hist_dir.glob("*.json"):
+            try:
+                items = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(items, list):
+                    removed += len(items)
+                path.unlink()
+            except Exception:
+                pass
+        return removed
+
+    def _workflow_name_map(self) -> Dict[str, str]:
+        with _WORKFLOW_STORE_LOCK:
+            data = self._load_store_unlocked()
+            workflows = list(data.get("workflows", []))
+        return {str(w.get("id") or ""): str(w.get("name") or w.get("id") or "") for w in workflows}
+
+    def get_unified_history_logs(
+        self,
+        *,
+        account_name: Optional[str] = None,
+        date: Optional[str] = None,
+        limit: int = 200,
+    ) -> List[Dict[str, Any]]:
+        """Flatten workflow run history into Dashboard/Logs compatible entries."""
+        normalized_account = (
+            validate_storage_name(account_name, field_name="account_name")
+            if account_name
+            else None
+        )
+        normalized_date = str(date or "").strip()[:10]
+        name_map = self._workflow_name_map()
+        hist_dir = self._history_dir()
+        if not hist_dir.exists():
+            return []
+
+        records: List[Dict[str, Any]] = []
+        for path in hist_dir.glob("*.json"):
+            wf_id = path.stem
+            wf_name = name_map.get(wf_id) or wf_id
+            try:
+                entries = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(entries, list):
+                    continue
+            except Exception:
+                continue
+
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                logs = [str(line) for line in (entry.get("logs") or [])]
+                fallback_time = str(entry.get("finished_at") or entry.get("started_at") or "")
+                account_results = entry.get("account_results") or []
+                for acc_res in account_results:
+                    if not isinstance(acc_res, dict):
+                        continue
+                    acc_name = str(acc_res.get("account_name") or "").strip()
+                    if not acc_name:
+                        continue
+                    if normalized_account and acc_name != normalized_account:
+                        continue
+                    ts = str(acc_res.get("finished_at") or acc_res.get("started_at") or fallback_time)
+                    if normalized_date and not ts.startswith(normalized_date):
+                        continue
+                    acc_status = str(acc_res.get("status") or "")
+                    success = acc_status == "success"
+                    extracted = str(acc_res.get("extracted") or "").strip()
+                    err = str(acc_res.get("error") or "").strip()
+                    if success:
+                        msg = f"提取结果: {extracted}" if extracted else f"工作流执行成功 ({acc_res.get('steps_completed', 0)}/{acc_res.get('steps_total', 0)} 节点)"
+                    else:
+                        msg = err or f"工作流执行失败 ({acc_status or 'failed'})"
+                    acc_prefix = f"[{acc_name}]"
+                    acc_logs = [line for line in logs if acc_prefix in line] or logs
+                    records.append(
+                        {
+                            "time": ts,
+                            "success": success,
+                            "message": msg,
+                            "flow_logs": acc_logs,
+                            "flow_truncated": False,
+                            "flow_line_count": len(acc_logs),
+                            "task_name": wf_name,
+                            "account_name": acc_name,
+                            "last_target_message": extracted or (msg if success else ""),
+                            "source": "workflow",
+                        }
+                    )
+
+        records.sort(key=lambda item: str(item.get("time") or ""), reverse=True)
+        return records[: max(1, limit)]
+
+    def get_unified_history_log_detail(
+        self,
+        *,
+        account_name: str,
+        task_name: str,
+        created_at: str,
+    ) -> Optional[Dict[str, Any]]:
+        target_time = str(created_at or "").strip()
+        if not target_time:
+            return None
+        for item in self.get_unified_history_logs(account_name=account_name, limit=500):
+            if item.get("task_name") == task_name and item.get("time") == target_time:
+                return item
+        return None
+
     def _resolve_execution_accounts(
         self,
         workflow: Dict[str, Any],
@@ -1001,6 +1275,7 @@ class WorkflowService:
                     "account_name": acc,
                     "status": "pending",
                     "error": "",
+                    "extracted": "",
                     "steps_completed": 0,
                     "steps_total": len(enabled_steps),
                     "started_at": None,
@@ -1029,18 +1304,20 @@ class WorkflowService:
                     acc_result["started_at"] = utc_now_iso()
                     _append_log(f"─── [{idx + 1}/{len(accounts)}] 账号 {acc} 开始执行 ───")
 
-                    ok, err_msg, completed = await self._execute_for_account(
+                    ok, err_msg, completed, extracted = await self._execute_for_account(
                         account_name=acc,
                         workflow=workflow,
                         steps=enabled_steps,
                         log_fn=lambda msg, a=acc: _append_log(f"[{a}] {msg}"),
                     )
                     acc_result["steps_completed"] = completed
+                    acc_result["extracted"] = extracted
                     acc_result["finished_at"] = utc_now_iso()
                     if ok:
                         acc_result["status"] = "success"
                         run_state["success_count"] += 1
-                        _append_log(f"[{acc}] 工作流执行完成 ✓")
+                        suffix = f"（提取: {extracted}）" if extracted else ""
+                        _append_log(f"[{acc}] 工作流执行完成 ✓{suffix}")
                     else:
                         acc_result["status"] = "failed"
                         acc_result["error"] = err_msg
@@ -1088,6 +1365,26 @@ class WorkflowService:
                 }
                 self._save_history_entry(safe_id, snapshot)
                 self._active_tasks.pop(safe_id, None)
+                if run_state["failed_count"] > 0 and run_state["state"] != "cancelled":
+                    try:
+                        from backend.services.config import get_config_service
+                        from backend.services.push_notifications import (
+                            send_workflow_failure_notification,
+                        )
+
+                        failed_items = [
+                            r
+                            for r in run_state["account_results"]
+                            if r.get("status") == "failed"
+                        ]
+                        await send_workflow_failure_notification(
+                            get_config_service().get_global_settings(),
+                            workflow_name=workflow["name"],
+                            failed_accounts=failed_items,
+                            total_accounts=run_state["total_accounts"],
+                        )
+                    except Exception as notify_exc:
+                        logger.warning("Failed to dispatch workflow failure notification: %s", notify_exc)
                 trim_memory()
 
         task = create_logged_task(
@@ -1116,12 +1413,12 @@ class WorkflowService:
         workflow: Optional[Dict[str, Any]] = None,
         steps: List[Dict[str, Any]],
         log_fn: Callable[[str], None],
-    ) -> tuple[bool, str, int]:
+    ) -> tuple[bool, str, int, str]:
         completed = 0
         try:
             client = self._build_client(account_name)
         except Exception as exc:
-            return False, str(exc), 0
+            return False, str(exc), 0, ""
 
         account_lock = get_account_lock(account_name)
         ctx: Dict[str, Any] = {
@@ -1131,6 +1428,7 @@ class WorkflowService:
             "last_joined_chat_id": None,
             "last_sent_msg_id": 0,
             "last_callback_answer": "",
+            "extracted_values": [],
             "me": None,
         }
 
@@ -1170,17 +1468,43 @@ class WorkflowService:
 
                         for idx, step in enumerate(steps, start=1):
                             log_fn(f"节点 {idx}/{len(steps)}: {self._step_label(step)}")
-                            await self._execute_step(client, step, ctx, log_fn)
+                            max_retries = max(0, min(int(step.get("retry_count", 0) or 0), 3))
+                            on_error = str(step.get("on_error") or "stop").strip().lower()
+                            step_succeeded = False
+                            last_step_exc: Optional[Exception] = None
+                            for attempt in range(max_retries + 1):
+                                try:
+                                    await self._execute_step(client, step, ctx, log_fn)
+                                    step_succeeded = True
+                                    break
+                                except asyncio.CancelledError:
+                                    raise
+                                except Exception as step_exc:
+                                    last_step_exc = step_exc
+                                    if attempt < max_retries:
+                                        log_fn(
+                                            f"节点执行失败（{step_exc}），将在 1.5s 后进行第 {attempt + 1}/{max_retries} 次重试..."
+                                        )
+                                        await asyncio.sleep(1.5)
+                                    else:
+                                        break
+                            if not step_succeeded:
+                                if on_error == "continue":
+                                    log_fn(f"节点失败已按策略忽略并继续: {last_step_exc}")
+                                else:
+                                    raise last_step_exc or RuntimeError("节点执行失败")
                             completed += 1
                             after_delay = parse_delay_seconds(step.get("delay_after"), default=0.0)
                             if after_delay > 0:
                                 log_fn(f"节点后等待 {after_delay:.1f} 秒...")
                                 await asyncio.sleep(after_delay)
-            return True, "", completed
+            extracted_summary = " | ".join(ctx.get("extracted_values") or [])
+            return True, "", completed, extracted_summary
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            return False, str(exc) or type(exc).__name__, completed
+            extracted_summary = " | ".join(ctx.get("extracted_values") or [])
+            return False, str(exc) or type(exc).__name__, completed, extracted_summary
 
     @staticmethod
     def _step_label(step: Dict[str, Any]) -> str:
@@ -2199,7 +2523,23 @@ class WorkflowService:
                 if texts_to_check:
                     last_seen_reply = texts_to_check[0]
 
-                joined_text = "\n".join(texts_to_check).lower()
+                joined_raw = "\n".join(texts_to_check)
+                joined_text = joined_raw.lower()
+                extract_pattern = str(step.get("extract_regex") or "").strip()
+
+                def _try_extract(raw_text: str) -> None:
+                    if not extract_pattern or not raw_text:
+                        return
+                    try:
+                        m = re.search(extract_pattern, raw_text)
+                        if m:
+                            val = (m.group(1) if m.groups() else m.group(0)).strip()
+                            if val:
+                                ctx.setdefault("extracted_values", []).append(val)
+                                log_fn(f"提取结果: {val}")
+                    except re.error:
+                        pass
+
                 for fkw in failure_kws:
                     if fkw.lower() in joined_text:
                         raise RuntimeError(f"结果验证失败，命中失败关键词「{fkw}」: {last_seen_reply[:120]}")
@@ -2207,10 +2547,12 @@ class WorkflowService:
                 if success_kws:
                     for skw in success_kws:
                         if skw.lower() in joined_text:
+                            _try_extract(joined_raw)
                             log_fn(f"结果验证通过，命中成功关键词「{skw}」✓")
                             return
                 else:
                     if last_seen_reply or time.perf_counter() >= deadline:
+                        _try_extract(joined_raw)
                         log_fn(f"结果验证完成，最新回复: {last_seen_reply[:120] or '无'}")
                         return
 

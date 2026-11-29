@@ -63,12 +63,76 @@ logging.getLogger("uvicorn.access").addFilter(HealthCheckFilter())
 
 settings = get_settings()
 
+
+@contextlib.asynccontextmanager
+async def lifespan(app_instance: FastAPI):
+    ensure_data_dirs(settings)
+    init_engine()
+    Base.metadata.create_all(bind=get_engine())
+    with get_session_local()() as db:
+        ensure_admin(db)
+    await init_scheduler(sync_on_startup=False)
+
+    # Pre-export session strings from .session files to avoid SQLite locks during task execution
+    _pre_export_session_strings()
+
+    async def _post_startup() -> None:
+        try:
+            await sync_jobs()
+            from backend.services.keyword_monitor import get_keyword_monitor_service
+
+            await get_keyword_monitor_service().restart_from_tasks()
+        except Exception as exc:
+            logging.getLogger("backend.startup").error(
+                f"Delayed scheduler sync failed: {exc}"
+            )
+        finally:
+            app_instance.state.ready = True
+
+    app_instance.state.startup_task = create_logged_task(
+        _post_startup(),
+        logger=logging.getLogger("backend.startup"),
+        description="backend delayed startup sync",
+    )
+    try:
+        yield
+    finally:
+        startup_task = getattr(app_instance.state, "startup_task", None)
+        if startup_task is not None and not startup_task.done():
+            startup_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await startup_task
+        shutdown_scheduler()
+        try:
+            from backend.services.keyword_monitor import get_keyword_monitor_service
+
+            await get_keyword_monitor_service().stop()
+        except Exception:
+            pass
+        try:
+            from backend.services.web_chat import get_web_chat_service
+
+            await get_web_chat_service().shutdown()
+        except Exception:
+            pass
+        try:
+            from tg_signer.core import close_all_clients
+
+            await close_all_clients()
+        except Exception:
+            pass
+        from backend.utils.memory import trim_memory
+
+        trim_memory()
+
+
 app = FastAPI(
     title=settings.app_name,
     version="0.1.0",
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
+    lifespan=lifespan,
 )
 app.state.ready = False
 
@@ -175,38 +239,6 @@ async def serve_spa(full_path: str):
     return Response(content="Not Found", status_code=status.HTTP_404_NOT_FOUND)
 
 
-@app.on_event("startup")
-async def on_startup() -> None:
-    ensure_data_dirs(settings)
-    init_engine()
-    Base.metadata.create_all(bind=get_engine())
-    with get_session_local()() as db:
-        ensure_admin(db)
-    await init_scheduler(sync_on_startup=False)
-
-    # Pre-export session strings from .session files to avoid SQLite locks during task execution
-    _pre_export_session_strings()
-
-    async def _post_startup() -> None:
-        try:
-            await sync_jobs()
-            from backend.services.keyword_monitor import get_keyword_monitor_service
-
-            await get_keyword_monitor_service().restart_from_tasks()
-        except Exception as exc:
-            logging.getLogger("backend.startup").error(
-                f"Delayed scheduler sync failed: {exc}"
-            )
-        finally:
-            app.state.ready = True
-
-    app.state.startup_task = create_logged_task(
-        _post_startup(),
-        logger=logging.getLogger("backend.startup"),
-        description="backend delayed startup sync",
-    )
-
-
 def _pre_export_session_strings() -> None:
     """Export session strings from all .session files at startup to enable in-memory mode."""
     from backend.utils.tg_session import (
@@ -243,34 +275,3 @@ def _pre_export_session_strings() -> None:
 
     if exported:
         logger.info(f"Pre-exported {exported} session strings for in-memory task execution")
-
-
-@app.on_event("shutdown")
-async def on_shutdown() -> None:
-    startup_task = getattr(app.state, "startup_task", None)
-    if startup_task is not None and not startup_task.done():
-        startup_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await startup_task
-    shutdown_scheduler()
-    try:
-        from backend.services.keyword_monitor import get_keyword_monitor_service
-
-        await get_keyword_monitor_service().stop()
-    except Exception:
-        pass
-    try:
-        from backend.services.web_chat import get_web_chat_service
-
-        await get_web_chat_service().shutdown()
-    except Exception:
-        pass
-    try:
-        from tg_signer.core import close_all_clients
-
-        await close_all_clients()
-    except Exception:
-        pass
-    from backend.utils.memory import trim_memory
-
-    trim_memory()

@@ -1,14 +1,40 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { Play, FileText, Edit2, Trash2, Plus, QrCode, Phone, Zap } from 'lucide-vue-next'
-import { listAccounts, deleteAccount, checkAccountsStatus } from '../lib/api'
+import {
+  Play,
+  FileText,
+  Edit2,
+  Trash2,
+  Plus,
+  QrCode,
+  Phone,
+  Zap,
+  MessageSquare,
+  KeyRound,
+  Copy,
+  CheckCheck,
+  Upload,
+} from 'lucide-vue-next'
+import {
+  listAccounts,
+  deleteAccount,
+  checkAccountsStatus,
+  exportAccountSessionString,
+  importAccountSessionString,
+} from '../lib/api'
 import { useI18n } from '../composables/useI18n'
+import { useToast } from '../composables/useToast'
+import { useConfirm } from '../composables/useConfirm'
+import Modal from '../components/Modal.vue'
 import AddAccountModal from '../components/accounts/AddAccountModal.vue'
 import EditAccountModal from '../components/accounts/EditAccountModal.vue'
 
 const router = useRouter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const toast = useToast()
+const { ask } = useConfirm()
+
 const accounts = ref<any[]>([])
 const pageLoading = ref(true)
 const showAddModal = ref(false)
@@ -18,13 +44,40 @@ const initialMethod = ref<'code' | 'qr'>('code')
 const initialAccountName = ref('')
 const editingAccount = ref<any>(null)
 
+const checkingAccount = ref('')
+const batchChecking = ref(false)
+
+// Session String Import / Export Modals
+const showImportModal = ref(false)
+const importLoading = ref(false)
+const importForm = ref({
+  account_name: '',
+  session_string: '',
+  remark: '',
+  proxy: '',
+  overwrite: false,
+})
+
+const showExportModal = ref(false)
+const exportedSession = ref<{ account_name: string; session_string: string } | null>(null)
+
+const revokeAvatarUrls = () => {
+  for (const acc of accounts.value) {
+    if (acc.avatarUrl) {
+      URL.revokeObjectURL(acc.avatarUrl)
+      acc.avatarUrl = ''
+    }
+  }
+}
+
 const loadAccounts = async () => {
   const token = localStorage.getItem('tg-signer-token') || ''
   if (!token) return
 
   try {
     const res = await listAccounts(token)
-    accounts.value = res.accounts.map(acc => {
+    revokeAvatarUrls()
+    accounts.value = res.accounts.map((acc) => {
       let uiStatus = 'active'
       let message = ''
 
@@ -47,13 +100,12 @@ const loadAccounts = async () => {
         name: acc.name,
         remark: acc.remark,
         status: uiStatus,
-        message: message,
+        message,
         avatarUrl: '',
         avatarLoaded: false,
-        raw: acc
+        raw: acc,
       }
     })
-    // Load avatars with auth token
     for (const acc of accounts.value) {
       loadAvatar(acc)
     }
@@ -68,14 +120,14 @@ const loadAvatar = async (acc: any) => {
   const token = localStorage.getItem('tg-signer-token') || ''
   try {
     const res = await fetch(`/api/accounts/${encodeURIComponent(acc.name)}/avatar`, {
-      headers: { Authorization: `Bearer ${token}` }
+      headers: { Authorization: `Bearer ${token}` },
     })
     if (res.ok) {
       const blob = await res.blob()
       acc.avatarUrl = URL.createObjectURL(blob)
     }
   } catch {
-    // No avatar available, keep fallback
+    // Keep initials fallback
   }
   acc.avatarLoaded = true
 }
@@ -84,18 +136,21 @@ onMounted(() => {
   loadAccounts()
 })
 
+onUnmounted(() => {
+  revokeAvatarUrls()
+})
+
 const handleDelete = async (name: string) => {
-  if (!confirm(`${t('accounts.deleteConfirm')} ${name} ?`)) return
+  if (!(await ask({ message: `${t('accounts.deleteConfirm')} ${name} ?`, danger: true }))) return
   const token = localStorage.getItem('tg-signer-token') || ''
   try {
     await deleteAccount(token, name)
+    toast.success(locale.value === 'zh' ? `已删除账号 ${name}` : `Deleted ${name}`)
     await loadAccounts()
-  } catch (e) {
-    alert(t('accounts.deleteFailed'))
+  } catch (e: any) {
+    toast.error(e.message || t('accounts.deleteFailed'))
   }
 }
-
-const checkingAccount = ref('')
 
 const handleCheck = async (name: string) => {
   const token = localStorage.getItem('tg-signer-token') || ''
@@ -103,19 +158,109 @@ const handleCheck = async (name: string) => {
   try {
     const res = await checkAccountsStatus(token, { account_names: [name] })
     await loadAccounts()
-    // Show result
     const result = res.results?.[0]
     if (result) {
       if (result.ok) {
-        alert(`✅ ${name}: ${t('accounts.checkOk')}`)
+        toast.success(`${name}: ${t('accounts.checkOk')}`)
       } else {
-        alert(`❌ ${name}: ${result.message || t('accounts.loginExpired')}`)
+        toast.error(`${name}: ${result.message || t('accounts.loginExpired')}`)
       }
     }
-  } catch (e) {
-    alert(t('accounts.checkFailed'))
+  } catch (e: any) {
+    toast.error(e.message || t('accounts.checkFailed'))
   } finally {
     checkingAccount.value = ''
+  }
+}
+
+const handleBatchCheckAll = async () => {
+  if (accounts.value.length === 0 || batchChecking.value) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  batchChecking.value = true
+  try {
+    const res = await checkAccountsStatus(token, {
+      account_names: accounts.value.map((a) => a.name),
+    })
+    await loadAccounts()
+    const total = res.results?.length || 0
+    const okCount = (res.results || []).filter((r) => r.ok).length
+    const failCount = total - okCount
+    if (failCount === 0) {
+      toast.success(
+        locale.value === 'zh'
+          ? `批量检测完成：全部 ${okCount}/${total} 个账号正常`
+          : `All ${okCount}/${total} accounts healthy`
+      )
+    } else {
+      toast.error(
+        locale.value === 'zh'
+          ? `批量检测完成：正常 ${okCount}，异常 ${failCount}`
+          : `Checked: ${okCount} OK, ${failCount} failed`
+      )
+    }
+  } catch (e: any) {
+    toast.error(e.message || t('accounts.checkFailed'))
+  } finally {
+    batchChecking.value = false
+  }
+}
+
+const handleExportSession = async (name: string) => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  try {
+    const res = await exportAccountSessionString(token, name)
+    exportedSession.value = res
+    showExportModal.value = true
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '导出 Session 失败' : 'Failed to export session'))
+  }
+}
+
+const copyExportedSession = async () => {
+  if (!exportedSession.value?.session_string) return
+  try {
+    await navigator.clipboard.writeText(exportedSession.value.session_string)
+    toast.success(locale.value === 'zh' ? '已复制 Session String' : 'Copied Session String')
+  } catch {
+    toast.error(locale.value === 'zh' ? '复制失败，请手动选中复制' : 'Copy failed')
+  }
+}
+
+const openImportSessionModal = () => {
+  showAddMenu.value = false
+  importForm.value = {
+    account_name: '',
+    session_string: '',
+    remark: '',
+    proxy: '',
+    overwrite: false,
+  }
+  showImportModal.value = true
+}
+
+const handleImportSession = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  if (!importForm.value.account_name.trim() || !importForm.value.session_string.trim()) {
+    toast.error(locale.value === 'zh' ? '请填写账号名称与 Session String' : 'Account name and Session String are required')
+    return
+  }
+  importLoading.value = true
+  try {
+    await importAccountSessionString(token, {
+      account_name: importForm.value.account_name.trim(),
+      session_string: importForm.value.session_string.trim(),
+      remark: importForm.value.remark.trim() || null,
+      proxy: importForm.value.proxy.trim() || null,
+      overwrite: importForm.value.overwrite,
+    })
+    toast.success(locale.value === 'zh' ? '账号导入成功' : 'Account imported')
+    showImportModal.value = false
+    await loadAccounts()
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '导入失败' : 'Import failed'))
+  } finally {
+    importLoading.value = false
   }
 }
 
@@ -140,6 +285,10 @@ const openAddModal = (method: 'code' | 'qr') => {
   showAddModal.value = true
 }
 
+const goChat = (name: string) => {
+  router.push({ name: 'chat', query: { account: name } })
+}
+
 const goLogs = (name: string) => {
   router.push({ name: 'logs', query: { account: name } })
 }
@@ -151,6 +300,33 @@ const goTasks = (name: string) => {
 
 <template>
   <div class="relative min-h-[80vh]">
+    <!-- Top Compact Toolbar -->
+    <div v-if="!pageLoading" class="flex flex-wrap items-center justify-between gap-2 mb-4">
+      <div class="text-xs font-mono text-gray-500">
+        {{ locale === 'zh' ? `共 ${accounts.length} 个账号` : `${accounts.length} accounts` }}
+      </div>
+      <div class="flex items-center gap-2">
+        <button
+          v-if="accounts.length > 0"
+          type="button"
+          @click="handleBatchCheckAll"
+          :disabled="batchChecking"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 hover:border-gray-400 transition-colors disabled:opacity-50"
+        >
+          <CheckCheck class="w-3.5 h-3.5" :class="{ 'animate-pulse': batchChecking }" />
+          <span>{{ batchChecking ? (locale === 'zh' ? '检测中...' : 'Checking...') : (locale === 'zh' ? '一键检测全部' : 'Check All') }}</span>
+        </button>
+        <button
+          type="button"
+          @click="openImportSessionModal"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 hover:border-gray-400 transition-colors"
+        >
+          <Upload class="w-3.5 h-3.5" />
+          <span>{{ locale === 'zh' ? '导入 Session' : 'Import Session' }}</span>
+        </button>
+      </div>
+    </div>
+
     <!-- Page Loading -->
     <div v-if="pageLoading" class="flex items-center justify-center py-20">
       <svg class="animate-spin w-6 h-6 text-gray-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
@@ -166,68 +342,76 @@ const goTasks = (name: string) => {
     </div>
 
     <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4 pb-20">
-    <div 
-      v-for="acc in accounts" :key="acc.id"
-      class="group relative flex flex-col p-5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 hover:border-gray-300 dark:hover:border-gray-700 transition-colors"
-    >
-      <div class="flex justify-between items-start mb-4">
-        <div class="flex items-center gap-3 truncate max-w-[70%]">
-          <div class="w-9 h-9 shrink-0 bg-gray-50 dark:bg-gray-950 flex items-center justify-center text-xs text-gray-500 font-mono border border-gray-200 dark:border-gray-800/40 overflow-hidden rounded-sm">
-            <img 
-              v-if="acc.avatarUrl" 
-              :src="acc.avatarUrl" 
-              :alt="acc.name"
-              class="w-full h-full object-cover"
-            />
-            <span v-else>{{ acc.name.substring(0, 2) }}</span>
+      <div 
+        v-for="acc in accounts" :key="acc.id"
+        class="group relative flex flex-col p-5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 hover:border-gray-300 dark:hover:border-gray-700 transition-colors"
+      >
+        <div class="flex justify-between items-start mb-4">
+          <div class="flex items-center gap-3 truncate max-w-[70%]">
+            <div class="w-9 h-9 shrink-0 bg-gray-50 dark:bg-gray-950 flex items-center justify-center text-xs text-gray-500 font-mono border border-gray-200 dark:border-gray-800/40 overflow-hidden rounded-sm">
+              <img 
+                v-if="acc.avatarUrl" 
+                :src="acc.avatarUrl" 
+                :alt="acc.name"
+                class="w-full h-full object-cover"
+              />
+              <span v-else>{{ acc.name.substring(0, 2) }}</span>
+            </div>
+            <div class="truncate">
+              <div class="text-sm font-medium text-gray-900 dark:text-gray-200 truncate" :title="acc.name">{{ acc.name }}</div>
+              <div class="text-xs text-gray-500 mt-0.5 font-mono truncate" :title="acc.remark || t('accounts.noRemark')">{{ acc.remark || t('accounts.noRemark') }}</div>
+            </div>
           </div>
-          <div class="truncate">
-            <div class="text-sm font-medium text-gray-900 dark:text-gray-200 truncate" :title="acc.name">{{ acc.name }}</div>
-            <div class="text-xs text-gray-500 mt-0.5 font-mono truncate" :title="acc.remark || t('accounts.noRemark')">{{ acc.remark || t('accounts.noRemark') }}</div>
+          
+          <!-- Status Indicator -->
+          <div class="flex items-center gap-2 shrink-0">
+            <span v-if="acc.status !== 'active'" class="text-[10px]" :class="acc.status === 'empty' ? 'text-amber-600 dark:text-amber-500/70' : 'text-rose-600 dark:text-rose-500'">
+              {{ acc.message }}
+            </span>
+            <div 
+              class="w-1.5 h-1.5 rounded-full"
+              :class="{
+                'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.4)]': acc.status === 'active',
+                'bg-amber-500/60': acc.status === 'empty',
+                'bg-rose-500': acc.status === 'error'
+              }"
+            ></div>
           </div>
         </div>
-        
-        <!-- Status Indicator -->
-        <div class="flex items-center gap-2 shrink-0">
-          <span v-if="acc.status !== 'active'" class="text-[10px]" :class="acc.status === 'empty' ? 'text-amber-600 dark:text-amber-500/70' : 'text-rose-600 dark:text-rose-500'">
-            {{ acc.message }}
-          </span>
-          <div 
-            class="w-1.5 h-1.5 rounded-full"
-            :class="{
-              'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.4)]': acc.status === 'active',
-              'bg-amber-500/60': acc.status === 'empty',
-              'bg-rose-500': acc.status === 'error'
-            }"
-          ></div>
-        </div>
-      </div>
 
-      <!-- Actions -->
-      <div class="mt-auto pt-3 border-t border-gray-100 dark:border-gray-800/40 grid grid-cols-5 gap-1">
-        <button @click="handleCheck(acc.name)" :disabled="checkingAccount === acc.name" class="flex flex-col items-center gap-0.5 py-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800/50 rounded transition-colors disabled:opacity-50" :title="t('accounts.checkStatus')">
-          <svg v-if="checkingAccount === acc.name" class="animate-spin w-3.5 h-3.5" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
-          <Play v-else class="w-3.5 h-3.5" />
-          <span class="text-[10px]">{{ t('accounts.check') }}</span>
-        </button>
-        <button @click="goTasks(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800/50 rounded transition-colors" :title="t('accounts.viewTasks')">
-          <Zap class="w-3.5 h-3.5" />
-          <span class="text-[10px]">{{ t('accounts.tasks') }}</span>
-        </button>
-        <button @click="goLogs(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800/50 rounded transition-colors" :title="t('accounts.viewLogs')">
-          <FileText class="w-3.5 h-3.5" />
-          <span class="text-[10px]">{{ t('accounts.logs') }}</span>
-        </button>
-        <button @click="openEdit(acc.raw)" class="flex flex-col items-center gap-0.5 py-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800/50 rounded transition-colors" :title="t('accounts.edit')">
-          <Edit2 class="w-3.5 h-3.5" />
-          <span class="text-[10px]">{{ t('accounts.editBtn') }}</span>
-        </button>
-        <button @click="handleDelete(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-gray-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 rounded transition-colors" :title="t('accounts.deleteBtn')">
-          <Trash2 class="w-3.5 h-3.5" />
-          <span class="text-[10px]">{{ t('accounts.deleteBtn') }}</span>
-        </button>
+        <!-- Actions -->
+        <div class="mt-auto pt-3 border-t border-gray-100 dark:border-gray-800/40 grid grid-cols-6 gap-1">
+          <button @click="goChat(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800/50 rounded transition-colors" :title="locale === 'zh' ? '进入网页聊天' : 'Open Web Chat'">
+            <MessageSquare class="w-3.5 h-3.5" />
+            <span class="text-[10px]">{{ locale === 'zh' ? '聊天' : 'Chat' }}</span>
+          </button>
+          <button @click="handleCheck(acc.name)" :disabled="checkingAccount === acc.name" class="flex flex-col items-center gap-0.5 py-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800/50 rounded transition-colors disabled:opacity-50" :title="t('accounts.checkStatus')">
+            <svg v-if="checkingAccount === acc.name" class="animate-spin w-3.5 h-3.5" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+            <Play v-else class="w-3.5 h-3.5" />
+            <span class="text-[10px]">{{ t('accounts.check') }}</span>
+          </button>
+          <button @click="goTasks(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800/50 rounded transition-colors" :title="t('accounts.viewTasks')">
+            <Zap class="w-3.5 h-3.5" />
+            <span class="text-[10px]">{{ t('accounts.tasks') }}</span>
+          </button>
+          <button @click="goLogs(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800/50 rounded transition-colors" :title="t('accounts.viewLogs')">
+            <FileText class="w-3.5 h-3.5" />
+            <span class="text-[10px]">{{ t('accounts.logs') }}</span>
+          </button>
+          <button @click="handleExportSession(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800/50 rounded transition-colors" :title="locale === 'zh' ? '导出 Session String' : 'Export Session'">
+            <KeyRound class="w-3.5 h-3.5" />
+            <span class="text-[10px]">Session</span>
+          </button>
+          <div class="flex items-center justify-center gap-0.5">
+            <button @click="openEdit(acc.raw)" class="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800/50 rounded transition-colors" :title="t('accounts.edit')">
+              <Edit2 class="w-3.5 h-3.5" />
+            </button>
+            <button @click="handleDelete(acc.name)" class="p-1.5 text-gray-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 rounded transition-colors" :title="t('accounts.deleteBtn')">
+              <Trash2 class="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
       </div>
-    </div>
     </div>
     
     <!-- FAB for Adding Account -->
@@ -240,6 +424,9 @@ const goTasks = (name: string) => {
           <button @click="openAddModal('code')" class="flex items-center gap-2.5 px-4 py-2.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 shadow-lg text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800 hover:border-gray-300 dark:hover:border-gray-700 transition-all">
             <Phone class="w-4 h-4 text-gray-500" /> {{ t('accounts.codeLogin') }}
           </button>
+          <button @click="openImportSessionModal" class="flex items-center gap-2.5 px-4 py-2.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 shadow-lg text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800 hover:border-gray-300 dark:hover:border-gray-700 transition-all">
+            <Upload class="w-4 h-4 text-gray-500" /> {{ locale === 'zh' ? 'Session String 导入' : 'Import Session String' }}
+          </button>
         </div>
       </transition>
       
@@ -250,6 +437,57 @@ const goTasks = (name: string) => {
         <Plus class="w-5 h-5 transition-transform duration-200" :class="{ 'rotate-45': showAddMenu }" />
       </button>
     </div>
+
+    <!-- Import Session String Modal -->
+    <Modal :isOpen="showImportModal" @close="showImportModal = false" :title="locale === 'zh' ? '导入 Session String' : 'Import Session String'">
+      <div class="space-y-4">
+        <div class="space-y-1.5">
+          <label class="text-xs text-gray-500 block">{{ locale === 'zh' ? '账号名称' : 'Account Name' }}</label>
+          <input v-model="importForm.account_name" type="text" placeholder="my_account" class="w-full px-3 py-2 text-sm bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400" />
+        </div>
+        <div class="space-y-1.5">
+          <label class="text-xs text-gray-500 block">Pyrogram Session String</label>
+          <textarea v-model="importForm.session_string" rows="4" placeholder="1BQA..." class="w-full px-3 py-2 text-xs font-mono bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400 break-all"></textarea>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="space-y-1.5">
+            <label class="text-xs text-gray-500 block">{{ locale === 'zh' ? '备注（选填）' : 'Remark (Optional)' }}</label>
+            <input v-model="importForm.remark" type="text" class="w-full px-3 py-2 text-xs bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400" />
+          </div>
+          <div class="space-y-1.5">
+            <label class="text-xs text-gray-500 block">{{ locale === 'zh' ? '独立代理（选填）' : 'Proxy (Optional)' }}</label>
+            <input v-model="importForm.proxy" type="text" placeholder="socks5://127.0.0.1:1080" class="w-full px-3 py-2 text-xs font-mono bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400" />
+          </div>
+        </div>
+        <label class="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400 cursor-pointer">
+          <input type="checkbox" v-model="importForm.overwrite" class="accent-gray-900 dark:accent-gray-100" />
+          <span>{{ locale === 'zh' ? '同名账号已存在时覆盖' : 'Overwrite if account exists' }}</span>
+        </label>
+      </div>
+      <template #footer>
+        <button @click="showImportModal = false" class="px-4 py-2 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-gray-100">{{ t('common.cancel') }}</button>
+        <button @click="handleImportSession" :disabled="importLoading" class="px-4 py-2 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white disabled:opacity-50">
+          {{ importLoading ? (locale === 'zh' ? '导入中...' : 'Importing...') : (locale === 'zh' ? '确认导入' : 'Import') }}
+        </button>
+      </template>
+    </Modal>
+
+    <!-- Export Session String Modal -->
+    <Modal :isOpen="showExportModal" @close="showExportModal = false" :title="`${exportedSession?.account_name || ''} · Session String`">
+      <div v-if="exportedSession" class="space-y-3">
+        <p class="text-xs text-gray-500">
+          {{ locale === 'zh' ? '请妥善保管该 Session String，持有它即可直接登录对应 Telegram 账号。' : 'Keep this Session String secret. Anyone with it can access this Telegram account.' }}
+        </p>
+        <textarea readonly :value="exportedSession.session_string" rows="5" class="w-full p-2.5 text-xs font-mono bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 break-all outline-none"></textarea>
+      </div>
+      <template #footer>
+        <button @click="showExportModal = false" class="px-4 py-2 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-gray-100">{{ t('common.close') }}</button>
+        <button @click="copyExportedSession" class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white">
+          <Copy class="w-3.5 h-3.5" />
+          <span>{{ locale === 'zh' ? '复制' : 'Copy' }}</span>
+        </button>
+      </template>
+    </Modal>
 
     <!-- Modals -->
     <AddAccountModal :isOpen="showAddModal" :initialMethod="initialMethod" :initialAccountName="initialAccountName" @close="showAddModal = false" @success="loadAccounts" />

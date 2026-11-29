@@ -53,13 +53,19 @@ const loadDashboardData = async () => {
 
     const activeAccs = accRes.accounts ? accRes.accounts.filter((a: any) => a.status === 'connected' || a.status === 'checking').length : 0
     
-    const today = new Date().toISOString().split('T')[0]
+    const now = new Date()
+    const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
     let todaySuccess = 0
     let todayFail = 0
     
     if (Array.isArray(logsRes)) {
       logsRes.forEach((l: any) => {
-        if (l.created_at.startsWith(today)) {
+        if (!l.created_at) return
+        const d = new Date(l.created_at)
+        const logLocalDate = Number.isNaN(d.getTime())
+          ? String(l.created_at).slice(0, 10)
+          : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+        if (logLocalDate === todayLocal) {
           if (l.success) todaySuccess++
           else todayFail++
         }

@@ -12,41 +12,51 @@ COPY frontend/ ./
 RUN npm run build
 
 # ==========================================
-# Stage 2: Build & Run Backend (Python 3.12)
+# Stage 2: Build Python Wheels (with TgCrypto C speedup)
+# ==========================================
+FROM python:3.12-slim-bookworm AS backend-builder
+
+WORKDIR /build
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    libffi-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY pyproject.toml README.md LICENSE ./
+COPY backend/ ./backend/
+COPY tg_signer/ ./tg_signer/
+COPY tools/ ./tools/
+
+RUN python -m venv /opt/venv \
+    && /opt/venv/bin/pip install --no-cache-dir --upgrade pip wheel \
+    && /opt/venv/bin/pip install --no-cache-dir ".[speedup]"
+
+# ==========================================
+# Stage 3: Minimal Production Runtime (No build-essential)
 # ==========================================
 FROM python:3.12-slim-bookworm
 
-# Set environment variables
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
+    PATH="/opt/venv/bin:$PATH" \
     APP_DATA_DIR=/data \
     TZ=Asia/Shanghai \
     PORT=8080
 
 WORKDIR /app
 
-# Install system runtime & build dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    libffi-dev \
     ca-certificates \
-    curl \
     tzdata \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy package metadata and source files required by setuptools
-COPY pyproject.toml README.md LICENSE ./
+COPY --from=backend-builder /opt/venv /opt/venv
 COPY backend/ ./backend/
 COPY tg_signer/ ./tg_signer/
 COPY tools/ ./tools/
-
-# Install python dependencies and package
-RUN pip install --no-cache-dir .
-
-# Copy built frontend assets to /web
 COPY --from=frontend-builder /app/frontend/dist /web
 
-# Create persistent data directory
 RUN mkdir -p /data
 
 EXPOSE 8080

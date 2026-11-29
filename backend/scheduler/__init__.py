@@ -205,6 +205,20 @@ async def _job_maintenance() -> None:
         sign_service = get_sign_task_service()
         sign_service._cleanup_old_logs()
 
+        # 清理工作流历史日志
+        try:
+            from backend.services.config import get_config_service
+            from backend.services.workflows import get_workflow_service
+
+            retention_days = int(
+                get_config_service().get_global_settings().get("log_retention_days") or 7
+            )
+            wf_removed = get_workflow_service().cleanup_old_runs(retention_days)
+            if wf_removed:
+                print(f"Maintenance: 已清理 {wf_removed} 条过期工作流历史记录")
+        except Exception as exc:
+            print(f"Maintenance: 清理工作流历史记录失败: {exc}")
+
         # 清理内存中的过期状态
         sign_service._prune_stale_entries()
     finally:

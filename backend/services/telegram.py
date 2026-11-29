@@ -32,6 +32,7 @@ from backend.utils.tg_session import (
     load_session_string_file,
     rename_account_entry,
     save_session_string_file,
+    set_account_profile,
     set_account_session_string,
     set_account_status,
 )
@@ -187,12 +188,14 @@ class TelegramService:
                         }
                     )
             else:
+                seen_file_accounts = set()
                 for session_file in self.session_dir.glob("*.session"):
                     account_name = session_file.stem  # 文件名（不含扩展名）
                     profile = get_account_profile(account_name)
 
                     if account_name in pending_accounts:
                         continue
+                    seen_file_accounts.add(account_name)
 
                     accounts.append(
                         {
@@ -201,6 +204,25 @@ class TelegramService:
                             "exists": session_file.exists(),
                             "size": session_file.stat().st_size
                             if session_file.exists()
+                            else 0,
+                            "remark": profile.get("remark"),
+                            "proxy": profile.get("proxy"),
+                            **self._account_status_payload(account_name),
+                        }
+                    )
+                for session_str_file in self.session_dir.glob("*.session_string"):
+                    account_name = session_str_file.stem
+                    if account_name in seen_file_accounts or account_name in pending_accounts:
+                        continue
+                    profile = get_account_profile(account_name)
+                    seen_file_accounts.add(account_name)
+                    accounts.append(
+                        {
+                            "name": account_name,
+                            "session_file": str(session_str_file),
+                            "exists": session_str_file.exists(),
+                            "size": session_str_file.stat().st_size
+                            if session_str_file.exists()
                             else 0,
                             "remark": profile.get("remark"),
                             "proxy": profile.get("proxy"),
@@ -253,7 +275,68 @@ class TelegramService:
             return False
 
         session_file = self.session_dir / f"{account_name}.session"
-        return session_file.exists()
+        if session_file.exists():
+            return True
+        return (self.session_dir / f"{account_name}.session_string").exists()
+
+    def export_account_session_string(self, account_name: str) -> Optional[str]:
+        """Export an account's Pyrogram session string (from store, file cache, or .session sqlite)."""
+        account_name = self._normalize_account_name(account_name)
+        if not self.account_exists(account_name):
+            return None
+        existing = get_account_session_string(account_name)
+        if existing:
+            return existing
+        return load_session_string_file(self.session_dir, account_name)
+
+    def import_account_session_string(
+        self,
+        *,
+        account_name: str,
+        session_string: str,
+        remark: Optional[str] = None,
+        proxy: Optional[str] = None,
+        overwrite: bool = False,
+    ) -> Dict[str, Any]:
+        """Import a Telegram account directly using a Pyrogram session string."""
+        account_name = self._normalize_account_name(account_name)
+        cleaned_session = str(session_string or "").strip()
+        if len(cleaned_session) < 32 or any(ch.isspace() for ch in cleaned_session):
+            raise ValueError("Session String 格式无效")
+
+        if self.account_exists(account_name) and not overwrite:
+            raise ValueError(f"账号 {account_name} 已存在，请更换名称或勾选覆盖导入")
+
+        self.session_dir.mkdir(parents=True, exist_ok=True)
+        save_session_string_file(self.session_dir, account_name, cleaned_session)
+        set_account_session_string(account_name, cleaned_session)
+        if remark is not None or proxy is not None:
+            set_account_profile(
+                account_name,
+                remark=remark if remark is not None else None,
+                proxy=proxy if proxy is not None else None,
+            )
+        set_account_status(
+            account_name,
+            status="connected",
+            message="已通过 Session String 导入",
+            code="IMPORTED",
+            needs_relogin=False,
+        )
+        self._accounts_cache = None
+        accounts = self.list_accounts(force_refresh=True)
+        for acc in accounts:
+            if acc.get("name") == account_name:
+                return acc
+        return {
+            "name": account_name,
+            "session_file": str(self.session_dir / f"{account_name}.session_string"),
+            "exists": True,
+            "size": len(cleaned_session),
+            "remark": remark,
+            "proxy": proxy,
+            **self._account_status_payload(account_name),
+        }
 
     async def download_account_avatar(self, account_name: str) -> Optional[bytes]:
         """

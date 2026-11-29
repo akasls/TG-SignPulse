@@ -13,13 +13,15 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import html
+import io
 import logging
+import mimetypes
 import os
 import re
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.core.config import get_settings
 from backend.utils.account_locks import get_account_lock
@@ -39,6 +41,42 @@ logger = logging.getLogger("backend.web_chat")
 
 IDLE_DISCONNECT_SECONDS = 90.0
 REAPER_INTERVAL_SECONDS = 15.0
+MAX_WEB_CHAT_MEDIA_BYTES = 10 * 1024 * 1024  # 10 MB safety cap for low-RAM VPS
+MAX_CACHED_MEDIA_BYTES = 1024 * 1024  # Cache only <= 1 MB previews in tiny LRU
+
+
+def _extract_media_info(msg: Any) -> Optional[Dict[str, Any]]:
+    photo = getattr(msg, "photo", None)
+    if photo is not None:
+        return {
+            "file_name": f"photo_{getattr(msg, 'id', 0)}.jpg",
+            "mime_type": "image/jpeg",
+            "file_size": int(getattr(photo, "file_size", 0) or 0),
+            "is_image": True,
+            "can_download": True,
+        }
+    for attr, default_mime, default_ext, is_img in (
+        ("document", "application/octet-stream", "bin", False),
+        ("sticker", "image/webp", "webp", True),
+        ("animation", "video/mp4", "mp4", False),
+        ("video", "video/mp4", "mp4", False),
+        ("audio", "audio/mpeg", "mp3", False),
+        ("voice", "audio/ogg", "ogg", False),
+    ):
+        obj = getattr(msg, attr, None)
+        if obj is not None:
+            mime = str(getattr(obj, "mime_type", None) or default_mime)
+            fname = str(getattr(obj, "file_name", None) or f"{attr}_{getattr(msg, 'id', 0)}.{default_ext}")
+            fsize = int(getattr(obj, "file_size", 0) or 0)
+            img_flag = is_img or mime.startswith("image/")
+            return {
+                "file_name": fname,
+                "mime_type": mime,
+                "file_size": fsize,
+                "is_image": img_flag,
+                "can_download": fsize == 0 or fsize <= MAX_WEB_CHAT_MEDIA_BYTES,
+            }
+    return None
 
 
 @dataclass
@@ -304,6 +342,7 @@ def _serialize_message(msg: Any, me_id: Optional[int] = None) -> Dict[str, Any]:
         entities = []
     formatted_html = _render_safe_message_html(text, entities)
     media_type = _detect_media_label(msg)
+    media_info = _extract_media_info(msg)
 
     reply_to = getattr(msg, "reply_to_message", None)
     reply_preview = None
@@ -360,6 +399,7 @@ def _serialize_message(msg: Any, me_id: Optional[int] = None) -> Dict[str, Any]:
         "text": text,
         "formatted_html": formatted_html,
         "media_type": media_type,
+        "media_info": media_info,
         "date": _format_iso_date(getattr(msg, "date", None)),
         "is_outgoing": is_out,
         "is_edited": bool(getattr(msg, "edit_date", None)),
@@ -459,6 +499,9 @@ class WebChatService:
         # Tiny bounded in-memory thumbnail cache (max 80 small ~5KB thumbs, zero disk I/O)
         self._avatar_cache: "OrderedDict[str, bytes]" = OrderedDict()
         self._avatar_cache_max = 80
+        # Tiny bounded in-memory preview cache for <=1MB media (max 20 entries, zero disk I/O)
+        self._media_cache: "OrderedDict[str, Tuple[bytes, str, str]]" = OrderedDict()
+        self._media_cache_max = 20
 
     @staticmethod
     def _load_configured_idle_ttl() -> float:
@@ -1161,6 +1204,217 @@ class WebChatService:
                 await session.client.delete_messages(chat_id, int(message_id))
             session.last_used_at = time.monotonic()
             return {"ok": True}
+
+    async def download_media(
+        self,
+        account_name: str,
+        chat_id: int,
+        message_id: int,
+    ) -> Tuple[bytes, str, str]:
+        safe_account = validate_storage_name(account_name, field_name="account_name")
+        cache_key = f"{safe_account}:{chat_id}:{int(message_id)}"
+        cached = self._media_cache.get(cache_key)
+        if cached is not None:
+            self._media_cache.move_to_end(cache_key)
+            return cached
+
+        lock = get_account_lock(safe_account)
+        async with lock:
+            session = await self._acquire_session(safe_account)
+            msg = await session.client.get_messages(chat_id, int(message_id))
+            if isinstance(msg, list):
+                msg = msg[0] if msg else None
+            if msg is None:
+                raise ValueError("消息不存在或已被删除")
+            info = _extract_media_info(msg)
+            if not info:
+                raise ValueError("该消息不包含可下载的媒体文件")
+            if info["file_size"] and info["file_size"] > MAX_WEB_CHAT_MEDIA_BYTES:
+                raise ValueError("文件超过 10MB 低占用限制，请在 Telegram 客户端中查看")
+
+            raw_result = await session.client.download_media(msg, in_memory=True)
+            session.last_used_at = time.monotonic()
+            if raw_result is None:
+                raise ValueError("媒体下载失败")
+            if isinstance(raw_result, (bytes, bytearray)):
+                data = bytes(raw_result)
+            elif hasattr(raw_result, "getvalue"):
+                data = raw_result.getvalue()
+            else:
+                raise ValueError("媒体下载格式不受支持")
+
+            if len(data) > MAX_WEB_CHAT_MEDIA_BYTES:
+                raise ValueError("文件超过 10MB 低占用限制")
+
+            mime_type = str(info.get("mime_type") or "application/octet-stream")
+            file_name = str(info.get("file_name") or f"media_{int(message_id)}")
+            if len(data) <= MAX_CACHED_MEDIA_BYTES:
+                self._media_cache[cache_key] = (data, mime_type, file_name)
+                while len(self._media_cache) > self._media_cache_max:
+                    self._media_cache.popitem(last=False)
+            return data, mime_type, file_name
+
+    async def send_media(
+        self,
+        account_name: str,
+        chat_id: int,
+        *,
+        filename: str,
+        content: bytes,
+        content_type: Optional[str] = None,
+        caption: str = "",
+        reply_to_message_id: Optional[int] = None,
+        topic_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        safe_account = validate_storage_name(account_name, field_name="account_name")
+        if not content:
+            raise ValueError("上传文件内容为空")
+        if len(content) > MAX_WEB_CHAT_MEDIA_BYTES:
+            raise ValueError("文件大小超过 10MB 限制")
+        clean_name = os.path.basename(str(filename or "upload.bin")).strip() or "upload.bin"
+        clean_caption = (caption or "").strip()[:1024]
+        mime = (content_type or mimetypes.guess_type(clean_name)[0] or "application/octet-stream").lower()
+        is_photo = mime in ("image/jpeg", "image/jpg", "image/png", "image/webp")
+
+        buf = io.BytesIO(content)
+        buf.name = clean_name
+
+        send_kwargs: Dict[str, Any] = {}
+        if clean_caption:
+            send_kwargs["caption"] = clean_caption
+        if reply_to_message_id:
+            send_kwargs["reply_to_message_id"] = int(reply_to_message_id)
+        if topic_id and int(topic_id) > 0:
+            send_kwargs["message_thread_id"] = int(topic_id)
+
+        lock = get_account_lock(safe_account)
+        async with lock:
+            session = await self._acquire_session(safe_account)
+            if is_photo and hasattr(session.client, "send_photo"):
+                try:
+                    sent = await session.client.send_photo(chat_id, buf, **send_kwargs)
+                except TypeError:
+                    sent = await session.client.send_photo(chat_id, buf)
+            else:
+                try:
+                    sent = await session.client.send_document(chat_id, buf, **send_kwargs)
+                except TypeError:
+                    sent = await session.client.send_document(chat_id, buf)
+            session.last_used_at = time.monotonic()
+            data = _serialize_message(sent, me_id=session.me_id)
+            data["is_outgoing"] = True
+            return data
+
+    async def forward_message(
+        self,
+        account_name: str,
+        from_chat_id: int,
+        message_id: int,
+        to_chat_id: int,
+    ) -> Dict[str, Any]:
+        safe_account = validate_storage_name(account_name, field_name="account_name")
+        lock = get_account_lock(safe_account)
+        async with lock:
+            session = await self._acquire_session(safe_account)
+            forwarded = await session.client.forward_messages(
+                chat_id=to_chat_id,
+                from_chat_id=from_chat_id,
+                message_ids=int(message_id),
+            )
+            session.last_used_at = time.monotonic()
+            if isinstance(forwarded, list):
+                forwarded = forwarded[0] if forwarded else None
+            return {
+                "ok": True,
+                "message": _serialize_message(forwarded, me_id=session.me_id) if forwarded is not None else None,
+            }
+
+    async def search_messages(
+        self,
+        account_name: str,
+        query: str,
+        *,
+        chat_id: Optional[int] = None,
+        limit: int = 20,
+    ) -> List[Dict[str, Any]]:
+        safe_account = validate_storage_name(account_name, field_name="account_name")
+        clean_q = str(query or "").strip()
+        if not clean_q:
+            return []
+        safe_limit = max(1, min(int(limit), 50))
+        lock = get_account_lock(safe_account)
+        async with lock:
+            session = await self._acquire_session(safe_account)
+            results: List[Dict[str, Any]] = []
+            if chat_id is not None and hasattr(session.client, "search_messages"):
+                iterator = session.client.search_messages(chat_id, query=clean_q, limit=safe_limit)
+            elif hasattr(session.client, "search_global"):
+                iterator = session.client.search_global(query=clean_q, limit=safe_limit)
+            else:
+                return []
+            async for msg in iterator:
+                item = _serialize_message(msg, me_id=session.me_id)
+                chat = getattr(msg, "chat", None)
+                item["chat_id"] = int(getattr(chat, "id", chat_id or 0) or 0)
+                item["chat_title"] = _chat_display_title(chat) if chat is not None else ""
+                results.append(item)
+                if len(results) >= safe_limit:
+                    break
+            session.last_used_at = time.monotonic()
+            return results
+
+    async def set_pin_dialog(
+        self,
+        account_name: str,
+        chat_id: int,
+        *,
+        pinned: bool = True,
+    ) -> Dict[str, Any]:
+        safe_account = validate_storage_name(account_name, field_name="account_name")
+        lock = get_account_lock(safe_account)
+        async with lock:
+            session = await self._acquire_session(safe_account)
+            if hasattr(session.client, "invoke") and hasattr(session.client, "resolve_peer"):
+                from pyrogram import raw
+
+                peer = await session.client.resolve_peer(chat_id)
+                await session.client.invoke(
+                    raw.functions.messages.ToggleDialogPin(
+                        peer=raw.types.InputDialogPeer(peer=peer),
+                        pinned=bool(pinned),
+                    )
+                )
+            elif hasattr(session.client, "toggle_dialog_pin"):
+                await session.client.toggle_dialog_pin(chat_id, pinned=bool(pinned))
+            session.last_used_at = time.monotonic()
+            return {"ok": True, "chat_id": chat_id, "pinned": bool(pinned)}
+
+    async def set_mute_dialog(
+        self,
+        account_name: str,
+        chat_id: int,
+        *,
+        muted: bool = True,
+    ) -> Dict[str, Any]:
+        safe_account = validate_storage_name(account_name, field_name="account_name")
+        lock = get_account_lock(safe_account)
+        async with lock:
+            session = await self._acquire_session(safe_account)
+            if hasattr(session.client, "invoke") and hasattr(session.client, "resolve_peer"):
+                from pyrogram import raw
+
+                peer = await session.client.resolve_peer(chat_id)
+                mute_until = 2147483647 if muted else 0
+                await session.client.invoke(
+                    raw.functions.account.UpdateNotifySettings(
+                        peer=raw.types.InputNotifyPeer(peer=peer),
+                        settings=raw.types.InputPeerNotifySettings(mute_until=mute_until),
+                    )
+                )
+            elif hasattr(session.client, "mute_chat"):
+                await session.client.mute_chat(chat_id, muted=bool(muted))
+            session.last_used_at = time.monotonic()
+            return {"ok": True, "chat_id": chat_id, "muted": bool(muted)}
 
 
 _web_chat_service: Optional[WebChatService] = None

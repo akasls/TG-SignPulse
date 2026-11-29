@@ -1878,6 +1878,17 @@ const submit = async (runAfter: boolean) => {
                 ></textarea>
               </div>
 
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">
+                  {{ locale === 'zh' ? '结果提取正则（可选）' : 'Extract Regex (Optional)' }}
+                </label>
+                <input
+                  v-model="selectedNode.extract_regex"
+                  :placeholder="locale === 'zh' ? '如：积分[:：]\\s*(\\d+)' : 'e.g. points:\\s*(\\d+)'"
+                  class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                />
+              </div>
+
               <details class="pt-2 border-t border-gray-100 dark:border-gray-800/60">
                 <summary class="text-[11px] text-gray-500 cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
                 <div class="mt-3 space-y-3">
@@ -1935,32 +1946,59 @@ const submit = async (runAfter: boolean) => {
               </div>
             </template>
 
-            <!-- Universal Per-Step Post-Delay Section (On EVERY Step Node) -->
-            <div v-if="selectedNode.type !== 'wait'" class="pt-3 border-t border-gray-200/80 dark:border-gray-800/80 space-y-2">
-              <label class="flex items-center gap-1.5 text-xs font-medium text-gray-700 dark:text-gray-300">
-                <Clock class="w-3.5 h-3.5 text-amber-500" />
-                <span>{{ t('workflows.field.delayAfter') }}</span>
-              </label>
-              <input
-                v-model="selectedNode.delay_after"
-                :placeholder="t('workflows.field.delayAfterPlaceholder')"
-                class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
-              />
-              <div class="flex flex-wrap gap-1.5">
-                <button
-                  v-for="preset in delayPresets"
-                  :key="preset.label"
-                  type="button"
-                  @click="selectedNode.delay_after = preset.value"
-                  class="px-2 py-0.5 text-[11px] font-mono border transition-colors"
-                  :class="
-                    (selectedNode.delay_after || '') === preset.value
-                      ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100'
-                      : 'bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 border-gray-200 dark:border-gray-800 hover:border-gray-400'
-                  "
-                >
-                  {{ preset.label }}
-                </button>
+            <!-- Universal Per-Step Post-Delay & Fault Tolerance Section -->
+            <div v-if="selectedNode.type !== 'wait'" class="pt-3 border-t border-gray-200/80 dark:border-gray-800/80 space-y-3">
+              <div class="grid grid-cols-2 gap-2">
+                <div class="space-y-1">
+                  <label class="text-[11px] text-gray-500 block">{{ locale === 'zh' ? '失败重试次数' : 'Retries' }}</label>
+                  <select
+                    v-model.number="selectedNode.retry_count"
+                    class="w-full h-8 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none"
+                  >
+                    <option :value="0">0</option>
+                    <option :value="1">1</option>
+                    <option :value="2">2</option>
+                    <option :value="3">3</option>
+                  </select>
+                </div>
+                <div class="space-y-1">
+                  <label class="text-[11px] text-gray-500 block">{{ locale === 'zh' ? '失败处理' : 'On Error' }}</label>
+                  <select
+                    v-model="selectedNode.on_error"
+                    class="w-full h-8 px-2 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none"
+                  >
+                    <option value="stop">{{ locale === 'zh' ? '中止任务' : 'Stop' }}</option>
+                    <option value="continue">{{ locale === 'zh' ? '忽略并继续' : 'Continue' }}</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="space-y-2">
+                <label class="flex items-center gap-1.5 text-xs font-medium text-gray-700 dark:text-gray-300">
+                  <Clock class="w-3.5 h-3.5 text-gray-500" />
+                  <span>{{ t('workflows.field.delayAfter') }}</span>
+                </label>
+                <input
+                  v-model="selectedNode.delay_after"
+                  :placeholder="t('workflows.field.delayAfterPlaceholder')"
+                  class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                />
+                <div class="flex flex-wrap gap-1.5">
+                  <button
+                    v-for="preset in delayPresets"
+                    :key="preset.label"
+                    type="button"
+                    @click="selectedNode.delay_after = preset.value"
+                    class="px-2 py-0.5 text-[11px] font-mono border transition-colors"
+                    :class="
+                      (selectedNode.delay_after || '') === preset.value
+                        ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100'
+                        : 'bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 border-gray-200 dark:border-gray-800 hover:border-gray-400'
+                    "
+                  >
+                    {{ preset.label }}
+                  </button>
+                </div>
               </div>
             </div>
           </div>

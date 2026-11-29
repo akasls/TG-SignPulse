@@ -279,6 +279,32 @@ export const submitQrPassword = (token: string, data: QrLoginPasswordRequest) =>
     body: JSON.stringify(data),
   }, token);
 
+export const exportAccountSessionString = (token: string, accountName: string) =>
+  request<{ account_name: string; session_string: string }>(
+    `/accounts/${encodeURIComponent(accountName)}/session-string`,
+    {},
+    token
+  );
+
+export const importAccountSessionString = (
+  token: string,
+  payload: {
+    account_name: string;
+    session_string: string;
+    remark?: string | null;
+    proxy?: string | null;
+    overwrite?: boolean;
+  }
+) =>
+  request<{ success: boolean; message: string; account: AccountInfo }>(
+    "/accounts/import-session",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+
 // ============ 任务管理 ============
 
 export const fetchTasks = (token: string) =>
@@ -379,6 +405,8 @@ export const importAllConfigs = (token: string, configJson: string, overwrite = 
     signs_skipped: number;
     monitors_imported: number;
     monitors_skipped: number;
+    workflows_imported?: number;
+    workflows_skipped?: number;
     settings_imported: number;
     errors: string[];
     message: string;
@@ -509,6 +537,9 @@ export interface GlobalSettings {
   telegram_bot_token?: string | null;
   telegram_bot_chat_id?: string | null;
   telegram_bot_message_thread_id?: number | null;
+  notify_channel?: "telegram" | "bark" | "webhook" | string | null;
+  notify_bark_url?: string | null;
+  notify_webhook_url?: string | null;
 }
 
 export const getGlobalSettings = (token: string) =>
@@ -519,6 +550,26 @@ export const saveGlobalSettings = (token: string, settings: GlobalSettings) =>
     method: "POST",
     body: JSON.stringify(settings),
   }, token);
+
+export const testPushNotification = (
+  token: string,
+  payload?: {
+    notify_channel?: string | null;
+    telegram_bot_token?: string | null;
+    telegram_bot_chat_id?: string | null;
+    telegram_bot_message_thread_id?: number | null;
+    notify_bark_url?: string | null;
+    notify_webhook_url?: string | null;
+  }
+) =>
+  request<{ success: boolean; message: string }>(
+    "/config/settings/test-push",
+    {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
+    },
+    token
+  );
 
 // ============ Telegram API 配置 ============
 
@@ -932,6 +983,8 @@ export interface WorkflowStep {
   type: WorkflowStepType;
   enabled: boolean;
   delay_after?: string;
+  retry_count?: number;
+  on_error?: "stop" | "continue";
   x?: number;
   y?: number;
   // start_bot (legacy)
@@ -958,6 +1011,7 @@ export interface WorkflowStep {
   // check_result
   success_keywords?: string;
   failure_keywords?: string;
+  extract_regex?: string;
   // send_message
   text?: string;
   // click_button
@@ -1018,6 +1072,7 @@ export interface WorkflowAccountResult {
   account_name: string;
   status: "pending" | "running" | "success" | "failed" | "cancelled" | string;
   error: string;
+  extracted?: string;
   steps_completed: number;
   steps_total: number;
   started_at?: string | null;
@@ -1210,16 +1265,27 @@ export interface WebChatInlineButton {
   is_webapp?: boolean;
 }
 
+export interface WebChatMediaInfo {
+  file_name: string;
+  mime_type: string;
+  file_size: number;
+  is_image: boolean;
+  can_download: boolean;
+}
+
 export interface WebChatMessage {
   id: number;
   text: string;
   formatted_html?: string;
   media_type?: string | null;
+  media_info?: WebChatMediaInfo | null;
   date?: string | null;
   is_outgoing: boolean;
   is_edited?: boolean;
   message_thread_id?: number | null;
   sender_name: string;
+  chat_id?: number;
+  chat_title?: string;
   reply_to?: { id?: number | null; text: string } | null;
   inline_buttons: WebChatInlineButton[][];
   reply_keyboard: string[][];
@@ -1408,6 +1474,138 @@ export const disconnectWebChat = (token: string, accountName?: string) =>
       method: "POST",
       body: JSON.stringify(accountName ? { account_name: accountName } : {}),
       keepalive: true,
+    },
+    token
+  );
+
+export const fetchWebChatMediaBlobUrl = async (
+  token: string,
+  accountName: string,
+  chatId: number,
+  messageId: number,
+  download = false
+): Promise<{ url: string; fileName: string; mimeType: string }> => {
+  const params = new URLSearchParams({
+    account_name: accountName,
+    chat_id: String(chatId),
+    message_id: String(messageId),
+  });
+  if (download) params.append("download", "true");
+  const res = await fetch(`${API_BASE}/web-chat/media?${params.toString()}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    let msg = "媒体加载失败";
+    try {
+      const err = await res.json();
+      msg = err.detail || msg;
+    } catch {}
+    throw new Error(msg);
+  }
+  const blob = await res.blob();
+  const url = window.URL.createObjectURL(blob);
+  const mimeType = res.headers.get("content-type") || blob.type || "application/octet-stream";
+  const disp = res.headers.get("content-disposition") || "";
+  const match = disp.match(/filename\*=UTF-8''([^;]+)/i);
+  const fileName = match ? decodeURIComponent(match[1]) : `media_${messageId}`;
+  return { url, fileName, mimeType };
+};
+
+export const sendWebChatMedia = async (
+  token: string,
+  payload: {
+    account_name: string;
+    chat_id: number;
+    file: File;
+    caption?: string;
+    reply_to_message_id?: number;
+    topic_id?: number;
+  }
+): Promise<WebChatMessage> => {
+  const form = new FormData();
+  form.append("account_name", payload.account_name);
+  form.append("chat_id", String(payload.chat_id));
+  form.append("caption", payload.caption || "");
+  if (payload.reply_to_message_id) {
+    form.append("reply_to_message_id", String(payload.reply_to_message_id));
+  }
+  if (payload.topic_id) {
+    form.append("topic_id", String(payload.topic_id));
+  }
+  form.append("file", payload.file);
+  const res = await fetch(`${API_BASE}/web-chat/send-media`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  if (!res.ok) {
+    let msg = "发送附件失败";
+    try {
+      const err = await res.json();
+      msg = err.detail || msg;
+    } catch {}
+    throw new Error(msg);
+  }
+  return res.json();
+};
+
+export const forwardWebChatMessage = (
+  token: string,
+  payload: {
+    account_name: string;
+    from_chat_id: number;
+    message_id: number;
+    to_chat_id: number;
+  }
+) =>
+  request<{ ok: boolean; message?: WebChatMessage | null }>(
+    "/web-chat/forward",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+
+export const searchWebChatMessages = (
+  token: string,
+  accountName: string,
+  query: string,
+  options?: { chat_id?: number; limit?: number }
+) => {
+  const params = new URLSearchParams({
+    account_name: accountName,
+    query,
+    limit: String(options?.limit ?? 20),
+  });
+  if (options?.chat_id !== undefined) {
+    params.append("chat_id", String(options.chat_id));
+  }
+  return request<WebChatMessage[]>(`/web-chat/search?${params.toString()}`, {}, token);
+};
+
+export const pinWebChatDialog = (
+  token: string,
+  payload: { account_name: string; chat_id: number; pinned: boolean }
+) =>
+  request<{ ok: boolean; chat_id: number; pinned: boolean }>(
+    "/web-chat/pin",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+
+export const muteWebChatDialog = (
+  token: string,
+  payload: { account_name: string; chat_id: number; muted: boolean }
+) =>
+  request<{ ok: boolean; chat_id: number; muted: boolean }>(
+    "/web-chat/mute",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
     },
     token
   );

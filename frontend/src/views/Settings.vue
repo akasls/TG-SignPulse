@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { getGlobalSettings, saveGlobalSettings, getTelegramConfig, saveTelegramConfig, resetTelegramConfig, getAIConfig, saveAIConfig, testAIConnection, exportAllConfigs, importAllConfigs } from '../lib/api'
+import { getGlobalSettings, saveGlobalSettings, testPushNotification, getTelegramConfig, saveTelegramConfig, resetTelegramConfig, getAIConfig, saveAIConfig, testAIConnection, exportAllConfigs, importAllConfigs } from '../lib/api'
 import { useI18n } from '../composables/useI18n'
+import { useToast } from '../composables/useToast'
+import { useConfirm } from '../composables/useConfirm'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const toast = useToast()
+const { ask } = useConfirm()
 
 const settings = ref({
   checkInterval: '',
@@ -17,6 +21,9 @@ const settings = ref({
   botEnabled: false,
   botLoginNotify: false,
   botTaskFailure: false,
+  notifyChannel: 'telegram',
+  notifyBarkUrl: '',
+  notifyWebhookUrl: '',
   botToken: '',
   botChatId: '',
   botThreadId: ''
@@ -37,11 +44,11 @@ const loading = ref(false)
 const tgLoading = ref(false)
 const aiLoading = ref(false)
 const dataLoading = ref(false)
-const toastMsg = ref('')
+const pushTesting = ref(false)
 
-const showToast = (msg: string) => {
-  toastMsg.value = msg
-  setTimeout(() => toastMsg.value = '', 3000)
+const showToast = (msg: string, isError = false) => {
+  if (isError) toast.error(msg)
+  else toast.success(msg)
 }
 
 onMounted(async () => {
@@ -64,7 +71,10 @@ onMounted(async () => {
     settings.value.webChatIdleTtl = res.web_chat_idle_ttl_seconds || 90
     settings.value.botEnabled = res.telegram_bot_notify_enabled || false
     settings.value.botLoginNotify = res.telegram_bot_login_notify_enabled || false
-    settings.value.botTaskFailure = res.telegram_bot_task_failure_enabled || false
+    settings.value.botTaskFailure = res.telegram_bot_task_failure_enabled ?? true
+    settings.value.notifyChannel = res.notify_channel || 'telegram'
+    settings.value.notifyBarkUrl = res.notify_bark_url || ''
+    settings.value.notifyWebhookUrl = res.notify_webhook_url || ''
     settings.value.botToken = res.telegram_bot_token || ''
     settings.value.botChatId = res.telegram_bot_chat_id || ''
     settings.value.botThreadId = res.telegram_bot_message_thread_id ? String(res.telegram_bot_message_thread_id) : ''
@@ -102,7 +112,7 @@ const saveSettings = async () => {
     })
     showToast(t('settings.saveSuccess'))
   } catch (e: any) {
-    showToast(e.message || t('settings.saveFailed'))
+    showToast(e.message || t('settings.saveFailed'), true)
   } finally {
     loading.value = false
   }
@@ -120,15 +130,39 @@ const saveBotSettings = async () => {
       telegram_bot_notify_enabled: settings.value.botEnabled,
       telegram_bot_login_notify_enabled: settings.value.botLoginNotify,
       telegram_bot_task_failure_enabled: settings.value.botTaskFailure,
+      notify_channel: settings.value.notifyChannel || 'telegram',
+      notify_bark_url: settings.value.notifyBarkUrl || null,
+      notify_webhook_url: settings.value.notifyWebhookUrl || null,
       telegram_bot_token: settings.value.botToken || null,
       telegram_bot_chat_id: settings.value.botChatId || null,
       telegram_bot_message_thread_id: settings.value.botThreadId ? parseInt(settings.value.botThreadId) : null,
     })
     showToast(t('settings.saveSuccess'))
   } catch (e: any) {
-    showToast(e.message || t('settings.saveFailed'))
+    showToast(e.message || t('settings.saveFailed'), true)
   } finally {
     botLoading.value = false
+  }
+}
+
+const handleTestPush = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  pushTesting.value = true
+  try {
+    const res = await testPushNotification(token, {
+      notify_channel: settings.value.notifyChannel || 'telegram',
+      telegram_bot_token: settings.value.botToken || null,
+      telegram_bot_chat_id: settings.value.botChatId || null,
+      telegram_bot_message_thread_id: settings.value.botThreadId ? parseInt(settings.value.botThreadId) : null,
+      notify_bark_url: settings.value.notifyBarkUrl || null,
+      notify_webhook_url: settings.value.notifyWebhookUrl || null,
+    })
+    showToast(res.message || (locale.value === 'zh' ? '测试推送已发送' : 'Test push sent'))
+  } catch (e: any) {
+    showToast(e.message || (locale.value === 'zh' ? '测试推送失败' : 'Test push failed'), true)
+  } finally {
+    pushTesting.value = false
   }
 }
 
@@ -139,7 +173,7 @@ const saveTgConfig = async () => {
     await saveTelegramConfig(token, { api_id: tgConfig.value.api_id, api_hash: tgConfig.value.api_hash })
     showToast(t('settings.tgConfigSaved'))
   } catch (e: any) {
-    showToast(e.message || t('settings.saveFailed'))
+    showToast(e.message || t('settings.saveFailed'), true)
   } finally {
     tgLoading.value = false
   }
@@ -147,7 +181,7 @@ const saveTgConfig = async () => {
 
 const resetTgConfig = async () => {
   const token = localStorage.getItem('tg-signer-token') || ''
-  if (!confirm(t('settings.resetConfirm'))) return
+  if (!(await ask({ message: t('settings.resetConfirm'), danger: true }))) return
   tgLoading.value = true
   try {
     await resetTelegramConfig(token)
@@ -155,7 +189,7 @@ const resetTgConfig = async () => {
     tgConfig.value.api_hash = ''
     showToast(t('settings.resetSuccess'))
   } catch (e: any) {
-    showToast(e.message || t('settings.resetFailed'))
+    showToast(e.message || t('settings.resetFailed'), true)
   } finally {
     tgLoading.value = false
   }
@@ -345,35 +379,84 @@ const handleImport = async (e: Event) => {
           </div>
         </section>
 
-        <!-- Telegram 机器人通知 -->
+        <!-- 系统推送通知（Telegram Bot / Bark / Webhook） -->
         <section class="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 p-6 flex-1">
-          <div class="mb-6 border-b border-gray-200 dark:border-gray-800/60 pb-3 flex items-center justify-between">
+          <div class="mb-6 border-b border-gray-200 dark:border-gray-800/60 pb-3 flex items-center justify-between gap-2">
             <div>
               <h2 class="text-base font-medium text-gray-900 dark:text-gray-100">{{ t('settings.botNotify') }}</h2>
               <p class="text-[10px] text-gray-500 mt-1">{{ t('settings.botDesc') }}</p>
             </div>
-            <button 
-              @click="settings.botEnabled = !settings.botEnabled"
-              class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none"
-              :class="settings.botEnabled ? 'bg-blue-500' : 'bg-gray-300 dark:bg-gray-700'"
-            >
-              <span class="inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform" :class="settings.botEnabled ? 'translate-x-4' : 'translate-x-1'" />
-            </button>
+            <div class="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                @click="handleTestPush"
+                :disabled="pushTesting"
+                class="px-3 py-1 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800/60 transition-colors disabled:opacity-50"
+              >
+                {{ pushTesting ? (locale === 'zh' ? '发送中...' : 'Sending...') : (locale === 'zh' ? '测试推送' : 'Test Push') }}
+              </button>
+              <button 
+                type="button"
+                @click="settings.botEnabled = !settings.botEnabled"
+                class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none"
+                :class="settings.botEnabled ? 'bg-gray-900 dark:bg-gray-100' : 'bg-gray-300 dark:bg-gray-700'"
+              >
+                <span class="inline-block h-3.5 w-3.5 transform rounded-full bg-white dark:bg-gray-900 transition-transform" :class="settings.botEnabled ? 'translate-x-4' : 'translate-x-1'" />
+              </button>
+            </div>
           </div>
 
-          <div class="space-y-5">
+          <div class="space-y-4">
             <div class="space-y-1.5">
-              <label class="text-xs text-gray-500 block">{{ t('settings.botToken') }}</label>
-              <input v-model="settings.botToken" type="password" placeholder="123456:ABC-DEF..." class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+              <label class="text-xs text-gray-500 block">{{ locale === 'zh' ? '推送渠道' : 'Push Channel' }}</label>
+              <div class="grid grid-cols-3 gap-1.5">
+                <button
+                  v-for="ch in [
+                    { id: 'telegram', label: 'Telegram Bot' },
+                    { id: 'bark', label: 'Bark' },
+                    { id: 'webhook', label: 'Webhook' },
+                  ]"
+                  :key="ch.id"
+                  type="button"
+                  @click="settings.notifyChannel = ch.id"
+                  class="py-1.5 text-xs border transition-colors"
+                  :class="
+                    settings.notifyChannel === ch.id
+                      ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100 font-medium'
+                      : 'bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 border-gray-200 dark:border-gray-800 hover:border-gray-400'
+                  "
+                >
+                  {{ ch.label }}
+                </button>
+              </div>
             </div>
-            <div class="space-y-1.5">
-              <label class="text-xs text-gray-500 block">{{ t('settings.targetChatId') }}</label>
-              <input v-model="settings.botChatId" type="text" placeholder="-1001234567890" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+
+            <template v-if="settings.notifyChannel === 'telegram'">
+              <div class="space-y-1.5">
+                <label class="text-xs text-gray-500 block">{{ t('settings.botToken') }}</label>
+                <input v-model="settings.botToken" type="password" placeholder="123456:ABC-DEF..." class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+              </div>
+              <div class="space-y-1.5">
+                <label class="text-xs text-gray-500 block">{{ t('settings.targetChatId') }}</label>
+                <input v-model="settings.botChatId" type="text" placeholder="-1001234567890" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+              </div>
+              <div class="space-y-1.5">
+                <label class="text-xs text-gray-500 block">{{ t('settings.threadId') }}</label>
+                <input v-model="settings.botThreadId" type="text" :placeholder="t('settings.threadIdPlaceholder')" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+              </div>
+            </template>
+
+            <div v-else-if="settings.notifyChannel === 'bark'" class="space-y-1.5">
+              <label class="text-xs text-gray-500 block">Bark URL</label>
+              <input v-model="settings.notifyBarkUrl" type="text" placeholder="https://api.day.app/your_key/" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm font-mono outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
             </div>
-            <div class="space-y-1.5">
-              <label class="text-xs text-gray-500 block">{{ t('settings.threadId') }}</label>
-              <input v-model="settings.botThreadId" type="text" :placeholder="t('settings.threadIdPlaceholder')" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+
+            <div v-else class="space-y-1.5">
+              <label class="text-xs text-gray-500 block">Webhook URL</label>
+              <input v-model="settings.notifyWebhookUrl" type="text" placeholder="https://example.com/hook?title={title}&body={body}" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm font-mono outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+              <p class="text-[10px] text-gray-400">{{ locale === 'zh' ? '含 {title}/{body} 时发 GET 请求，否则发 JSON POST。' : 'Sends GET if {title}/{body} placeholders exist, otherwise JSON POST.' }}</p>
             </div>
+
             <div class="flex flex-wrap gap-x-6 gap-y-3 pt-2">
               <label class="flex items-center gap-2 cursor-pointer group">
                 <input v-model="settings.botLoginNotify" type="checkbox" class="w-4 h-4 text-gray-900 dark:text-gray-100 bg-gray-100 border-gray-300 rounded focus:ring-0 dark:bg-gray-800 dark:border-gray-600">
@@ -427,19 +510,5 @@ const handleImport = async (e: Event) => {
       </section>
 
     </div>
-
-    <!-- Toast Notification -->
-    <Transition
-      enter-active-class="transition duration-200 ease-out"
-      enter-from-class="opacity-0 translate-y-2"
-      enter-to-class="opacity-100 translate-y-0"
-      leave-active-class="transition duration-150 ease-in"
-      leave-from-class="opacity-100 translate-y-0"
-      leave-to-class="opacity-0 translate-y-2"
-    >
-      <div v-if="toastMsg" class="fixed bottom-10 right-10 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 px-4 py-2 text-sm shadow-xl z-50">
-        {{ toastMsg }}
-      </div>
-    </Transition>
   </div>
 </template>

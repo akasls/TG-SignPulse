@@ -155,6 +155,21 @@ def get_task_logs(
         date=date,
         limit=limit,
     )
+    try:
+        from backend.services.workflows import get_workflow_service
+
+        wf_history = get_workflow_service().get_unified_history_logs(
+            account_name=account_name,
+            date=date,
+            limit=limit,
+        )
+        history = sorted(
+            [*history, *wf_history],
+            key=lambda item: str(item.get("time") or ""),
+            reverse=True,
+        )[:limit]
+    except Exception:
+        pass
 
     return [
         TaskHistoryLogItem(
@@ -191,6 +206,17 @@ def get_task_log_detail(
         created_at=created_at,
     )
     if detail is None:
+        try:
+            from backend.services.workflows import get_workflow_service
+
+            detail = get_workflow_service().get_unified_history_log_detail(
+                account_name=account_name,
+                task_name=task_name,
+                created_at=created_at,
+            )
+        except Exception:
+            detail = None
+    if detail is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="TASK_LOG_NOT_FOUND")
 
     return TaskHistoryLogDetailItem(
@@ -218,9 +244,16 @@ def clear_task_logs(current_user: User = Depends(get_current_user)):
     del current_user
 
     result = get_sign_task_service().clear_all_history_logs()
+    cleared = int(result.get("removed_entries", 0))
+    try:
+        from backend.services.workflows import get_workflow_service
+
+        cleared += get_workflow_service().clear_all_history_logs()
+    except Exception:
+        pass
     return ClearLogsResponse(
         success=True,
-        cleared=int(result.get("removed_entries", 0)),
+        cleared=cleared,
         message="Task logs cleared",
     )
 

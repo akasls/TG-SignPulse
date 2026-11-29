@@ -283,6 +283,7 @@ class ConfigService:
         all_configs = {
             "signs": {},
             "monitors": {},
+            "workflows": [],
             "settings": {}, # 新增 settings 字段
         }
 
@@ -337,6 +338,14 @@ class ConfigService:
                 except (json.JSONDecodeError, OSError):
                     pass
 
+        # 导出工作流
+        try:
+            from backend.services.workflows import get_workflow_service
+
+            all_configs["workflows"] = get_workflow_service().export_workflows()
+        except Exception:
+            all_configs["workflows"] = []
+
         # 导出设置 (新增)
         all_configs["settings"] = {
             "global": self.get_global_settings(),
@@ -357,6 +366,8 @@ class ConfigService:
             "signs_skipped": 0,
             "monitors_imported": 0,
             "monitors_skipped": 0,
+            "workflows_imported": 0,
+            "workflows_skipped": 0,
             "settings_imported": 0,
             "errors": [],
         }
@@ -406,6 +417,22 @@ class ConfigService:
                     result["errors"].append(
                         f"Failed to import monitor task: {task_name}"
                     )
+
+            # 导入工作流
+            raw_workflows = data.get("workflows")
+            if isinstance(raw_workflows, list) and raw_workflows:
+                try:
+                    from backend.services.workflows import get_workflow_service
+
+                    wf_res = get_workflow_service().import_workflows(
+                        raw_workflows, overwrite=overwrite
+                    )
+                    result["workflows_imported"] += int(wf_res.get("imported", 0))
+                    result["workflows_skipped"] += int(wf_res.get("skipped", 0))
+                    for err in wf_res.get("errors", []):
+                        result["errors"].append(str(err))
+                except Exception as e:
+                    result["errors"].append(f"Failed to import workflows: {e}")
 
             # 导入设置 (新增)
             settings_data = data.get("settings", {})
@@ -616,6 +643,9 @@ class ConfigService:
             "telegram_bot_token": None,
             "telegram_bot_chat_id": None,
             "telegram_bot_message_thread_id": None,
+            "notify_channel": "telegram",
+            "notify_bark_url": None,
+            "notify_webhook_url": None,
         }
 
         if not config_file.exists():

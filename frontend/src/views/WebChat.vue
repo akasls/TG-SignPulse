@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import {
   MessageSquare,
   Send,
@@ -34,6 +34,12 @@ import {
   Lock,
   Settings,
   MoreVertical,
+  Paperclip,
+  Download,
+  Forward,
+  Pin,
+  BellOff,
+  Bell,
 } from 'lucide-vue-next'
 import {
   listAccounts,
@@ -42,12 +48,18 @@ import {
   listWebChatDialogs,
   listWebChatTopics,
   fetchWebChatAvatarBlobUrl,
+  fetchWebChatMediaBlobUrl,
   resolveWebChatTarget,
   getWebChatMessages,
   sendWebChatMessage,
+  sendWebChatMedia,
   editWebChatMessage,
   markWebChatRead,
   setWebChatArchive,
+  pinWebChatDialog,
+  muteWebChatDialog,
+  forwardWebChatMessage,
+  searchWebChatMessages,
   clickWebChatButton,
   deleteWebChatMessage,
   disconnectWebChat,
@@ -59,10 +71,14 @@ import {
 } from '../lib/api'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
+import { useConfirm } from '../composables/useConfirm'
+import Modal from '../components/Modal.vue'
 
 const router = useRouter()
-const { t } = useI18n()
+const route = useRoute()
+const { t, locale } = useI18n()
 const toast = useToast()
+const { ask } = useConfirm()
 
 const accounts = ref<string[]>([])
 const selectedAccount = ref('')
@@ -112,6 +128,29 @@ const composerInput = ref<HTMLTextAreaElement | null>(null)
 // Telegram-style Context Menus
 const msgMenu = ref<{ x: number; y: number; msg: WebChatMessage } | null>(null)
 const dialogMenu = ref<{ x: number; y: number; dialog: WebChatDialog } | null>(null)
+
+// On-demand Media Preview, Upload, Forward & Remote Search State
+const mediaPreviewUrls = ref<Record<string, string>>({})
+const loadingMediaKey = ref<string | null>(null)
+const uploadingMedia = ref(false)
+const mediaFileInput = ref<HTMLInputElement | null>(null)
+
+const showForwardModal = ref(false)
+const forwardingMsg = ref<WebChatMessage | null>(null)
+const forwardingLoading = ref(false)
+
+const showSearchModal = ref(false)
+const searchingRemote = ref(false)
+const remoteSearchResults = ref<WebChatMessage[]>([])
+
+const mutedChatIds = ref<Record<number, boolean>>({})
+
+const revokeAllMediaPreviewUrls = () => {
+  for (const url of Object.values(mediaPreviewUrls.value)) {
+    URL.revokeObjectURL(url)
+  }
+  mediaPreviewUrls.value = {}
+}
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let pollingInFlight = false
@@ -298,7 +337,10 @@ const loadInitialData = async () => {
       getGlobalSettings(token).catch(() => null),
     ])
     accounts.value = (accRes.accounts || []).map((a) => a.name)
-    if (accounts.value.length > 0 && !selectedAccount.value) {
+    const queryAcc = typeof route.query.account === 'string' ? route.query.account.trim() : ''
+    if (queryAcc && accounts.value.includes(queryAcc)) {
+      selectedAccount.value = queryAcc
+    } else if (accounts.value.length > 0 && !selectedAccount.value) {
       selectedAccount.value = accounts.value[0]
     }
     if (globalRes) {
@@ -802,7 +844,7 @@ const handleInlineButtonClick = async (msg: WebChatMessage, btn: WebChatInlineBu
 const handleDeleteMessage = async (msg: WebChatMessage) => {
   closeMenus()
   if (!activeDialog.value || !selectedAccount.value) return
-  if (!confirm(t('chat.deleteConfirm'))) return
+  if (!(await ask({ message: t('chat.deleteConfirm'), danger: true }))) return
   const token = localStorage.getItem('tg-signer-token') || ''
   try {
     await deleteWebChatMessage(token, {
@@ -817,6 +859,188 @@ const handleDeleteMessage = async (msg: WebChatMessage) => {
     }
   } catch (e: any) {
     toast.error(e.message || '删除失败')
+  }
+}
+
+const handleLoadOrDownloadMedia = async (msg: WebChatMessage, forceDownload = false) => {
+  if (!activeDialog.value || !selectedAccount.value) return
+  const key = `${activeDialog.value.chat_id}:${msg.id}`
+  if (loadingMediaKey.value === key) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+
+  // If image already previewed and user clicks download, save it directly
+  if (forceDownload && mediaPreviewUrls.value[key]) {
+    const a = document.createElement('a')
+    a.href = mediaPreviewUrls.value[key]
+    a.download = msg.media_info?.file_name || `media_${msg.id}`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    return
+  }
+
+  loadingMediaKey.value = key
+  try {
+    const res = await fetchWebChatMediaBlobUrl(
+      token,
+      selectedAccount.value,
+      activeDialog.value.chat_id,
+      msg.id,
+      forceDownload
+    )
+    if (msg.media_info?.is_image && !forceDownload) {
+      if (mediaPreviewUrls.value[key]) {
+        URL.revokeObjectURL(mediaPreviewUrls.value[key])
+      }
+      mediaPreviewUrls.value = { ...mediaPreviewUrls.value, [key]: res.url }
+    } else {
+      const a = document.createElement('a')
+      a.href = res.url
+      a.download = res.fileName
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(res.url), 5000)
+    }
+  } catch (e: any) {
+    toast.error(e.message || '加载媒体失败')
+  } finally {
+    loadingMediaKey.value = null
+  }
+}
+
+const triggerMediaUpload = () => {
+  if (!activeDialog.value || uploadingMedia.value) return
+  mediaFileInput.value?.click()
+}
+
+const handleMediaFileSelected = async (e: Event) => {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || !activeDialog.value || !selectedAccount.value) return
+  if (file.size > 10 * 1024 * 1024) {
+    toast.error(locale.value === 'zh' ? '文件不能超过 10MB（低占用限制）' : 'File exceeds 10MB limit')
+    return
+  }
+  const token = localStorage.getItem('tg-signer-token') || ''
+  uploadingMedia.value = true
+  try {
+    const sent = await sendWebChatMedia(token, {
+      account_name: selectedAccount.value,
+      chat_id: activeDialog.value.chat_id,
+      file,
+      caption: draftText.value.trim(),
+      reply_to_message_id: replyToMsg.value?.id,
+      topic_id: activeTopic.value?.id,
+    })
+    messages.value.push(sent)
+    draftText.value = ''
+    replyToMsg.value = null
+    scrollToBottom(true)
+    toast.success(locale.value === 'zh' ? '附件已发送' : 'File sent')
+  } catch (err: any) {
+    toast.error(err.message || '发送附件失败')
+  } finally {
+    uploadingMedia.value = false
+  }
+}
+
+const openForwardModal = (msg: WebChatMessage) => {
+  closeMenus()
+  forwardingMsg.value = msg
+  showForwardModal.value = true
+}
+
+const handleForwardTo = async (targetChatId: number) => {
+  if (!forwardingMsg.value || !activeDialog.value || !selectedAccount.value || forwardingLoading.value) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  forwardingLoading.value = true
+  try {
+    await forwardWebChatMessage(token, {
+      account_name: selectedAccount.value,
+      from_chat_id: activeDialog.value.chat_id,
+      message_id: forwardingMsg.value.id,
+      to_chat_id: targetChatId,
+    })
+    showForwardModal.value = false
+    forwardingMsg.value = null
+    toast.success(locale.value === 'zh' ? '消息已转发' : 'Message forwarded')
+  } catch (e: any) {
+    toast.error(e.message || '转发失败')
+  } finally {
+    forwardingLoading.value = false
+  }
+}
+
+const handleRemoteSearch = async () => {
+  const q = searchQuery.value.trim()
+  if (!q || !selectedAccount.value || searchingRemote.value) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  searchingRemote.value = true
+  showSearchModal.value = true
+  remoteSearchResults.value = []
+  try {
+    remoteSearchResults.value = await searchWebChatMessages(token, selectedAccount.value, q, {
+      chat_id: activeDialog.value?.chat_id,
+      limit: 20,
+    })
+  } catch (e: any) {
+    toast.error(e.message || '搜索失败')
+  } finally {
+    searchingRemote.value = false
+  }
+}
+
+const jumpToSearchResult = async (msg: WebChatMessage) => {
+  showSearchModal.value = false
+  if (!msg.chat_id) return
+  const existing = currentDialogs.value.find((d) => d.chat_id === msg.chat_id)
+  if (existing) {
+    await selectDialog(existing)
+  } else {
+    try {
+      const token = localStorage.getItem('tg-signer-token') || ''
+      const resolved = await resolveWebChatTarget(token, selectedAccount.value, String(msg.chat_id))
+      await selectDialog(resolved)
+    } catch {}
+  }
+}
+
+const handleTogglePinDialog = async (dialog: WebChatDialog) => {
+  closeMenus()
+  if (!selectedAccount.value) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  const nextPinned = !dialog.is_pinned
+  try {
+    await pinWebChatDialog(token, {
+      account_name: selectedAccount.value,
+      chat_id: dialog.chat_id,
+      pinned: nextPinned,
+    })
+    dialog.is_pinned = nextPinned
+    toast.success(nextPinned ? (locale.value === 'zh' ? '已置顶对话' : 'Pinned') : (locale.value === 'zh' ? '已取消置顶' : 'Unpinned'))
+  } catch (e: any) {
+    toast.error(e.message || '置顶操作失败')
+  }
+}
+
+const handleToggleMuteDialog = async (dialog: WebChatDialog) => {
+  closeMenus()
+  if (!selectedAccount.value) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  const nextMuted = !mutedChatIds.value[dialog.chat_id]
+  try {
+    await muteWebChatDialog(token, {
+      account_name: selectedAccount.value,
+      chat_id: dialog.chat_id,
+      muted: nextMuted,
+    })
+    mutedChatIds.value = { ...mutedChatIds.value, [dialog.chat_id]: nextMuted }
+    toast.success(nextMuted ? (locale.value === 'zh' ? '已静音该会话' : 'Muted') : (locale.value === 'zh' ? '已取消静音' : 'Unmuted'))
+  } catch (e: any) {
+    toast.error(e.message || '静音操作失败')
   }
 }
 
@@ -835,6 +1059,7 @@ const handleDisconnect = async (silent = false) => {
   editingMsg.value = null
   replyToMsg.value = null
   revokeAllAvatarUrls()
+  revokeAllMediaPreviewUrls()
   if (!token) return
   try {
     await disconnectWebChat(token)
@@ -883,6 +1108,7 @@ onUnmounted(() => {
     pollTimer = null
   }
   revokeAllAvatarUrls()
+  revokeAllMediaPreviewUrls()
   if (connected.value) {
     const token = localStorage.getItem('tg-signer-token') || ''
     if (token) {
@@ -1113,6 +1339,16 @@ onUnmounted(() => {
               class="h-8 px-2.5 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 shrink-0 disabled:opacity-50"
             >
               {{ resolvingTarget ? '...' : t('chat.openTarget') }}
+            </button>
+            <button
+              v-else-if="searchQuery.trim()"
+              type="button"
+              @click="handleRemoteSearch"
+              :disabled="searchingRemote"
+              class="h-8 px-2 text-[11px] border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 hover:border-gray-400 shrink-0 disabled:opacity-50"
+              :title="locale === 'zh' ? '按需远程搜索消息' : 'Search remote messages'"
+            >
+              {{ locale === 'zh' ? '搜消息' : 'Search' }}
             </button>
           </div>
 
@@ -1388,18 +1624,55 @@ onUnmounted(() => {
                     {{ msg.reply_to.text }}
                   </div>
 
-                  <div
-                    v-if="msg.media_type"
-                    class="inline-flex items-center gap-1 px-1.5 py-0.5 mb-1 text-[10px] font-mono border"
-                    :class="
-                      msg.is_outgoing
-                        ? 'bg-white/10 border-white/20 text-gray-200 dark:bg-black/10 dark:border-black/20 dark:text-gray-700'
-                        : 'bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300'
-                    "
-                  >
-                    <ImageIcon v-if="msg.media_type === 'photo' || msg.media_type === 'gif'" class="w-3 h-3" />
-                    <FileText v-else class="w-3 h-3" />
-                    <span>{{ formatMediaBadge(msg.media_type) }}</span>
+                  <div v-if="msg.media_type" class="mb-1.5 space-y-1.5">
+                    <img
+                      v-if="activeDialog && mediaPreviewUrls[`${activeDialog.chat_id}:${msg.id}`]"
+                      :src="mediaPreviewUrls[`${activeDialog.chat_id}:${msg.id}`]"
+                      :alt="msg.media_info?.file_name || 'image'"
+                      class="max-w-full max-h-64 object-contain border border-gray-200 dark:border-gray-700 bg-black/5"
+                    />
+                    <div class="inline-flex items-center gap-1.5 flex-wrap">
+                      <button
+                        v-if="msg.media_info?.can_download"
+                        type="button"
+                        @click="handleLoadOrDownloadMedia(msg, false)"
+                        :disabled="loadingMediaKey === `${activeDialog?.chat_id}:${msg.id}`"
+                        class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono border transition-colors"
+                        :class="
+                          msg.is_outgoing
+                            ? 'bg-white/10 border-white/20 text-gray-200 hover:bg-white/20 dark:bg-black/10 dark:border-black/20 dark:text-gray-700'
+                            : 'bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-gray-400'
+                        "
+                      >
+                        <Loader2 v-if="loadingMediaKey === `${activeDialog?.chat_id}:${msg.id}`" class="w-3 h-3 animate-spin" />
+                        <ImageIcon v-else-if="msg.media_info?.is_image" class="w-3 h-3" />
+                        <FileText v-else class="w-3 h-3" />
+                        <span>{{ formatMediaBadge(msg.media_type) }}</span>
+                        <span class="opacity-70">· {{ msg.media_info?.is_image ? (locale === 'zh' ? '点击预览' : 'Preview') : (locale === 'zh' ? '下载' : 'Download') }}</span>
+                      </button>
+                      <span
+                        v-else
+                        class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono border"
+                        :class="
+                          msg.is_outgoing
+                            ? 'bg-white/10 border-white/20 text-gray-200 dark:bg-black/10 dark:border-black/20 dark:text-gray-700'
+                            : 'bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300'
+                        "
+                      >
+                        <ImageIcon v-if="msg.media_type === 'photo' || msg.media_type === 'gif'" class="w-3 h-3" />
+                        <FileText v-else class="w-3 h-3" />
+                        <span>{{ formatMediaBadge(msg.media_type) }}</span>
+                      </span>
+                      <button
+                        v-if="activeDialog && msg.media_info?.is_image && mediaPreviewUrls[`${activeDialog.chat_id}:${msg.id}`]"
+                        type="button"
+                        @click="handleLoadOrDownloadMedia(msg, true)"
+                        class="p-0.5 opacity-70 hover:opacity-100"
+                        :title="locale === 'zh' ? '下载原图' : 'Download'"
+                      >
+                        <Download class="w-3 h-3" />
+                      </button>
+                    </div>
                   </div>
 
                   <!-- Safe Rich Formatted Telegram Message Body -->
@@ -1501,6 +1774,23 @@ onUnmounted(() => {
 
           <!-- Message Composer -->
           <div class="p-2.5 sm:p-3 border-t border-gray-200 dark:border-gray-800/60 bg-white dark:bg-gray-900 flex items-end gap-2 shrink-0">
+            <input
+              ref="mediaFileInput"
+              type="file"
+              class="hidden"
+              @change="handleMediaFileSelected"
+            />
+            <button
+              v-if="!editingMsg"
+              type="button"
+              @click="triggerMediaUpload"
+              :disabled="uploadingMedia"
+              class="h-[38px] w-[38px] inline-flex items-center justify-center border border-gray-200 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-950 text-gray-600 dark:text-gray-300 hover:border-gray-400 transition-colors shrink-0 disabled:opacity-40"
+              :title="locale === 'zh' ? '发送图片或文件（≤10MB）' : 'Send photo or file (<=10MB)'"
+            >
+              <Loader2 v-if="uploadingMedia" class="w-4 h-4 animate-spin" />
+              <Paperclip v-else class="w-4 h-4" />
+            </button>
             <textarea
               ref="composerInput"
               v-model="draftText"
@@ -1558,6 +1848,14 @@ onUnmounted(() => {
         <Copy class="w-3.5 h-3.5 text-gray-400" />
         <span>{{ t('chat.copy') }}</span>
       </button>
+      <button
+        type="button"
+        @click="openForwardModal(msgMenu.msg)"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+      >
+        <Forward class="w-3.5 h-3.5 text-gray-400" />
+        <span>{{ locale === 'zh' ? '转发' : 'Forward' }}</span>
+      </button>
       <div class="my-1 border-t border-gray-100 dark:border-gray-800"></div>
       <button
         type="button"
@@ -1592,17 +1890,83 @@ onUnmounted(() => {
         <Mail class="w-3.5 h-3.5 text-gray-400" />
         <span>{{ t('chat.markUnread') }}</span>
       </button>
+      <button
+        type="button"
+        @click="handleTogglePinDialog(dialogMenu.dialog)"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+      >
+        <Pin class="w-3.5 h-3.5 text-gray-400" />
+        <span>{{ dialogMenu.dialog.is_pinned ? (locale === 'zh' ? '取消置顶' : 'Unpin') : (locale === 'zh' ? '置顶对话' : 'Pin') }}</span>
+      </button>
+      <button
+        type="button"
+        @click="handleToggleMuteDialog(dialogMenu.dialog)"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+      >
+        <Bell v-if="mutedChatIds[dialogMenu.dialog.chat_id]" class="w-3.5 h-3.5 text-gray-400" />
+        <BellOff v-else class="w-3.5 h-3.5 text-gray-400" />
+        <span>{{ mutedChatIds[dialogMenu.dialog.chat_id] ? (locale === 'zh' ? '取消静音' : 'Unmute') : (locale === 'zh' ? '静音通知' : 'Mute') }}</span>
+      </button>
       <div class="my-1 border-t border-gray-100 dark:border-gray-800"></div>
       <button
         type="button"
         @click="handleToggleArchiveDialog(dialogMenu.dialog)"
         class="w-full px-3 py-2 text-left flex items-center gap-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
       >
-        <ArchiveRestore v-if="dialogMenu.dialog.is_archived || activeTab === 'archived'" class="w-3.5 h-3.5 text-amber-500" />
-        <Archive v-else class="w-3.5 h-3.5 text-amber-500" />
+        <ArchiveRestore v-if="dialogMenu.dialog.is_archived || activeTab === 'archived'" class="w-3.5 h-3.5 text-gray-500" />
+        <Archive v-else class="w-3.5 h-3.5 text-gray-500" />
         <span>{{ dialogMenu.dialog.is_archived || activeTab === 'archived' ? t('chat.unarchiveChat') : t('chat.archiveChat') }}</span>
       </button>
     </div>
+
+    <!-- Forward Message Modal -->
+    <Modal :isOpen="showForwardModal" @close="showForwardModal = false" :title="locale === 'zh' ? '转发消息至' : 'Forward Message To'">
+      <div class="space-y-2 max-h-72 overflow-y-auto divide-y divide-gray-100 dark:divide-gray-800">
+        <div v-if="currentDialogs.length === 0" class="py-6 text-center text-xs text-gray-400">
+          {{ locale === 'zh' ? '当前列表无可选会话' : 'No loaded dialogs' }}
+        </div>
+        <button
+          v-for="d in currentDialogs"
+          :key="`fwd_${d.chat_id}`"
+          type="button"
+          :disabled="forwardingLoading"
+          @click="handleForwardTo(d.chat_id)"
+          class="w-full px-2.5 py-2 text-left flex items-center justify-between gap-2 text-xs hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors disabled:opacity-50"
+        >
+          <span class="font-medium text-gray-900 dark:text-gray-100 truncate">{{ d.title }}</span>
+          <span class="text-[10px] font-mono text-gray-400 shrink-0">{{ d.username ? `@${d.username}` : d.chat_id }}</span>
+        </button>
+      </div>
+    </Modal>
+
+    <!-- Remote Search Results Modal -->
+    <Modal
+      :isOpen="showSearchModal"
+      @close="showSearchModal = false"
+      :title="`${locale === 'zh' ? '远程消息搜索' : 'Search Results'}: ${searchQuery}`"
+    >
+      <div v-if="searchingRemote" class="flex items-center justify-center py-10">
+        <Loader2 class="w-5 h-5 animate-spin text-gray-400" />
+      </div>
+      <div v-else-if="remoteSearchResults.length === 0" class="py-8 text-center text-xs text-gray-400">
+        {{ locale === 'zh' ? '未搜索到匹配消息' : 'No matching messages found' }}
+      </div>
+      <div v-else class="space-y-1 max-h-80 overflow-y-auto divide-y divide-gray-100 dark:divide-gray-800">
+        <button
+          v-for="item in remoteSearchResults"
+          :key="`sr_${item.chat_id}_${item.id}`"
+          type="button"
+          @click="jumpToSearchResult(item)"
+          class="w-full px-2.5 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors space-y-0.5"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-medium text-gray-900 dark:text-gray-100 truncate">{{ item.chat_title || item.sender_name || item.chat_id }}</span>
+            <span class="text-[10px] font-mono text-gray-400 shrink-0">{{ formatTime(item.date) }}</span>
+          </div>
+          <div class="text-xs text-gray-600 dark:text-gray-400 truncate">{{ item.text || `[${item.media_type}]` }}</div>
+        </button>
+      </div>
+    </Modal>
   </div>
 </template>
 

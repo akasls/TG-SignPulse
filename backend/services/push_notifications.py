@@ -122,6 +122,126 @@ async def send_keyword_push(settings: Dict[str, Any], payload: Dict[str, Any]) -
     response.raise_for_status()
 
 
+async def send_system_notification(
+    settings: Dict[str, Any],
+    *,
+    title: str,
+    body: str,
+    url: str = "",
+    channel_override: Optional[str] = None,
+) -> bool:
+    """Unified notification sender supporting Telegram Bot, Bark, and custom Webhook."""
+    channel = (
+        channel_override
+        or settings.get("notify_channel")
+        or "telegram"
+    ).strip().lower()
+
+    if channel == "bark":
+        bark_url = (
+            settings.get("notify_bark_url")
+            or settings.get("keyword_monitor_bark_url")
+            or ""
+        ).strip()
+        if not bark_url or not _is_valid_url(bark_url):
+            raise ValueError("Bark 推送 URL 未配置或格式无效")
+        data: Dict[str, Any] = {"title": title, "body": body}
+        if url:
+            data["url"] = url
+        client = _get_http_client()
+        response = await client.post(bark_url, json=data)
+        response.raise_for_status()
+        return True
+
+    if channel in ("webhook", "custom"):
+        webhook_url = (
+            settings.get("notify_webhook_url")
+            or settings.get("keyword_monitor_custom_url")
+            or ""
+        ).strip()
+        if not webhook_url or not _is_valid_url(webhook_url):
+            raise ValueError("自定义 Webhook URL 未配置或格式无效")
+        client = _get_http_client()
+        if any(token in webhook_url for token in ("{title}", "{body}", "{url}")):
+            final_url = (
+                webhook_url.replace("{title}", quote(title))
+                .replace("{body}", quote(body))
+                .replace("{url}", quote(url))
+            )
+            response = await client.get(final_url)
+            response.raise_for_status()
+            return True
+        response = await client.post(
+            webhook_url,
+            json={"title": title, "body": body, "url": url},
+        )
+        response.raise_for_status()
+        return True
+
+    # Default: telegram
+    bot_token = (settings.get("telegram_bot_token") or "").strip()
+    chat_id = (settings.get("telegram_bot_chat_id") or "").strip()
+    if not bot_token or not chat_id:
+        raise ValueError("Telegram Bot Token 或 Chat ID 未配置")
+    text = f"{title}\n\n{body}" if body else title
+    if url:
+        text += f"\n\n链接: {url}"
+    await send_telegram_bot_message(
+        bot_token=bot_token,
+        chat_id=chat_id,
+        text=text,
+        message_thread_id=_as_int_or_none(
+            settings.get("telegram_bot_message_thread_id")
+        ),
+    )
+    return True
+
+
+async def send_test_notification(settings: Dict[str, Any]) -> bool:
+    """Send a test push notification using the currently configured channel."""
+    channel = (settings.get("notify_channel") or "telegram").strip().lower()
+    return await send_system_notification(
+        settings,
+        title="TG-SignPulse 测试通知",
+        body=f"推送渠道（{channel}）配置正常，系统通知可正常送达。",
+        channel_override=channel,
+    )
+
+
+async def send_workflow_failure_notification(
+    settings: Dict[str, Any],
+    *,
+    workflow_name: str,
+    failed_accounts: list[dict[str, Any]],
+    total_accounts: int,
+) -> bool:
+    """Send a failure alert when a workflow run has failed accounts."""
+    if not settings.get("telegram_bot_notify_enabled"):
+        return False
+    if not settings.get("telegram_bot_task_failure_enabled", True):
+        return False
+    if not failed_accounts:
+        return False
+
+    lines = [f"工作流: {workflow_name}", f"失败账号: {len(failed_accounts)}/{total_accounts}"]
+    for item in failed_accounts[:8]:
+        acc = item.get("account_name") or "unknown"
+        err = str(item.get("error") or "执行失败")[:160]
+        lines.append(f"- {acc}: {err}")
+    if len(failed_accounts) > 8:
+        lines.append(f"... 其余 {len(failed_accounts) - 8} 个账号失败")
+
+    try:
+        return await send_system_notification(
+            settings,
+            title="TG-SignPulse 工作流执行失败",
+            body="\n".join(lines),
+        )
+    except Exception as exc:
+        logger.warning("Workflow failure notification skipped/failed: %s", exc)
+        return False
+
+
 async def send_login_notification(
     settings: Dict[str, Any],
     *,
@@ -133,20 +253,12 @@ async def send_login_notification(
     if not settings.get("telegram_bot_login_notify_enabled"):
         return
 
-    bot_token = (settings.get("telegram_bot_token") or "").strip()
-    chat_id = (settings.get("telegram_bot_chat_id") or "").strip()
-    if not bot_token or not chat_id:
-        logger.warning("Telegram login notification is not configured")
-        return
-
-    text = (
-        "TG-SignPulse 登录通知\n"
-        f"用户: {username}\n"
-        f"IP: {ip_address or 'unknown'}"
-    )
-    await send_telegram_bot_message(
-        bot_token=bot_token,
-        chat_id=chat_id,
-        text=text,
-        message_thread_id=_as_int_or_none(settings.get("telegram_bot_message_thread_id")),
-    )
+    body = f"用户: {username}\nIP: {ip_address or 'unknown'}"
+    try:
+        await send_system_notification(
+            settings,
+            title="TG-SignPulse 登录通知",
+            body=body,
+        )
+    except Exception as exc:
+        logger.warning("Login notification skipped/failed: %s", exc)

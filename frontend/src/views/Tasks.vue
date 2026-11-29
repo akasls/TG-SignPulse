@@ -40,14 +40,20 @@ import {
 } from '../lib/api'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
+import { useConfirm } from '../composables/useConfirm'
 import WorkflowCanvasEditor from '../components/workflows/WorkflowCanvasEditor.vue'
 import WorkflowLogsModal from '../components/workflows/WorkflowLogsModal.vue'
+import AddTaskModal from '../components/tasks/AddTaskModal.vue'
 import EditTaskModal from '../components/tasks/EditTaskModal.vue'
 import TaskLogsModal from '../components/tasks/TaskLogsModal.vue'
 
 const route = useRoute()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const toast = useToast()
+const { ask } = useConfirm()
+
+const activeSection = ref<'workflows' | 'monitors'>('workflows')
+const showAddLegacyModal = ref(false)
 
 // Unified Workflow Tasks (primary)
 const workflows = ref<WorkflowItem[]>([])
@@ -234,7 +240,7 @@ const handleDuplicateWorkflow = async (wf: WorkflowItem) => {
 }
 
 const handleDeleteWorkflow = async (wf: WorkflowItem) => {
-  if (!confirm(`${t('workflows.deleteConfirm')}「${wf.name}」?`)) return
+  if (!(await ask({ message: `${t('workflows.deleteConfirm')}「${wf.name}」?`, danger: true }))) return
   const token = localStorage.getItem('tg-signer-token') || ''
   try {
     await deleteWorkflow(token, wf.id)
@@ -290,7 +296,7 @@ const runLegacyTask = async (task: any) => {
 }
 
 const deleteLegacyTaskItem = async (task: any) => {
-  if (!confirm(`${t('tasks.deleteConfirm')} ${task.name} ?`)) return
+  if (!(await ask({ message: `${t('tasks.deleteConfirm')} ${task.name} ?`, danger: true }))) return
   const token = localStorage.getItem('tg-signer-token') || ''
   try {
     await deleteSignTask(token, task.name, getLegacyAccount(task) || undefined)
@@ -313,6 +319,48 @@ const deleteLegacyTaskItem = async (task: any) => {
 
     <!-- Task List View -->
     <template v-else>
+      <!-- Top Mode Switcher: Visual Workflows | Keyword Monitor & Classic Tasks -->
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-4 border-b border-gray-200 dark:border-gray-800">
+        <div class="flex items-center gap-6">
+          <button
+            type="button"
+            @click="activeSection = 'workflows'"
+            class="pb-2 text-sm font-medium border-b-2 transition-colors"
+            :class="
+              activeSection === 'workflows'
+                ? 'border-gray-900 dark:border-gray-100 text-gray-900 dark:text-gray-100'
+                : 'border-transparent text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'
+            "
+          >
+            {{ locale === 'zh' ? '任务编排' : 'Workflows' }}
+            <span class="ml-1 text-xs font-mono text-gray-400">({{ workflows.length }})</span>
+          </button>
+          <button
+            type="button"
+            @click="activeSection = 'monitors'"
+            class="pb-2 text-sm font-medium border-b-2 transition-colors"
+            :class="
+              activeSection === 'monitors'
+                ? 'border-gray-900 dark:border-gray-100 text-gray-900 dark:text-gray-100'
+                : 'border-transparent text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'
+            "
+          >
+            {{ locale === 'zh' ? '关键词监控 / 传统任务' : 'Keyword Monitor & Classic' }}
+            <span class="ml-1 text-xs font-mono text-gray-400">({{ legacyTasks.length }})</span>
+          </button>
+        </div>
+
+        <button
+          v-if="activeSection === 'monitors'"
+          type="button"
+          @click="showAddLegacyModal = true"
+          class="mb-1.5 inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors"
+        >
+          <Plus class="w-3.5 h-3.5" />
+          <span>{{ locale === 'zh' ? '新建监听 / 传统任务' : 'New Monitor / Task' }}</span>
+        </button>
+      </div>
+
       <div v-if="pageLoading" class="flex items-center justify-center py-20">
         <svg class="animate-spin w-6 h-6 text-gray-400" viewBox="0 0 24 24" fill="none">
           <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
@@ -320,8 +368,10 @@ const deleteLegacyTaskItem = async (task: any) => {
         </svg>
       </div>
 
+      <!-- Section 1: Visual Workflows -->
+      <template v-else-if="activeSection === 'workflows'">
       <!-- Clean Empty State (No Templates) -->
-      <div v-else-if="workflows.length === 0 && legacyTasks.length === 0" class="flex flex-col items-center justify-center py-20 px-4 text-center">
+      <div v-if="workflows.length === 0" class="flex flex-col items-center justify-center py-20 px-4 text-center">
         <div class="w-14 h-14 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 flex items-center justify-center mb-4">
           <Workflow class="w-7 h-7 text-gray-500" stroke-width="1.5" />
         </div>
@@ -340,7 +390,7 @@ const deleteLegacyTaskItem = async (task: any) => {
       <!-- Unified Task Cards List -->
       <div v-else class="space-y-4 pb-20">
         <!-- Visual Workflow Tasks -->
-        <div v-if="workflows.length > 0" class="flex flex-col gap-2.5">
+        <div class="flex flex-col gap-2.5">
           <div
             v-for="wf in workflows"
             :key="wf.id"
@@ -512,9 +562,31 @@ const deleteLegacyTaskItem = async (task: any) => {
           </div>
         </div>
 
-        <!-- Legacy Sign Tasks (only shown if existing old tasks exist) -->
-        <div v-if="legacyTasks.length > 0" class="space-y-2 pt-3 border-t border-dashed border-gray-200 dark:border-gray-800">
-          <div class="text-xs font-medium text-gray-500">{{ t('workflows.legacySection') }}</div>
+      </div>
+      </template>
+
+      <!-- Section 2: Keyword Monitor & Classic Tasks -->
+      <template v-else>
+        <div v-if="legacyTasks.length === 0" class="flex flex-col items-center justify-center py-20 px-4 text-center">
+          <div class="w-14 h-14 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 flex items-center justify-center mb-4">
+            <Radio class="w-6 h-6 text-gray-500" stroke-width="1.5" />
+          </div>
+          <p class="text-sm text-gray-900 dark:text-gray-100 font-medium mb-1">
+            {{ locale === 'zh' ? '暂无关键词监控或传统任务' : 'No keyword monitor or classic tasks' }}
+          </p>
+          <p class="text-xs text-gray-500 max-w-sm leading-relaxed mb-5">
+            {{ locale === 'zh' ? '可创建群组/频道实时关键词监听（支持正则、自动跟发/转发及 Telegram/Bark/Webhook 推送）或传统签到任务。' : 'Create real-time keyword monitors (regex, auto-reply/forward, push alerts) or classic tasks.' }}
+          </p>
+          <button
+            type="button"
+            @click="showAddLegacyModal = true"
+            class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors"
+          >
+            <Plus class="w-4 h-4" />
+            <span>{{ locale === 'zh' ? '新建监听 / 传统任务' : 'New Monitor / Task' }}</span>
+          </button>
+        </div>
+        <div v-else class="space-y-2 pb-20">
           <div
             v-for="task in legacyTasks"
             :key="task.name"
@@ -522,12 +594,17 @@ const deleteLegacyTaskItem = async (task: any) => {
           >
             <div class="flex items-center gap-3 min-w-0">
               <div class="w-9 h-9 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center shrink-0">
-                <Radio v-if="task.execution_mode === 'listen'" class="w-4 h-4 text-orange-500" />
-                <Shuffle v-else-if="task.execution_mode === 'range'" class="w-4 h-4 text-blue-500" />
+                <Radio v-if="task.execution_mode === 'listen'" class="w-4 h-4 text-gray-600 dark:text-gray-300" />
+                <Shuffle v-else-if="task.execution_mode === 'range'" class="w-4 h-4 text-gray-600 dark:text-gray-300" />
                 <Clock v-else class="w-4 h-4 text-gray-500" />
               </div>
               <div class="min-w-0">
-                <div class="text-sm font-medium text-gray-900 dark:text-gray-200 truncate">{{ task.name }}</div>
+                <div class="flex items-center gap-2">
+                  <div class="text-sm font-medium text-gray-900 dark:text-gray-200 truncate">{{ task.name }}</div>
+                  <span v-if="task.execution_mode === 'listen'" class="px-1.5 py-0 text-[10px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700">
+                    {{ locale === 'zh' ? '关键词监听' : 'Monitor' }}
+                  </span>
+                </div>
                 <div class="text-[11px] font-mono text-gray-500">
                   {{ task.execution_mode === 'listen' ? t('tasks.listenMode') : task.execution_mode === 'range' ? `${task.range_start}-${task.range_end}` : task.sign_at }}
                 </div>
@@ -567,15 +644,15 @@ const deleteLegacyTaskItem = async (task: any) => {
             </div>
           </div>
         </div>
-      </div>
+      </template>
 
       <!-- FAB -->
       <div class="fixed bottom-5 right-5 lg:bottom-8 lg:right-8 z-40">
         <button
           type="button"
-          @click="openCreateBlank"
+          @click="activeSection === 'workflows' ? openCreateBlank() : (showAddLegacyModal = true)"
           class="w-11 h-11 flex items-center justify-center bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border border-gray-800 dark:border-gray-200 shadow-md hover:shadow-lg hover:-translate-y-0.5 active:scale-95 transition-all duration-200"
-          :title="t('workflows.createTitle')"
+          :title="activeSection === 'workflows' ? t('workflows.createTitle') : (locale === 'zh' ? '新建监听 / 传统任务' : 'New Monitor / Task')"
         >
           <Plus class="w-5 h-5" />
         </button>
@@ -589,6 +666,11 @@ const deleteLegacyTaskItem = async (task: any) => {
       :liveMode="logsLiveMode"
       @close="showWfLogsModal = false"
       @updated="loadAll"
+    />
+    <AddTaskModal
+      :isOpen="showAddLegacyModal"
+      @close="showAddLegacyModal = false"
+      @success="loadAll"
     />
     <EditTaskModal
       :isOpen="showLegacyEditModal"

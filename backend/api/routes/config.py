@@ -54,6 +54,8 @@ class ImportAllResponse(BaseModel):
     signs_skipped: int
     monitors_imported: int
     monitors_skipped: int
+    workflows_imported: int = 0
+    workflows_skipped: int = 0
     settings_imported: int
     errors: list[str]
     message: str
@@ -200,6 +202,10 @@ async def import_all_configs(
             )
         if result.get("monitors_skipped", 0) > 0:
             message_parts.append(f"monitor tasks skipped: {result['monitors_skipped']}")
+        if result.get("workflows_imported", 0) > 0:
+            message_parts.append(f"workflows imported: {result['workflows_imported']}")
+        if result.get("workflows_skipped", 0) > 0:
+            message_parts.append(f"workflows skipped: {result['workflows_skipped']}")
         if result.get("settings_imported", 0) > 0:
             message_parts.append(f"settings imported: {result['settings_imported']}")
 
@@ -221,6 +227,8 @@ async def import_all_configs(
             signs_skipped=int(result.get("signs_skipped", 0)),
             monitors_imported=int(result.get("monitors_imported", 0)),
             monitors_skipped=int(result.get("monitors_skipped", 0)),
+            workflows_imported=int(result.get("workflows_imported", 0)),
+            workflows_skipped=int(result.get("workflows_skipped", 0)),
             settings_imported=int(result.get("settings_imported", 0)),
             errors=[str(item) for item in result.get("errors", [])],
             message=message,
@@ -375,6 +383,9 @@ class GlobalSettingsRequest(BaseModel):
     telegram_bot_token: Optional[str] = None
     telegram_bot_chat_id: Optional[str] = None
     telegram_bot_message_thread_id: Optional[int] = None
+    notify_channel: Optional[str] = None
+    notify_bark_url: Optional[str] = None
+    notify_webhook_url: Optional[str] = None
 
 
 class GlobalSettingsResponse(BaseModel):
@@ -392,6 +403,18 @@ class GlobalSettingsResponse(BaseModel):
     telegram_bot_token: Optional[str] = None
     telegram_bot_chat_id: Optional[str] = None
     telegram_bot_message_thread_id: Optional[int] = None
+    notify_channel: str = "telegram"
+    notify_bark_url: Optional[str] = None
+    notify_webhook_url: Optional[str] = None
+
+
+class TestPushRequest(BaseModel):
+    notify_channel: Optional[str] = None
+    telegram_bot_token: Optional[str] = None
+    telegram_bot_chat_id: Optional[str] = None
+    telegram_bot_message_thread_id: Optional[int] = None
+    notify_bark_url: Optional[str] = None
+    notify_webhook_url: Optional[str] = None
 
 
 @router.get("/settings", response_model=GlobalSettingsResponse)
@@ -411,24 +434,35 @@ async def save_global_settings(
     request: GlobalSettingsRequest, current_user: User = Depends(get_current_user)
 ):
     try:
-        settings = {
-            "sign_interval": request.sign_interval,
-            "log_retention_days": request.log_retention_days,
-            "global_proxy": request.global_proxy,
-            "tg_global_concurrency": request.tg_global_concurrency,
-            "telegram_bot_notify_enabled": request.telegram_bot_notify_enabled,
-            "telegram_bot_login_notify_enabled": request.telegram_bot_login_notify_enabled,
-            "telegram_bot_task_failure_enabled": request.telegram_bot_task_failure_enabled,
-            "telegram_bot_token": request.telegram_bot_token,
-            "telegram_bot_chat_id": request.telegram_bot_chat_id,
-            "telegram_bot_message_thread_id": request.telegram_bot_message_thread_id,
-        }
         if hasattr(request, "model_fields_set"):
             fields_set = request.model_fields_set
         else:
             fields_set = request.__fields_set__
-        if "data_dir" in fields_set:
-            settings["data_dir"] = request.data_dir
+
+        settings: dict = {}
+        direct_fields = (
+            "sign_interval",
+            "log_retention_days",
+            "data_dir",
+            "global_proxy",
+            "tg_global_concurrency",
+            "telegram_bot_notify_enabled",
+            "telegram_bot_login_notify_enabled",
+            "telegram_bot_task_failure_enabled",
+            "telegram_bot_token",
+            "telegram_bot_chat_id",
+            "telegram_bot_message_thread_id",
+            "notify_bark_url",
+            "notify_webhook_url",
+        )
+        for field_name in direct_fields:
+            if field_name in fields_set:
+                settings[field_name] = getattr(request, field_name)
+        if "notify_channel" in fields_set and request.notify_channel is not None:
+            ch = str(request.notify_channel).strip().lower()
+            if ch not in ("telegram", "bark", "webhook"):
+                raise ValueError("不支持的推送渠道")
+            settings["notify_channel"] = ch
         if "web_chat_dialog_limit" in fields_set and request.web_chat_dialog_limit is not None:
             settings["web_chat_dialog_limit"] = max(5, min(int(request.web_chat_dialog_limit), 80))
         if "web_chat_message_limit" in fields_set and request.web_chat_message_limit is not None:
@@ -444,6 +478,39 @@ async def save_global_settings(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to save global settings: {str(e)}",
+        )
+
+
+@router.post("/settings/test-push", response_model=AIConfigSaveResponse)
+async def test_push_notification(
+    request: Optional[TestPushRequest] = None,
+    current_user: User = Depends(get_current_user),
+):
+    del current_user
+    try:
+        from backend.services.push_notifications import send_test_notification
+
+        merged = dict(get_config_service().get_global_settings())
+        if request is not None:
+            for key in (
+                "notify_channel",
+                "telegram_bot_token",
+                "telegram_bot_chat_id",
+                "telegram_bot_message_thread_id",
+                "notify_bark_url",
+                "notify_webhook_url",
+            ):
+                val = getattr(request, key, None)
+                if val is not None:
+                    merged[key] = val
+        await send_test_notification(merged)
+        return AIConfigSaveResponse(success=True, message="测试推送已发送")
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"测试推送失败: {str(e)}",
         )
 
 

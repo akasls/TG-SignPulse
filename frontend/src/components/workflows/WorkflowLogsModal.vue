@@ -350,7 +350,7 @@ const formatDate = (dateStr?: string | null) => {
               "
               :title="acc.error || ''"
             >
-              {{ acc.account_name }}: {{ acc.status === 'success' ? '✓' : acc.error || acc.status }}
+              {{ acc.account_name }}: {{ acc.status === 'success' ? (acc.extracted ? `✓ ${acc.extracted}` : '✓') : acc.error || acc.status }}
             </span>
           </div>
 
