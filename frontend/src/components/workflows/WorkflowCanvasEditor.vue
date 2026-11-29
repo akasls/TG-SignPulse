@@ -137,40 +137,40 @@ const nodePalette: NodeMeta[] = [
   {
     type: 'click_button',
     icon: MousePointerClick,
-    colorBar: 'bg-violet-500',
-    iconClass: 'text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-950/60',
+    colorBar: 'bg-gray-900 dark:bg-gray-200',
+    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
     hintZh: '点击机器人内联按钮或回复菜单',
     hintEn: 'Click bot inline or menu button',
   },
   {
     type: 'send_message',
     icon: Send,
-    colorBar: 'bg-amber-500',
-    iconClass: 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/60',
+    colorBar: 'bg-gray-900 dark:bg-gray-200',
+    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
     hintZh: '发送 /start、/checkin 或任意消息',
     hintEn: 'Send /start, /checkin or any text',
   },
   {
     type: 'verify_group',
     icon: ShieldCheck,
-    colorBar: 'bg-indigo-500',
-    iconClass: 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/60',
+    colorBar: 'bg-gray-900 dark:bg-gray-200',
+    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
     hintZh: '自动过机器人签到验证及入群验证(AI/算术/按钮/小程序)',
     hintEn: 'Auto-solve bot check-in & group verification',
   },
   {
     type: 'join_chat',
     icon: UserPlus,
-    colorBar: 'bg-emerald-500',
-    iconClass: 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60',
+    colorBar: 'bg-gray-900 dark:bg-gray-200',
+    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
     hintZh: '加指定或机器人要求的群/频道，精准点自己验证消息与小程序',
     hintEn: 'Join groups/channels & pass own verification',
   },
   {
     type: 'check_result',
     icon: CheckCircle2,
-    colorBar: 'bg-sky-500',
-    iconClass: 'text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/60',
+    colorBar: 'bg-gray-900 dark:bg-gray-200',
+    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
     hintZh: '检查回复关键词判断任务成功还是失败',
     hintEn: 'Verify reply keywords to judge pass/fail',
   },
@@ -181,16 +181,16 @@ const legacyNodeMeta: Record<string, NodeMeta> = {
   start_bot: {
     type: 'start_bot',
     icon: Bot,
-    colorBar: 'bg-sky-500',
-    iconClass: 'text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/60',
+    colorBar: 'bg-gray-700 dark:bg-gray-400',
+    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
     hintZh: '启动机器人',
     hintEn: 'Open bot',
   },
   auto_join_required: {
     type: 'auto_join_required',
     icon: Sparkles,
-    colorBar: 'bg-emerald-500',
-    iconClass: 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60',
+    colorBar: 'bg-gray-700 dark:bg-gray-400',
+    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
     hintZh: '自动加群并验证',
     hintEn: 'Auto join required chats',
   },
@@ -198,7 +198,7 @@ const legacyNodeMeta: Record<string, NodeMeta> = {
     type: 'wait',
     icon: Clock,
     colorBar: 'bg-gray-400',
-    iconClass: 'text-gray-600 dark:text-gray-400 bg-gray-100 dark:bg-gray-800',
+    iconClass: 'text-gray-600 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
     hintZh: '等待延迟',
     hintEn: 'Wait seconds',
   },
@@ -1327,7 +1327,7 @@ const submit = async (runAfter: boolean) => {
               class="absolute -bottom-5 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono border whitespace-nowrap transition-opacity"
               :class="
                 node.delay_after
-                  ? 'bg-amber-50 dark:bg-amber-950/80 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/60 opacity-100'
+                  ? 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-300 dark:border-gray-700 opacity-100'
                   : 'bg-white/90 dark:bg-gray-900/90 text-gray-400 border-dashed border-gray-300 dark:border-gray-700 opacity-0 group-hover:opacity-100 hover:text-gray-700'
               "
             >
@@ -1731,7 +1731,7 @@ const submit = async (runAfter: boolean) => {
 
             <!-- 3. verify_group (Smart Verify: Bot Check-in + Group Join + Mini App) -->
             <template v-else-if="selectedNode.type === 'verify_group'">
-              <p class="text-[11px] text-indigo-700 dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/60 dark:border-indigo-800/40 p-2.5 leading-relaxed">
+              <p class="text-[11px] text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 p-2.5 leading-relaxed">
                 {{ t('workflows.canvas.autoVerifyDesc') }}
               </p>
 
@@ -1787,7 +1787,7 @@ const submit = async (runAfter: boolean) => {
 
             <!-- 4. join_chat (Unified: Manual Links + Auto Extract from Bot Reply + Own-Message & Mini App Verify) -->
             <template v-else-if="selectedNode.type === 'join_chat'">
-              <label class="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none p-2.5 bg-emerald-50/60 dark:bg-emerald-950/25 border border-emerald-200/70 dark:border-emerald-800/40">
+              <label class="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none p-2.5 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800">
                 <input type="checkbox" v-model="selectedNode.auto_extract_from_reply" class="mt-0.5 accent-gray-900 dark:accent-gray-100" />
                 <span>
                   <span class="font-medium block">{{ t('workflows.field.autoExtractJoin') }}</span>
@@ -1854,7 +1854,7 @@ const submit = async (runAfter: boolean) => {
 
             <!-- 5. check_result (Result Verification) -->
             <template v-else-if="selectedNode.type === 'check_result'">
-              <p class="text-[11px] text-sky-700 dark:text-sky-300 bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200/60 dark:border-sky-800/40 p-2.5 leading-relaxed">
+              <p class="text-[11px] text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 p-2.5 leading-relaxed">
                 {{ t('workflows.field.checkResultHint') }}
               </p>
 

@@ -23,7 +23,6 @@ import {
   X,
   ExternalLink,
   Loader2,
-  Zap,
   Image as ImageIcon,
   FileText,
   Pause,
@@ -194,12 +193,6 @@ const getDialogIcon = (type: string) => {
 const getAvatarInitial = (title: string) => {
   const clean = (title || '').trim()
   return clean ? clean.slice(0, 1).toUpperCase() : '?'
-}
-
-const formatTopicColor = (hex?: string) => {
-  if (!hex) return '#10b981'
-  const clean = hex.replace(/^#/, '')
-  return /^[0-9a-fA-F]{6}$/.test(clean) ? `#${clean}` : '#10b981'
 }
 
 const formatTime = (iso?: string | null) => {
@@ -914,16 +907,9 @@ onUnmounted(() => {
           <option v-for="acc in accounts" :key="acc" :value="acc">{{ acc }}</option>
         </select>
 
-        <span
-          class="hidden md:inline-flex items-center gap-1.5 px-2 py-1 text-[11px] border"
-          :class="
-            connected
-              ? 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-400 border-emerald-200/80 dark:border-emerald-800/50'
-              : 'bg-gray-100 dark:bg-gray-800/70 text-gray-500 border-gray-200 dark:border-gray-700'
-          "
-        >
+        <span class="hidden md:inline-flex items-center gap-1.5 text-[11px] text-gray-500 font-mono">
           <span class="w-1.5 h-1.5 rounded-full" :class="connected ? 'bg-emerald-500' : 'bg-gray-400'"></span>
-          <span>仅拉近 {{ configuredMessageLimit }} 条 · 归档不读 · {{ configuredIdleTtl }}s 自动释放</span>
+          <span>{{ configuredMessageLimit }} 条 · {{ configuredIdleTtl }}s 释放</span>
         </span>
       </div>
 
@@ -971,10 +957,10 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- Eco Standby Screen -->
+    <!-- Eco Standby Screen (Minimalist Monochrome) -->
     <div v-if="!connected && !loadingDialogs" class="flex-1 flex flex-col items-center justify-center p-6 text-center">
       <div class="w-14 h-14 bg-gray-100 dark:bg-gray-800/80 border border-gray-200 dark:border-gray-700 flex items-center justify-center mb-4">
-        <Zap class="w-6 h-6 text-emerald-500" stroke-width="1.6" />
+        <MessageSquare class="w-6 h-6 text-gray-500" stroke-width="1.5" />
       </div>
       <p class="text-sm font-medium text-gray-900 dark:text-gray-100 mb-1.5">{{ t('chat.standbyTitle') }}</p>
       <p class="text-xs text-gray-500 max-w-md leading-relaxed mb-5">{{ t('chat.standbyHint') }}</p>
@@ -984,7 +970,6 @@ onUnmounted(() => {
         :disabled="!selectedAccount"
         class="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors disabled:opacity-40"
       >
-        <MessageSquare class="w-4 h-4" />
         <span>{{ t('chat.connectNow') }}</span>
       </button>
     </div>
@@ -1035,11 +1020,8 @@ onUnmounted(() => {
               class="w-full text-left px-3 py-2.5 flex items-center gap-2.5 hover:bg-gray-100/80 dark:hover:bg-gray-800/60 transition-colors"
               :class="activeTopic?.id === topic.id ? 'bg-gray-100 dark:bg-gray-800/80' : ''"
             >
-              <div
-                class="w-8 h-8 shrink-0 flex items-center justify-center rounded-md text-white"
-                :style="{ backgroundColor: formatTopicColor(topic.icon_color) }"
-              >
-                <Hash class="w-4 h-4" />
+              <div class="w-8 h-8 shrink-0 flex items-center justify-center bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300">
+                <Hash class="w-3.5 h-3.5" />
               </div>
               <div class="min-w-0 flex-1">
                 <div class="flex items-center justify-between gap-1.5">
@@ -1103,8 +1085,8 @@ onUnmounted(() => {
               class="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium whitespace-nowrap border transition-colors shrink-0 ml-auto"
               :class="
                 activeTab === 'archived'
-                  ? 'bg-amber-600 text-white border-amber-600'
-                  : 'bg-gray-50 dark:bg-gray-950 text-gray-500 border-dashed border-gray-300 dark:border-gray-700 hover:border-gray-400'
+                  ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100'
+                  : 'bg-white dark:bg-gray-900 text-gray-500 border-gray-200 dark:border-gray-800 hover:border-gray-400'
               "
             >
               <Archive class="w-3 h-3" />
@@ -1150,8 +1132,8 @@ onUnmounted(() => {
               class="group w-full text-left px-3 py-2.5 flex items-center gap-2.5 hover:bg-gray-100/80 dark:hover:bg-gray-800/60 transition-colors cursor-pointer"
               :class="activeDialog?.chat_id === d.chat_id ? 'bg-gray-100 dark:bg-gray-800/80' : ''"
             >
-              <!-- Lazy Chat Avatar with Crisp Fallback -->
-              <div class="w-9 h-9 shrink-0 rounded-full overflow-hidden bg-gray-200/80 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center text-gray-600 dark:text-gray-300 font-semibold text-xs">
+              <!-- Lazy Chat Avatar (Clean rounded-sm matching original TG-SignPulse) -->
+              <div class="w-9 h-9 shrink-0 rounded-sm overflow-hidden bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center text-gray-600 dark:text-gray-300 font-medium text-xs">
                 <img
                   v-if="d.photo_file_id && avatarUrls[d.photo_file_id]"
                   :src="avatarUrls[d.photo_file_id]"
@@ -1169,9 +1151,9 @@ onUnmounted(() => {
                     <span class="text-xs font-medium text-gray-900 dark:text-gray-100 truncate">{{ d.title }}</span>
                     <span
                       v-if="d.is_forum"
-                      class="inline-flex items-center gap-0.5 px-1 py-0 text-[9px] font-medium bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 border border-indigo-200/80 dark:border-indigo-800/50 shrink-0"
+                      class="inline-flex items-center px-1 py-0 text-[10px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 border border-gray-200 dark:border-gray-700 shrink-0"
                     >
-                      <Hash class="w-2.5 h-2.5" />{{ t('chat.topics') }}
+                      #
                     </span>
                   </div>
                   <span class="text-[10px] font-mono text-gray-400 shrink-0">{{ formatTime(d.last_message_date) }}</span>
@@ -1183,14 +1165,14 @@ onUnmounted(() => {
                       v-if="d.unread_count > 0"
                       type="button"
                       @click.stop="handleMarkDialogRead(d, true)"
-                      class="hidden group-hover:inline-flex p-0.5 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+                      class="hidden group-hover:inline-flex p-0.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"
                       :title="t('chat.markRead')"
                     >
                       <CheckCheck class="w-3.5 h-3.5" />
                     </button>
                     <span
                       v-if="d.unread_count > 0"
-                      class="px-1.5 py-0 text-[10px] font-mono font-semibold bg-emerald-500 text-white rounded-full"
+                      class="px-1.5 py-0 text-[10px] font-mono bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950"
                     >
                       {{ d.unread_count > 99 ? '99+' : d.unread_count }}
                     </span>
@@ -1237,7 +1219,7 @@ onUnmounted(() => {
           v-else-if="activeDialog.is_forum && !activeTopic && !isCurrentArchivedChat"
           class="flex-1 flex flex-col items-center justify-center p-6 text-center"
         >
-          <div class="w-12 h-12 rounded-full bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/50 flex items-center justify-center mb-3 text-indigo-500">
+          <div class="w-12 h-12 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center mb-3 text-gray-500">
             <Hash class="w-5 h-5" />
           </div>
           <p class="text-sm font-medium text-gray-800 dark:text-gray-200">{{ t('chat.pickTopicTitle') }}</p>
@@ -1256,7 +1238,7 @@ onUnmounted(() => {
               >
                 <ArrowLeft class="w-4 h-4" />
               </button>
-              <div class="w-8 h-8 shrink-0 rounded-full overflow-hidden bg-gray-200/80 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center text-gray-600 dark:text-gray-300 text-xs font-semibold">
+              <div class="w-8 h-8 shrink-0 rounded-sm overflow-hidden bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center text-gray-600 dark:text-gray-300 text-xs font-medium">
                 <img
                   v-if="activeDialog.photo_file_id && avatarUrls[activeDialog.photo_file_id]"
                   :src="avatarUrls[activeDialog.photo_file_id]"
@@ -1272,7 +1254,7 @@ onUnmounted(() => {
                   </span>
                   <span
                     v-if="isCurrentArchivedChat"
-                    class="px-1.5 py-0 text-[10px] bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50 shrink-0"
+                    class="px-1.5 py-0 text-[10px] bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 border border-gray-200 dark:border-gray-700 shrink-0"
                   >
                     {{ t('chat.folderArchived') }}
                   </span>
@@ -1320,7 +1302,7 @@ onUnmounted(() => {
             v-if="isCurrentArchivedChat && !archivedHistoryLoaded"
             class="flex-1 flex flex-col items-center justify-center p-6 text-center bg-gray-50/40 dark:bg-gray-950/40"
           >
-            <div class="w-12 h-12 bg-amber-50 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/50 flex items-center justify-center mb-3 text-amber-600 dark:text-amber-400">
+            <div class="w-12 h-12 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center mb-3 text-gray-500">
               <Archive class="w-5 h-5" />
             </div>
             <p class="text-xs sm:text-sm font-medium text-gray-900 dark:text-gray-100 mb-1">
@@ -1340,7 +1322,7 @@ onUnmounted(() => {
               <button
                 type="button"
                 @click="handleMarkDialogRead(activeDialog, true)"
-                class="inline-flex items-center gap-1 px-3 py-1.5 text-xs border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:border-emerald-400 transition-colors"
+                class="inline-flex items-center gap-1 px-3 py-1.5 text-xs border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 hover:border-gray-500 transition-colors"
               >
                 <CheckCheck class="w-3.5 h-3.5" />
                 <span>{{ t('chat.markRead') }}</span>
@@ -1428,40 +1410,15 @@ onUnmounted(() => {
                     v-html="msg.formatted_html || msg.text"
                   ></div>
 
-                  <!-- Timestamp + Edited + Quick Action Toolbar -->
-                  <div class="flex items-center justify-end gap-2 mt-1.5 text-[10px] font-mono opacity-65">
-                    <span v-if="msg.is_edited" class="italic">{{ t('chat.edited') }}</span>
+                  <!-- Clean Minimalist Timestamp + Hover/Menu Trigger (No noisy 5-icon clutter) -->
+                  <div class="flex items-center justify-end gap-1.5 mt-1 text-[10px] font-mono opacity-60">
+                    <span v-if="msg.is_edited">{{ t('chat.edited') }}</span>
                     <span>{{ formatTime(msg.date) }}</span>
-                    <CheckCheck v-if="msg.is_outgoing" class="w-3 h-3 text-emerald-400 dark:text-emerald-600" />
-                    <button
-                      type="button"
-                      @click.stop="startReplyMessage(msg)"
-                      class="hover:opacity-100 transition-opacity"
-                      :title="t('chat.reply')"
-                    >
-                      <Reply class="w-3 h-3" />
-                    </button>
-                    <button
-                      v-if="msg.is_outgoing && msg.text"
-                      type="button"
-                      @click.stop="startEditMessage(msg)"
-                      class="hover:opacity-100 transition-opacity"
-                      :title="t('chat.edit')"
-                    >
-                      <Pencil class="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      @click.stop="handleDeleteMessage(msg)"
-                      class="hover:text-rose-400 transition-colors"
-                      :title="t('chat.delete')"
-                    >
-                      <Trash2 class="w-3 h-3" />
-                    </button>
                     <button
                       type="button"
                       @click.stop="openMsgContextMenu(msg, $event)"
-                      class="hover:opacity-100 transition-opacity"
+                      class="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:opacity-100 transition-opacity"
+                      :title="t('chat.edit')"
                     >
                       <MoreVertical class="w-3 h-3" />
                     </button>
