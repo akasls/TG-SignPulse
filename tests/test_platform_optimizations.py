@@ -485,3 +485,174 @@ def test_web_chat_media_forward_search_pin_mute_routes(monkeypatch):
     )
     assert mute_res.status_code == 200
     assert fake_client.muted == [(777, True)]
+
+
+class _FakeMonitorActionClient:
+    def __init__(self):
+        self.forwarded: list[tuple[Any, Any, int]] = []
+        self.sent: list[tuple[Any, str, Any]] = []
+        self._msg_id = 900
+
+    async def get_me(self):
+        return SimpleNamespace(id=55555, username="me_user", first_name="Me")
+
+    async def get_chat(self, peer):
+        return SimpleNamespace(id=-100777888, username=str(peer).lstrip("@"), title=str(peer))
+
+    async def forward_messages(self, chat_id, from_chat_id, message_ids):
+        self.forwarded.append((chat_id, from_chat_id, message_ids))
+        return SimpleNamespace(id=999)
+
+    async def send_message(self, chat_id, text, **kwargs):
+        self._msg_id += 1
+        self.sent.append((chat_id, text, kwargs))
+        return SimpleNamespace(id=self._msg_id, text=text)
+
+
+class _FakeAITools:
+    async def get_reply(self, prompt: str) -> str:
+        return "AI摘要：兑换码 VIP2026"
+
+
+@pytest.mark.asyncio
+async def test_monitor_workflow_matching_actions_and_api(tmp_path, monkeypatch):
+    from backend.services import workflows as wf_mod
+    from backend.services import push_notifications as push_mod
+    from backend.services.workflows import match_monitor_message
+
+    # 1. Pure matching rules & edge cases
+    cfg = {
+        "keywords": r"兑换码[:：]\s*([A-Z0-9]+)",
+        "exclude_keywords": "已过期, 广告",
+        "match_mode": "regex",
+        "ignore_self": True,
+        "ignore_bots": True,
+    }
+    assert match_monitor_message(cfg, "兑换码：VIP2026", is_self=True) is None
+    assert match_monitor_message(cfg, "兑换码：VIP2026", is_bot=True) is None
+    assert match_monitor_message(cfg, "兑换码：VIP2026（已过期）") is None
+    m = match_monitor_message(cfg, "福利来了 兑换码：VIP2026 快领")
+    assert m is not None
+    assert m["group1"] == "VIP2026"
+
+    # 2. Isolated WorkflowService + push capture
+    wf_service = WorkflowService(ai_tools_factory=lambda: _FakeAITools())
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: (tmp_path / "workflows"))
+    (tmp_path / "workflows").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    pushes: list[dict[str, Any]] = []
+
+    async def _fake_push(settings, *, title, body, url="", channel_override=None):
+        pushes.append({"title": title, "body": body, "url": url, "channel": channel_override})
+        return True
+
+    monkeypatch.setattr(push_mod, "send_system_notification", _fake_push)
+
+    # 3. API create for all 3 categories: scheduled, monitor, workflow
+    client, headers = _FakeAuthFixture.build_client()
+
+    # Monitor with empty keywords rejected (422)
+    bad_mon = client.post(
+        "/api/workflows",
+        json={
+            "name": "空关键词监控",
+            "category": "monitor",
+            "trigger_mode": "monitor",
+            "monitor_config": {"keywords": ""},
+            "steps": [{"type": "forward_message", "target_chat": "me"}],
+        },
+        headers=headers,
+    )
+    assert bad_mon.status_code == 422
+
+    # Create valid monitor workflow with all 4 new action nodes
+    mon_res = client.post(
+        "/api/workflows",
+        json={
+            "name": "福利监控转发",
+            "category": "monitor",
+            "trigger_mode": "monitor",
+            "account_names": ["acc_mon"],
+            "monitor_config": {
+                "listen_chats": "-100123456",
+                "keywords": r"兑换码[:：]\s*([A-Z0-9]+)",
+                "exclude_keywords": "广告",
+                "match_mode": "regex",
+                "cooldown_seconds": 5,
+            },
+            "steps": [
+                {"type": "forward_message", "target_chat": "me", "mode": "forward"},
+                {"type": "forward_message", "target_chat": "@archive_ch", "mode": "copy", "copy_prefix": "【{chat_title}】"},
+                {"type": "push_notify", "channel": "bark", "title": "命中 {group1}", "body": "来自 {sender}: {text}"},
+                {"type": "reply_message", "text": "已领 {group1}", "quote_trigger": True},
+                {"type": "ai_reply", "prompt": "提取核心信息", "action": "push"},
+            ],
+        },
+        headers=headers,
+    )
+    assert mon_res.status_code == 201
+    mon_wf = mon_res.json()
+    assert mon_wf["category"] == "monitor"
+    assert mon_wf["trigger_mode"] == "monitor"
+
+    # Test monitor rule endpoint
+    test_res = client.post(
+        f"/api/workflows/{mon_wf['id']}/test-monitor",
+        json={"sample_text": "限时兑换码：VIP2026"},
+        headers=headers,
+    )
+    assert test_res.status_code == 200
+    assert test_res.json()["matched"] is True
+    assert test_res.json()["match_info"]["group1"] == "VIP2026"
+
+    # Create scheduled category workflow
+    sched_res = client.post(
+        "/api/workflows",
+        json={
+            "name": "每日定时签到",
+            "category": "scheduled",
+            "trigger_mode": "daily",
+            "schedule_time": "08:30",
+            "target_bot": "@checkin_bot",
+            "steps": [{"type": "send_message", "text": "/checkin"}],
+        },
+        headers=headers,
+    )
+    assert sched_res.status_code == 201
+    assert sched_res.json()["category"] == "scheduled"
+
+    # 4. Execute live monitor trigger and verify all 4 action nodes + history persistence
+    fake_client = _FakeMonitorActionClient()
+    fake_msg = SimpleNamespace(
+        id=88,
+        text="限时兑换码：VIP2026",
+        caption=None,
+        link="https://t.me/promo_group/88",
+        chat=SimpleNamespace(id=-100123456, title="福利群", username="promo_group"),
+        from_user=SimpleNamespace(id=1001, first_name="Bob", last_name="", username="bob", is_self=False, is_bot=False),
+    )
+    exec_res = await wf_service.execute_monitor_trigger(
+        mon_wf["id"],
+        account_name="acc_mon",
+        client=fake_client,
+        message=fake_msg,
+        match_info=m,
+    )
+    assert exec_res["ok"] is True
+    assert exec_res["completed"] == 5
+    # forward_message (forward to me)
+    assert fake_client.forwarded == [("me", -100123456, 88)]
+    # forward_message (copy with prefix) + reply_message (quoted)
+    assert any("【福利群】" in text and "VIP2026" in text for _, text, _ in fake_client.sent)
+    assert any(text == "已领 VIP2026" and kw.get("reply_to_message_id") == 88 for _, text, kw in fake_client.sent)
+    # push_notify + ai_reply(push)
+    assert len(pushes) == 2
+    assert pushes[0]["title"] == "命中 VIP2026"
+    assert pushes[0]["channel"] == "bark"
+    assert "AI摘要：兑换码 VIP2026" in pushes[1]["body"]
+
+    # Monitor trigger recorded in unified logs
+    logs = wf_service.get_unified_history_logs(account_name="acc_mon", limit=5)
+    assert len(logs) == 1
+    assert logs[0]["task_name"] == "福利监控转发"

@@ -423,6 +423,9 @@ class KeywordMonitorService:
     def __init__(self) -> None:
         self._handler_refs: list[tuple[str, Any, Any]] = []
         self._rules: list[KeywordMonitorRule] = []
+        self._workflow_rules: list[dict[str, Any]] = []
+        self._active_workflow_ids: set[str] = set()
+        self._wf_cooldowns: dict[tuple[str, int], float] = {}
         self._active_key = ""
         self._lock = asyncio.Lock()
         self._task_logs: dict[tuple[str, str], list[str]] = {}
@@ -430,6 +433,127 @@ class KeywordMonitorService:
         self._skip_log_times: dict[tuple[str, str, str], float] = {}
         self._ai_tools: Optional[Any] = None
         self._ai_cfg_signature: Optional[tuple[str, str, str]] = None
+
+    def is_workflow_monitoring_active(self, workflow_id: str) -> bool:
+        return str(workflow_id or "") in self._active_workflow_ids
+
+    def _load_workflow_rules(self) -> list[dict[str, Any]]:
+        try:
+            from backend.services.workflows import get_workflow_service
+
+            wf_service = get_workflow_service()
+            workflows = wf_service.list_workflows()
+        except Exception:
+            return []
+        result: list[dict[str, Any]] = []
+        for wf in workflows:
+            if str(wf.get("trigger_mode") or "") != "monitor":
+                continue
+            if not wf.get("enabled", True):
+                continue
+            mon = wf.get("monitor_config") or {}
+            if not str(mon.get("keywords") or "").strip():
+                continue
+            accounts = wf_service._resolve_execution_accounts(wf)
+            for acc in accounts:
+                result.append(
+                    {
+                        "workflow_id": str(wf.get("id") or ""),
+                        "account_name": acc,
+                        "workflow": wf,
+                    }
+                )
+        return result
+
+    @staticmethod
+    def _workflow_rules_signature(wf_rules: list[dict[str, Any]]) -> str:
+        parts = []
+        for item in wf_rules:
+            wf = item["workflow"]
+            mon = wf.get("monitor_config") or {}
+            parts.append(
+                f"{item['account_name']}|{item['workflow_id']}|{wf.get('updated_at')}|{mon.get('listen_chats')}|{mon.get('keywords')}"
+            )
+        return "||".join(sorted(parts))
+
+    @staticmethod
+    def _chat_matches_listen_targets(chat: Any, listen_chats_raw: str) -> bool:
+        raw = str(listen_chats_raw or "").strip()
+        if not raw:
+            return True
+        targets = [t.strip() for t in re.split(r"[\n,，]+", raw) if t.strip()]
+        if not targets:
+            return True
+        chat_id = getattr(chat, "id", None)
+        chat_username = str(getattr(chat, "username", None) or "").strip().lower().lstrip("@")
+        chat_id_str = str(chat_id) if chat_id is not None else ""
+        for target in targets:
+            cleaned = target.strip()
+            cleaned_lower = cleaned.lower()
+            if cleaned_lower.startswith("https://t.me/") or cleaned_lower.startswith("http://t.me/"):
+                cleaned_lower = cleaned_lower.split("t.me/", 1)[1].split("?", 1)[0].strip("/")
+            cleaned_lower = cleaned_lower.lstrip("@")
+            if chat_id_str and (cleaned == chat_id_str or cleaned_lower == chat_id_str):
+                return True
+            if chat_username and cleaned_lower == chat_username:
+                return True
+        return False
+
+    async def _on_workflow_message(
+        self, account_name: str, client: Any, message: Message
+    ) -> None:
+        from backend.services.workflows import get_workflow_service, match_monitor_message
+
+        text = _message_text(message)
+        if not text:
+            return
+        chat = getattr(message, "chat", None)
+        chat_id = int(getattr(chat, "id", 0) or 0)
+        from_user = getattr(message, "from_user", None)
+        is_self = bool(getattr(message, "outgoing", False) or getattr(from_user, "is_self", False))
+        is_bot = bool(getattr(from_user, "is_bot", False))
+
+        matching_items = [
+            item for item in self._workflow_rules if item["account_name"] == account_name
+        ]
+        if not matching_items:
+            return
+
+        wf_service = get_workflow_service()
+        now = time.monotonic()
+        for item in matching_items:
+            wf_id = item["workflow_id"]
+            wf = wf_service.get_workflow(wf_id) or item["workflow"]
+            if not wf.get("enabled", True):
+                continue
+            mon = wf.get("monitor_config") or {}
+            if not self._chat_matches_listen_targets(chat, str(mon.get("listen_chats") or "")):
+                continue
+            matched = match_monitor_message(
+                mon,
+                text,
+                is_self=is_self,
+                is_bot=is_bot,
+            )
+            if not matched:
+                continue
+            cooldown = max(0, int(mon.get("cooldown_seconds", 3) or 0))
+            cd_key = (wf_id, chat_id)
+            if cooldown > 0:
+                last_ts = self._wf_cooldowns.get(cd_key, 0.0)
+                if now - last_ts < cooldown:
+                    continue
+            self._wf_cooldowns[cd_key] = now
+            try:
+                await wf_service.execute_monitor_trigger(
+                    wf_id,
+                    account_name=account_name,
+                    client=client,
+                    message=message,
+                    match_info=matched,
+                )
+            except Exception as exc:
+                logger.warning("Monitor workflow %s execution failed: %s", wf_id, exc)
 
     async def _ensure_client_ready(self, client: Any) -> None:
         if getattr(client, "is_connected", False):
@@ -1654,8 +1778,12 @@ class KeywordMonitorService:
             )
 
             rules = self._load_rules()
-            key = self._rules_key(rules)
-            if key == self._active_key and self._handlers_are_active_for(rules):
+            wf_rules = self._load_workflow_rules()
+            key = f"{self._rules_key(rules)}###{self._workflow_rules_signature(wf_rules)}"
+            if key == self._active_key and (
+                (not rules or self._handlers_are_active_for(rules))
+                and (not wf_rules or bool(self._active_workflow_ids))
+            ):
                 for rule in rules:
                     if not self._task_logs.get(
                         self._task_key(rule.account_name, rule.task_name)
@@ -1669,11 +1797,12 @@ class KeywordMonitorService:
 
             await self.stop()
             self._rules = rules
-            if not rules:
+            self._workflow_rules = wf_rules
+            if not rules and not wf_rules:
                 self._active_key = key
                 return
 
-            session_dir = settings.resolve_session_dir()
+            session_dir = settings.resolve_session_dir().resolve()
             global_settings = get_config_service().get_global_settings()
             tg_config = get_config_service().get_telegram_config()
             api_id = os.getenv("TG_API_ID") or tg_config.get("api_id")
@@ -1683,10 +1812,14 @@ class KeywordMonitorService:
             except (TypeError, ValueError):
                 api_id = None
 
-            accounts = sorted({rule.account_name for rule in rules})
+            accounts = sorted(
+                {rule.account_name for rule in rules}
+                | {item["account_name"] for item in wf_rules}
+            )
             started_accounts: set[str] = set()
             for account_name in accounts:
                 account_rules = [rule for rule in rules if rule.account_name == account_name]
+                account_wf_rules = [item for item in wf_rules if item["account_name"] == account_name]
                 chat_ids = sorted({rule.chat_id for rule in account_rules})
                 proxy_value = get_account_proxy(account_name)
                 if not proxy_value:
@@ -1713,6 +1846,13 @@ class KeywordMonitorService:
                                 active=False,
                             )
                         continue
+                else:
+                    # Also support imported .session_string accounts in file mode
+                    if not (session_dir / f"{account_name}.session").exists():
+                        session_string = get_account_session_string(
+                            account_name
+                        ) or load_session_string_file(session_dir, account_name)
+                        in_memory = bool(session_string)
 
                 lock = get_account_lock(account_name)
                 async with lock:
@@ -1739,16 +1879,28 @@ class KeywordMonitorService:
                         no_updates=False,
                     )
 
-                    async def handler(
-                        client, message: Message, name: str = account_name
-                    ) -> None:
-                        await self._on_message(name, client, message)
+                    has_legacy = bool(account_rules)
+                    has_wf = bool(account_wf_rules)
 
+                    async def handler(
+                        client,
+                        message: Message,
+                        name: str = account_name,
+                        _has_legacy: bool = has_legacy,
+                        _has_wf: bool = has_wf,
+                    ) -> None:
+                        if _has_legacy:
+                            await self._on_message(name, client, message)
+                        if _has_wf:
+                            await self._on_workflow_message(name, client, message)
+
+                    msg_filter = (
+                        (filters.text | filters.caption)
+                        if has_wf
+                        else (filters.chat(chat_ids) & (filters.text | filters.caption))
+                    )
                     handler_ref = client.add_handler(
-                        MessageHandler(
-                            handler,
-                            filters.chat(chat_ids) & (filters.text | filters.caption),
-                        )
+                        MessageHandler(handler, msg_filter)
                     )
                     try:
                         await client.__aenter__()
@@ -1772,8 +1924,13 @@ class KeywordMonitorService:
 
                     self._handler_refs.append((account_name, client, handler_ref))
                     started_accounts.add(account_name)
+                    for item in account_wf_rules:
+                        self._active_workflow_ids.add(item["workflow_id"])
                     logger.info(
-                        "Keyword monitor started for %s in %s", account_name, chat_ids
+                        "Keyword monitor started for %s (legacy=%d, workflow=%d)",
+                        account_name,
+                        len(account_rules),
+                        len(account_wf_rules),
                     )
                     for rule in account_rules:
                         self._append_rule_log(
@@ -1804,6 +1961,8 @@ class KeywordMonitorService:
                     pass
         self._handler_refs = []
         self._rules = []
+        self._workflow_rules = []
+        self._active_workflow_ids = set()
         self._active_key = ""
         trim_memory()
 

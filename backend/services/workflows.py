@@ -66,7 +66,144 @@ SUPPORTED_STEP_TYPES = {
     "click_button",
     "check_result",
     "wait",
+    "forward_message",
+    "push_notify",
+    "reply_message",
+    "ai_reply",
 }
+
+SUPPORTED_CATEGORIES = {"scheduled", "monitor", "workflow"}
+_WF_TEMPLATE_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
+
+
+def _render_wf_template(text: str, variables: Optional[Dict[str, str]]) -> str:
+    if not text or not variables:
+        return text
+
+    def _replace(match: re.Match[str]) -> str:
+        key = match.group(1)
+        if key in variables:
+            return str(variables.get(key) or "")
+        return match.group(0)
+
+    return _WF_TEMPLATE_RE.sub(_replace, text)
+
+
+def _split_lines_or_commas(raw: Any, *, split_commas: bool = True) -> List[str]:
+    if isinstance(raw, list):
+        items = raw
+    elif split_commas:
+        items = re.split(r"[\n,，]+", str(raw or ""))
+    else:
+        items = str(raw or "").splitlines()
+    return [str(item).strip() for item in items if str(item).strip()]
+
+
+def infer_workflow_category(category: Optional[str], trigger_mode: str) -> str:
+    cleaned = str(category or "").strip().lower()
+    if cleaned in SUPPORTED_CATEGORIES:
+        return cleaned
+    mode = str(trigger_mode or "manual").strip().lower()
+    if mode == "monitor":
+        return "monitor"
+    if mode in ("daily", "range"):
+        return "scheduled"
+    return "workflow"
+
+
+def normalize_monitor_config(
+    raw: Optional[Dict[str, Any]],
+    *,
+    require_keywords: bool = False,
+) -> Dict[str, Any]:
+    cfg = raw if isinstance(raw, dict) else {}
+    match_mode = str(cfg.get("match_mode") or "contains").strip().lower()
+    if match_mode not in ("contains", "exact", "regex"):
+        match_mode = "contains"
+    keywords = str(cfg.get("keywords") or "").strip()
+    exclude_keywords = str(cfg.get("exclude_keywords") or "").strip()
+    listen_chats = str(cfg.get("listen_chats") or "").strip()
+
+    if require_keywords and not keywords:
+        raise ValueError("监控任务需要至少填写一个触发关键词或正则")
+    if match_mode == "regex" and keywords:
+        for pattern in _split_lines_or_commas(keywords, split_commas=False):
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                raise ValueError(f"监控关键词正则语法无效「{pattern}」: {exc}") from exc
+
+    try:
+        cooldown = max(0, min(int(cfg.get("cooldown_seconds", 3) or 0), 3600))
+    except (TypeError, ValueError):
+        cooldown = 3
+
+    return {
+        "listen_chats": listen_chats,
+        "keywords": keywords,
+        "exclude_keywords": exclude_keywords,
+        "match_mode": match_mode,
+        "case_sensitive": bool(cfg.get("case_sensitive", False)),
+        "ignore_self": bool(cfg.get("ignore_self", True)),
+        "ignore_bots": bool(cfg.get("ignore_bots", False)),
+        "cooldown_seconds": cooldown,
+    }
+
+
+def match_monitor_message(
+    monitor_config: Dict[str, Any],
+    text: str,
+    *,
+    is_self: bool = False,
+    is_bot: bool = False,
+) -> Optional[Dict[str, str]]:
+    """Evaluate a message text against a workflow's monitor_config."""
+    cfg = normalize_monitor_config(monitor_config, require_keywords=False)
+    if cfg["ignore_self"] and is_self:
+        return None
+    if cfg["ignore_bots"] and is_bot:
+        return None
+    body = str(text or "").strip()
+    if not body:
+        return None
+
+    case_sensitive = cfg["case_sensitive"]
+    body_cmp = body if case_sensitive else body.lower()
+
+    # Check exclude keywords first
+    for ex in _split_lines_or_commas(cfg["exclude_keywords"], split_commas=True):
+        ex_cmp = ex if case_sensitive else ex.lower()
+        if ex_cmp and ex_cmp in body_cmp:
+            return None
+
+    mode = cfg["match_mode"]
+    kws = _split_lines_or_commas(cfg["keywords"], split_commas=(mode != "regex"))
+    if not kws:
+        return None
+
+    for kw in kws:
+        if mode == "regex":
+            flags = 0 if case_sensitive else re.IGNORECASE
+            try:
+                m = re.search(kw, body, flags=flags)
+            except re.error:
+                continue
+            if m:
+                group1 = str(m.group(1)).strip() if m.groups() and m.group(1) is not None else m.group(0).strip()
+                return {
+                    "keyword": kw,
+                    "match": m.group(0).strip(),
+                    "group1": group1,
+                }
+        elif mode == "exact":
+            kw_cmp = kw if case_sensitive else kw.lower()
+            if body_cmp == kw_cmp:
+                return {"keyword": kw, "match": body, "group1": body}
+        else:
+            kw_cmp = kw if case_sensitive else kw.lower()
+            if kw_cmp in body_cmp:
+                return {"keyword": kw, "match": kw, "group1": kw}
+    return None
 
 _ANTI_BOT_CAPTCHA_MARKERS = (
     "cf-turnstile",
@@ -367,10 +504,75 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
         target = str(step.get("target") or "").strip()
         if enabled and not text:
             raise ValueError("「发送消息」节点的消息内容不能为空")
-        if target:
+        if target and target.lower() != "me":
             parse_bot_url(target)
         wait_reply = max(0.0, min(float(step.get("wait_reply_seconds", 2) or 0), 60.0))
-        base.update({"text": text, "target": target, "wait_reply_seconds": wait_reply})
+        base.update(
+            {
+                "text": text,
+                "target": target,
+                "wait_reply_seconds": wait_reply,
+                "reply_to_trigger": bool(step.get("reply_to_trigger", False)),
+            }
+        )
+    elif step_type == "forward_message":
+        target_chat = str(step.get("target_chat") or "").strip()
+        if enabled and not target_chat:
+            raise ValueError("「转发消息」节点需要填写目标会话（支持 me 收藏夹、@用户名、链接或 Chat ID）")
+        if target_chat and target_chat.lower() != "me":
+            parse_bot_url(target_chat)
+        fwd_mode = str(step.get("mode") or "forward").strip().lower()
+        if fwd_mode not in ("forward", "copy"):
+            fwd_mode = "forward"
+        base.update(
+            {
+                "target_chat": target_chat,
+                "mode": fwd_mode,
+                "copy_prefix": str(step.get("copy_prefix") or "").strip(),
+            }
+        )
+    elif step_type == "push_notify":
+        channel = str(step.get("channel") or "default").strip().lower()
+        if channel not in ("default", "telegram", "bark", "webhook"):
+            channel = "default"
+        base.update(
+            {
+                "channel": channel,
+                "title": str(step.get("title") or "TG-SignPulse 监控命中").strip(),
+                "body": str(step.get("body") or "命中关键词「{keyword}」\n来源：{chat_title} / {sender}\n内容：{text}").strip(),
+                "include_url": bool(step.get("include_url", True)),
+            }
+        )
+    elif step_type == "reply_message":
+        text = str(step.get("text") or "").strip()
+        if enabled and not text:
+            raise ValueError("「快捷回复」节点的回复内容不能为空")
+        base.update(
+            {
+                "text": text,
+                "quote_trigger": bool(step.get("quote_trigger", True)),
+            }
+        )
+    elif step_type == "ai_reply":
+        prompt = str(step.get("prompt") or "").strip()
+        if enabled and not prompt:
+            raise ValueError("「AI 处理」节点需要填写提示词")
+        action = str(step.get("action") or "push").strip().lower()
+        if action not in ("reply", "forward", "push"):
+            action = "push"
+        target_chat = str(step.get("target_chat") or "").strip()
+        if enabled and action == "forward" and not target_chat:
+            raise ValueError("「AI 处理」选择转发结果时需要填写目标会话（如 me 或 @用户名）")
+        if target_chat and target_chat.lower() != "me":
+            parse_bot_url(target_chat)
+        base.update(
+            {
+                "prompt": prompt,
+                "action": action,
+                "target_chat": target_chat,
+                "quote_trigger": bool(step.get("quote_trigger", True)),
+            }
+        )
     elif step_type == "click_button":
         button_text = str(step.get("button_text") or "").strip()
         target = str(step.get("target") or "").strip()
@@ -524,15 +726,29 @@ class WorkflowService:
                     "started_at": latest.get("started_at"),
                     "finished_at": latest.get("finished_at"),
                 }
+        trigger_mode = str(wf.get("trigger_mode") or "manual")
+        category = infer_workflow_category(wf.get("category"), trigger_mode)
+        monitor_config = normalize_monitor_config(wf.get("monitor_config"), require_keywords=False)
+        monitor_active = False
+        if trigger_mode == "monitor" and bool(wf.get("enabled", True)):
+            try:
+                from backend.services.keyword_monitor import get_keyword_monitor_service
+
+                monitor_active = get_keyword_monitor_service().is_workflow_monitoring_active(wf_id)
+            except Exception:
+                monitor_active = False
         return {
             **wf,
+            "category": category,
             "target_bot": str(wf.get("target_bot") or ""),
             "auto_start_target": bool(wf.get("auto_start_target", False)),
             "enabled": bool(wf.get("enabled", True)),
-            "trigger_mode": str(wf.get("trigger_mode") or "manual"),
+            "trigger_mode": trigger_mode,
             "schedule_time": str(wf.get("schedule_time") or "08:00"),
             "range_start": str(wf.get("range_start") or "08:00"),
             "range_end": str(wf.get("range_end") or "09:00"),
+            "monitor_config": monitor_config,
+            "monitor_active": monitor_active,
             "edges": edges,
             "is_running": is_running,
             "last_run": last_run,
@@ -561,7 +777,7 @@ class WorkflowService:
         range_end: Optional[str],
     ) -> tuple[str, str, str, str]:
         mode = str(trigger_mode or "manual").strip().lower()
-        if mode not in {"manual", "daily", "range"}:
+        if mode not in {"manual", "daily", "range", "monitor"}:
             raise ValueError(f"不支持的触发方式: {mode}")
 
         def _valid_hhmm(val: Optional[str], default: str) -> str:
@@ -587,6 +803,7 @@ class WorkflowService:
         *,
         name: str,
         description: str = "",
+        category: Optional[str] = None,
         account_names: Optional[List[str]] = None,
         account_interval: str = "2-5",
         target_bot: str = "",
@@ -597,6 +814,7 @@ class WorkflowService:
         schedule_time: str = "08:00",
         range_start: str = "08:00",
         range_end: str = "09:00",
+        monitor_config: Optional[Dict[str, Any]] = None,
         enabled: bool = True,
     ) -> Dict[str, Any]:
         clean_name = str(name or "").strip()
@@ -618,12 +836,20 @@ class WorkflowService:
         mode, t_sched, t_start, t_end = self._normalize_trigger(
             trigger_mode, schedule_time, range_start, range_end
         )
+        resolved_category = infer_workflow_category(category, mode)
+        if resolved_category == "monitor":
+            mode = "monitor"
+        normalized_monitor = normalize_monitor_config(
+            monitor_config,
+            require_keywords=(mode == "monitor"),
+        )
         normalized_edges = normalize_edges(edges, normalized_steps)
         now = utc_now_iso()
         wf = {
             "id": f"wf_{uuid.uuid4().hex[:12]}",
             "name": clean_name,
             "description": str(description or "").strip()[:300],
+            "category": resolved_category,
             "account_names": self._normalize_account_names(account_names),
             "account_interval": str(account_interval or "2-5").strip() or "2-5",
             "target_bot": clean_target_bot,
@@ -632,6 +858,7 @@ class WorkflowService:
             "schedule_time": t_sched,
             "range_start": t_start,
             "range_end": t_end,
+            "monitor_config": normalized_monitor,
             "enabled": bool(enabled),
             "steps": normalized_steps,
             "edges": normalized_edges,
@@ -652,6 +879,7 @@ class WorkflowService:
         *,
         name: Optional[str] = None,
         description: Optional[str] = None,
+        category: Optional[str] = None,
         account_names: Optional[List[str]] = None,
         account_interval: Optional[str] = None,
         target_bot: Optional[str] = None,
@@ -662,6 +890,7 @@ class WorkflowService:
         schedule_time: Optional[str] = None,
         range_start: Optional[str] = None,
         range_end: Optional[str] = None,
+        monitor_config: Optional[Dict[str, Any]] = None,
         enabled: Optional[bool] = None,
     ) -> Optional[Dict[str, Any]]:
         safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
@@ -703,6 +932,16 @@ class WorkflowService:
                 target["schedule_time"] = t_sched
                 target["range_start"] = t_start
                 target["range_end"] = t_end
+            if category is not None:
+                target["category"] = infer_workflow_category(category, target.get("trigger_mode", "manual"))
+            elif "category" not in target:
+                target["category"] = infer_workflow_category(None, target.get("trigger_mode", "manual"))
+            if monitor_config is not None or target.get("trigger_mode") == "monitor":
+                merged_mon = monitor_config if monitor_config is not None else target.get("monitor_config")
+                target["monitor_config"] = normalize_monitor_config(
+                    merged_mon,
+                    require_keywords=(target.get("trigger_mode") == "monitor"),
+                )
             if enabled is not None:
                 target["enabled"] = bool(enabled)
             if steps is not None:
@@ -769,6 +1008,7 @@ class WorkflowService:
         return self.create_workflow(
             name=f"{existing['name']} (副本)",
             description=existing.get("description", ""),
+            category=existing.get("category"),
             account_names=existing.get("account_names", ["*"]),
             account_interval=existing.get("account_interval", "2-5"),
             target_bot=existing.get("target_bot", ""),
@@ -779,6 +1019,7 @@ class WorkflowService:
             schedule_time=existing.get("schedule_time", "08:00"),
             range_start=existing.get("range_start", "08:00"),
             range_end=existing.get("range_end", "09:00"),
+            monitor_config=existing.get("monitor_config"),
             enabled=existing.get("enabled", True),
         )
 
@@ -873,10 +1114,12 @@ class WorkflowService:
                         continue
 
                     now = utc_now_iso()
+                    resolved_cat = infer_workflow_category(raw.get("category"), mode)
                     wf_obj = {
                         "id": existing[existing_idx]["id"] if existing_idx is not None else wf_id,
                         "name": name[:100],
                         "description": str(raw.get("description") or "").strip()[:300],
+                        "category": resolved_cat,
                         "account_names": self._normalize_account_names(raw.get("account_names")),
                         "account_interval": str(raw.get("account_interval") or "2-5").strip() or "2-5",
                         "target_bot": target_bot,
@@ -885,6 +1128,10 @@ class WorkflowService:
                         "schedule_time": t_sched,
                         "range_start": t_start,
                         "range_end": t_end,
+                        "monitor_config": normalize_monitor_config(
+                            raw.get("monitor_config"),
+                            require_keywords=(mode == "monitor"),
+                        ),
                         "enabled": bool(raw.get("enabled", True)),
                         "steps": normalized_steps,
                         "edges": normalize_edges(raw.get("edges"), normalized_steps),
@@ -1525,9 +1772,193 @@ class WorkflowService:
             return f"点击按钮「{step.get('button_text', '')}」"
         if t == "check_result":
             return "验证结果"
+        if t == "forward_message":
+            return f"转发消息 -> {step.get('target_chat', '')}"
+        if t == "push_notify":
+            return f"推送通知 ({step.get('channel', 'default')})"
+        if t == "reply_message":
+            text = str(step.get("text") or "")
+            preview = text if len(text) <= 30 else text[:27] + "..."
+            return f"快捷回复「{preview}」"
+        if t == "ai_reply":
+            return f"AI 智能处理 ({step.get('action', 'push')})"
         if t == "wait":
             return f"等待延迟 ({step.get('seconds', '2')}s)"
         return str(t)
+
+    async def _resolve_peer_or_me(
+        self,
+        client: Any,
+        target: str,
+        log_fn: Callable[[str], None],
+    ) -> Any:
+        cleaned = str(target or "").strip()
+        if cleaned.lower() == "me":
+            return "me"
+        parsed = parse_bot_url(cleaned)
+        chat = await self._call_tg_with_flood_retry(
+            lambda: client.get_chat(parsed.peer),
+            log_fn,
+            f"解析目标会话 {parsed.display}",
+        )
+        return getattr(chat, "id", parsed.peer)
+
+    async def execute_monitor_trigger(
+        self,
+        workflow_id: str,
+        *,
+        account_name: str,
+        client: Any,
+        message: Any,
+        match_info: Dict[str, str],
+    ) -> Dict[str, Any]:
+        """Execute a monitor workflow's canvas nodes when an incoming message matches."""
+        wf = self.get_workflow(workflow_id)
+        if not wf or not wf.get("enabled", True):
+            return {"ok": False, "error": "工作流不存在或已停用"}
+
+        steps = self._order_steps_from_graph(wf)
+        if not steps:
+            return {"ok": False, "error": "工作流无启用节点"}
+
+        chat = getattr(message, "chat", None)
+        chat_id = getattr(chat, "id", None)
+        chat_title = str(
+            getattr(chat, "title", None)
+            or getattr(chat, "first_name", None)
+            or getattr(chat, "username", None)
+            or chat_id
+            or ""
+        ).strip()
+        from_user = getattr(message, "from_user", None)
+        sender_name = ""
+        if from_user is not None:
+            first = str(getattr(from_user, "first_name", None) or "").strip()
+            last = str(getattr(from_user, "last_name", None) or "").strip()
+            sender_name = f"{first} {last}".strip() or (
+                f"@{getattr(from_user, 'username', '')}"
+                if getattr(from_user, "username", None)
+                else str(getattr(from_user, "id", ""))
+            )
+        msg_text = str(getattr(message, "text", None) or getattr(message, "caption", None) or "").strip()
+        msg_id = int(getattr(message, "id", 0) or 0)
+        msg_url = str(getattr(message, "link", None) or "").strip()
+        if not msg_url and chat is not None:
+            uname = getattr(chat, "username", None)
+            if uname and msg_id:
+                msg_url = f"https://t.me/{uname}/{msg_id}"
+            elif isinstance(chat_id, int) and str(chat_id).startswith("-100") and msg_id:
+                msg_url = f"https://t.me/c/{str(chat_id)[4:]}/{msg_id}"
+
+        trigger_vars: Dict[str, str] = {
+            "text": msg_text,
+            "keyword": str(match_info.get("keyword") or ""),
+            "match": str(match_info.get("match") or ""),
+            "group1": str(match_info.get("group1") or ""),
+            "sender": sender_name or "unknown",
+            "chat_title": chat_title or str(chat_id or ""),
+            "chat_id": str(chat_id or ""),
+            "url": msg_url,
+            "account": account_name,
+        }
+
+        logs: List[str] = []
+        started_at = utc_now_iso()
+        run_id = uuid.uuid4().hex[:12]
+
+        def _log(line: str) -> None:
+            ts = time.strftime("%H:%M:%S")
+            logs.append(f"[{ts}] [{account_name}] {line}")
+
+        _log(
+            f"监控命中关键词「{trigger_vars['keyword']}」| 来源: {trigger_vars['chat_title']} / {trigger_vars['sender']}"
+        )
+
+        ctx: Dict[str, Any] = {
+            "current_chat_id": chat_id,
+            "current_bot_username": getattr(chat, "username", None) if chat is not None else None,
+            "current_start_param": None,
+            "last_joined_chat_id": None,
+            "last_sent_msg_id": msg_id,
+            "last_callback_answer": "",
+            "extracted_values": [],
+            "trigger_message": message,
+            "trigger_vars": trigger_vars,
+            "me": None,
+        }
+
+        completed = 0
+        ok = True
+        err_msg = ""
+        try:
+            try:
+                if hasattr(client, "get_me"):
+                    ctx["me"] = await client.get_me()
+            except Exception:
+                ctx["me"] = None
+
+            for idx, step in enumerate(steps, start=1):
+                _log(f"节点 {idx}/{len(steps)}: {self._step_label(step)}")
+                max_retries = max(0, min(int(step.get("retry_count", 0) or 0), 3))
+                on_error = str(step.get("on_error") or "stop").strip().lower()
+                step_ok = False
+                last_exc: Optional[Exception] = None
+                for attempt in range(max_retries + 1):
+                    try:
+                        await self._execute_step(client, step, ctx, _log)
+                        step_ok = True
+                        break
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as step_exc:
+                        last_exc = step_exc
+                        if attempt < max_retries:
+                            _log(f"节点执行失败（{step_exc}），1.5s 后重试 ({attempt + 1}/{max_retries})...")
+                            await asyncio.sleep(1.5)
+                        else:
+                            break
+                if not step_ok:
+                    if on_error == "continue":
+                        _log(f"节点失败已忽略并继续: {last_exc}")
+                    else:
+                        raise last_exc or RuntimeError("监控动作执行失败")
+                completed += 1
+                after_delay = parse_delay_seconds(step.get("delay_after"), default=0.0)
+                if after_delay > 0:
+                    await asyncio.sleep(after_delay)
+            _log("监控动作执行完成 ✓")
+        except Exception as exc:
+            ok = False
+            err_msg = str(exc) or type(exc).__name__
+            _log(f"监控动作执行失败: {err_msg}")
+
+        finished_at = utc_now_iso()
+        extracted_summary = " | ".join(ctx.get("extracted_values") or []) or trigger_vars["match"]
+        snapshot = {
+            "run_id": run_id,
+            "state": "finished",
+            "success": ok,
+            "total_accounts": 1,
+            "success_count": 1 if ok else 0,
+            "failed_count": 0 if ok else 1,
+            "started_at": started_at,
+            "finished_at": finished_at,
+            "account_results": [
+                {
+                    "account_name": account_name,
+                    "status": "success" if ok else "failed",
+                    "error": err_msg,
+                    "extracted": extracted_summary[:120],
+                    "steps_completed": completed,
+                    "steps_total": len(steps),
+                    "started_at": started_at,
+                    "finished_at": finished_at,
+                }
+            ],
+            "logs": logs[-200:],
+        }
+        self._save_history_entry(wf["id"], snapshot)
+        return {"ok": ok, "error": err_msg, "completed": completed, "logs": logs}
 
     async def _call_tg_with_flood_retry(
         self,
@@ -2564,20 +2995,45 @@ class WorkflowService:
                 await asyncio.sleep(1.0)
 
         if step_type == "send_message":
-            chat_id, _ = await self._resolve_step_chat(
-                client, step.get("target", ""), ctx, log_fn
-            )
-            text = str(step["text"])
-            sent = await self._call_tg_with_flood_retry(
-                lambda: client.send_message(chat_id, text),
-                log_fn,
-                f"发送消息「{text[:30]}」",
-            )
+            raw_target = str(step.get("target") or "").strip()
+            if raw_target.lower() == "me":
+                chat_id = "me"
+            else:
+                chat_id, _ = await self._resolve_step_chat(
+                    client, raw_target, ctx, log_fn
+                )
+            trigger_vars = ctx.get("trigger_vars") or {}
+            text = _render_wf_template(str(step["text"]), trigger_vars)
+            send_kwargs: Dict[str, Any] = {}
+            trigger_msg = ctx.get("trigger_message")
+            if bool(step.get("reply_to_trigger", False)) and trigger_msg is not None:
+                trig_id = getattr(trigger_msg, "id", None)
+                if trig_id:
+                    send_kwargs["reply_to_message_id"] = int(trig_id)
+            if send_kwargs:
+                try:
+                    sent = await self._call_tg_with_flood_retry(
+                        lambda: client.send_message(chat_id, text, **send_kwargs),
+                        log_fn,
+                        f"发送消息「{text[:30]}」",
+                    )
+                except TypeError:
+                    sent = await self._call_tg_with_flood_retry(
+                        lambda: client.send_message(chat_id, text),
+                        log_fn,
+                        f"发送消息「{text[:30]}」",
+                    )
+            else:
+                sent = await self._call_tg_with_flood_retry(
+                    lambda: client.send_message(chat_id, text),
+                    log_fn,
+                    f"发送消息「{text[:30]}」",
+                )
             if sent is not None:
                 ctx["last_sent_msg_id"] = getattr(sent, "id", 0) or 0
             log_fn(f"已发送消息: {text}")
             wait_reply = float(step.get("wait_reply_seconds", 2) or 0)
-            if wait_reply > 0:
+            if wait_reply > 0 and chat_id != "me":
                 await asyncio.sleep(wait_reply)
                 try:
                     recent = await self._fetch_recent_messages(client, chat_id, limit=3)
@@ -2590,6 +3046,219 @@ class WorkflowService:
                             break
                 except Exception:
                     pass
+            return
+
+        if step_type == "forward_message":
+            target_chat_raw = str(step.get("target_chat") or "").strip()
+            target_peer = await self._resolve_peer_or_me(client, target_chat_raw, log_fn)
+            trigger_msg = ctx.get("trigger_message")
+            trigger_vars = ctx.get("trigger_vars") or {}
+            fwd_mode = str(step.get("mode") or "forward").strip().lower()
+            prefix = _render_wf_template(str(step.get("copy_prefix") or "").strip(), trigger_vars)
+
+            if trigger_msg is not None:
+                from_chat = getattr(getattr(trigger_msg, "chat", None), "id", None) or ctx.get("current_chat_id")
+                msg_id = int(getattr(trigger_msg, "id", 0) or 0)
+                if fwd_mode == "copy":
+                    raw_body = trigger_vars.get("text") or str(
+                        getattr(trigger_msg, "text", None) or getattr(trigger_msg, "caption", None) or ""
+                    )
+                    if prefix or not hasattr(client, "copy_message"):
+                        body = f"{prefix}\n{raw_body}".strip() if prefix else raw_body
+                        if not body:
+                            body = "[媒体消息]"
+                        await self._call_tg_with_flood_retry(
+                            lambda: client.send_message(target_peer, body[:4096]),
+                            log_fn,
+                            f"复制发送到 {target_chat_raw}",
+                        )
+                    else:
+                        await self._call_tg_with_flood_retry(
+                            lambda: client.copy_message(target_peer, from_chat, msg_id),
+                            log_fn,
+                            f"复制消息到 {target_chat_raw}",
+                        )
+                else:
+                    await self._call_tg_with_flood_retry(
+                        lambda: client.forward_messages(target_peer, from_chat, msg_id),
+                        log_fn,
+                        f"转发消息到 {target_chat_raw}",
+                    )
+                log_fn(f"已{'复制' if fwd_mode == 'copy' else '转发'}触发消息到 {target_chat_raw} ✓")
+                return
+
+            # Fallback when used in scheduled/manual workflow: forward latest non-self message from current chat
+            src_chat = ctx.get("current_chat_id")
+            if src_chat is None:
+                raise RuntimeError("「转发消息」缺少可转发的来源会话")
+            recent = await self._fetch_recent_messages(client, src_chat, limit=3)
+            target_msg = next(
+                (m for m in recent if not getattr(getattr(m, "from_user", None), "is_self", False)),
+                recent[0] if recent else None,
+            )
+            if target_msg is None:
+                raise RuntimeError("来源会话中没有可转发的消息")
+            msg_id = int(getattr(target_msg, "id", 0) or 0)
+            if fwd_mode == "copy":
+                body_text = str(getattr(target_msg, "text", None) or getattr(target_msg, "caption", None) or "")
+                composed = f"{prefix}\n{body_text}".strip() if prefix else body_text
+                await self._call_tg_with_flood_retry(
+                    lambda: client.send_message(target_peer, composed[:4096] or "[消息]"),
+                    log_fn,
+                    f"复制发送到 {target_chat_raw}",
+                )
+            else:
+                await self._call_tg_with_flood_retry(
+                    lambda: client.forward_messages(target_peer, src_chat, msg_id),
+                    log_fn,
+                    f"转发消息到 {target_chat_raw}",
+                )
+            log_fn(f"已转发消息 #{msg_id} 到 {target_chat_raw} ✓")
+            return
+
+        if step_type == "push_notify":
+            from backend.services.config import get_config_service
+            from backend.services.push_notifications import send_system_notification
+
+            trigger_vars = dict(ctx.get("trigger_vars") or {})
+            if ctx.get("extracted_values"):
+                trigger_vars["extracted"] = " | ".join(ctx["extracted_values"])
+            title = _render_wf_template(
+                str(step.get("title") or "TG-SignPulse 通知"), trigger_vars
+            )
+            body = _render_wf_template(
+                str(step.get("body") or "{text}"), trigger_vars
+            )
+            url = trigger_vars.get("url", "") if bool(step.get("include_url", True)) else ""
+            ch = str(step.get("channel") or "default").strip().lower()
+            ch_override = None if ch == "default" else ch
+            global_settings = get_config_service().get_global_settings()
+            await send_system_notification(
+                global_settings,
+                title=title,
+                body=body,
+                url=url,
+                channel_override=ch_override,
+            )
+            log_fn(f"已推送通知（渠道: {ch}）: {title} ✓")
+            return
+
+        if step_type == "reply_message":
+            trigger_msg = ctx.get("trigger_message")
+            chat_id = ctx.get("current_chat_id")
+            if trigger_msg is not None and chat_id is None:
+                chat_id = getattr(getattr(trigger_msg, "chat", None), "id", None)
+            if chat_id is None:
+                raise RuntimeError("「快捷回复」缺少目标会话")
+            trigger_vars = ctx.get("trigger_vars") or {}
+            text = _render_wf_template(str(step["text"]), trigger_vars).strip()
+            if not text:
+                raise RuntimeError("「快捷回复」渲染后内容为空")
+            reply_id = (
+                int(getattr(trigger_msg, "id", 0) or 0)
+                if bool(step.get("quote_trigger", True)) and trigger_msg is not None
+                else 0
+            )
+            if reply_id:
+                try:
+                    sent = await self._call_tg_with_flood_retry(
+                        lambda: client.send_message(chat_id, text, reply_to_message_id=reply_id),
+                        log_fn,
+                        f"快捷回复「{text[:30]}」",
+                    )
+                except TypeError:
+                    sent = await self._call_tg_with_flood_retry(
+                        lambda: client.send_message(chat_id, text),
+                        log_fn,
+                        f"快捷回复「{text[:30]}」",
+                    )
+            else:
+                sent = await self._call_tg_with_flood_retry(
+                    lambda: client.send_message(chat_id, text),
+                    log_fn,
+                    f"快捷回复「{text[:30]}」",
+                )
+            if sent is not None:
+                ctx["last_sent_msg_id"] = getattr(sent, "id", 0) or 0
+            log_fn(f"已快捷回复: {text[:80]} ✓")
+            return
+
+        if step_type == "ai_reply":
+            ai_tools = self._get_ai_tools()
+            if ai_tools is None:
+                raise RuntimeError("「AI 处理」需要先在系统设置中配置 OpenAI 兼容 API Key")
+            trigger_vars = ctx.get("trigger_vars") or {}
+            prompt = _render_wf_template(str(step.get("prompt") or ""), trigger_vars)
+            source_text = trigger_vars.get("text") or ""
+            if not source_text and ctx.get("current_chat_id") is not None:
+                recent = await self._fetch_recent_messages(client, ctx["current_chat_id"], limit=2)
+                if recent:
+                    source_text = str(
+                        getattr(recent[0], "text", None) or getattr(recent[0], "caption", None) or ""
+                    )
+            full_prompt = f"{prompt}\n\n消息内容：\n{source_text}" if source_text else prompt
+            ai_result = ""
+            if hasattr(ai_tools, "get_reply"):
+                ai_result = str(await ai_tools.get_reply(full_prompt) or "").strip()
+            elif hasattr(ai_tools, "chat"):
+                ai_result = str(await ai_tools.chat(full_prompt) or "").strip()
+            else:
+                raise RuntimeError("AI 工具实例不支持文本生成方法")
+            if not ai_result:
+                raise RuntimeError("AI 返回空内容")
+
+            ctx.setdefault("extracted_values", []).append(ai_result[:120])
+            action = str(step.get("action") or "push").strip().lower()
+            if action == "reply":
+                chat_id = ctx.get("current_chat_id")
+                if chat_id is None:
+                    raise RuntimeError("「AI 处理」回复缺少目标会话")
+                trigger_msg = ctx.get("trigger_message")
+                reply_id = (
+                    int(getattr(trigger_msg, "id", 0) or 0)
+                    if bool(step.get("quote_trigger", True)) and trigger_msg is not None
+                    else 0
+                )
+                if reply_id:
+                    try:
+                        await self._call_tg_with_flood_retry(
+                            lambda: client.send_message(chat_id, ai_result[:4096], reply_to_message_id=reply_id),
+                            log_fn,
+                            "AI 回复消息",
+                        )
+                    except TypeError:
+                        await self._call_tg_with_flood_retry(
+                            lambda: client.send_message(chat_id, ai_result[:4096]),
+                            log_fn,
+                            "AI 回复消息",
+                        )
+                else:
+                    await self._call_tg_with_flood_retry(
+                        lambda: client.send_message(chat_id, ai_result[:4096]),
+                        log_fn,
+                        "AI 回复消息",
+                    )
+                log_fn(f"AI 已生成并回复: {ai_result[:80]} ✓")
+            elif action == "forward":
+                target_chat_raw = str(step.get("target_chat") or "me").strip()
+                target_peer = await self._resolve_peer_or_me(client, target_chat_raw, log_fn)
+                await self._call_tg_with_flood_retry(
+                    lambda: client.send_message(target_peer, ai_result[:4096]),
+                    log_fn,
+                    f"AI 发送结果到 {target_chat_raw}",
+                )
+                log_fn(f"AI 已发送处理结果到 {target_chat_raw} ✓")
+            else:
+                from backend.services.config import get_config_service
+                from backend.services.push_notifications import send_system_notification
+
+                await send_system_notification(
+                    get_config_service().get_global_settings(),
+                    title=f"AI 监控摘要 · {trigger_vars.get('chat_title') or 'TG-SignPulse'}",
+                    body=ai_result,
+                    url=trigger_vars.get("url", ""),
+                )
+                log_fn(f"AI 已生成并推送通知: {ai_result[:80]} ✓")
             return
 
         if step_type == "click_button":

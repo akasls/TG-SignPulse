@@ -970,7 +970,24 @@ export type WorkflowStepType =
   | "send_message"
   | "click_button"
   | "check_result"
-  | "wait";
+  | "wait"
+  | "forward_message"
+  | "push_notify"
+  | "reply_message"
+  | "ai_reply";
+
+export type WorkflowCategory = "scheduled" | "monitor" | "workflow";
+
+export interface WorkflowMonitorConfig {
+  listen_chats: string;
+  keywords: string;
+  exclude_keywords: string;
+  match_mode: "contains" | "exact" | "regex";
+  case_sensitive: boolean;
+  ignore_self: boolean;
+  ignore_bots: boolean;
+  cooldown_seconds: number;
+}
 
 export interface WorkflowEdge {
   id: string;
@@ -1014,9 +1031,24 @@ export interface WorkflowStep {
   extract_regex?: string;
   // send_message
   text?: string;
+  reply_to_trigger?: boolean;
   // click_button
   button_text?: string;
   optional?: boolean;
+  // forward_message
+  target_chat?: string;
+  mode?: "forward" | "copy";
+  copy_prefix?: string;
+  // push_notify
+  channel?: "default" | "telegram" | "bark" | "webhook";
+  title?: string;
+  body?: string;
+  include_url?: boolean;
+  // reply_message
+  quote_trigger?: boolean;
+  // ai_reply
+  prompt?: string;
+  action?: "reply" | "forward" | "push";
   // wait (legacy)
   seconds?: string;
 }
@@ -1032,12 +1064,13 @@ export interface WorkflowLastRun {
   finished_at?: string | null;
 }
 
-export type WorkflowTriggerMode = "manual" | "daily" | "range";
+export type WorkflowTriggerMode = "manual" | "daily" | "range" | "monitor";
 
 export interface WorkflowItem {
   id: string;
   name: string;
   description: string;
+  category?: WorkflowCategory;
   target_bot?: string;
   auto_start_target?: boolean;
   account_names: string[];
@@ -1046,6 +1079,8 @@ export interface WorkflowItem {
   schedule_time?: string;
   range_start?: string;
   range_end?: string;
+  monitor_config?: WorkflowMonitorConfig;
+  monitor_active?: boolean;
   enabled?: boolean;
   steps: WorkflowStep[];
   edges?: WorkflowEdge[];
@@ -1110,6 +1145,7 @@ export interface WorkflowHistoryItem {
 export interface SaveWorkflowPayload {
   name: string;
   description?: string;
+  category?: WorkflowCategory;
   target_bot?: string;
   auto_start_target?: boolean;
   account_names: string[];
@@ -1118,6 +1154,7 @@ export interface SaveWorkflowPayload {
   schedule_time?: string;
   range_start?: string;
   range_end?: string;
+  monitor_config?: WorkflowMonitorConfig;
   enabled?: boolean;
   steps: WorkflowStep[];
   edges?: WorkflowEdge[];

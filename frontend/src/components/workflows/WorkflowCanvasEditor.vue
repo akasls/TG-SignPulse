@@ -25,14 +25,20 @@ import {
   Copy,
   Shuffle,
   Hand,
+  Radio,
+  Forward,
+  Bell,
+  Reply,
 } from 'lucide-vue-next'
 import MultiSelect from '../MultiSelect.vue'
 import {
   createWorkflow,
   updateWorkflow,
   listAccounts,
+  type WorkflowCategory,
   type WorkflowEdge,
   type WorkflowItem,
+  type WorkflowMonitorConfig,
   type WorkflowStep,
   type WorkflowStepType,
   type WorkflowTriggerMode,
@@ -45,6 +51,7 @@ const toast = useToast()
 
 const props = defineProps<{
   workflow?: WorkflowItem | null
+  initialCategory?: WorkflowCategory
 }>()
 
 const emit = defineEmits<{
@@ -62,6 +69,7 @@ const COL_GAP = 256
 // Workflow metadata + Start Trigger
 const name = ref('')
 const description = ref('')
+const category = ref<WorkflowCategory>('workflow')
 const targetBot = ref('')
 const autoStartTarget = ref(false)
 const accounts = ref<string[]>([])
@@ -73,8 +81,20 @@ const scheduleTime = ref('08:00')
 const rangeStart = ref('08:00')
 const rangeEnd = ref('09:30')
 const scheduleEnabled = ref(true)
+const monitorConfig = ref<WorkflowMonitorConfig>({
+  listen_chats: '',
+  keywords: '',
+  exclude_keywords: '',
+  match_mode: 'contains',
+  case_sensitive: false,
+  ignore_self: true,
+  ignore_bots: false,
+  cooldown_seconds: 3,
+})
 const saving = ref(false)
 const errorMsg = ref('')
+
+const isMonitorMode = computed(() => triggerMode.value === 'monitor' || category.value === 'monitor')
 
 // Canvas graph state
 const triggerPos = ref({ x: 40, y: 140 })
@@ -133,7 +153,7 @@ interface NodeMeta {
   hintEn: string
 }
 
-const nodePalette: NodeMeta[] = [
+const allNodeMetas: NodeMeta[] = [
   {
     type: 'click_button',
     icon: MousePointerClick,
@@ -147,8 +167,40 @@ const nodePalette: NodeMeta[] = [
     icon: Send,
     colorBar: 'bg-gray-900 dark:bg-gray-200',
     iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
-    hintZh: '发送 /start、/checkin 或任意消息',
+    hintZh: '发送 /start、/checkin 或任意消息（支持变量）',
     hintEn: 'Send /start, /checkin or any text',
+  },
+  {
+    type: 'forward_message',
+    icon: Forward,
+    colorBar: 'bg-gray-900 dark:bg-gray-200',
+    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    hintZh: '将命中消息或最新回复转发/复制到目标群、频道或 me 收藏夹',
+    hintEn: 'Forward or copy message to target chat or Saved Messages (me)',
+  },
+  {
+    type: 'push_notify',
+    icon: Bell,
+    colorBar: 'bg-gray-900 dark:bg-gray-200',
+    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    hintZh: '推送到 Telegram Bot / Bark / Webhook 通知中心',
+    hintEn: 'Push alert via Telegram Bot, Bark, or Webhook',
+  },
+  {
+    type: 'reply_message',
+    icon: Reply,
+    colorBar: 'bg-gray-900 dark:bg-gray-200',
+    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    hintZh: '在当前会话直接回复触发消息（支持抢口令/跟发变量）',
+    hintEn: 'Quickly reply to triggered message in current chat',
+  },
+  {
+    type: 'ai_reply',
+    icon: Sparkles,
+    colorBar: 'bg-gray-900 dark:bg-gray-200',
+    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    hintZh: '调用 AI 总结/提取信息或智能生成回复并转发/推送',
+    hintEn: 'Process message with AI to reply, forward, or push',
   },
   {
     type: 'verify_group',
@@ -171,10 +223,17 @@ const nodePalette: NodeMeta[] = [
     icon: CheckCircle2,
     colorBar: 'bg-gray-900 dark:bg-gray-200',
     iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
-    hintZh: '检查回复关键词判断任务成功还是失败',
-    hintEn: 'Verify reply keywords to judge pass/fail',
+    hintZh: '检查回复关键词判断任务成功还是失败，并可正则提取积分',
+    hintEn: 'Verify reply keywords & extract values via regex',
   },
 ]
+
+const nodePalette = computed<NodeMeta[]>(() => {
+  const order: WorkflowStepType[] = isMonitorMode.value
+    ? ['forward_message', 'push_notify', 'reply_message', 'ai_reply', 'click_button', 'send_message', 'join_chat']
+    : ['click_button', 'send_message', 'verify_group', 'join_chat', 'check_result', 'push_notify', 'forward_message']
+  return order.map((tp) => allNodeMetas.find((m) => m.type === tp)!).filter(Boolean)
+})
 
 // Fallback metadata for legacy saved workflows (backward compatibility)
 const legacyNodeMeta: Record<string, NodeMeta> = {
@@ -205,17 +264,46 @@ const legacyNodeMeta: Record<string, NodeMeta> = {
 }
 
 const getMeta = (type: WorkflowStepType): NodeMeta =>
-  nodePalette.find((p) => p.type === type) || legacyNodeMeta[type] || nodePalette[0]
+  allNodeMetas.find((p) => p.type === type) || legacyNodeMeta[type] || allNodeMetas[0]
 
 const makeId = () => `n_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
 
 const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140): WorkflowStep => {
-  const base: WorkflowStep = { id: makeId(), type, enabled: true, delay_after: '', x, y }
+  const base: WorkflowStep = {
+    id: makeId(),
+    type,
+    enabled: true,
+    delay_after: '',
+    retry_count: 0,
+    on_error: 'stop',
+    x,
+    y,
+  }
   switch (type) {
     case 'click_button':
       return { ...base, button_text: '', target: '', wait_timeout: 15, optional: false }
     case 'send_message':
-      return { ...base, text: '', target: '', wait_reply_seconds: 2 }
+      return { ...base, text: '', target: '', wait_reply_seconds: 2, reply_to_trigger: false }
+    case 'forward_message':
+      return { ...base, target_chat: 'me', mode: 'forward', copy_prefix: '' }
+    case 'push_notify':
+      return {
+        ...base,
+        channel: 'default',
+        title: 'TG-SignPulse 监控命中',
+        body: '命中关键词「{keyword}」\n来源：{chat_title} / {sender}\n内容：{text}',
+        include_url: true,
+      }
+    case 'reply_message':
+      return { ...base, text: '', quote_trigger: true }
+    case 'ai_reply':
+      return {
+        ...base,
+        prompt: '请用简洁中文总结该消息核心信息，若包含兑换码/链接请一并提取：',
+        action: 'push',
+        target_chat: 'me',
+        quote_trigger: true,
+      }
     case 'verify_group':
       return {
         ...base,
@@ -246,6 +334,7 @@ const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140): WorkflowSt
         target: '',
         success_keywords: '成功, 已签到',
         failure_keywords: '失败, 错误',
+        extract_regex: '',
         wait_timeout: 8,
       }
     case 'start_bot':
@@ -389,10 +478,27 @@ const initCanvas = async () => {
     autoStartTarget.value = Boolean(props.workflow.auto_start_target)
     accountInterval.value = props.workflow.account_interval || '2-5'
     triggerMode.value = props.workflow.trigger_mode || 'manual'
+    category.value =
+      props.workflow.category ||
+      (triggerMode.value === 'monitor'
+        ? 'monitor'
+        : triggerMode.value === 'daily' || triggerMode.value === 'range'
+          ? 'scheduled'
+          : 'workflow')
     scheduleTime.value = props.workflow.schedule_time || '08:00'
     rangeStart.value = props.workflow.range_start || '08:00'
     rangeEnd.value = props.workflow.range_end || '09:30'
     scheduleEnabled.value = props.workflow.enabled !== false
+    monitorConfig.value = {
+      listen_chats: props.workflow.monitor_config?.listen_chats || '',
+      keywords: props.workflow.monitor_config?.keywords || '',
+      exclude_keywords: props.workflow.monitor_config?.exclude_keywords || '',
+      match_mode: props.workflow.monitor_config?.match_mode || 'contains',
+      case_sensitive: Boolean(props.workflow.monitor_config?.case_sensitive),
+      ignore_self: props.workflow.monitor_config?.ignore_self !== false,
+      ignore_bots: Boolean(props.workflow.monitor_config?.ignore_bots),
+      cooldown_seconds: props.workflow.monitor_config?.cooldown_seconds ?? 3,
+    }
     const accs = props.workflow.account_names || ['*']
     if (accs.includes('*')) {
       allAccountsMode.value = true
@@ -405,6 +511,8 @@ const initCanvas = async () => {
     const cloned = (props.workflow.steps || []).map((s, idx) => ({
       ...s,
       delay_after: s.delay_after || '',
+      retry_count: s.retry_count ?? 0,
+      on_error: s.on_error || 'stop',
       x: s.x ?? 40 + (idx + 1) * COL_GAP,
       y: s.y ?? 140,
     }))
@@ -415,16 +523,29 @@ const initCanvas = async () => {
         : buildLinearEdges(cloned)
     selectedNodeId.value = window.innerWidth >= 1024 ? cloned[0]?.id || 'trigger' : null
   } else {
+    const initCat: WorkflowCategory = props.initialCategory || 'workflow'
+    category.value = initCat
     name.value = ''
     description.value = ''
     targetBot.value = ''
     autoStartTarget.value = false
     accountInterval.value = '2-5'
-    triggerMode.value = 'manual'
+    triggerMode.value =
+      initCat === 'monitor' ? 'monitor' : initCat === 'scheduled' ? 'daily' : 'manual'
     scheduleTime.value = '08:00'
     rangeStart.value = '08:00'
     rangeEnd.value = '09:30'
     scheduleEnabled.value = true
+    monitorConfig.value = {
+      listen_chats: '',
+      keywords: '',
+      exclude_keywords: '',
+      match_mode: 'contains',
+      case_sensitive: false,
+      ignore_self: true,
+      ignore_bots: false,
+      cooldown_seconds: 3,
+    }
     allAccountsMode.value = true
     selectedAccounts.value = [...accounts.value]
     nodes.value = []
@@ -806,18 +927,48 @@ const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolea
       if (ok) return { text: `包含: ${ok}`, needsConfig: false }
       return { text: `不含: ${fail}`, needsConfig: false }
     }
+    case 'forward_message': {
+      const tgt = (node.target_chat || '').trim()
+      if (!tgt) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
+      const modeLabel = node.mode === 'copy' ? '复制至' : '转发至'
+      return { text: `${modeLabel} ${tgt === 'me' ? '收藏夹(me)' : tgt}`, needsConfig: false }
+    }
+    case 'push_notify': {
+      const title = (node.title || '').trim() || '系统通知'
+      return { text: `[${node.channel || 'default'}] ${title}`, needsConfig: false }
+    }
+    case 'reply_message': {
+      const txt = (node.text || '').trim()
+      if (!txt) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
+      return { text: `${node.quote_trigger !== false ? '引用回复' : '跟发'}: ${txt}`, needsConfig: false }
+    }
+    case 'ai_reply': {
+      const prompt = (node.prompt || '').trim()
+      if (!prompt) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
+      const act = node.action === 'reply' ? '回复' : node.action === 'forward' ? '转发' : '推送'
+      return { text: `AI ${act} · ${prompt}`, needsConfig: false }
+    }
     case 'wait':
       return { text: `等 ${node.seconds || '2'} 秒`, needsConfig: false }
   }
 }
 
 const triggerTargetDisplay = computed(() => {
+  if (triggerMode.value === 'monitor') {
+    const kws = monitorConfig.value.keywords.trim()
+    if (!kws) return locale.value === 'zh' ? '点击设置监控关键词' : 'Click to set monitor keywords'
+    const first = kws.split(/[\n,，]+/).map((s) => s.trim()).filter(Boolean)
+    return first.length > 1 ? `监控: ${first[0]} 等 ${first.length} 词` : `监控: ${first[0]}`
+  }
   const raw = targetBot.value.trim()
   if (!raw) return locale.value === 'zh' ? '点击设置目标机器人' : 'Click to set target bot'
   return raw.replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '@').replace(/^@@+/, '@').split('?')[0]
 })
 
 const triggerScheduleLabel = computed(() => {
+  if (triggerMode.value === 'monitor') {
+    return locale.value === 'zh' ? '实时监控' : 'Monitor'
+  }
   if (triggerMode.value === 'daily') {
     return `${t('workflows.trigger.badgeDaily')} ${scheduleTime.value}`
   }
@@ -835,10 +986,18 @@ const triggerAccountSummary = computed(() => {
 })
 
 const triggerIcon = computed(() => {
+  if (triggerMode.value === 'monitor') return Radio
   if (triggerMode.value === 'daily') return Clock
   if (triggerMode.value === 'range') return Shuffle
   return Hand
 })
+
+const selectTriggerMode = (mode: WorkflowTriggerMode) => {
+  triggerMode.value = mode
+  if (mode === 'monitor') category.value = 'monitor'
+  else if (mode === 'daily' || mode === 'range') category.value = 'scheduled'
+  else category.value = 'workflow'
+}
 
 const submit = async (runAfter: boolean) => {
   errorMsg.value = ''
@@ -848,20 +1007,39 @@ const submit = async (runAfter: boolean) => {
     return
   }
 
+  if (triggerMode.value === 'monitor' && !monitorConfig.value.keywords.trim()) {
+    errorMsg.value = locale.value === 'zh' ? '请先在左侧触发节点填写监控关键词' : 'Please set monitor keywords in Trigger node'
+    selectedNodeId.value = 'trigger'
+    return
+  }
+
   if (!name.value.trim()) {
-    const rawTarget = targetBot.value.trim()
-    if (rawTarget) {
-      const cleaned = rawTarget.replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '').split('?')[0].replace(/^@/, '')
-      name.value = cleaned ? `${cleaned} 任务` : `任务_${new Date().toLocaleTimeString('en-GB', { hour12: false })}`
+    if (triggerMode.value === 'monitor') {
+      const firstKw = monitorConfig.value.keywords.split(/[\n,，]+/).map((s) => s.trim()).filter(Boolean)[0] || ''
+      name.value = firstKw ? `监控_${firstKw.slice(0, 16)}` : `监控_${new Date().toLocaleTimeString('en-GB', { hour12: false })}`
     } else {
-      name.value = `任务_${new Date().toLocaleTimeString('en-GB', { hour12: false })}`
+      const rawTarget = targetBot.value.trim()
+      if (rawTarget) {
+        const cleaned = rawTarget.replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '').split('?')[0].replace(/^@/, '')
+        name.value = cleaned ? `${cleaned} 任务` : `任务_${new Date().toLocaleTimeString('en-GB', { hour12: false })}`
+      } else {
+        name.value = `任务_${new Date().toLocaleTimeString('en-GB', { hour12: false })}`
+      }
     }
   }
+
+  const finalCategory: WorkflowCategory =
+    triggerMode.value === 'monitor'
+      ? 'monitor'
+      : triggerMode.value === 'daily' || triggerMode.value === 'range'
+        ? 'scheduled'
+        : 'workflow'
 
   const token = localStorage.getItem('tg-signer-token') || ''
   const payload = {
     name: name.value.trim(),
     description: description.value.trim(),
+    category: finalCategory,
     target_bot: targetBot.value.trim(),
     auto_start_target: autoStartTarget.value,
     account_names: allAccountsMode.value ? ['*'] : selectedAccounts.value,
@@ -870,6 +1048,7 @@ const submit = async (runAfter: boolean) => {
     schedule_time: scheduleTime.value || '08:00',
     range_start: rangeStart.value || '08:00',
     range_end: rangeEnd.value || '09:30',
+    monitor_config: monitorConfig.value,
     enabled: scheduleEnabled.value,
     steps: ordered,
     edges: edges.value,
@@ -881,7 +1060,7 @@ const submit = async (runAfter: boolean) => {
       ? await updateWorkflow(token, props.workflow.id, payload)
       : await createWorkflow(token, payload)
     toast.success(props.workflow ? t('workflows.updated') : t('workflows.created'))
-    emit('saved', saved, runAfter)
+    emit('saved', saved, triggerMode.value === 'monitor' ? false : runAfter)
   } catch (e: any) {
     errorMsg.value = e.message || t('taskModal.saveFailed')
     toast.error(errorMsg.value)
@@ -937,12 +1116,13 @@ const submit = async (runAfter: boolean) => {
 
         <button
           type="button"
-          @click="submit(true)"
+          @click="submit(triggerMode !== 'monitor')"
           :disabled="saving"
           class="inline-flex items-center gap-1 sm:gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3.5 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors disabled:opacity-50"
         >
-          <Play class="w-3.5 h-3.5" />
-          <span>{{ t('workflows.saveAndRun') }}</span>
+          <Radio v-if="triggerMode === 'monitor'" class="w-3.5 h-3.5" />
+          <Play v-else class="w-3.5 h-3.5" />
+          <span>{{ triggerMode === 'monitor' ? (locale === 'zh' ? '保存并启用监控' : 'Save & Monitor') : t('workflows.saveAndRun') }}</span>
         </button>
       </div>
     </div>
@@ -1474,111 +1654,195 @@ const submit = async (runAfter: boolean) => {
           </div>
 
           <div class="p-4 space-y-4 overflow-y-auto flex-1 text-left">
-            <!-- Target Bot / Chat (No separate Open Bot node needed) -->
+            <!-- 4 Clean Trigger Mode Cards (Scheduled Daily / Scheduled Random / Monitor / Manual Workflow) -->
             <div class="space-y-1.5">
-              <label class="text-xs font-medium text-gray-700 dark:text-gray-300">{{ t('workflows.targetBot') }}</label>
-              <input
-                v-model="targetBot"
-                :placeholder="t('workflows.targetBotPlaceholder')"
-                class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
-              />
-              <p class="text-[10px] text-gray-500 leading-relaxed">{{ t('workflows.targetBotHint') }}</p>
-              <label class="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none pt-1">
-                <input type="checkbox" v-model="autoStartTarget" class="mt-0.5 accent-gray-900 dark:accent-gray-100" />
-                <span class="leading-snug">{{ t('workflows.autoStartTarget') }}</span>
+              <label class="text-xs font-medium text-gray-700 dark:text-gray-300">{{ locale === 'zh' ? '任务触发方式' : 'Trigger Type' }}</label>
+              <div class="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  @click="selectTriggerMode('daily')"
+                  class="text-left p-2 border transition-colors flex items-center gap-2"
+                  :class="
+                    triggerMode === 'daily'
+                      ? 'border-gray-900 dark:border-gray-100 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950'
+                      : 'border-gray-200 dark:border-gray-800 text-gray-700 dark:text-gray-300 hover:border-gray-400'
+                  "
+                >
+                  <Clock class="w-3.5 h-3.5 shrink-0" />
+                  <span class="text-xs font-medium truncate">{{ locale === 'zh' ? '每日定时' : 'Daily' }}</span>
+                </button>
+                <button
+                  type="button"
+                  @click="selectTriggerMode('range')"
+                  class="text-left p-2 border transition-colors flex items-center gap-2"
+                  :class="
+                    triggerMode === 'range'
+                      ? 'border-gray-900 dark:border-gray-100 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950'
+                      : 'border-gray-200 dark:border-gray-800 text-gray-700 dark:text-gray-300 hover:border-gray-400'
+                  "
+                >
+                  <Shuffle class="w-3.5 h-3.5 shrink-0" />
+                  <span class="text-xs font-medium truncate">{{ locale === 'zh' ? '随机时段' : 'Random' }}</span>
+                </button>
+                <button
+                  type="button"
+                  @click="selectTriggerMode('monitor')"
+                  class="text-left p-2 border transition-colors flex items-center gap-2"
+                  :class="
+                    triggerMode === 'monitor'
+                      ? 'border-gray-900 dark:border-gray-100 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950'
+                      : 'border-gray-200 dark:border-gray-800 text-gray-700 dark:text-gray-300 hover:border-gray-400'
+                  "
+                >
+                  <Radio class="w-3.5 h-3.5 shrink-0" />
+                  <span class="text-xs font-medium truncate">{{ locale === 'zh' ? '关键词监控' : 'Monitor' }}</span>
+                </button>
+                <button
+                  type="button"
+                  @click="selectTriggerMode('manual')"
+                  class="text-left p-2 border transition-colors flex items-center gap-2"
+                  :class="
+                    triggerMode === 'manual'
+                      ? 'border-gray-900 dark:border-gray-100 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950'
+                      : 'border-gray-200 dark:border-gray-800 text-gray-700 dark:text-gray-300 hover:border-gray-400'
+                  "
+                >
+                  <Hand class="w-3.5 h-3.5 shrink-0" />
+                  <span class="text-xs font-medium truncate">{{ locale === 'zh' ? '手动工作流' : 'Manual' }}</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Monitor Trigger Settings -->
+            <template v-if="triggerMode === 'monitor'">
+              <div class="space-y-3 pt-2 border-t border-gray-100 dark:border-gray-800/60">
+                <div class="space-y-1.5">
+                  <label class="text-xs font-medium text-gray-700 dark:text-gray-300">{{ locale === 'zh' ? '监听群组 / 频道（选填）' : 'Listen Chats (Optional)' }}</label>
+                  <textarea
+                    v-model="monitorConfig.listen_chats"
+                    rows="2"
+                    :placeholder="locale === 'zh' ? '每行一个 @用户名、链接或 Chat ID；留空监听全部会话' : 'One @username, link or Chat ID per line; blank = all chats'"
+                    class="w-full p-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                  ></textarea>
+                </div>
+
+                <div class="space-y-1.5">
+                  <label class="text-xs font-medium text-gray-700 dark:text-gray-300">{{ locale === 'zh' ? '触发关键词 / 正则' : 'Trigger Keywords / Regex' }}</label>
+                  <textarea
+                    v-model="monitorConfig.keywords"
+                    rows="2"
+                    :placeholder="locale === 'zh' ? '逗号或换行分隔，如：抽奖, 红包, 兑换码' : 'Comma or newline separated keywords'"
+                    class="w-full p-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                  ></textarea>
+                </div>
+
+                <div class="space-y-1.5">
+                  <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '屏蔽关键词（选填）' : 'Exclude Keywords (Optional)' }}</label>
+                  <input
+                    v-model="monitorConfig.exclude_keywords"
+                    :placeholder="locale === 'zh' ? '命中这些词时不触发，如：广告, 已结束' : 'Skip if contains any of these'"
+                    class="w-full h-8 px-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                  />
+                </div>
+
+                <div class="grid grid-cols-2 gap-2">
+                  <div class="space-y-1">
+                    <label class="text-[11px] text-gray-500">{{ locale === 'zh' ? '匹配模式' : 'Match Mode' }}</label>
+                    <select
+                      v-model="monitorConfig.match_mode"
+                      class="w-full h-8 px-2 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none"
+                    >
+                      <option value="contains">{{ locale === 'zh' ? '包含匹配' : 'Contains' }}</option>
+                      <option value="exact">{{ locale === 'zh' ? '精确匹配' : 'Exact' }}</option>
+                      <option value="regex">{{ locale === 'zh' ? '正则匹配' : 'Regex' }}</option>
+                    </select>
+                  </div>
+                  <div class="space-y-1">
+                    <label class="text-[11px] text-gray-500">{{ locale === 'zh' ? '冷却时间 (秒)' : 'Cooldown (s)' }}</label>
+                    <input
+                      v-model.number="monitorConfig.cooldown_seconds"
+                      type="number"
+                      min="0"
+                      max="3600"
+                      class="w-full h-8 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div class="flex flex-wrap gap-x-4 gap-y-2 text-xs text-gray-700 dark:text-gray-300">
+                  <label class="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" v-model="monitorConfig.ignore_self" class="accent-gray-900 dark:accent-gray-100" />
+                    <span>{{ locale === 'zh' ? '忽略自己消息' : 'Ignore self' }}</span>
+                  </label>
+                  <label class="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" v-model="monitorConfig.ignore_bots" class="accent-gray-900 dark:accent-gray-100" />
+                    <span>{{ locale === 'zh' ? '忽略机器人' : 'Ignore bots' }}</span>
+                  </label>
+                  <label class="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" v-model="monitorConfig.case_sensitive" class="accent-gray-900 dark:accent-gray-100" />
+                    <span>{{ locale === 'zh' ? '区分大小写' : 'Case sensitive' }}</span>
+                  </label>
+                </div>
+
+                <label class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none pt-1">
+                  <input type="checkbox" v-model="scheduleEnabled" class="accent-gray-900 dark:accent-gray-100" />
+                  <span>{{ locale === 'zh' ? '启用实时监控' : 'Enable live monitoring' }}</span>
+                </label>
+              </div>
+            </template>
+
+            <!-- Scheduled / Manual Target Bot & Time Pickers -->
+            <template v-else>
+              <div class="space-y-1.5 pt-2 border-t border-gray-100 dark:border-gray-800/60">
+                <label class="text-xs font-medium text-gray-700 dark:text-gray-300">{{ t('workflows.targetBot') }}</label>
+                <input
+                  v-model="targetBot"
+                  :placeholder="t('workflows.targetBotPlaceholder')"
+                  class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                />
+                <p class="text-[10px] text-gray-500 leading-relaxed">{{ t('workflows.targetBotHint') }}</p>
+                <label class="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none pt-1">
+                  <input type="checkbox" v-model="autoStartTarget" class="mt-0.5 accent-gray-900 dark:accent-gray-100" />
+                  <span class="leading-snug">{{ t('workflows.autoStartTarget') }}</span>
+                </label>
+              </div>
+
+              <div v-if="triggerMode === 'daily'" class="space-y-1.5">
+                <label class="text-xs text-gray-500">{{ t('workflows.trigger.time') }}</label>
+                <input
+                  v-model="scheduleTime"
+                  type="time"
+                  class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                />
+              </div>
+
+              <div v-else-if="triggerMode === 'range'" class="grid grid-cols-2 gap-2.5">
+                <div class="space-y-1">
+                  <label class="text-[11px] text-gray-500">{{ t('workflows.trigger.startTime') }}</label>
+                  <input
+                    v-model="rangeStart"
+                    type="time"
+                    class="w-full h-9 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                  />
+                </div>
+                <div class="space-y-1">
+                  <label class="text-[11px] text-gray-500">{{ t('workflows.trigger.endTime') }}</label>
+                  <input
+                    v-model="rangeEnd"
+                    type="time"
+                    class="w-full h-9 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                  />
+                </div>
+              </div>
+
+              <label
+                v-if="triggerMode !== 'manual'"
+                class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none"
+              >
+                <input type="checkbox" v-model="scheduleEnabled" class="accent-gray-900 dark:accent-gray-100" />
+                <span>{{ t('workflows.trigger.enabled') }}</span>
               </label>
-            </div>
-
-            <!-- 3 Simple Trigger Mode Cards -->
-            <div class="space-y-2 pt-3 border-t border-gray-100 dark:border-gray-800/60">
-              <button
-                type="button"
-                @click="triggerMode = 'manual'"
-                class="w-full text-left p-2.5 border transition-colors flex items-start gap-2.5"
-                :class="
-                  triggerMode === 'manual'
-                    ? 'border-gray-900 dark:border-gray-100 bg-gray-50 dark:bg-gray-800/70'
-                    : 'border-gray-200 dark:border-gray-800 hover:border-gray-400'
-                "
-              >
-                <Hand class="w-4 h-4 mt-0.5 shrink-0 text-gray-600 dark:text-gray-300" />
-                <div>
-                  <div class="text-xs font-medium text-gray-900 dark:text-gray-100">{{ t('workflows.trigger.manual') }}</div>
-                  <div class="text-[11px] text-gray-500 mt-0.5">{{ t('workflows.trigger.manualDesc') }}</div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                @click="triggerMode = 'daily'"
-                class="w-full text-left p-2.5 border transition-colors flex items-start gap-2.5"
-                :class="
-                  triggerMode === 'daily'
-                    ? 'border-gray-900 dark:border-gray-100 bg-gray-50 dark:bg-gray-800/70'
-                    : 'border-gray-200 dark:border-gray-800 hover:border-gray-400'
-                "
-              >
-                <Clock class="w-4 h-4 mt-0.5 shrink-0 text-sky-500" />
-                <div>
-                  <div class="text-xs font-medium text-gray-900 dark:text-gray-100">{{ t('workflows.trigger.daily') }}</div>
-                  <div class="text-[11px] text-gray-500 mt-0.5">{{ t('workflows.trigger.dailyDesc') }}</div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                @click="triggerMode = 'range'"
-                class="w-full text-left p-2.5 border transition-colors flex items-start gap-2.5"
-                :class="
-                  triggerMode === 'range'
-                    ? 'border-gray-900 dark:border-gray-100 bg-gray-50 dark:bg-gray-800/70'
-                    : 'border-gray-200 dark:border-gray-800 hover:border-gray-400'
-                "
-              >
-                <Shuffle class="w-4 h-4 mt-0.5 shrink-0 text-emerald-500" />
-                <div>
-                  <div class="text-xs font-medium text-gray-900 dark:text-gray-100">{{ t('workflows.trigger.range') }}</div>
-                  <div class="text-[11px] text-gray-500 mt-0.5">{{ t('workflows.trigger.rangeDesc') }}</div>
-                </div>
-              </button>
-            </div>
-
-            <!-- Time Pickers -->
-            <div v-if="triggerMode === 'daily'" class="space-y-1.5">
-              <label class="text-xs text-gray-500">{{ t('workflows.trigger.time') }}</label>
-              <input
-                v-model="scheduleTime"
-                type="time"
-                class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
-              />
-            </div>
-
-            <div v-else-if="triggerMode === 'range'" class="grid grid-cols-2 gap-2.5">
-              <div class="space-y-1">
-                <label class="text-[11px] text-gray-500">{{ t('workflows.trigger.startTime') }}</label>
-                <input
-                  v-model="rangeStart"
-                  type="time"
-                  class="w-full h-9 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
-                />
-              </div>
-              <div class="space-y-1">
-                <label class="text-[11px] text-gray-500">{{ t('workflows.trigger.endTime') }}</label>
-                <input
-                  v-model="rangeEnd"
-                  type="time"
-                  class="w-full h-9 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
-                />
-              </div>
-            </div>
-
-            <label
-              v-if="triggerMode !== 'manual'"
-              class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none"
-            >
-              <input type="checkbox" v-model="scheduleEnabled" class="accent-gray-900 dark:accent-gray-100" />
-              <span>{{ t('workflows.trigger.enabled') }}</span>
-            </label>
+            </template>
 
             <!-- Account Selection -->
             <div class="space-y-1.5 pt-2 border-t border-gray-100 dark:border-gray-800/60">
@@ -1912,6 +2176,135 @@ const submit = async (runAfter: boolean) => {
                   </div>
                 </div>
               </details>
+            </template>
+
+            <!-- 6. forward_message -->
+            <template v-else-if="selectedNode.type === 'forward_message'">
+              <p class="text-[11px] text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 p-2.5 leading-relaxed">
+                {{ locale === 'zh' ? '将监控命中消息（或工作流最新回复）转发或无来源复制到目标会话，填 me 可直接存进「收藏夹」。' : 'Forward or copy the matched message to any chat/channel, or use "me" for Saved Messages.' }}
+              </p>
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '目标会话' : 'Target Chat' }}</label>
+                <input
+                  v-model="selectedNode.target_chat"
+                  placeholder="me / @username / -1001234567890"
+                  class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                />
+              </div>
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '转发方式' : 'Forward Mode' }}</label>
+                <select
+                  v-model="selectedNode.mode"
+                  class="w-full h-9 px-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none"
+                >
+                  <option value="forward">{{ locale === 'zh' ? '原样转发（保留原来源）' : 'Forward (keep source)' }}</option>
+                  <option value="copy">{{ locale === 'zh' ? '无来源复制发送（支持自定义前缀）' : 'Copy without forward header' }}</option>
+                </select>
+              </div>
+              <div v-if="selectedNode.mode === 'copy'" class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '自定义前缀（选填）' : 'Prefix (Optional)' }}</label>
+                <input
+                  v-model="selectedNode.copy_prefix"
+                  placeholder="【{chat_title}】{sender}:"
+                  class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                />
+              </div>
+            </template>
+
+            <!-- 7. push_notify -->
+            <template v-else-if="selectedNode.type === 'push_notify'">
+              <p class="text-[11px] text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 p-2.5 leading-relaxed">
+                {{ locale === 'zh' ? '使用系统设置中的推送渠道发送通知，支持变量：{keyword} {match} {group1} {text} {chat_title} {sender} {url} {extracted}。' : 'Push alert via configured notification channel. Supports template variables.' }}
+              </p>
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '推送渠道' : 'Channel' }}</label>
+                <select
+                  v-model="selectedNode.channel"
+                  class="w-full h-9 px-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none"
+                >
+                  <option value="default">{{ locale === 'zh' ? '跟随系统默认渠道' : 'System Default' }}</option>
+                  <option value="telegram">Telegram Bot</option>
+                  <option value="bark">Bark</option>
+                  <option value="webhook">Webhook</option>
+                </select>
+              </div>
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '通知标题' : 'Title' }}</label>
+                <input
+                  v-model="selectedNode.title"
+                  class="w-full h-9 px-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                />
+              </div>
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '通知正文模板' : 'Body Template' }}</label>
+                <textarea
+                  v-model="selectedNode.body"
+                  rows="3"
+                  class="w-full p-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                ></textarea>
+              </div>
+              <label class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer">
+                <input type="checkbox" v-model="selectedNode.include_url" class="accent-gray-900 dark:accent-gray-100" />
+                <span>{{ locale === 'zh' ? '附带原消息直达链接' : 'Include message link' }}</span>
+              </label>
+            </template>
+
+            <!-- 8. reply_message -->
+            <template v-else-if="selectedNode.type === 'reply_message'">
+              <p class="text-[11px] text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 p-2.5 leading-relaxed">
+                {{ locale === 'zh' ? '在触发群组/会话内立即回复或跟发口令，支持 {keyword}、{match}、{group1}（正则捕获组）与 {text}。' : 'Reply immediately in the triggered chat. Supports {keyword}, {match}, {group1}, {text}.' }}
+              </p>
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '回复内容' : 'Reply Text' }}</label>
+                <textarea
+                  v-model="selectedNode.text"
+                  rows="3"
+                  :placeholder="locale === 'zh' ? '如：参与抽奖 或 {group1}' : 'e.g. Join or {group1}'"
+                  class="w-full p-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                ></textarea>
+              </div>
+              <label class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer">
+                <input type="checkbox" v-model="selectedNode.quote_trigger" class="accent-gray-900 dark:accent-gray-100" />
+                <span>{{ locale === 'zh' ? '引用原消息回复' : 'Quote triggered message' }}</span>
+              </label>
+            </template>
+
+            <!-- 9. ai_reply -->
+            <template v-else-if="selectedNode.type === 'ai_reply'">
+              <p class="text-[11px] text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 p-2.5 leading-relaxed">
+                {{ locale === 'zh' ? '调用系统设置中的 AI 模型总结、提取信息或生成回复，并按下方选择自动推送、转发或直接回复。' : 'Use configured AI model to summarize, extract, or draft a reply.' }}
+              </p>
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? 'AI 处理指令（Prompt）' : 'AI Prompt' }}</label>
+                <textarea
+                  v-model="selectedNode.prompt"
+                  rows="3"
+                  class="w-full p-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                ></textarea>
+              </div>
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? 'AI 结果输出方式' : 'Output Action' }}</label>
+                <select
+                  v-model="selectedNode.action"
+                  class="w-full h-9 px-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none"
+                >
+                  <option value="push">{{ locale === 'zh' ? '推送到通知中心' : 'Push Notification' }}</option>
+                  <option value="forward">{{ locale === 'zh' ? '发送到指定会话/收藏夹' : 'Send to Target Chat' }}</option>
+                  <option value="reply">{{ locale === 'zh' ? '直接回复到当前会话' : 'Reply in Current Chat' }}</option>
+                </select>
+              </div>
+              <div v-if="selectedNode.action === 'forward'" class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '目标会话' : 'Target Chat' }}</label>
+                <input
+                  v-model="selectedNode.target_chat"
+                  placeholder="me / @username / -100..."
+                  class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                />
+              </div>
+              <label v-if="selectedNode.action === 'reply'" class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer">
+                <input type="checkbox" v-model="selectedNode.quote_trigger" class="accent-gray-900 dark:accent-gray-100" />
+                <span>{{ locale === 'zh' ? '引用原消息回复' : 'Quote triggered message' }}</span>
+              </label>
             </template>
 
             <!-- Legacy node types support (only if editing an older saved workflow) -->

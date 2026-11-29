@@ -20,23 +20,41 @@ from sqlalchemy.orm import Session
 
 from backend.core.auth import get_current_user, verify_token
 from backend.core.database import get_db
-from backend.services.workflows import get_builtin_templates, get_workflow_service
+from backend.services.workflows import (
+    get_builtin_templates,
+    get_workflow_service,
+    match_monitor_message,
+)
 
 router = APIRouter()
+
+
+async def _sync_all_runtime() -> None:
+    from backend.scheduler import sync_jobs
+
+    await sync_jobs()
+    try:
+        from backend.services.keyword_monitor import get_keyword_monitor_service
+
+        await get_keyword_monitor_service().restart_from_tasks()
+    except Exception:
+        pass
 
 
 class WorkflowCreate(BaseModel):
     name: str = Field(..., description="Workflow name")
     description: str = Field("", description="Optional workflow description")
+    category: Optional[str] = Field(None, description="scheduled | monitor | workflow")
     account_names: List[str] = Field(default_factory=lambda: ["*"], description="Target accounts or ['*']")
     account_interval: str = Field("2-5", description="Delay between accounts (seconds or min-max)")
     target_bot: str = Field("", description="Default target bot/chat URL or @username")
     auto_start_target: bool = Field(False, description="Send /start automatically to target_bot before steps")
-    trigger_mode: str = Field("manual", description="manual | daily | range")
+    trigger_mode: str = Field("manual", description="manual | daily | range | monitor")
     schedule_time: str = Field("08:00", description="HH:MM for daily mode")
     range_start: str = Field("08:00", description="HH:MM for range mode start")
     range_end: str = Field("09:00", description="HH:MM for range mode end")
-    enabled: bool = Field(True, description="Whether scheduled execution is enabled")
+    monitor_config: Optional[Dict[str, Any]] = Field(default=None, description="Monitor trigger rules")
+    enabled: bool = Field(True, description="Whether scheduled/monitor execution is enabled")
     steps: List[Dict[str, Any]] = Field(..., description="Ordered workflow steps")
     edges: Optional[List[Dict[str, Any]]] = Field(default=None, description="Optional visual canvas edges")
 
@@ -44,6 +62,7 @@ class WorkflowCreate(BaseModel):
 class WorkflowUpdate(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
+    category: Optional[str] = None
     account_names: Optional[List[str]] = None
     account_interval: Optional[str] = None
     target_bot: Optional[str] = None
@@ -52,6 +71,7 @@ class WorkflowUpdate(BaseModel):
     schedule_time: Optional[str] = None
     range_start: Optional[str] = None
     range_end: Optional[str] = None
+    monitor_config: Optional[Dict[str, Any]] = None
     enabled: Optional[bool] = None
     steps: Optional[List[Dict[str, Any]]] = None
     edges: Optional[List[Dict[str, Any]]] = None
@@ -59,6 +79,12 @@ class WorkflowUpdate(BaseModel):
 
 class WorkflowRunRequest(BaseModel):
     account_names: Optional[List[str]] = None
+
+
+class MonitorTestRequest(BaseModel):
+    sample_text: str = Field(..., min_length=1, max_length=4096)
+    is_self: bool = False
+    is_bot: bool = False
 
 
 @router.get("")
@@ -80,6 +106,7 @@ async def create_workflow(
         wf = get_workflow_service().create_workflow(
             name=payload.name,
             description=payload.description,
+            category=payload.category,
             account_names=payload.account_names,
             account_interval=payload.account_interval,
             target_bot=payload.target_bot,
@@ -90,11 +117,10 @@ async def create_workflow(
             schedule_time=payload.schedule_time,
             range_start=payload.range_start,
             range_end=payload.range_end,
+            monitor_config=payload.monitor_config,
             enabled=payload.enabled,
         )
-        from backend.scheduler import sync_jobs
-
-        await sync_jobs()
+        await _sync_all_runtime()
         return wf
     except ValueError as exc:
         raise HTTPException(
@@ -130,6 +156,7 @@ async def update_workflow(
             workflow_id,
             name=payload.name,
             description=payload.description,
+            category=payload.category,
             account_names=payload.account_names,
             account_interval=payload.account_interval,
             target_bot=payload.target_bot,
@@ -140,13 +167,12 @@ async def update_workflow(
             schedule_time=payload.schedule_time,
             range_start=payload.range_start,
             range_end=payload.range_end,
+            monitor_config=payload.monitor_config,
             enabled=payload.enabled,
         )
         if not updated:
             raise HTTPException(status_code=404, detail="工作流不存在")
-        from backend.scheduler import sync_jobs
-
-        await sync_jobs()
+        await _sync_all_runtime()
         return updated
     except HTTPException:
         raise
@@ -166,9 +192,7 @@ async def delete_workflow(
         deleted = get_workflow_service().delete_workflow(workflow_id)
         if not deleted:
             raise HTTPException(status_code=404, detail="工作流不存在")
-        from backend.scheduler import sync_jobs
-
-        await sync_jobs()
+        await _sync_all_runtime()
         return {"ok": True}
     except HTTPException:
         raise
@@ -185,14 +209,34 @@ async def duplicate_workflow(
         cloned = get_workflow_service().duplicate_workflow(workflow_id)
         if not cloned:
             raise HTTPException(status_code=404, detail="工作流不存在")
-        from backend.scheduler import sync_jobs
-
-        await sync_jobs()
+        await _sync_all_runtime()
         return cloned
     except HTTPException:
         raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/{workflow_id}/test-monitor")
+def test_monitor_rule(
+    workflow_id: str,
+    payload: MonitorTestRequest,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    wf = get_workflow_service().get_workflow(workflow_id)
+    if not wf:
+        raise HTTPException(status_code=404, detail="工作流不存在")
+    matched = match_monitor_message(
+        wf.get("monitor_config") or {},
+        payload.sample_text,
+        is_self=payload.is_self,
+        is_bot=payload.is_bot,
+    )
+    return {
+        "matched": matched is not None,
+        "match_info": matched,
+    }
 
 
 @router.post("/{workflow_id}/run/start")
