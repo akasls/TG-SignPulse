@@ -50,7 +50,7 @@ class TelegramService:
     """Telegram 服务类"""
 
     def __init__(self):
-        self.session_dir = settings.resolve_session_dir()
+        self.session_dir = settings.resolve_session_dir().resolve()
         self.session_dir.mkdir(parents=True, exist_ok=True)
         self._accounts_cache: Optional[List[Dict[str, Any]]] = None
 
@@ -936,9 +936,11 @@ class TelegramService:
                     # 但通常 "unable to open database file" 就是因为这个。
                     pass
 
-        session_path = str(self.session_dir / account_name)
+        resolved_session_dir = self.session_dir.resolve()
+        resolved_session_dir.mkdir(parents=True, exist_ok=True)
         client_kwargs = {
-            "name": session_path,
+            "name": account_name,
+            "workdir": str(resolved_session_dir),
             "api_id": api_id,
             "api_hash": api_hash,
             "proxy": proxy_dict,
@@ -1463,9 +1465,11 @@ class TelegramService:
                 except OSError:
                     pass
 
-        session_path = str(self.session_dir / account_name)
+        resolved_session_dir = self.session_dir.resolve()
+        resolved_session_dir.mkdir(parents=True, exist_ok=True)
         client_kwargs = {
-            "name": session_path,
+            "name": account_name,
+            "workdir": str(resolved_session_dir),
             "api_id": api_id,
             "api_hash": api_hash,
             "proxy": proxy_dict,

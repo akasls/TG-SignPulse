@@ -137,7 +137,10 @@ async def serve_spa(full_path: str):
             resolved_web = web_dir.resolve()
             file_path = (web_dir / full_path).resolve()
             if str(file_path).startswith(str(resolved_web)) and file_path.is_file():
-                return FileResponse(file_path)
+                resp = FileResponse(file_path)
+                if file_path.name in ("sw.js", "registerSW.js", "index.html"):
+                    resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+                return resp
 
             html_path = (web_dir / f"{full_path}.html").resolve()
             if str(html_path).startswith(str(resolved_web)) and html_path.is_file():
@@ -145,7 +148,9 @@ async def serve_spa(full_path: str):
 
             index_path = resolved_web / "index.html"
             if index_path.exists() and index_path.is_file():
-                return FileResponse(index_path)
+                resp = FileResponse(index_path)
+                resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+                return resp
         except Exception:
             pass
 
@@ -252,6 +257,12 @@ async def on_shutdown() -> None:
         from backend.services.keyword_monitor import get_keyword_monitor_service
 
         await get_keyword_monitor_service().stop()
+    except Exception:
+        pass
+    try:
+        from backend.services.web_chat import get_web_chat_service
+
+        await get_web_chat_service().shutdown()
     except Exception:
         pass
     try:

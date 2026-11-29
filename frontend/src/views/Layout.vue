@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { LayoutDashboard, Users, Zap, Terminal, Settings, UserCircle, Github, Globe, Moon, Sun, Menu } from 'lucide-vue-next'
+import { LayoutDashboard, Users, Workflow, MessageSquare, Terminal, Settings, UserCircle, Github, Globe, Moon, Sun, Menu } from 'lucide-vue-next'
 import { useTheme } from '../composables/useTheme'
 import { useI18n } from '../composables/useI18n'
+import BrandLogo from '../components/BrandLogo.vue'
 import UserProfileModal from '../components/settings/UserProfileModal.vue'
 
 const route = useRoute()
@@ -15,7 +16,8 @@ const showProfileModal = ref(false)
 const navigation = [
   { id: 'dashboard', name: 'dashboard', icon: LayoutDashboard, labelKey: 'nav.dashboard' },
   { id: 'accounts', name: 'accounts', icon: Users, labelKey: 'nav.accounts' },
-  { id: 'tasks', name: 'tasks', icon: Zap, labelKey: 'nav.tasks' },
+  { id: 'tasks', name: 'tasks', icon: Workflow, labelKey: 'nav.tasks' },
+  { id: 'chat', name: 'chat', icon: MessageSquare, labelKey: 'nav.chat' },
   { id: 'logs', name: 'logs', icon: Terminal, labelKey: 'nav.logs' },
   { id: 'settings', name: 'settings', icon: Settings, labelKey: 'nav.settings' },
 ]
@@ -48,8 +50,8 @@ const handleNavClick = () => {
       :class="isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'"
     >
       <div class="flex items-center h-16 px-5 border-b border-gray-200 dark:border-gray-800/60">
-        <div class="w-6 h-6 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 flex items-center justify-center shrink-0 font-bold text-xs tracking-tighter">TG</div>
-        <span class="ml-4 font-mono font-medium tracking-widest text-gray-900 dark:text-gray-100 whitespace-nowrap">SIGNPULSE</span>
+        <BrandLogo size="sm" />
+        <span class="ml-3.5 font-mono font-medium tracking-widest text-gray-900 dark:text-gray-100 whitespace-nowrap">SIGNPULSE</span>
       </div>
 
       <nav class="flex-1 py-6 flex flex-col gap-2 px-3 overflow-y-auto custom-scrollbar">

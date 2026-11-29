@@ -607,6 +607,9 @@ class ConfigService:
             "data_dir": str(override_data_dir) if override_data_dir else None,
             "global_proxy": None,
             "tg_global_concurrency": 1,
+            "web_chat_dialog_limit": 25,
+            "web_chat_message_limit": 20,
+            "web_chat_idle_ttl_seconds": 90,
             "telegram_bot_notify_enabled": False,
             "telegram_bot_login_notify_enabled": False,
             "telegram_bot_task_failure_enabled": True,
@@ -670,6 +673,15 @@ class ConfigService:
             try:
                 from backend.utils.tg_session import update_global_semaphore
                 update_global_semaphore(int(concurrency_val))
+            except Exception:
+                pass
+
+        # Apply Web Chat idle TTL change at runtime
+        idle_ttl_val = merged.get("web_chat_idle_ttl_seconds")
+        if idle_ttl_val is not None:
+            try:
+                from backend.services.web_chat import get_web_chat_service
+                get_web_chat_service().set_idle_ttl(int(idle_ttl_val))
             except Exception:
                 pass
 

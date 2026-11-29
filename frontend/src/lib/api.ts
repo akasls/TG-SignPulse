@@ -500,6 +500,9 @@ export interface GlobalSettings {
   data_dir?: string | null;
   global_proxy?: string | null;
   tg_global_concurrency?: number | null;
+  web_chat_dialog_limit?: number | null;
+  web_chat_message_limit?: number | null;
+  web_chat_idle_ttl_seconds?: number | null;
   telegram_bot_notify_enabled?: boolean;
   telegram_bot_login_notify_enabled?: boolean;
   telegram_bot_task_failure_enabled?: boolean;
@@ -905,3 +908,506 @@ export const getSignTaskHistory = (
     token
   );
 };
+
+// ============ 工作流管理 ============
+
+export type WorkflowStepType =
+  | "start_bot"
+  | "auto_join_required"
+  | "join_chat"
+  | "verify_group"
+  | "send_message"
+  | "click_button"
+  | "check_result"
+  | "wait";
+
+export interface WorkflowEdge {
+  id: string;
+  source: string;
+  target: string;
+}
+
+export interface WorkflowStep {
+  id: string;
+  type: WorkflowStepType;
+  enabled: boolean;
+  delay_after?: string;
+  x?: number;
+  y?: number;
+  // start_bot (legacy)
+  bot_url?: string;
+  wait_reply_seconds?: number;
+  // auto_join_required & join_chat
+  target?: string;
+  auto_extract_from_reply?: boolean;
+  verify_button_text?: string;
+  resend_start_after_join?: boolean;
+  auto_verify_group?: boolean;
+  verify_timeout?: number;
+  use_ai_verify?: boolean;
+  join_interval?: string;
+  wait_timeout?: number;
+  max_joins?: number;
+  ignore_errors?: boolean;
+  // join_chat
+  targets?: string;
+  // verify_group
+  verify_keywords?: string;
+  use_ai?: boolean;
+  ai_prompt?: string;
+  // check_result
+  success_keywords?: string;
+  failure_keywords?: string;
+  // send_message
+  text?: string;
+  // click_button
+  button_text?: string;
+  optional?: boolean;
+  // wait (legacy)
+  seconds?: string;
+}
+
+export interface WorkflowLastRun {
+  run_id?: string;
+  state: string;
+  success?: boolean | null;
+  total_accounts: number;
+  success_count: number;
+  failed_count: number;
+  started_at?: string | null;
+  finished_at?: string | null;
+}
+
+export type WorkflowTriggerMode = "manual" | "daily" | "range";
+
+export interface WorkflowItem {
+  id: string;
+  name: string;
+  description: string;
+  target_bot?: string;
+  auto_start_target?: boolean;
+  account_names: string[];
+  account_interval: string;
+  trigger_mode?: WorkflowTriggerMode;
+  schedule_time?: string;
+  range_start?: string;
+  range_end?: string;
+  enabled?: boolean;
+  steps: WorkflowStep[];
+  edges?: WorkflowEdge[];
+  created_at: string;
+  updated_at: string;
+  is_running: boolean;
+  last_run?: WorkflowLastRun | null;
+}
+
+export interface WorkflowTemplate {
+  id: string;
+  name_zh: string;
+  name_en: string;
+  description_zh: string;
+  description_en: string;
+  trigger_mode?: WorkflowTriggerMode;
+  schedule_time?: string;
+  range_start?: string;
+  range_end?: string;
+  steps: WorkflowStep[];
+}
+
+export interface WorkflowAccountResult {
+  account_name: string;
+  status: "pending" | "running" | "success" | "failed" | "cancelled" | string;
+  error: string;
+  steps_completed: number;
+  steps_total: number;
+  started_at?: string | null;
+  finished_at?: string | null;
+}
+
+export interface WorkflowRunStatus {
+  workflow_id: string;
+  workflow_name?: string;
+  run_id: string;
+  state: "idle" | "running" | "finished" | "cancelled" | string;
+  success?: boolean | null;
+  total_accounts: number;
+  success_count: number;
+  failed_count: number;
+  started_at?: string | null;
+  finished_at?: string | null;
+  logs: string[];
+  account_results: WorkflowAccountResult[];
+}
+
+export interface WorkflowHistoryItem {
+  run_id: string;
+  state: string;
+  success: boolean;
+  total_accounts: number;
+  success_count: number;
+  failed_count: number;
+  started_at?: string | null;
+  finished_at?: string | null;
+  account_results: WorkflowAccountResult[];
+  logs: string[];
+}
+
+export interface SaveWorkflowPayload {
+  name: string;
+  description?: string;
+  target_bot?: string;
+  auto_start_target?: boolean;
+  account_names: string[];
+  account_interval?: string;
+  trigger_mode?: WorkflowTriggerMode;
+  schedule_time?: string;
+  range_start?: string;
+  range_end?: string;
+  enabled?: boolean;
+  steps: WorkflowStep[];
+  edges?: WorkflowEdge[];
+}
+
+export const listWorkflows = (token: string) =>
+  request<WorkflowItem[]>("/workflows", {}, token);
+
+export const listWorkflowTemplates = (token: string) =>
+  request<WorkflowTemplate[]>("/workflows/templates", {}, token);
+
+export const createWorkflow = (token: string, payload: SaveWorkflowPayload) =>
+  request<WorkflowItem>(
+    "/workflows",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+
+export const updateWorkflow = (
+  token: string,
+  workflowId: string,
+  payload: Partial<SaveWorkflowPayload>
+) =>
+  request<WorkflowItem>(
+    `/workflows/${encodeURIComponent(workflowId)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+
+export const deleteWorkflow = (token: string, workflowId: string) =>
+  request<{ ok: boolean }>(
+    `/workflows/${encodeURIComponent(workflowId)}`,
+    { method: "DELETE" },
+    token
+  );
+
+export const duplicateWorkflow = (token: string, workflowId: string) =>
+  request<WorkflowItem>(
+    `/workflows/${encodeURIComponent(workflowId)}/duplicate`,
+    { method: "POST" },
+    token
+  );
+
+export const startWorkflowRun = (
+  token: string,
+  workflowId: string,
+  accountNames?: string[]
+) =>
+  request<WorkflowRunStatus>(
+    `/workflows/${encodeURIComponent(workflowId)}/run/start`,
+    {
+      method: "POST",
+      body: JSON.stringify(accountNames ? { account_names: accountNames } : {}),
+    },
+    token
+  );
+
+export const stopWorkflowRun = (token: string, workflowId: string) =>
+  request<WorkflowRunStatus>(
+    `/workflows/${encodeURIComponent(workflowId)}/run/stop`,
+    { method: "POST" },
+    token
+  );
+
+export const getWorkflowRunStatus = (token: string, workflowId: string) =>
+  request<WorkflowRunStatus>(
+    `/workflows/${encodeURIComponent(workflowId)}/run/status`,
+    {},
+    token
+  );
+
+export const getWorkflowHistory = (
+  token: string,
+  workflowId: string,
+  limit: number = 20
+) =>
+  request<WorkflowHistoryItem[]>(
+    `/workflows/${encodeURIComponent(workflowId)}/history?limit=${limit}`,
+    {},
+    token
+  );
+
+// ============ 轻量网页聊天 (Web Chat) ============
+
+export interface WebChatStatus {
+  connected: boolean;
+  active_account: string | null;
+  idle_seconds: number;
+  idle_ttl_seconds: number;
+}
+
+export interface WebChatFolder {
+  id: number;
+  title: string;
+  emoticon: string;
+  pinned_chat_ids: number[];
+  include_chat_ids: number[];
+  exclude_chat_ids: number[];
+  contacts: boolean;
+  non_contacts: boolean;
+  groups: boolean;
+  broadcasts: boolean;
+  bots: boolean;
+  exclude_muted: boolean;
+  exclude_read: boolean;
+  exclude_archived: boolean;
+}
+
+export interface WebChatDialog {
+  chat_id: number;
+  title: string;
+  username: string;
+  type: "private" | "bot" | "group" | "supergroup" | "channel" | string;
+  unread_count: number;
+  is_pinned: boolean;
+  is_archived?: boolean;
+  is_contact?: boolean;
+  is_forum?: boolean;
+  photo_file_id?: string;
+  last_message: string;
+  last_message_date?: string | null;
+}
+
+export interface WebChatTopic {
+  id: number;
+  title: string;
+  icon_color?: string;
+  unread_count: number;
+  is_pinned: boolean;
+  is_closed: boolean;
+  last_message: string;
+  last_message_date?: string | null;
+}
+
+export interface WebChatInlineButton {
+  text: string;
+  callback_data?: string | null;
+  url?: string | null;
+  is_webapp?: boolean;
+}
+
+export interface WebChatMessage {
+  id: number;
+  text: string;
+  formatted_html?: string;
+  media_type?: string | null;
+  date?: string | null;
+  is_outgoing: boolean;
+  is_edited?: boolean;
+  message_thread_id?: number | null;
+  sender_name: string;
+  reply_to?: { id?: number | null; text: string } | null;
+  inline_buttons: WebChatInlineButton[][];
+  reply_keyboard: string[][];
+}
+
+export interface WebChatMessagesResponse {
+  chat_id: number;
+  topic_id?: number | null;
+  messages: WebChatMessage[];
+  has_more: boolean;
+}
+
+export const getWebChatStatus = (token: string) =>
+  request<WebChatStatus>("/web-chat/status", {}, token);
+
+export const listWebChatFolders = (token: string, accountName: string) => {
+  const params = new URLSearchParams({ account_name: accountName });
+  return request<WebChatFolder[]>(`/web-chat/folders?${params.toString()}`, {}, token);
+};
+
+export const listWebChatDialogs = (
+  token: string,
+  accountName: string,
+  options?: { limit?: number; archived?: boolean; folder_id?: number }
+) => {
+  const params = new URLSearchParams({
+    account_name: accountName,
+    limit: String(options?.limit ?? 25),
+  });
+  if (options?.archived) params.append("archived", "true");
+  if (options?.folder_id !== undefined && options?.folder_id !== null) {
+    params.append("folder_id", String(options.folder_id));
+  }
+  return request<WebChatDialog[]>(`/web-chat/dialogs?${params.toString()}`, {}, token);
+};
+
+export const resolveWebChatTarget = (token: string, accountName: string, target: string) =>
+  request<WebChatDialog>(
+    "/web-chat/resolve",
+    {
+      method: "POST",
+      body: JSON.stringify({ account_name: accountName, target }),
+    },
+    token
+  );
+
+export const listWebChatTopics = (
+  token: string,
+  accountName: string,
+  chatId: number,
+  limit = 25
+) => {
+  const params = new URLSearchParams({
+    account_name: accountName,
+    chat_id: String(chatId),
+    limit: String(limit),
+  });
+  return request<WebChatTopic[]>(`/web-chat/topics?${params.toString()}`, {}, token);
+};
+
+export const fetchWebChatAvatarBlobUrl = async (
+  token: string,
+  accountName: string,
+  fileId: string
+): Promise<string | null> => {
+  if (!fileId) return null;
+  const params = new URLSearchParams({ account_name: accountName, file_id: fileId });
+  try {
+    const res = await fetch(`${API_BASE}/web-chat/avatar?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return window.URL.createObjectURL(blob);
+  } catch {
+    return null;
+  }
+};
+
+export const getWebChatMessages = (
+  token: string,
+  accountName: string,
+  chatId: number,
+  options?: { limit?: number; before_id?: number; after_id?: number; topic_id?: number; mark_read?: boolean }
+) => {
+  const params = new URLSearchParams({
+    account_name: accountName,
+    chat_id: String(chatId),
+    limit: String(options?.limit ?? 20),
+  });
+  if (options?.before_id) params.append("before_id", String(options.before_id));
+  if (options?.after_id) params.append("after_id", String(options.after_id));
+  if (options?.topic_id) params.append("topic_id", String(options.topic_id));
+  if (options?.mark_read) params.append("mark_read", "true");
+  return request<WebChatMessagesResponse>(`/web-chat/messages?${params.toString()}`, {}, token);
+};
+
+export const sendWebChatMessage = (
+  token: string,
+  payload: {
+    account_name: string;
+    chat_id: number;
+    text: string;
+    reply_to_message_id?: number;
+    topic_id?: number;
+  }
+) =>
+  request<WebChatMessage>(
+    "/web-chat/send",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+
+export const clickWebChatButton = (
+  token: string,
+  payload: { account_name: string; chat_id: number; message_id: number; callback_data: string }
+) =>
+  request<{ ok: boolean; message: string; url: string }>(
+    "/web-chat/click-button",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+
+export const editWebChatMessage = (
+  token: string,
+  payload: { account_name: string; chat_id: number; message_id: number; text: string }
+) =>
+  request<WebChatMessage>(
+    "/web-chat/edit",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+
+export const markWebChatRead = (
+  token: string,
+  payload: { account_name: string; chat_id: number; read?: boolean; max_id?: number }
+) =>
+  request<{ ok: boolean; chat_id: number; read: boolean }>(
+    "/web-chat/mark-read",
+    {
+      method: "POST",
+      body: JSON.stringify({ read: true, ...payload }),
+    },
+    token
+  );
+
+export const setWebChatArchive = (
+  token: string,
+  payload: { account_name: string; chat_id: number; archived: boolean }
+) =>
+  request<{ ok: boolean; chat_id: number; archived: boolean }>(
+    "/web-chat/archive",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+
+export const deleteWebChatMessage = (
+  token: string,
+  payload: { account_name: string; chat_id: number; message_id: number; revoke?: boolean }
+) =>
+  request<{ ok: boolean }>(
+    "/web-chat/delete",
+    {
+      method: "POST",
+      body: JSON.stringify({ revoke: true, ...payload }),
+    },
+    token
+  );
+
+export const disconnectWebChat = (token: string, accountName?: string) =>
+  request<{ ok: boolean } & WebChatStatus>(
+    "/web-chat/disconnect",
+    {
+      method: "POST",
+      body: JSON.stringify(accountName ? { account_name: accountName } : {}),
+      keepalive: true,
+    },
+    token
+  );

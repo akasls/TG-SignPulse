@@ -366,6 +366,9 @@ class GlobalSettingsRequest(BaseModel):
     data_dir: Optional[str] = None
     global_proxy: Optional[str] = None
     tg_global_concurrency: Optional[int] = None
+    web_chat_dialog_limit: Optional[int] = None
+    web_chat_message_limit: Optional[int] = None
+    web_chat_idle_ttl_seconds: Optional[int] = None
     telegram_bot_notify_enabled: bool = False
     telegram_bot_login_notify_enabled: bool = False
     telegram_bot_task_failure_enabled: bool = True
@@ -380,6 +383,9 @@ class GlobalSettingsResponse(BaseModel):
     data_dir: Optional[str] = None
     global_proxy: Optional[str] = None
     tg_global_concurrency: Optional[int] = 1
+    web_chat_dialog_limit: int = 25
+    web_chat_message_limit: int = 20
+    web_chat_idle_ttl_seconds: int = 90
     telegram_bot_notify_enabled: bool = False
     telegram_bot_login_notify_enabled: bool = False
     telegram_bot_task_failure_enabled: bool = True
@@ -423,6 +429,12 @@ async def save_global_settings(
             fields_set = request.__fields_set__
         if "data_dir" in fields_set:
             settings["data_dir"] = request.data_dir
+        if "web_chat_dialog_limit" in fields_set and request.web_chat_dialog_limit is not None:
+            settings["web_chat_dialog_limit"] = max(5, min(int(request.web_chat_dialog_limit), 80))
+        if "web_chat_message_limit" in fields_set and request.web_chat_message_limit is not None:
+            settings["web_chat_message_limit"] = max(5, min(int(request.web_chat_message_limit), 60))
+        if "web_chat_idle_ttl_seconds" in fields_set and request.web_chat_idle_ttl_seconds is not None:
+            settings["web_chat_idle_ttl_seconds"] = max(15, min(int(request.web_chat_idle_ttl_seconds), 1800))
 
         get_config_service().save_global_settings(settings)
         return AIConfigSaveResponse(success=True, message="Global settings saved")

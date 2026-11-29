@@ -1,0 +1,2289 @@
+"""
+Telegram 自动化工作流服务层
+支持可视化节点连线编排、保存、复制与批量执行工作流：
+- 通过机器人 URL 启动/添加机器人 (start_bot)
+- 自动识别并加入机器人要求的群组/频道 (auto_join_required)
+- 加入指定群组/频道 (join_chat)
+- 入群机器人验证：自动点验证按钮 / 跳转私聊验证机器人 / 算术题 / AI 识图验证 (verify_group + 加群自动触发)
+- 发送消息/命令 (send_message)
+- 点击内联按钮或回复键盘菜单 (click_button)
+- 等待延迟 (wait)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import time
+import uuid
+from pathlib import Path
+from threading import Lock
+from typing import Any, Callable, Dict, Iterable, List, Optional
+
+from backend.core.config import get_settings
+from backend.utils.account_locks import get_account_lock
+from backend.utils.memory import trim_memory
+from backend.utils.names import validate_storage_name
+from backend.utils.proxy import build_proxy_dict
+from backend.utils.telegram_links import (
+    button_text_matches,
+    extract_bot_start_links_from_message,
+    extract_join_targets_from_message,
+    extract_webapp_buttons_from_message,
+    find_direct_verify_button,
+    is_verification_message,
+    message_mentions_user,
+    parse_bot_url,
+    parse_delay_seconds,
+    parse_join_targets_text,
+    solve_simple_math_expression,
+)
+from backend.utils.tg_session import (
+    get_account_proxy,
+    get_account_session_string,
+    get_global_semaphore,
+    get_session_mode,
+    list_account_names,
+    load_session_string_file,
+)
+from backend.utils.time import utc_now_iso
+from tg_signer.async_utils import create_logged_task
+from tg_signer.core import get_client
+from tg_signer.utils import atomic_write_json
+
+logger = logging.getLogger("backend.workflows")
+
+SUPPORTED_STEP_TYPES = {
+    "start_bot",
+    "auto_join_required",
+    "join_chat",
+    "verify_group",
+    "send_message",
+    "click_button",
+    "check_result",
+    "wait",
+}
+
+_ANTI_BOT_CAPTCHA_MARKERS = (
+    "cf-turnstile",
+    "challenges.cloudflare.com/turnstile",
+    "hcaptcha.com/1/api.js",
+    "recaptcha/api.js",
+    "g-recaptcha",
+    "arkoselabs",
+    "geetest",
+)
+
+_WORKFLOW_STORE_LOCK = Lock()
+
+
+def get_builtin_templates() -> List[Dict[str, Any]]:
+    """Built-in starter templates to make creating tasks effortless for beginners."""
+    return [
+        {
+            "id": "daily_bot_checkin",
+            "name_zh": "每日定时签到",
+            "name_en": "Daily Scheduled Check-in",
+            "description_zh": "每天在随机时间段自动打开机器人、发送签到命令或点击签到按钮，省心防风控。",
+            "description_en": "Automatically open a bot in a daily random window and complete check-in.",
+            "trigger_mode": "range",
+            "schedule_time": "08:00",
+            "range_start": "08:00",
+            "range_end": "09:30",
+            "steps": [
+                {
+                    "id": "tpl_1",
+                    "type": "start_bot",
+                    "enabled": True,
+                    "bot_url": "",
+                    "wait_reply_seconds": 3,
+                },
+                {
+                    "id": "tpl_2",
+                    "type": "click_button",
+                    "enabled": True,
+                    "button_text": "签到",
+                    "target": "",
+                    "wait_timeout": 15,
+                    "optional": False,
+                },
+            ],
+        },
+        {
+            "id": "bot_start_and_auto_join",
+            "name_zh": "一键添加机器人（自动加群验证）",
+            "name_en": "Add Bot + Auto Join & Verify",
+            "description_zh": "粘贴机器人链接，自动启动并加入它要求的频道/群组，遇到入群验证自动通过。",
+            "description_en": "Paste bot URL to start it, join required groups/channels, and pass group bot checks.",
+            "trigger_mode": "manual",
+            "schedule_time": "08:00",
+            "range_start": "08:00",
+            "range_end": "09:00",
+            "steps": [
+                {
+                    "id": "tpl_1",
+                    "type": "start_bot",
+                    "enabled": True,
+                    "bot_url": "",
+                    "wait_reply_seconds": 3,
+                },
+                {
+                    "id": "tpl_2",
+                    "type": "auto_join_required",
+                    "enabled": True,
+                    "target": "",
+                    "verify_button_text": "",
+                    "resend_start_after_join": True,
+                    "auto_verify_group": True,
+                    "verify_timeout": 12,
+                    "use_ai_verify": True,
+                    "join_interval": "1-3",
+                    "wait_timeout": 10,
+                    "max_joins": 10,
+                    "ignore_errors": True,
+                },
+            ],
+        },
+        {
+            "id": "batch_join_and_verify",
+            "name_zh": "批量加群 / 频道（自动过验证）",
+            "name_en": "Batch Join & Auto Verify",
+            "description_zh": "粘贴群组或频道链接批量加入，自动处理群内验证按钮、私聊验证、算术题或 AI 识图。",
+            "description_en": "Join groups/channels in batch and auto-pass button, PM bot, math, or AI captchas.",
+            "trigger_mode": "manual",
+            "schedule_time": "08:00",
+            "range_start": "08:00",
+            "range_end": "09:00",
+            "steps": [
+                {
+                    "id": "tpl_1",
+                    "type": "join_chat",
+                    "enabled": True,
+                    "targets": "",
+                    "join_interval": "2-4",
+                    "auto_verify_group": True,
+                    "verify_timeout": 12,
+                    "use_ai_verify": True,
+                    "ignore_errors": True,
+                },
+            ],
+        },
+        {
+            "id": "bot_send_command",
+            "name_zh": "定时发消息 / 命令",
+            "name_en": "Scheduled Send Message",
+            "description_zh": "按设定时间打开机器人或群组，自动发送自定义文本或命令（如 /checkin）。",
+            "description_en": "Open a bot or chat on schedule and send a custom message or command.",
+            "trigger_mode": "daily",
+            "schedule_time": "08:30",
+            "range_start": "08:00",
+            "range_end": "09:00",
+            "steps": [
+                {
+                    "id": "tpl_1",
+                    "type": "start_bot",
+                    "enabled": True,
+                    "bot_url": "",
+                    "wait_reply_seconds": 2,
+                },
+                {
+                    "id": "tpl_2",
+                    "type": "send_message",
+                    "enabled": True,
+                    "text": "/checkin",
+                    "target": "",
+                    "wait_reply_seconds": 2,
+                },
+            ],
+        },
+    ]
+
+
+def normalize_edges(
+    edges: Optional[List[Dict[str, Any]]],
+    steps: List[Dict[str, Any]],
+) -> List[Dict[str, str]]:
+    """Normalize visual canvas edges, defaulting to a clean linear chain from trigger."""
+    valid_ids = {"trigger"} | {str(s["id"]) for s in steps}
+    cleaned: List[Dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    if isinstance(edges, list):
+        for raw in edges:
+            if not isinstance(raw, dict):
+                continue
+            src = str(raw.get("source") or "").strip()
+            tgt = str(raw.get("target") or "").strip()
+            if not src or not tgt or src == tgt:
+                continue
+            if src not in valid_ids or tgt not in valid_ids:
+                continue
+            if (src, tgt) in seen:
+                continue
+            seen.add((src, tgt))
+            cleaned.append(
+                {
+                    "id": str(raw.get("id") or f"e_{src}_{tgt}"),
+                    "source": src,
+                    "target": tgt,
+                }
+            )
+    if cleaned:
+        return cleaned
+
+    # Default linear chain: trigger -> step0 -> step1 -> ...
+    default_edges: List[Dict[str, str]] = []
+    prev = "trigger"
+    for step in steps:
+        sid = str(step["id"])
+        default_edges.append({"id": f"e_{prev}_{sid}", "source": prev, "target": sid})
+        prev = sid
+    return default_edges
+
+
+def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate and normalize a single workflow step dict."""
+    if not isinstance(step, dict):
+        raise ValueError("工作流步骤格式无效")
+    step_type = str(step.get("type") or "").strip()
+    if step_type not in SUPPORTED_STEP_TYPES:
+        raise ValueError(f"不支持的步骤类型: {step_type}")
+
+    step_id = str(step.get("id") or "").strip() or uuid.uuid4().hex[:10]
+    enabled = bool(step.get("enabled", True))
+    base: Dict[str, Any] = {
+        "id": step_id,
+        "type": step_type,
+        "enabled": enabled,
+        "delay_after": str(step.get("delay_after") or "").strip(),
+    }
+    if step.get("x") is not None:
+        try:
+            base["x"] = round(float(step["x"]), 1)
+        except (TypeError, ValueError):
+            pass
+    if step.get("y") is not None:
+        try:
+            base["y"] = round(float(step["y"]), 1)
+        except (TypeError, ValueError):
+            pass
+
+    if step_type == "start_bot":
+        bot_url = str(step.get("bot_url") or "").strip()
+        if enabled and not bot_url:
+            raise ValueError("「启动机器人」节点需要填写机器人链接或用户名")
+        if bot_url:
+            parse_bot_url(bot_url)
+        wait_reply = max(0.0, min(float(step.get("wait_reply_seconds", 3) or 0), 60.0))
+        base.update({"bot_url": bot_url, "wait_reply_seconds": wait_reply})
+    elif step_type == "auto_join_required":
+        target = str(step.get("target") or "").strip()
+        if target:
+            parse_bot_url(target)
+        base.update(
+            {
+                "target": target,
+                "verify_button_text": str(step.get("verify_button_text") or "").strip(),
+                "resend_start_after_join": bool(step.get("resend_start_after_join", True)),
+                "auto_verify_group": bool(step.get("auto_verify_group", True)),
+                "verify_timeout": max(2.0, min(float(step.get("verify_timeout", 12) or 12), 60.0)),
+                "use_ai_verify": bool(step.get("use_ai_verify", True)),
+                "join_interval": str(step.get("join_interval") or "1-3").strip() or "1-3",
+                "wait_timeout": max(1.0, min(float(step.get("wait_timeout", 10) or 10), 60.0)),
+                "max_joins": max(1, min(int(step.get("max_joins", 10) or 10), 50)),
+                "ignore_errors": bool(step.get("ignore_errors", True)),
+            }
+        )
+    elif step_type == "join_chat":
+        targets = str(step.get("targets") or "").strip()
+        auto_extract = bool(step.get("auto_extract_from_reply", False))
+        target_override = str(step.get("target") or "").strip()
+        if target_override:
+            parse_bot_url(target_override)
+        if enabled and not auto_extract and not targets:
+            raise ValueError("「加入群组/频道」节点需要填写群组/频道链接，或勾选自动从机器人回复提取")
+        if enabled and targets and not parse_join_targets_text(targets):
+            raise ValueError("「加入群组/频道」节点中未解析到有效的群组/频道链接或用户名")
+        base.update(
+            {
+                "targets": targets,
+                "auto_extract_from_reply": auto_extract,
+                "target": target_override,
+                "verify_button_text": str(step.get("verify_button_text") or "").strip(),
+                "resend_start_after_join": bool(step.get("resend_start_after_join", False)),
+                "join_interval": str(step.get("join_interval") or "1-3").strip() or "1-3",
+                "auto_verify_group": bool(step.get("auto_verify_group", True)),
+                "verify_timeout": max(2.0, min(float(step.get("verify_timeout", 12) or 12), 60.0)),
+                "use_ai_verify": bool(step.get("use_ai_verify", True)),
+                "ignore_errors": bool(step.get("ignore_errors", True)),
+            }
+        )
+    elif step_type == "verify_group":
+        target = str(step.get("target") or "").strip()
+        if target:
+            parse_bot_url(target)
+        base.update(
+            {
+                "target": target,
+                "verify_keywords": str(step.get("verify_keywords") or "").strip(),
+                "wait_timeout": max(1.0, min(float(step.get("wait_timeout", 12) or 12), 90.0)),
+                "use_ai": bool(step.get("use_ai", True)),
+                "ai_prompt": str(step.get("ai_prompt") or "").strip(),
+                "optional": bool(step.get("optional", True)),
+            }
+        )
+    elif step_type == "check_result":
+        target = str(step.get("target") or "").strip()
+        if target:
+            parse_bot_url(target)
+        base.update(
+            {
+                "target": target,
+                "success_keywords": str(step.get("success_keywords") or "").strip(),
+                "failure_keywords": str(step.get("failure_keywords") or "").strip(),
+                "wait_timeout": max(1.0, min(float(step.get("wait_timeout", 8) or 8), 60.0)),
+            }
+        )
+    elif step_type == "send_message":
+        text = str(step.get("text") or "").strip()
+        target = str(step.get("target") or "").strip()
+        if enabled and not text:
+            raise ValueError("「发送消息」节点的消息内容不能为空")
+        if target:
+            parse_bot_url(target)
+        wait_reply = max(0.0, min(float(step.get("wait_reply_seconds", 2) or 0), 60.0))
+        base.update({"text": text, "target": target, "wait_reply_seconds": wait_reply})
+    elif step_type == "click_button":
+        button_text = str(step.get("button_text") or "").strip()
+        target = str(step.get("target") or "").strip()
+        if enabled and not button_text:
+            raise ValueError("「点击按钮」节点的按钮文本不能为空")
+        if target:
+            parse_bot_url(target)
+        base.update(
+            {
+                "button_text": button_text,
+                "target": target,
+                "wait_timeout": max(1.0, min(float(step.get("wait_timeout", 15) or 15), 120.0)),
+                "optional": bool(step.get("optional", False)),
+            }
+        )
+    elif step_type == "wait":
+        seconds = str(step.get("seconds") or "2").strip() or "2"
+        base.update({"seconds": seconds})
+
+    return base
+
+
+def _summarize_message(message: Any) -> str:
+    if message is None:
+        return ""
+    text = str(getattr(message, "text", None) or getattr(message, "caption", None) or "").strip()
+    text = " / ".join(line.strip() for line in text.splitlines() if line.strip())
+    if len(text) > 160:
+        text = text[:157] + "..."
+
+    buttons: List[str] = []
+    reply_markup = getattr(message, "reply_markup", None)
+    if reply_markup is not None:
+        inline_kb = getattr(reply_markup, "inline_keyboard", None) or []
+        reply_kb = getattr(reply_markup, "keyboard", None) or []
+        for row in inline_kb:
+            for btn in row or []:
+                label = str(getattr(btn, "text", "") or "").strip()
+                if label:
+                    buttons.append(label)
+        for row in reply_kb:
+            for btn in row or []:
+                label = btn if isinstance(btn, str) else str(getattr(btn, "text", "") or "").strip()
+                if label:
+                    buttons.append(label)
+
+    parts = []
+    if text:
+        parts.append(text)
+    if buttons:
+        preview = " | ".join(buttons[:6])
+        if len(buttons) > 6:
+            preview += " | ..."
+        parts.append(f"[按钮: {preview}]")
+    return " ".join(parts)
+
+
+class WorkflowService:
+    """Manages workflow persistence, templates, and multi-account execution."""
+
+    def __init__(
+        self,
+        client_factory: Optional[Callable[..., Any]] = None,
+        ai_tools_factory: Optional[Callable[[], Any]] = None,
+    ):
+        self._client_factory = client_factory
+        self._ai_tools_factory = ai_tools_factory
+        self._active_runs: Dict[str, Dict[str, Any]] = {}
+        self._active_tasks: Dict[str, asyncio.Task] = {}
+        self._history_max_entries = 30
+
+    def _workflows_dir(self) -> Path:
+        settings = get_settings()
+        path = settings.resolve_workdir() / "workflows"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def _store_path(self) -> Path:
+        return self._workflows_dir() / "workflows.json"
+
+    def _history_dir(self) -> Path:
+        path = self._workflows_dir() / "history"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def _history_file(self, workflow_id: str) -> Path:
+        safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
+        return self._history_dir() / f"{safe_id}.json"
+
+    def _load_store_unlocked(self) -> Dict[str, Any]:
+        path = self._store_path()
+        if not path.exists():
+            return {"workflows": []}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return {"workflows": []}
+        if not isinstance(data, dict) or not isinstance(data.get("workflows"), list):
+            return {"workflows": []}
+        return data
+
+    def _save_store_unlocked(self, data: Dict[str, Any]) -> None:
+        atomic_write_json(self._store_path(), data, indent=2)
+
+    def _normalize_account_names(self, account_names: Optional[Iterable[str]]) -> List[str]:
+        ordered: List[str] = []
+        if not account_names:
+            return ["*"]
+        for raw in account_names:
+            if not isinstance(raw, str):
+                continue
+            cleaned = raw.strip()
+            if not cleaned:
+                continue
+            if cleaned == "*":
+                return ["*"]
+            validated = validate_storage_name(cleaned, field_name="account_name")
+            if validated not in ordered:
+                ordered.append(validated)
+        return ordered or ["*"]
+
+    def _enrich_workflow(self, wf: Dict[str, Any]) -> Dict[str, Any]:
+        wf_id = str(wf.get("id") or "")
+        steps = list(wf.get("steps") or [])
+        edges = normalize_edges(wf.get("edges"), steps)
+        active = self._active_runs.get(wf_id)
+        is_running = bool(active and active.get("state") == "running")
+        last_run = None
+        if active:
+            last_run = {
+                "run_id": active.get("run_id"),
+                "state": active.get("state"),
+                "success": active.get("success"),
+                "total_accounts": active.get("total_accounts", 0),
+                "success_count": active.get("success_count", 0),
+                "failed_count": active.get("failed_count", 0),
+                "started_at": active.get("started_at"),
+                "finished_at": active.get("finished_at"),
+            }
+        else:
+            history = self.get_history(wf_id, limit=1)
+            if history:
+                latest = history[0]
+                last_run = {
+                    "run_id": latest.get("run_id"),
+                    "state": latest.get("state", "finished"),
+                    "success": latest.get("success"),
+                    "total_accounts": latest.get("total_accounts", 0),
+                    "success_count": latest.get("success_count", 0),
+                    "failed_count": latest.get("failed_count", 0),
+                    "started_at": latest.get("started_at"),
+                    "finished_at": latest.get("finished_at"),
+                }
+        return {
+            **wf,
+            "target_bot": str(wf.get("target_bot") or ""),
+            "auto_start_target": bool(wf.get("auto_start_target", False)),
+            "enabled": bool(wf.get("enabled", True)),
+            "trigger_mode": str(wf.get("trigger_mode") or "manual"),
+            "schedule_time": str(wf.get("schedule_time") or "08:00"),
+            "range_start": str(wf.get("range_start") or "08:00"),
+            "range_end": str(wf.get("range_end") or "09:00"),
+            "edges": edges,
+            "is_running": is_running,
+            "last_run": last_run,
+        }
+
+    def list_workflows(self) -> List[Dict[str, Any]]:
+        with _WORKFLOW_STORE_LOCK:
+            data = self._load_store_unlocked()
+            workflows = list(data.get("workflows", []))
+        return [self._enrich_workflow(wf) for wf in workflows]
+
+    def get_workflow(self, workflow_id: str) -> Optional[Dict[str, Any]]:
+        safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
+        with _WORKFLOW_STORE_LOCK:
+            data = self._load_store_unlocked()
+            for wf in data.get("workflows", []):
+                if wf.get("id") == safe_id:
+                    return self._enrich_workflow(wf)
+        return None
+
+    @staticmethod
+    def _normalize_trigger(
+        trigger_mode: Optional[str],
+        schedule_time: Optional[str],
+        range_start: Optional[str],
+        range_end: Optional[str],
+    ) -> tuple[str, str, str, str]:
+        mode = str(trigger_mode or "manual").strip().lower()
+        if mode not in {"manual", "daily", "range"}:
+            raise ValueError(f"不支持的触发方式: {mode}")
+
+        def _valid_hhmm(val: Optional[str], default: str) -> str:
+            cleaned = str(val or default).strip()
+            parts = cleaned.split(":")
+            if len(parts) not in (2, 3):
+                raise ValueError(f"时间格式无效，请使用 HH:MM，例如 08:00（当前: {cleaned}）")
+            try:
+                h, m = int(parts[0]), int(parts[1])
+                if not (0 <= h <= 23 and 0 <= m <= 59):
+                    raise ValueError
+            except ValueError:
+                raise ValueError(f"时间格式无效，请使用 HH:MM，例如 08:00（当前: {cleaned}）")
+            return f"{h:02d}:{m:02d}"
+
+        t_sched = _valid_hhmm(schedule_time, "08:00")
+        t_start = _valid_hhmm(range_start, "08:00")
+        t_end = _valid_hhmm(range_end, "09:00")
+        return mode, t_sched, t_start, t_end
+
+    def create_workflow(
+        self,
+        *,
+        name: str,
+        description: str = "",
+        account_names: Optional[List[str]] = None,
+        account_interval: str = "2-5",
+        target_bot: str = "",
+        auto_start_target: bool = False,
+        steps: List[Dict[str, Any]],
+        edges: Optional[List[Dict[str, Any]]] = None,
+        trigger_mode: str = "manual",
+        schedule_time: str = "08:00",
+        range_start: str = "08:00",
+        range_end: str = "09:00",
+        enabled: bool = True,
+    ) -> Dict[str, Any]:
+        clean_name = str(name or "").strip()
+        if not clean_name:
+            raise ValueError("任务名称不能为空")
+        if len(clean_name) > 100:
+            raise ValueError("任务名称不能超过 100 个字符")
+        if not steps:
+            raise ValueError("请至少添加一个任务节点")
+
+        clean_target_bot = str(target_bot or "").strip()
+        if clean_target_bot:
+            parse_bot_url(clean_target_bot)
+
+        normalized_steps = [normalize_step(step) for step in steps]
+        if not any(step.get("enabled", True) for step in normalized_steps):
+            raise ValueError("请至少启用一个任务节点")
+
+        mode, t_sched, t_start, t_end = self._normalize_trigger(
+            trigger_mode, schedule_time, range_start, range_end
+        )
+        normalized_edges = normalize_edges(edges, normalized_steps)
+        now = utc_now_iso()
+        wf = {
+            "id": f"wf_{uuid.uuid4().hex[:12]}",
+            "name": clean_name,
+            "description": str(description or "").strip()[:300],
+            "account_names": self._normalize_account_names(account_names),
+            "account_interval": str(account_interval or "2-5").strip() or "2-5",
+            "target_bot": clean_target_bot,
+            "auto_start_target": bool(auto_start_target),
+            "trigger_mode": mode,
+            "schedule_time": t_sched,
+            "range_start": t_start,
+            "range_end": t_end,
+            "enabled": bool(enabled),
+            "steps": normalized_steps,
+            "edges": normalized_edges,
+            "created_at": now,
+            "updated_at": now,
+        }
+
+        with _WORKFLOW_STORE_LOCK:
+            data = self._load_store_unlocked()
+            data["workflows"].insert(0, wf)
+            self._save_store_unlocked(data)
+
+        return self._enrich_workflow(wf)
+
+    def update_workflow(
+        self,
+        workflow_id: str,
+        *,
+        name: Optional[str] = None,
+        description: Optional[str] = None,
+        account_names: Optional[List[str]] = None,
+        account_interval: Optional[str] = None,
+        target_bot: Optional[str] = None,
+        auto_start_target: Optional[bool] = None,
+        steps: Optional[List[Dict[str, Any]]] = None,
+        edges: Optional[List[Dict[str, Any]]] = None,
+        trigger_mode: Optional[str] = None,
+        schedule_time: Optional[str] = None,
+        range_start: Optional[str] = None,
+        range_end: Optional[str] = None,
+        enabled: Optional[bool] = None,
+    ) -> Optional[Dict[str, Any]]:
+        safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
+        with _WORKFLOW_STORE_LOCK:
+            data = self._load_store_unlocked()
+            workflows = data.get("workflows", [])
+            target = next((w for w in workflows if w.get("id") == safe_id), None)
+            if target is None:
+                return None
+
+            if name is not None:
+                clean_name = str(name).strip()
+                if not clean_name:
+                    raise ValueError("任务名称不能为空")
+                if len(clean_name) > 100:
+                    raise ValueError("任务名称不能超过 100 个字符")
+                target["name"] = clean_name
+            if description is not None:
+                target["description"] = str(description).strip()[:300]
+            if account_names is not None:
+                target["account_names"] = self._normalize_account_names(account_names)
+            if account_interval is not None:
+                target["account_interval"] = str(account_interval).strip() or "2-5"
+            if target_bot is not None:
+                clean_tb = str(target_bot).strip()
+                if clean_tb:
+                    parse_bot_url(clean_tb)
+                target["target_bot"] = clean_tb
+            if auto_start_target is not None:
+                target["auto_start_target"] = bool(auto_start_target)
+            if any(v is not None for v in (trigger_mode, schedule_time, range_start, range_end)):
+                mode, t_sched, t_start, t_end = self._normalize_trigger(
+                    trigger_mode if trigger_mode is not None else target.get("trigger_mode", "manual"),
+                    schedule_time if schedule_time is not None else target.get("schedule_time", "08:00"),
+                    range_start if range_start is not None else target.get("range_start", "08:00"),
+                    range_end if range_end is not None else target.get("range_end", "09:00"),
+                )
+                target["trigger_mode"] = mode
+                target["schedule_time"] = t_sched
+                target["range_start"] = t_start
+                target["range_end"] = t_end
+            if enabled is not None:
+                target["enabled"] = bool(enabled)
+            if steps is not None:
+                if not steps:
+                    raise ValueError("请至少添加一个任务节点")
+                normalized_steps = [normalize_step(step) for step in steps]
+                if not any(step.get("enabled", True) for step in normalized_steps):
+                    raise ValueError("请至少启用一个任务节点")
+                target["steps"] = normalized_steps
+                target["edges"] = normalize_edges(edges, normalized_steps)
+            elif edges is not None:
+                target["edges"] = normalize_edges(edges, target.get("steps", []))
+
+            target["updated_at"] = utc_now_iso()
+            self._save_store_unlocked(data)
+            updated = dict(target)
+
+        return self._enrich_workflow(updated)
+
+    def delete_workflow(self, workflow_id: str) -> bool:
+        safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
+        active_task = self._active_tasks.get(safe_id)
+        if active_task and not active_task.done():
+            active_task.cancel()
+
+        with _WORKFLOW_STORE_LOCK:
+            data = self._load_store_unlocked()
+            workflows = data.get("workflows", [])
+            next_list = [w for w in workflows if w.get("id") != safe_id]
+            if len(next_list) == len(workflows):
+                return False
+            data["workflows"] = next_list
+            self._save_store_unlocked(data)
+
+        self._active_runs.pop(safe_id, None)
+        self._active_tasks.pop(safe_id, None)
+        try:
+            hist = self._history_file(safe_id)
+            if hist.exists():
+                hist.unlink()
+        except Exception:
+            pass
+        return True
+
+    def duplicate_workflow(self, workflow_id: str) -> Optional[Dict[str, Any]]:
+        existing = self.get_workflow(workflow_id)
+        if not existing:
+            return None
+        id_map: Dict[str, str] = {"trigger": "trigger"}
+        cloned_steps: List[Dict[str, Any]] = []
+        for step in existing.get("steps", []):
+            new_id = uuid.uuid4().hex[:10]
+            id_map[str(step.get("id"))] = new_id
+            cloned_steps.append({**step, "id": new_id})
+        cloned_edges = [
+            {
+                "id": f"e_{id_map.get(e['source'], e['source'])}_{id_map.get(e['target'], e['target'])}",
+                "source": id_map.get(e["source"], e["source"]),
+                "target": id_map.get(e["target"], e["target"]),
+            }
+            for e in existing.get("edges", [])
+            if e.get("source") in id_map and e.get("target") in id_map
+        ]
+        return self.create_workflow(
+            name=f"{existing['name']} (副本)",
+            description=existing.get("description", ""),
+            account_names=existing.get("account_names", ["*"]),
+            account_interval=existing.get("account_interval", "2-5"),
+            target_bot=existing.get("target_bot", ""),
+            auto_start_target=bool(existing.get("auto_start_target", False)),
+            steps=cloned_steps,
+            edges=cloned_edges or None,
+            trigger_mode=existing.get("trigger_mode", "manual"),
+            schedule_time=existing.get("schedule_time", "08:00"),
+            range_start=existing.get("range_start", "08:00"),
+            range_end=existing.get("range_end", "09:00"),
+            enabled=existing.get("enabled", True),
+        )
+
+    def get_history(self, workflow_id: str, limit: int = 20) -> List[Dict[str, Any]]:
+        path = self._history_file(workflow_id)
+        if not path.exists():
+            return []
+        try:
+            items = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(items, list):
+                return []
+            return items[: max(1, limit)]
+        except Exception:
+            return []
+
+    def _save_history_entry(self, workflow_id: str, entry: Dict[str, Any]) -> None:
+        path = self._history_file(workflow_id)
+        existing = self.get_history(workflow_id, limit=self._history_max_entries)
+        existing.insert(0, entry)
+        existing = existing[: self._history_max_entries]
+        try:
+            atomic_write_json(path, existing, indent=2)
+        except Exception as exc:
+            logger.warning("Failed to save workflow history for %s: %s", workflow_id, exc)
+
+    def _resolve_execution_accounts(
+        self,
+        workflow: Dict[str, Any],
+        override_accounts: Optional[List[str]] = None,
+    ) -> List[str]:
+        target_list = override_accounts if override_accounts else workflow.get("account_names", ["*"])
+        if not target_list or "*" in target_list:
+            return self._discover_all_accounts()
+        result: List[str] = []
+        for acc in target_list:
+            cleaned = validate_storage_name(str(acc), field_name="account_name")
+            if cleaned not in result:
+                result.append(cleaned)
+        return result
+
+    def _discover_all_accounts(self) -> List[str]:
+        names = set(list_account_names())
+        settings = get_settings()
+        session_dir = settings.resolve_session_dir().resolve()
+        session_dir.mkdir(parents=True, exist_ok=True)
+        if session_dir.exists():
+            for pattern in ("*.session", "*.session_string"):
+                for p in session_dir.glob(pattern):
+                    if p.stem:
+                        names.add(p.stem)
+        return sorted(names)
+
+    def _get_effective_proxy(self, account_name: str) -> Optional[str]:
+        proxy = get_account_proxy(account_name)
+        if proxy:
+            return proxy
+        try:
+            from backend.services.config import get_config_service
+
+            global_proxy = get_config_service().get_global_settings().get("global_proxy")
+            if isinstance(global_proxy, str) and global_proxy.strip():
+                return global_proxy.strip()
+        except Exception:
+            pass
+        return None
+
+    def _get_ai_tools(self) -> Optional[Any]:
+        if self._ai_tools_factory is not None:
+            return self._ai_tools_factory()
+        try:
+            from tg_signer.ai_tools import AITools, OpenAIConfigManager
+
+            workdir = get_settings().resolve_workdir()
+            cfg = OpenAIConfigManager(workdir).load_config()
+            if not cfg or not cfg.get("api_key"):
+                return None
+            return AITools(cfg)
+        except Exception as exc:
+            logger.debug("Failed to load AI tools for workflow: %s", exc)
+            return None
+
+    def _build_client(self, account_name: str) -> Any:
+        if self._client_factory is not None:
+            return self._client_factory(account_name)
+
+        from backend.services.config import get_config_service
+
+        settings = get_settings()
+        session_dir = settings.resolve_session_dir().resolve()
+        session_dir.mkdir(parents=True, exist_ok=True)
+        session_mode = get_session_mode()
+        session_string = None
+        use_in_memory = False
+
+        if session_mode == "string":
+            session_string = get_account_session_string(account_name) or load_session_string_file(
+                session_dir, account_name
+            )
+            if not session_string:
+                raise ValueError(f"账号 {account_name} 登录已失效或缺少 session_string，请重新登录")
+            use_in_memory = True
+        else:
+            session_string = load_session_string_file(session_dir, account_name)
+            if session_string and os.getenv("SIGN_TASK_FORCE_IN_MEMORY") != "0":
+                use_in_memory = True
+            else:
+                session_file = session_dir / f"{account_name}.session"
+                if not session_file.exists():
+                    raise ValueError(f"账号 {account_name} Session 文件不存在，请重新登录")
+                session_string = None
+                use_in_memory = False
+
+        tg_config = get_config_service().get_telegram_config()
+        api_id_raw = os.getenv("TG_API_ID") or tg_config.get("api_id")
+        api_hash = (os.getenv("TG_API_HASH") or tg_config.get("api_hash") or "").strip()
+        try:
+            api_id = int(api_id_raw) if api_id_raw is not None else None
+        except (TypeError, ValueError):
+            api_id = None
+        if not api_id or not api_hash:
+            raise ValueError("未配置 Telegram API ID 或 API Hash")
+
+        proxy_value = self._get_effective_proxy(account_name)
+        proxy_dict = build_proxy_dict(proxy_value) if proxy_value else None
+
+        return get_client(
+            name=account_name,
+            workdir=session_dir,
+            api_id=api_id,
+            api_hash=api_hash,
+            session_string=session_string,
+            in_memory=use_in_memory,
+            proxy=proxy_dict,
+            no_updates=True,
+        )
+
+    @staticmethod
+    def _order_steps_from_graph(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Resolve execution order following visual canvas edges from 'trigger'."""
+        steps = [s for s in workflow.get("steps", []) if s.get("enabled", True)]
+        if not steps:
+            return []
+        edges = workflow.get("edges") or []
+        if not edges:
+            return steps
+
+        step_by_id = {str(s["id"]): s for s in steps}
+        adjacency: Dict[str, List[str]] = {}
+        for edge in edges:
+            src = str(edge.get("source") or "")
+            tgt = str(edge.get("target") or "")
+            if src and tgt:
+                adjacency.setdefault(src, []).append(tgt)
+
+        ordered: List[Dict[str, Any]] = []
+        visited: set[str] = set()
+        queue = list(adjacency.get("trigger", []))
+        while queue:
+            nid = queue.pop(0)
+            if nid in visited:
+                continue
+            visited.add(nid)
+            if nid in step_by_id:
+                ordered.append(step_by_id[nid])
+            for nxt in adjacency.get(nid, []):
+                if nxt not in visited:
+                    queue.append(nxt)
+
+        # Append any remaining enabled nodes not yet visited (preserves legacy behavior)
+        for s in steps:
+            if str(s["id"]) not in visited:
+                ordered.append(s)
+        return ordered
+
+    def get_run_status(self, workflow_id: str) -> Dict[str, Any]:
+        safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
+        active = self._active_runs.get(safe_id)
+        if active:
+            return {
+                **active,
+                "logs": list(active.get("logs", [])),
+                "account_results": [dict(r) for r in active.get("account_results", [])],
+            }
+        return {
+            "workflow_id": safe_id,
+            "run_id": "",
+            "state": "idle",
+            "success": None,
+            "total_accounts": 0,
+            "success_count": 0,
+            "failed_count": 0,
+            "started_at": None,
+            "finished_at": None,
+            "logs": [],
+            "account_results": [],
+        }
+
+    def is_workflow_running(self, workflow_id: str) -> bool:
+        active = self._active_runs.get(workflow_id)
+        return bool(active and active.get("state") == "running")
+
+    async def start_workflow_run(
+        self,
+        workflow_id: str,
+        account_names: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
+        workflow = self.get_workflow(safe_id)
+        if not workflow:
+            raise ValueError(f"工作流 {safe_id} 不存在")
+
+        if self.is_workflow_running(safe_id):
+            return self.get_run_status(safe_id)
+
+        accounts = self._resolve_execution_accounts(workflow, account_names)
+        if not accounts:
+            raise ValueError("没有可用于执行的 Telegram 账号，请先在账号管理中登录账号")
+
+        run_id = uuid.uuid4().hex[:12]
+        started_at = utc_now_iso()
+        enabled_steps = self._order_steps_from_graph(workflow)
+
+        run_state: Dict[str, Any] = {
+            "workflow_id": safe_id,
+            "workflow_name": workflow["name"],
+            "run_id": run_id,
+            "state": "running",
+            "success": None,
+            "total_accounts": len(accounts),
+            "success_count": 0,
+            "failed_count": 0,
+            "started_at": started_at,
+            "finished_at": None,
+            "logs": [],
+            "account_results": [
+                {
+                    "account_name": acc,
+                    "status": "pending",
+                    "error": "",
+                    "steps_completed": 0,
+                    "steps_total": len(enabled_steps),
+                    "started_at": None,
+                    "finished_at": None,
+                }
+                for acc in accounts
+            ],
+        }
+        self._active_runs[safe_id] = run_state
+
+        async def _runner() -> None:
+            def _append_log(line: str) -> None:
+                ts = time.strftime("%H:%M:%S")
+                entry = f"[{ts}] {line}"
+                run_state["logs"].append(entry)
+                if len(run_state["logs"]) > 2000:
+                    run_state["logs"].pop(0)
+
+            _append_log(
+                f"开始执行工作流「{workflow['name']}」，共 {len(accounts)} 个账号，{len(enabled_steps)} 个启用节点"
+            )
+            try:
+                for idx, acc in enumerate(accounts):
+                    acc_result = run_state["account_results"][idx]
+                    acc_result["status"] = "running"
+                    acc_result["started_at"] = utc_now_iso()
+                    _append_log(f"─── [{idx + 1}/{len(accounts)}] 账号 {acc} 开始执行 ───")
+
+                    ok, err_msg, completed = await self._execute_for_account(
+                        account_name=acc,
+                        workflow=workflow,
+                        steps=enabled_steps,
+                        log_fn=lambda msg, a=acc: _append_log(f"[{a}] {msg}"),
+                    )
+                    acc_result["steps_completed"] = completed
+                    acc_result["finished_at"] = utc_now_iso()
+                    if ok:
+                        acc_result["status"] = "success"
+                        run_state["success_count"] += 1
+                        _append_log(f"[{acc}] 工作流执行完成 ✓")
+                    else:
+                        acc_result["status"] = "failed"
+                        acc_result["error"] = err_msg
+                        run_state["failed_count"] += 1
+                        _append_log(f"[{acc}] 工作流执行失败: {err_msg}")
+
+                    if idx < len(accounts) - 1:
+                        gap = parse_delay_seconds(workflow.get("account_interval", "2-5"), default=2.0)
+                        if gap > 0:
+                            _append_log(f"等待 {gap:.1f} 秒后切换下一个账号...")
+                            await asyncio.sleep(gap)
+
+                run_state["state"] = "finished"
+                run_state["success"] = run_state["failed_count"] == 0
+                run_state["finished_at"] = utc_now_iso()
+                _append_log(
+                    f"工作流执行结束：成功 {run_state['success_count']}/{run_state['total_accounts']}，"
+                    f"失败 {run_state['failed_count']}/{run_state['total_accounts']}"
+                )
+            except asyncio.CancelledError:
+                run_state["state"] = "cancelled"
+                run_state["success"] = False
+                run_state["finished_at"] = utc_now_iso()
+                for item in run_state["account_results"]:
+                    if item["status"] in ("pending", "running"):
+                        item["status"] = "cancelled"
+                _append_log("工作流已被用户手动停止")
+            except Exception as exc:
+                run_state["state"] = "finished"
+                run_state["success"] = False
+                run_state["finished_at"] = utc_now_iso()
+                _append_log(f"工作流调度异常: {exc}")
+            finally:
+                snapshot = {
+                    "run_id": run_state["run_id"],
+                    "state": run_state["state"],
+                    "success": bool(run_state["success"]),
+                    "total_accounts": run_state["total_accounts"],
+                    "success_count": run_state["success_count"],
+                    "failed_count": run_state["failed_count"],
+                    "started_at": run_state["started_at"],
+                    "finished_at": run_state["finished_at"],
+                    "account_results": [dict(r) for r in run_state["account_results"]],
+                    "logs": list(run_state["logs"])[-500:],
+                }
+                self._save_history_entry(safe_id, snapshot)
+                self._active_tasks.pop(safe_id, None)
+                trim_memory()
+
+        task = create_logged_task(
+            _runner(),
+            logger=logger,
+            description=f"workflow run {safe_id}/{run_id}",
+        )
+        self._active_tasks[safe_id] = task
+        return self.get_run_status(safe_id)
+
+    async def stop_workflow_run(self, workflow_id: str) -> Dict[str, Any]:
+        safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
+        task = self._active_tasks.get(safe_id)
+        if task and not task.done():
+            task.cancel()
+            try:
+                await asyncio.wait_for(asyncio.shield(task), timeout=2.0)
+            except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
+                pass
+        return self.get_run_status(safe_id)
+
+    async def _execute_for_account(
+        self,
+        *,
+        account_name: str,
+        workflow: Optional[Dict[str, Any]] = None,
+        steps: List[Dict[str, Any]],
+        log_fn: Callable[[str], None],
+    ) -> tuple[bool, str, int]:
+        completed = 0
+        try:
+            client = self._build_client(account_name)
+        except Exception as exc:
+            return False, str(exc), 0
+
+        account_lock = get_account_lock(account_name)
+        ctx: Dict[str, Any] = {
+            "current_chat_id": None,
+            "current_bot_username": None,
+            "current_start_param": None,
+            "last_joined_chat_id": None,
+            "last_sent_msg_id": 0,
+            "last_callback_answer": "",
+            "me": None,
+        }
+
+        try:
+            async with account_lock:
+                async with get_global_semaphore():
+                    async with client:
+                        try:
+                            if hasattr(client, "get_me"):
+                                ctx["me"] = await client.get_me()
+                        except Exception:
+                            ctx["me"] = None
+
+                        # Pre-resolve default target bot/chat configured on Trigger node
+                        target_bot = str((workflow or {}).get("target_bot") or "").strip()
+                        if target_bot:
+                            parsed = parse_bot_url(target_bot)
+                            chat = await self._call_tg_with_flood_retry(
+                                lambda: client.get_chat(parsed.peer),
+                                log_fn,
+                                f"定位目标对象 {parsed.display}",
+                            )
+                            chat_id = getattr(chat, "id", parsed.peer)
+                            username = getattr(chat, "username", None) or parsed.username
+                            title = getattr(chat, "first_name", None) or getattr(chat, "title", None) or parsed.display
+                            ctx["current_chat_id"] = chat_id
+                            ctx["current_bot_username"] = username
+                            ctx["current_start_param"] = parsed.start_param
+                            log_fn(f"已定位目标会话: {title} ({parsed.display}, ID={chat_id})")
+                            if bool((workflow or {}).get("auto_start_target", False)):
+                                sent = await self._send_start_command(
+                                    client, chat_id, username, parsed.start_param, log_fn
+                                )
+                                if sent is not None:
+                                    ctx["last_sent_msg_id"] = getattr(sent, "id", 0) or 0
+                                await asyncio.sleep(2.0)
+
+                        for idx, step in enumerate(steps, start=1):
+                            log_fn(f"节点 {idx}/{len(steps)}: {self._step_label(step)}")
+                            await self._execute_step(client, step, ctx, log_fn)
+                            completed += 1
+                            after_delay = parse_delay_seconds(step.get("delay_after"), default=0.0)
+                            if after_delay > 0:
+                                log_fn(f"节点后等待 {after_delay:.1f} 秒...")
+                                await asyncio.sleep(after_delay)
+            return True, "", completed
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            return False, str(exc) or type(exc).__name__, completed
+
+    @staticmethod
+    def _step_label(step: Dict[str, Any]) -> str:
+        t = step.get("type")
+        if t == "start_bot":
+            return f"打开机器人 ({step.get('bot_url', '')})"
+        if t == "auto_join_required":
+            return "自动加入机器人要求的群组/频道"
+        if t == "join_chat":
+            return "加入群组/频道"
+        if t == "verify_group":
+            return "智能过验证"
+        if t == "send_message":
+            text = str(step.get("text") or "")
+            preview = text if len(text) <= 40 else text[:37] + "..."
+            return f"发送消息「{preview}」"
+        if t == "click_button":
+            return f"点击按钮「{step.get('button_text', '')}」"
+        if t == "check_result":
+            return "验证结果"
+        if t == "wait":
+            return f"等待延迟 ({step.get('seconds', '2')}s)"
+        return str(t)
+
+    async def _call_tg_with_flood_retry(
+        self,
+        fn: Callable[[], Any],
+        log_fn: Callable[[str], None],
+        operation: str,
+        max_retries: int = 2,
+    ) -> Any:
+        for attempt in range(max_retries + 1):
+            try:
+                return await fn()
+            except Exception as exc:
+                err_name = type(exc).__name__.upper()
+                err_text = str(exc).upper()
+                if "FLOOD" in err_name or "FLOOD_WAIT" in err_text:
+                    wait_val = int(getattr(exc, "value", 5) or 5)
+                    if attempt < max_retries and wait_val <= 60:
+                        log_fn(f"{operation} 触发 Telegram 限流，等待 {wait_val}s 后重试...")
+                        await asyncio.sleep(wait_val + 1)
+                        continue
+                raise
+
+    async def _resolve_step_chat(
+        self,
+        client: Any,
+        explicit_target: str,
+        ctx: Dict[str, Any],
+        log_fn: Callable[[str], None],
+        *,
+        prefer_joined: bool = False,
+    ) -> tuple[Any, Optional[str]]:
+        if explicit_target:
+            parsed = parse_bot_url(explicit_target)
+            chat = await self._call_tg_with_flood_retry(
+                lambda: client.get_chat(parsed.peer),
+                log_fn,
+                f"解析会话 {parsed.display}",
+            )
+            chat_id = getattr(chat, "id", parsed.peer)
+            username = getattr(chat, "username", None) or parsed.username
+            return chat_id, username
+
+        if prefer_joined and ctx.get("last_joined_chat_id") is not None:
+            return ctx["last_joined_chat_id"], None
+        if ctx.get("current_chat_id") is not None:
+            return ctx["current_chat_id"], ctx.get("current_bot_username")
+        if ctx.get("last_joined_chat_id") is not None:
+            return ctx["last_joined_chat_id"], None
+
+        raise ValueError("未指定目标会话，请先连接「启动机器人」或「加入群组」节点，或在当前节点填写目标链接")
+
+    async def _fetch_recent_messages(
+        self,
+        client: Any,
+        chat_id: Any,
+        limit: int = 8,
+    ) -> List[Any]:
+        messages: List[Any] = []
+        async for msg in client.get_chat_history(chat_id, limit=limit):
+            messages.append(msg)
+        return messages
+
+    async def _join_single_target(
+        self,
+        client: Any,
+        target_str: str,
+        display: str,
+        log_fn: Callable[[str], None],
+    ) -> tuple[str, Any]:
+        """Join a group/channel. Returns (status, chat_id_or_None)."""
+        try:
+            chat = await self._call_tg_with_flood_retry(
+                lambda: client.join_chat(target_str),
+                log_fn,
+                f"加入 {display}",
+            )
+            chat_id = getattr(chat, "id", None)
+            log_fn(f"已成功加入: {display}" + (f" (ID={chat_id})" if chat_id else ""))
+            return "joined", chat_id
+        except Exception as exc:
+            err_name = type(exc).__name__.upper()
+            err_text = str(exc).upper()
+            if "USERALREADYPARTICIPANT" in err_name or "USER_ALREADY_PARTICIPANT" in err_text:
+                log_fn(f"已在群组/频道中，跳过: {display}")
+                chat_id = None
+                if not target_str.startswith("http"):
+                    try:
+                        c = await client.get_chat(target_str)
+                        chat_id = getattr(c, "id", None)
+                    except Exception:
+                        pass
+                return "already", chat_id
+            if "INVITEREQUESTSENT" in err_name or "INVITE_REQUEST_SENT" in err_text:
+                log_fn(f"已提交入群申请，等待审批或验证机器人私聊: {display}")
+                return "requested", None
+            raise
+
+    async def _click_inline_callback(
+        self,
+        client: Any,
+        chat_id: Any,
+        msg: Any,
+        btn: Any,
+        log_fn: Callable[[str], None],
+        ctx: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        label = str(getattr(btn, "text", "") or "").strip()
+        callback_data = getattr(btn, "callback_data", None)
+        if callback_data is not None:
+            try:
+                res = await self._call_tg_with_flood_retry(
+                    lambda: client.request_callback_answer(
+                        chat_id=chat_id,
+                        message_id=msg.id,
+                        callback_data=callback_data,
+                    ),
+                    log_fn,
+                    f"点击按钮 [{label}]",
+                )
+                cb_msg = getattr(res, "message", None)
+                if cb_msg:
+                    log_fn(f"按钮回调提示: {cb_msg}")
+                    if ctx is not None:
+                        ctx["last_callback_answer"] = str(cb_msg)
+                return True
+            except Exception as exc:
+                click_fn = getattr(msg, "click", None)
+                if callable(click_fn):
+                    await click_fn(label)
+                    log_fn(f"已通过 message.click 点击按钮 [{label}]")
+                    return True
+                raise exc
+
+        click_fn = getattr(msg, "click", None)
+        if callable(click_fn):
+            await click_fn(label)
+            log_fn(f"已点击按钮 [{label}]")
+            return True
+        return False
+
+    async def _try_webapp_verification(
+        self,
+        client: Any,
+        chat_id: Any,
+        msg: Any,
+        label: str,
+        web_url: str,
+        log_fn: Callable[[str], None],
+    ) -> bool:
+        """
+        Attempt lightweight Telegram Mini App (WebApp) verification via RequestWebView + HTTP GET.
+        Never attempts to bypass third-party anti-bot CAPTCHA gates (Turnstile/reCAPTCHA/hCaptcha).
+        """
+        import httpx
+
+        log_fn(f"检测到小程序验证按钮 [{label}]: {web_url}")
+        signed_url = ""
+        bot_peer_id = getattr(getattr(msg, "from_user", None), "id", None) or chat_id
+
+        # 1. Obtain signed WebView URL via mockable helper or raw Telegram RequestWebView
+        if hasattr(client, "request_web_view"):
+            try:
+                res = await client.request_web_view(chat_id=chat_id, bot_id=bot_peer_id, url=web_url)
+                signed_url = str(getattr(res, "url", res) or "").strip()
+            except Exception as exc:
+                log_fn(f"请求小程序会话失败: {exc}")
+                return False
+        elif hasattr(client, "invoke") and hasattr(client, "resolve_peer"):
+            try:
+                from pyrogram import raw
+
+                peer = await client.resolve_peer(chat_id)
+                bot_peer = await client.resolve_peer(bot_peer_id)
+                res = await self._call_tg_with_flood_retry(
+                    lambda: client.invoke(
+                        raw.functions.messages.RequestWebView(
+                            peer=peer,
+                            bot=bot_peer,
+                            platform="android",
+                            url=web_url,
+                        )
+                    ),
+                    log_fn,
+                    f"打开小程序 [{label}]",
+                )
+                signed_url = str(getattr(res, "url", "") or "").strip()
+            except Exception as exc:
+                log_fn(f"请求 Telegram WebView 失败: {exc}")
+                return False
+        else:
+            log_fn("当前客户端不支持 Telegram Mini App RequestWebView，跳过自动打开")
+            return False
+
+        if not signed_url:
+            log_fn("未能获取小程序签名链接")
+            return False
+
+        # 2. Load the signed WebView URL with httpx (or custom fetcher if client provides one)
+        try:
+            if hasattr(client, "fetch_web_view_url"):
+                status_code, body = await client.fetch_web_view_url(signed_url)
+            else:
+                async with httpx.AsyncClient(follow_redirects=True, timeout=15.0) as http:
+                    resp = await http.get(
+                        signed_url,
+                        headers={"User-Agent": "Mozilla/5.0 (Linux; Android 13) TelegramWebApp"},
+                    )
+                    status_code = resp.status_code
+                    body = resp.text[:8000]
+        except Exception as exc:
+            log_fn(f"访问小程序验证页失败: {exc}")
+            return False
+
+        body_lower = str(body or "").lower()
+        if any(marker in body_lower for marker in _ANTI_BOT_CAPTCHA_MARKERS):
+            log_fn(
+                "检测到小程序包含第三方人机验证挑战（如 Turnstile/reCAPTCHA/hCaptcha），系统不绕过此类挑战，请在 Telegram 中手动完成该验证"
+            )
+            return False
+
+        if 200 <= int(status_code) < 400:
+            log_fn(f"已自动打开小程序验证页 (HTTP {status_code}) ✓")
+            return True
+
+        log_fn(f"小程序验证页返回异常状态码: HTTP {status_code}")
+        return False
+
+    @staticmethod
+    def _collect_clickable_buttons(msg: Any) -> List[tuple[str, Any, str]]:
+        """Collect (kind, button_obj, text) from inline or reply keyboard."""
+        reply_markup = getattr(msg, "reply_markup", None)
+        if reply_markup is None:
+            return []
+        result: List[tuple[str, Any, str]] = []
+        inline_kb = getattr(reply_markup, "inline_keyboard", None) or []
+        for row in inline_kb:
+            for btn in row or []:
+                label = str(getattr(btn, "text", "") or "").strip()
+                if label and getattr(btn, "callback_data", None) is not None:
+                    result.append(("inline", btn, label))
+        reply_kb = getattr(reply_markup, "keyboard", None) or []
+        for row in reply_kb:
+            for btn in row or []:
+                label = btn if isinstance(btn, str) else str(getattr(btn, "text", "") or "").strip()
+                if label:
+                    result.append(("reply", btn, label))
+        return result
+
+    async def _solve_verification_message(
+        self,
+        client: Any,
+        chat_id: Any,
+        msg: Any,
+        *,
+        extra_keywords: List[str],
+        use_ai: bool,
+        ai_prompt: str,
+        allow_pm_redirect: bool,
+        log_fn: Callable[[str], None],
+        ctx: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        """
+        Attempt to solve a single group/PM verification message.
+        Supports:
+        1. Guard bot PM deep-link URL button (t.me/GuardBot?start=verify_...)
+        2. Direct human-check callback button ('我不是机器人' / '点击验证' / 'Verify')
+        3. Arithmetic/math captcha (local safe solver + optional AI fallback -> click button or reply)
+        4. Image captcha (AI choose option or AI OCR text reply)
+        """
+        summary = _summarize_message(msg)
+        if summary:
+            log_fn(f"检测到验证消息: {summary}")
+
+        # 1. PM Guard Bot deep-link button (e.g. Rose / GroupHelp / Combot)
+        if allow_pm_redirect:
+            bot_links = extract_bot_start_links_from_message(msg)
+            if bot_links:
+                guard_target = bot_links[0]
+                log_fn(f"发现私聊验证机器人链接: {guard_target.display} (?start={guard_target.start_param})")
+                try:
+                    guard_chat = await self._call_tg_with_flood_retry(
+                        lambda: client.get_chat(guard_target.peer),
+                        log_fn,
+                        f"打开验证机器人 {guard_target.display}",
+                    )
+                    guard_chat_id = getattr(guard_chat, "id", guard_target.peer)
+                    await self._send_start_command(
+                        client,
+                        guard_chat_id,
+                        guard_target.username,
+                        guard_target.start_param,
+                        log_fn,
+                    )
+                    await asyncio.sleep(1.5)
+                    pm_msgs = await self._fetch_recent_messages(client, guard_chat_id, limit=4)
+                    for pm in pm_msgs:
+                        from_u = getattr(pm, "from_user", None)
+                        if getattr(from_u, "is_self", False):
+                            continue
+                        solved_pm = await self._solve_verification_message(
+                            client,
+                            guard_chat_id,
+                            pm,
+                            extra_keywords=extra_keywords,
+                            use_ai=use_ai,
+                            ai_prompt=ai_prompt,
+                            allow_pm_redirect=False,
+                            log_fn=log_fn,
+                        )
+                        if solved_pm:
+                            log_fn(f"私聊验证机器人 {guard_target.display} 验证已提交 ✓")
+                            return True
+                    # Sending /start <token> itself is often sufficient to verify
+                    log_fn(f"已向验证机器人 {guard_target.display} 发送验证启动指令")
+                    return True
+                except Exception as exc:
+                    log_fn(f"私聊验证机器人 {guard_target.display} 处理失败: {exc}")
+
+        # 1.5. Telegram Mini App / WebApp verification button
+        webapp_buttons = extract_webapp_buttons_from_message(msg)
+        if webapp_buttons:
+            for label, web_url in webapp_buttons:
+                if await self._try_webapp_verification(client, chat_id, msg, label, web_url, log_fn):
+                    return True
+
+        content = f"{getattr(msg, 'text', None) or ''}\n{getattr(msg, 'caption', None) or ''}".strip()
+        clickable = self._collect_clickable_buttons(msg)
+
+        # 2. Image captcha (photo present) -> use AITools
+        if getattr(msg, "photo", None) is not None:
+            if not use_ai:
+                log_fn("检测到图片验证码，但未开启 AI 识别，跳过自动解题")
+                return False
+            ai = self._get_ai_tools()
+            if ai is None:
+                log_fn("检测到图片验证码，请先在「系统设置 → AI 模型配置」配置支持识图的模型即可自动通过")
+                return False
+            try:
+                buf = await client.download_media(msg.photo.file_id, in_memory=True)
+                buf.seek(0)
+                img_bytes = buf.read()
+                if clickable:
+                    options = [(idx, label) for idx, (_, _, label) in enumerate(clickable, start=1)]
+                    log_fn("AI 正在识别图片验证码并匹配验证按钮...")
+                    chosen = await ai.choose_options_by_image(
+                        img_bytes,
+                        content or "Select the correct verification option",
+                        options,
+                        system_prompt=ai_prompt or None,
+                    )
+                    clicked_any = False
+                    for idx_choice in chosen or []:
+                        if 1 <= idx_choice <= len(clickable):
+                            kind, btn_obj, label = clickable[idx_choice - 1]
+                            log_fn(f"AI 选择验证选项: [{label}]")
+                            if kind == "inline":
+                                if await self._click_inline_callback(client, chat_id, msg, btn_obj, log_fn, ctx=ctx):
+                                    clicked_any = True
+                            else:
+                                await client.send_message(chat_id, label)
+                                clicked_any = True
+                    if clicked_any:
+                        return True
+                else:
+                    log_fn("AI 正在识别图片验证码文本...")
+                    ocr_text = (
+                        await ai.extract_text_by_image(img_bytes, system_prompt=ai_prompt or None)
+                    ).strip()
+                    if ocr_text:
+                        log_fn(f"AI 识别验证码结果: {ocr_text}，发送回复")
+                        await self._send_verification_reply(client, chat_id, msg, ocr_text, log_fn)
+                        return True
+            except Exception as exc:
+                log_fn(f"AI 识别图片验证码失败: {exc}")
+                return False
+
+        # 3. Direct math captcha (built-in safe solver, zero AI cost)
+        math_ans = solve_simple_math_expression(content)
+        if math_ans is not None:
+            log_fn(f"识别到算术验证题，计算结果: {math_ans}")
+            if clickable:
+                for kind, btn_obj, label in clickable:
+                    if label.strip() == math_ans or button_text_matches(math_ans, label):
+                        log_fn(f"点击算术答案按钮: [{label}]")
+                        if kind == "inline":
+                            return await self._click_inline_callback(client, chat_id, msg, btn_obj, log_fn, ctx=ctx)
+                        await client.send_message(chat_id, label)
+                        return True
+            await self._send_verification_reply(client, chat_id, msg, math_ans, log_fn)
+            return True
+
+        # 4. Direct human-check callback button ('我不是机器人', '点击验证', '同意', 'Verify'...)
+        direct_btn = find_direct_verify_button(msg, extra_keywords=extra_keywords)
+        if direct_btn is not None:
+            log_fn(f"自动点击入群验证按钮: [{direct_btn.text}]")
+            return await self._click_inline_callback(client, chat_id, msg, direct_btn, log_fn, ctx=ctx)
+
+        # 5. Complex text quiz fallback via AI (if configured & has buttons or question cues)
+        if use_ai and content and any(k in content.lower() for k in ("回答", "答案", "计算", "选择", "题", "solve", "answer")):
+            ai = self._get_ai_tools()
+            if ai is not None:
+                try:
+                    log_fn("使用 AI 分析文本验证题...")
+                    ai_ans = (await ai.calculate_problem(content, system_prompt=ai_prompt or None)).strip()
+                    if ai_ans:
+                        log_fn(f"AI 答题结果: {ai_ans}")
+                        if clickable:
+                            for kind, btn_obj, label in clickable:
+                                if button_text_matches(ai_ans, label):
+                                    if kind == "inline":
+                                        return await self._click_inline_callback(client, chat_id, msg, btn_obj, log_fn, ctx=ctx)
+                                    await client.send_message(chat_id, label)
+                                    return True
+                        await self._send_verification_reply(client, chat_id, msg, ai_ans, log_fn)
+                        return True
+                except Exception as exc:
+                    log_fn(f"AI 解题失败: {exc}")
+
+        return False
+
+    async def _send_verification_reply(
+        self,
+        client: Any,
+        chat_id: Any,
+        msg: Any,
+        text: str,
+        log_fn: Callable[[str], None],
+    ) -> None:
+        msg_id = getattr(msg, "id", None)
+        try:
+            await client.send_message(chat_id, text, reply_to_message_id=msg_id)
+        except TypeError:
+            await client.send_message(chat_id, text)
+        log_fn(f"已回复验证答案: {text}")
+
+    async def _verify_group_challenge(
+        self,
+        client: Any,
+        chat_id: Any,
+        ctx: Dict[str, Any],
+        *,
+        wait_timeout: float,
+        extra_keywords: List[str],
+        use_ai: bool,
+        ai_prompt: str,
+        log_fn: Callable[[str], None],
+    ) -> bool:
+        """
+        Poll recent messages for a verification challenge and solve it.
+        - In group/supergroup chats (chat_id < 0): scans up to 30 messages and STRICTLY matches
+          only verification messages addressed to our own account (me), preventing accidental
+          clicks on other members' verification prompts in busy groups.
+        - In bot PM chats (chat_id > 0): solves bot check-in/verification challenges directly.
+        """
+        deadline = time.perf_counter() + max(wait_timeout, 1.0)
+        me = ctx.get("me")
+        is_group_chat = isinstance(chat_id, int) and chat_id < 0
+        history_limit = 30 if is_group_chat else 8
+        min_msg_id = 0 if is_group_chat else int(ctx.get("last_sent_msg_id") or 0)
+        seen_msg_ids: set[int] = set()
+
+        while True:
+            try:
+                recent = await self._fetch_recent_messages(client, chat_id, limit=history_limit)
+            except Exception as exc:
+                log_fn(f"读取消息跳过验证检测: {exc}")
+                return False
+
+            if not is_group_chat and min_msg_id > 0:
+                fresh = [m for m in recent if (getattr(m, "id", 0) or 0) >= min_msg_id]
+                if fresh:
+                    recent = fresh
+
+            candidates = []
+            for msg in recent:
+                mid = getattr(msg, "id", None)
+                if mid in seen_msg_ids:
+                    continue
+                if not is_verification_message(msg):
+                    continue
+                if is_group_chat and me is not None:
+                    # Strictly filter to our own verification message in busy groups
+                    if not message_mentions_user(msg, me):
+                        continue
+                mentions_me = message_mentions_user(msg, me)
+                candidates.append((0 if mentions_me else 1, msg))
+
+            candidates.sort(key=lambda pair: pair[0])
+            for _, msg in candidates:
+                mid = getattr(msg, "id", None)
+                if mid is not None:
+                    seen_msg_ids.add(mid)
+                solved = await self._solve_verification_message(
+                    client,
+                    chat_id,
+                    msg,
+                    extra_keywords=extra_keywords,
+                    use_ai=use_ai,
+                    ai_prompt=ai_prompt,
+                    allow_pm_redirect=True,
+                    log_fn=log_fn,
+                    ctx=ctx,
+                )
+                if solved:
+                    log_fn("智能验证已处理 ✓")
+                    return True
+
+            if time.perf_counter() >= deadline:
+                return False
+            await asyncio.sleep(1.0)
+
+    async def _check_join_request_pm_verification(
+        self,
+        client: Any,
+        *,
+        extra_keywords: List[str],
+        use_ai: bool,
+        ai_prompt: str,
+        log_fn: Callable[[str], None],
+    ) -> bool:
+        """After InviteRequestSent, check latest bot PM dialogs for approval verification challenges."""
+        if not hasattr(client, "get_dialogs"):
+            return False
+        await asyncio.sleep(2.0)
+        try:
+            async for dialog in client.get_dialogs(limit=6):
+                chat = getattr(dialog, "chat", None)
+                top_msg = getattr(dialog, "top_message", None)
+                if chat is None or top_msg is None:
+                    continue
+                chat_type = str(getattr(chat, "type", "") or "").lower()
+                if "bot" not in chat_type and not getattr(getattr(top_msg, "from_user", None), "is_bot", False):
+                    continue
+                if not is_verification_message(top_msg):
+                    continue
+                solved = await self._solve_verification_message(
+                    client,
+                    getattr(chat, "id", None),
+                    top_msg,
+                    extra_keywords=extra_keywords,
+                    use_ai=use_ai,
+                    ai_prompt=ai_prompt,
+                    allow_pm_redirect=False,
+                    log_fn=log_fn,
+                )
+                if solved:
+                    log_fn("已自动完成入群审批机器人的私聊验证 ✓")
+                    return True
+        except Exception as exc:
+            logger.debug("Join request PM scan skipped: %s", exc)
+        return False
+
+    async def _send_start_command(
+        self,
+        client: Any,
+        chat_id: Any,
+        username: Optional[str],
+        start_param: Optional[str],
+        log_fn: Callable[[str], None],
+    ) -> Any:
+        cmd = f"/start {start_param}" if start_param else "/start"
+        if start_param and hasattr(client, "invoke") and hasattr(client, "resolve_peer"):
+            try:
+                from pyrogram import raw
+
+                peer = await client.resolve_peer(username or chat_id)
+                await self._call_tg_with_flood_retry(
+                    lambda: client.invoke(
+                        raw.functions.messages.StartBot(
+                            bot=peer,
+                            peer=peer,
+                            random_id=int(uuid.uuid4().int % (2**63 - 1)),
+                            start_param=start_param,
+                        )
+                    ),
+                    log_fn,
+                    f"StartBot {username or chat_id}",
+                )
+                log_fn(f"已通过 Deep Link 启动机器人: {cmd}")
+                return None
+            except Exception as exc:
+                logger.debug("StartBot RPC fallback to send_message: %s", exc)
+
+        sent = await self._call_tg_with_flood_retry(
+            lambda: client.send_message(chat_id, cmd),
+            log_fn,
+            f"发送 {cmd}",
+        )
+        log_fn(f"已发送启动命令: {cmd}")
+        return sent
+
+    async def _click_button_in_chat(
+        self,
+        client: Any,
+        chat_id: Any,
+        button_text: str,
+        *,
+        wait_timeout: float,
+        min_message_id: int = 0,
+        log_fn: Callable[[str], None],
+        ctx: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        deadline = time.perf_counter() + max(wait_timeout, 1.0)
+        while True:
+            messages = await self._fetch_recent_messages(client, chat_id, limit=10)
+            ordered = [m for m in messages if (getattr(m, "id", 0) or 0) >= min_message_id]
+            if not ordered:
+                ordered = messages
+
+            for msg in ordered:
+                reply_markup = getattr(msg, "reply_markup", None)
+                if reply_markup is None:
+                    continue
+
+                inline_kb = getattr(reply_markup, "inline_keyboard", None) or []
+                for row in inline_kb:
+                    for btn in row or []:
+                        label = str(getattr(btn, "text", "") or "").strip()
+                        if not label or not button_text_matches(button_text, label):
+                            continue
+                        callback_data = getattr(btn, "callback_data", None)
+                        btn_url = getattr(btn, "url", None)
+                        web_app = getattr(btn, "web_app", None)
+                        web_url = getattr(web_app, "url", None) if web_app is not None else None
+                        log_fn(f"匹配到内联按钮 [{label}] (关键词: {button_text})")
+
+                        if callback_data is not None:
+                            return await self._click_inline_callback(
+                                client, chat_id, msg, btn, log_fn, ctx=ctx
+                            )
+
+                        if web_url:
+                            return await self._try_webapp_verification(
+                                client, chat_id, msg, label, str(web_url), log_fn
+                            )
+
+                        if btn_url:
+                            log_fn(f"按钮 [{label}] 为链接按钮: {btn_url}")
+                            return True
+
+                        click_fn = getattr(msg, "click", None)
+                        if callable(click_fn):
+                            await click_fn(label)
+                            log_fn(f"已点击按钮 [{label}]")
+                            return True
+
+                reply_kb = getattr(reply_markup, "keyboard", None) or []
+                for row in reply_kb:
+                    for btn in row or []:
+                        label = btn if isinstance(btn, str) else str(getattr(btn, "text", "") or "").strip()
+                        if not label or not button_text_matches(button_text, label):
+                            continue
+                        log_fn(f"匹配到菜单按钮 [{label}]，发送按钮文本")
+                        await self._call_tg_with_flood_retry(
+                            lambda lbl=label: client.send_message(chat_id, lbl),
+                            log_fn,
+                            f"点击菜单 [{label}]",
+                        )
+                        return True
+
+            if time.perf_counter() >= deadline:
+                return False
+            await asyncio.sleep(1.0)
+
+    async def _post_join_verify_if_needed(
+        self,
+        client: Any,
+        join_status: str,
+        joined_chat_id: Any,
+        ctx: Dict[str, Any],
+        *,
+        auto_verify: bool,
+        verify_timeout: float,
+        use_ai: bool,
+        log_fn: Callable[[str], None],
+    ) -> None:
+        if not auto_verify:
+            return
+        if join_status == "joined" and joined_chat_id is not None:
+            ctx["last_joined_chat_id"] = joined_chat_id
+            log_fn("检测新加入群组是否存在入群机器人验证...")
+            solved = await self._verify_group_challenge(
+                client,
+                joined_chat_id,
+                ctx,
+                wait_timeout=verify_timeout,
+                extra_keywords=[],
+                use_ai=use_ai,
+                ai_prompt="",
+                log_fn=log_fn,
+            )
+            if not solved:
+                log_fn("未检测到需要处理的入群验证消息")
+        elif join_status == "requested":
+            await self._check_join_request_pm_verification(
+                client,
+                extra_keywords=[],
+                use_ai=use_ai,
+                ai_prompt="",
+                log_fn=log_fn,
+            )
+
+    async def _execute_step(
+        self,
+        client: Any,
+        step: Dict[str, Any],
+        ctx: Dict[str, Any],
+        log_fn: Callable[[str], None],
+    ) -> None:
+        step_type = step["type"]
+
+        if step_type == "wait":
+            delay = parse_delay_seconds(step.get("seconds", "2"), default=2.0)
+            if delay > 0:
+                log_fn(f"等待 {delay:.1f} 秒...")
+                await asyncio.sleep(delay)
+            return
+
+        if step_type == "start_bot":
+            parsed = parse_bot_url(step["bot_url"])
+            chat = await self._call_tg_with_flood_retry(
+                lambda: client.get_chat(parsed.peer),
+                log_fn,
+                f"获取机器人 {parsed.display}",
+            )
+            chat_id = getattr(chat, "id", parsed.peer)
+            username = getattr(chat, "username", None) or parsed.username
+            title = getattr(chat, "first_name", None) or getattr(chat, "title", None) or parsed.display
+
+            ctx["current_chat_id"] = chat_id
+            ctx["current_bot_username"] = username
+            ctx["current_start_param"] = parsed.start_param
+            log_fn(f"已定位机器人: {title} ({parsed.display}, ID={chat_id})")
+
+            sent = await self._send_start_command(
+                client, chat_id, username, parsed.start_param, log_fn
+            )
+            if sent is not None:
+                ctx["last_sent_msg_id"] = getattr(sent, "id", 0) or 0
+
+            wait_reply = float(step.get("wait_reply_seconds", 3) or 0)
+            if wait_reply > 0:
+                await asyncio.sleep(wait_reply)
+                try:
+                    recent = await self._fetch_recent_messages(client, chat_id, limit=3)
+                    for msg in recent:
+                        from_user = getattr(msg, "from_user", None)
+                        if not getattr(from_user, "is_self", False):
+                            summary = _summarize_message(msg)
+                            if summary:
+                                log_fn(f"机器人回复: {summary}")
+                            break
+                except Exception:
+                    pass
+            return
+
+        if step_type == "join_chat":
+            targets = parse_join_targets_text(step.get("targets", ""))
+            auto_extract = bool(step.get("auto_extract_from_reply", False))
+            bot_chat_id = None
+            bot_username = None
+
+            if auto_extract:
+                bot_chat_id, bot_username = await self._resolve_step_chat(
+                    client, step.get("target", ""), ctx, log_fn
+                )
+                exclude = [bot_username] if bot_username else []
+                recent = await self._fetch_recent_messages(client, bot_chat_id, limit=5)
+                seen_keys = {t.dedupe_key for t in targets}
+                for msg in recent:
+                    from_user = getattr(msg, "from_user", None)
+                    if getattr(from_user, "is_self", False):
+                        continue
+                    for item in extract_join_targets_from_message(msg, exclude_usernames=exclude):
+                        if item.dedupe_key not in seen_keys:
+                            seen_keys.add(item.dedupe_key)
+                            targets.append(item)
+
+            if not targets:
+                if auto_extract:
+                    log_fn("未在机器人最新回复中检测到需要加入的群组/频道，跳过")
+                    return
+                raise ValueError("未解析到可加入的群组或频道")
+
+            ignore_errors = bool(step.get("ignore_errors", True))
+            auto_verify = bool(step.get("auto_verify_group", True))
+            verify_timeout = float(step.get("verify_timeout", 12) or 12)
+            use_ai = bool(step.get("use_ai_verify", True))
+            joined_count = 0
+            for idx, target in enumerate(targets):
+                try:
+                    join_status, joined_chat_id = await self._join_single_target(
+                        client, target.target, target.display, log_fn
+                    )
+                    joined_count += 1
+                    await self._post_join_verify_if_needed(
+                        client,
+                        join_status,
+                        joined_chat_id,
+                        ctx,
+                        auto_verify=auto_verify,
+                        verify_timeout=verify_timeout,
+                        use_ai=use_ai,
+                        log_fn=log_fn,
+                    )
+                except Exception as exc:
+                    log_fn(f"加入 {target.display} 失败: {exc}")
+                    if not ignore_errors:
+                        raise
+                if idx < len(targets) - 1:
+                    gap = parse_delay_seconds(step.get("join_interval", "1-3"), default=1.5)
+                    if gap > 0:
+                        await asyncio.sleep(gap)
+            log_fn(f"加入群组/频道处理完成 ({joined_count}/{len(targets)})")
+
+            if bot_chat_id is not None:
+                verify_btn = str(step.get("verify_button_text") or "").strip()
+                verified_by_btn = False
+                if verify_btn:
+                    log_fn(f"加群完成，尝试点击验证按钮「{verify_btn}」...")
+                    verified_by_btn = await self._click_button_in_chat(
+                        client,
+                        bot_chat_id,
+                        verify_btn,
+                        wait_timeout=8.0,
+                        log_fn=log_fn,
+                        ctx=ctx,
+                    )
+                if not verified_by_btn and step.get("resend_start_after_join"):
+                    log_fn("加群完成，重新发送 /start 刷新机器人状态...")
+                    sent = await self._send_start_command(
+                        client,
+                        bot_chat_id,
+                        bot_username,
+                        ctx.get("current_start_param"),
+                        log_fn,
+                    )
+                    if sent is not None:
+                        ctx["last_sent_msg_id"] = getattr(sent, "id", 0) or 0
+                    await asyncio.sleep(1.5)
+            return
+
+        if step_type == "auto_join_required":
+            chat_id, bot_username = await self._resolve_step_chat(
+                client, step.get("target", ""), ctx, log_fn
+            )
+            exclude = [bot_username] if bot_username else []
+            wait_timeout = float(step.get("wait_timeout", 10) or 10)
+            deadline = time.perf_counter() + max(wait_timeout, 1.0)
+            discovered = []
+
+            while True:
+                recent = await self._fetch_recent_messages(client, chat_id, limit=5)
+                seen_keys: set[str] = set()
+                for msg in recent:
+                    from_user = getattr(msg, "from_user", None)
+                    if getattr(from_user, "is_self", False):
+                        continue
+                    for item in extract_join_targets_from_message(msg, exclude_usernames=exclude):
+                        if item.dedupe_key not in seen_keys:
+                            seen_keys.add(item.dedupe_key)
+                            discovered.append(item)
+                if discovered or time.perf_counter() >= deadline:
+                    break
+                await asyncio.sleep(1.0)
+
+            max_joins = int(step.get("max_joins", 10) or 10)
+            discovered = discovered[:max_joins]
+            if not discovered:
+                log_fn("未在机器人最新回复中检测到需要加入的群组/频道链接，跳过加群")
+            else:
+                log_fn(
+                    f"从机器人回复中识别到 {len(discovered)} 个群组/频道: "
+                    + ", ".join(item.display for item in discovered)
+                )
+                ignore_errors = bool(step.get("ignore_errors", True))
+                auto_verify = bool(step.get("auto_verify_group", True))
+                verify_timeout = float(step.get("verify_timeout", 12) or 12)
+                use_ai = bool(step.get("use_ai_verify", True))
+                for idx, item in enumerate(discovered):
+                    try:
+                        join_status, joined_chat_id = await self._join_single_target(
+                            client, item.target, item.display, log_fn
+                        )
+                        await self._post_join_verify_if_needed(
+                            client,
+                            join_status,
+                            joined_chat_id,
+                            ctx,
+                            auto_verify=auto_verify,
+                            verify_timeout=verify_timeout,
+                            use_ai=use_ai,
+                            log_fn=log_fn,
+                        )
+                    except Exception as exc:
+                        log_fn(f"自动加入 {item.display} 失败: {exc}")
+                        if not ignore_errors:
+                            raise
+                    if idx < len(discovered) - 1:
+                        gap = parse_delay_seconds(step.get("join_interval", "1-3"), default=1.5)
+                        if gap > 0:
+                            await asyncio.sleep(gap)
+
+                verify_btn = str(step.get("verify_button_text") or "").strip()
+                verified_by_btn = False
+                if verify_btn:
+                    log_fn(f"加群完成，尝试点击验证按钮「{verify_btn}」...")
+                    verified_by_btn = await self._click_button_in_chat(
+                        client,
+                        chat_id,
+                        verify_btn,
+                        wait_timeout=8.0,
+                        log_fn=log_fn,
+                    )
+                    if not verified_by_btn:
+                        log_fn(f"未找到验证按钮「{verify_btn}」")
+                if not verified_by_btn and step.get("resend_start_after_join"):
+                    log_fn("加群完成，重新发送 /start 刷新机器人状态...")
+                    sent = await self._send_start_command(
+                        client,
+                        chat_id,
+                        bot_username,
+                        ctx.get("current_start_param"),
+                        log_fn,
+                    )
+                    if sent is not None:
+                        ctx["last_sent_msg_id"] = getattr(sent, "id", 0) or 0
+                    await asyncio.sleep(2.0)
+            return
+
+        if step_type == "verify_group":
+            # Prefer current bot chat if user is in a bot flow; fall back to last joined group
+            prefer_joined = ctx.get("current_chat_id") is None
+            chat_id, _ = await self._resolve_step_chat(
+                client, step.get("target", ""), ctx, log_fn, prefer_joined=prefer_joined
+            )
+            raw_kw = str(step.get("verify_keywords") or "")
+            extra_kw = [k.strip() for k in raw_kw.replace("，", ",").split(",") if k.strip()]
+            wait_timeout = float(step.get("wait_timeout", 12) or 12)
+            use_ai = bool(step.get("use_ai", True))
+            ai_prompt = str(step.get("ai_prompt") or "").strip()
+            optional = bool(step.get("optional", True))
+
+            solved = await self._verify_group_challenge(
+                client,
+                chat_id,
+                ctx,
+                wait_timeout=wait_timeout,
+                extra_keywords=extra_kw,
+                use_ai=use_ai,
+                ai_prompt=ai_prompt,
+                log_fn=log_fn,
+            )
+            if not solved:
+                if optional:
+                    log_fn("未检测到需要处理的验证消息，跳过")
+                else:
+                    raise RuntimeError(f"在 {wait_timeout:g} 秒内未能完成智能验证")
+            return
+
+        if step_type == "check_result":
+            chat_id, _ = await self._resolve_step_chat(
+                client, step.get("target", ""), ctx, log_fn
+            )
+            def _split_kw(raw_str: Any) -> List[str]:
+                parts = str(raw_str or "").replace("，", ",").replace("\n", ",").split(",")
+                return [p.strip() for p in parts if p.strip()]
+
+            success_kws = _split_kw(step.get("success_keywords"))
+            failure_kws = _split_kw(step.get("failure_keywords"))
+            wait_timeout = float(step.get("wait_timeout", 8) or 8)
+            deadline = time.perf_counter() + max(wait_timeout, 1.0)
+            min_msg_id = int(ctx.get("last_sent_msg_id") or 0)
+            last_seen_reply = ""
+
+            while True:
+                texts_to_check: List[str] = []
+                cb_toast = str(ctx.get("last_callback_answer") or "").strip()
+                if cb_toast:
+                    texts_to_check.append(cb_toast)
+                try:
+                    recent = await self._fetch_recent_messages(client, chat_id, limit=6)
+                    fresh = [m for m in recent if (getattr(m, "id", 0) or 0) >= min_msg_id]
+                    for msg in (fresh or recent):
+                        if getattr(getattr(msg, "from_user", None), "is_self", False):
+                            continue
+                        content = f"{getattr(msg, 'text', None) or ''} {getattr(msg, 'caption', None) or ''}".strip()
+                        if content:
+                            texts_to_check.append(content)
+                except Exception:
+                    pass
+
+                if texts_to_check:
+                    last_seen_reply = texts_to_check[0]
+
+                joined_text = "\n".join(texts_to_check).lower()
+                for fkw in failure_kws:
+                    if fkw.lower() in joined_text:
+                        raise RuntimeError(f"结果验证失败，命中失败关键词「{fkw}」: {last_seen_reply[:120]}")
+
+                if success_kws:
+                    for skw in success_kws:
+                        if skw.lower() in joined_text:
+                            log_fn(f"结果验证通过，命中成功关键词「{skw}」✓")
+                            return
+                else:
+                    if last_seen_reply or time.perf_counter() >= deadline:
+                        log_fn(f"结果验证完成，最新回复: {last_seen_reply[:120] or '无'}")
+                        return
+
+                if time.perf_counter() >= deadline:
+                    raise RuntimeError(
+                        f"结果验证失败，在 {wait_timeout:g} 秒内未收到包含「{', '.join(success_kws)}」的回复"
+                        + (f"（最后回复: {last_seen_reply[:80]}）" if last_seen_reply else "")
+                    )
+                await asyncio.sleep(1.0)
+
+        if step_type == "send_message":
+            chat_id, _ = await self._resolve_step_chat(
+                client, step.get("target", ""), ctx, log_fn
+            )
+            text = str(step["text"])
+            sent = await self._call_tg_with_flood_retry(
+                lambda: client.send_message(chat_id, text),
+                log_fn,
+                f"发送消息「{text[:30]}」",
+            )
+            if sent is not None:
+                ctx["last_sent_msg_id"] = getattr(sent, "id", 0) or 0
+            log_fn(f"已发送消息: {text}")
+            wait_reply = float(step.get("wait_reply_seconds", 2) or 0)
+            if wait_reply > 0:
+                await asyncio.sleep(wait_reply)
+                try:
+                    recent = await self._fetch_recent_messages(client, chat_id, limit=3)
+                    for msg in recent:
+                        from_user = getattr(msg, "from_user", None)
+                        if not getattr(from_user, "is_self", False):
+                            summary = _summarize_message(msg)
+                            if summary:
+                                log_fn(f"收到回复: {summary}")
+                            break
+                except Exception:
+                    pass
+            return
+
+        if step_type == "click_button":
+            chat_id, _ = await self._resolve_step_chat(
+                client, step.get("target", ""), ctx, log_fn
+            )
+            button_text = str(step["button_text"])
+            wait_timeout = float(step.get("wait_timeout", 15) or 15)
+            optional = bool(step.get("optional", False))
+
+            clicked = await self._click_button_in_chat(
+                client,
+                chat_id,
+                button_text,
+                wait_timeout=wait_timeout,
+                min_message_id=int(ctx.get("last_sent_msg_id") or 0),
+                log_fn=log_fn,
+                ctx=ctx,
+            )
+            if not clicked:
+                if optional:
+                    log_fn(f"未找到可选按钮「{button_text}」，已自动跳过")
+                else:
+                    raise RuntimeError(f"在 {wait_timeout:g} 秒内未找到匹配「{button_text}」的按钮")
+            else:
+                await asyncio.sleep(1.0)
+            return
+
+        raise ValueError(f"未知节点类型: {step_type}")
+
+
+_workflow_service: Optional[WorkflowService] = None
+
+
+def get_workflow_service() -> WorkflowService:
+    global _workflow_service
+    if _workflow_service is None:
+        _workflow_service = WorkflowService()
+    return _workflow_service

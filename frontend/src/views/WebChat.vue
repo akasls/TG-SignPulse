@@ -1,0 +1,1740 @@
+<script setup lang="ts">
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { useRouter } from 'vue-router'
+import {
+  MessageSquare,
+  Send,
+  RefreshCw,
+  Search,
+  Power,
+  ArrowLeft,
+  Bot,
+  Users,
+  Radio,
+  User,
+  Reply,
+  Pencil,
+  Copy,
+  Check,
+  CheckCheck,
+  MailOpen,
+  Mail,
+  Trash2,
+  X,
+  ExternalLink,
+  Loader2,
+  Zap,
+  Image as ImageIcon,
+  FileText,
+  Pause,
+  Play,
+  Archive,
+  ArchiveRestore,
+  Folder,
+  Hash,
+  Lock,
+  Settings,
+  MoreVertical,
+} from 'lucide-vue-next'
+import {
+  listAccounts,
+  getGlobalSettings,
+  listWebChatFolders,
+  listWebChatDialogs,
+  listWebChatTopics,
+  fetchWebChatAvatarBlobUrl,
+  resolveWebChatTarget,
+  getWebChatMessages,
+  sendWebChatMessage,
+  editWebChatMessage,
+  markWebChatRead,
+  setWebChatArchive,
+  clickWebChatButton,
+  deleteWebChatMessage,
+  disconnectWebChat,
+  type WebChatFolder,
+  type WebChatDialog,
+  type WebChatTopic,
+  type WebChatMessage,
+  type WebChatInlineButton,
+} from '../lib/api'
+import { useI18n } from '../composables/useI18n'
+import { useToast } from '../composables/useToast'
+
+const router = useRouter()
+const { t } = useI18n()
+const toast = useToast()
+
+const accounts = ref<string[]>([])
+const selectedAccount = ref('')
+const loadingAccounts = ref(true)
+
+// User-configurable limits from Settings
+const configuredDialogLimit = ref(25)
+const configuredMessageLimit = ref(20)
+const configuredIdleTtl = ref(90)
+
+const connected = ref(false)
+const folders = ref<WebChatFolder[]>([])
+// Active tab: 'all' | 'archived' | `folder:${id}`
+const activeTab = ref<string>('all')
+const dialogLimit = ref(25)
+const dialogsByTab = ref<Record<string, WebChatDialog[]>>({})
+const loadingDialogs = ref(false)
+const searchQuery = ref('')
+const resolvingTarget = ref(false)
+
+// Lazy Avatar ObjectURL cache (browser memory only, revoked on unmount)
+const avatarUrls = ref<Record<string, string>>({})
+const avatarLoadingSet = new Set<string>()
+
+// Forum Topics State
+const activeForumDialog = ref<WebChatDialog | null>(null)
+const forumTopics = ref<WebChatTopic[]>([])
+const loadingTopics = ref(false)
+const activeTopic = ref<WebChatTopic | null>(null)
+
+const activeDialog = ref<WebChatDialog | null>(null)
+const archivedHistoryLoaded = ref(false)
+const messages = ref<WebChatMessage[]>([])
+const hasMoreMessages = ref(false)
+const loadingMessages = ref(false)
+const loadingOlder = ref(false)
+const sending = ref(false)
+const clickingBtnKey = ref<string | null>(null)
+
+const draftText = ref('')
+const replyToMsg = ref<WebChatMessage | null>(null)
+const editingMsg = ref<WebChatMessage | null>(null)
+const autoPollEnabled = ref(true)
+const messagesContainer = ref<HTMLElement | null>(null)
+const composerInput = ref<HTMLTextAreaElement | null>(null)
+
+// Telegram-style Context Menus
+const msgMenu = ref<{ x: number; y: number; msg: WebChatMessage } | null>(null)
+const dialogMenu = ref<{ x: number; y: number; dialog: WebChatDialog } | null>(null)
+
+let pollTimer: ReturnType<typeof setInterval> | null = null
+let pollingInFlight = false
+
+const currentDialogs = computed(() => dialogsByTab.value[activeTab.value] || [])
+
+const filteredDialogs = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return currentDialogs.value
+  return currentDialogs.value.filter(
+    (d) =>
+      d.title.toLowerCase().includes(q) ||
+      (d.username && d.username.toLowerCase().includes(q)) ||
+      String(d.chat_id).includes(q)
+  )
+})
+
+const canLoadMoreDialogs = computed(
+  () => currentDialogs.value.length >= dialogLimit.value && dialogLimit.value < 80
+)
+
+const isCurrentArchivedChat = computed(
+  () => Boolean(activeDialog.value?.is_archived || activeTab.value === 'archived')
+)
+
+const looksLikeTargetLink = computed(() => {
+  const q = searchQuery.value.trim()
+  if (!q) return false
+  return q.startsWith('@') || q.includes('t.me/') || q.includes('telegram.me/') || /^-?\d{5,}$/.test(q)
+})
+
+const latestReplyKeyboard = computed(() => {
+  for (let i = messages.value.length - 1; i >= 0; i--) {
+    const kb = messages.value[i].reply_keyboard
+    if (kb && kb.length > 0) return kb
+  }
+  return []
+})
+
+// Show right chat pane on mobile only when an actual conversation/topic is open
+const showMobileChatPane = computed(() => {
+  if (!activeDialog.value) return false
+  if (activeDialog.value.is_forum && !activeTopic.value && !isCurrentArchivedChat.value) {
+    return false
+  }
+  return true
+})
+
+const closeMenus = () => {
+  msgMenu.value = null
+  dialogMenu.value = null
+}
+
+const openMsgContextMenu = (msg: WebChatMessage, e: MouseEvent) => {
+  e.preventDefault()
+  e.stopPropagation()
+  dialogMenu.value = null
+  const x = Math.min(e.clientX, window.innerWidth - 170)
+  const y = Math.min(e.clientY, window.innerHeight - 180)
+  msgMenu.value = { x: Math.max(8, x), y: Math.max(8, y), msg }
+}
+
+const openDialogContextMenu = (dialog: WebChatDialog, e: MouseEvent) => {
+  e.preventDefault()
+  e.stopPropagation()
+  msgMenu.value = null
+  const x = Math.min(e.clientX, window.innerWidth - 170)
+  const y = Math.min(e.clientY, window.innerHeight - 160)
+  dialogMenu.value = { x: Math.max(8, x), y: Math.max(8, y), dialog }
+}
+
+const getDialogIcon = (type: string) => {
+  if (type === 'bot') return Bot
+  if (type === 'channel') return Radio
+  if (type === 'group' || type === 'supergroup') return Users
+  return User
+}
+
+const getAvatarInitial = (title: string) => {
+  const clean = (title || '').trim()
+  return clean ? clean.slice(0, 1).toUpperCase() : '?'
+}
+
+const formatTopicColor = (hex?: string) => {
+  if (!hex) return '#10b981'
+  const clean = hex.replace(/^#/, '')
+  return /^[0-9a-fA-F]{6}$/.test(clean) ? `#${clean}` : '#10b981'
+}
+
+const formatTime = (iso?: string | null) => {
+  if (!iso) return ''
+  try {
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return ''
+    const now = new Date()
+    const hh = String(d.getHours()).padStart(2, '0')
+    const mm = String(d.getMinutes()).padStart(2, '0')
+    if (d.toDateString() === now.toDateString()) {
+      return `${hh}:${mm}`
+    }
+    return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} ${hh}:${mm}`
+  } catch {
+    return ''
+  }
+}
+
+const formatMediaBadge = (mediaType?: string | null) => {
+  if (!mediaType) return ''
+  if (mediaType === 'photo') return '图片'
+  if (mediaType === 'video') return '视频'
+  if (mediaType === 'voice') return '语音'
+  if (mediaType === 'audio') return '音频'
+  if (mediaType === 'gif') return 'GIF'
+  if (mediaType === 'poll') return '投票'
+  if (mediaType === 'location') return '位置'
+  if (mediaType === 'contact') return '联系人'
+  if (mediaType.startsWith('sticker')) {
+    const emoji = mediaType.split(':')[1] || ''
+    return `贴纸 ${emoji}`.trim()
+  }
+  if (mediaType.startsWith('file:')) {
+    return `文件: ${mediaType.slice(5)}`
+  }
+  return mediaType
+}
+
+const scrollToBottom = (force = false) => {
+  nextTick(() => {
+    const el = messagesContainer.value
+    if (!el) return
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140
+    if (force || nearBottom) {
+      el.scrollTop = el.scrollHeight
+    }
+  })
+}
+
+// Gently lazy-load tiny 160x160 avatars for dialogs (max 3 concurrent, never blocks main UI)
+const queueAvatarsForDialogs = (list: WebChatDialog[]) => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  const acc = selectedAccount.value
+  if (!token || !acc) return
+
+  const pending = list
+    .map((d) => d.photo_file_id || '')
+    .filter((fid) => fid && !avatarUrls.value[fid] && !avatarLoadingSet.has(fid))
+    .slice(0, 20)
+
+  if (pending.length === 0) return
+
+  let idx = 0
+  const worker = async () => {
+    while (idx < pending.length) {
+      const fid = pending[idx++]
+      if (!fid || avatarUrls.value[fid] || avatarLoadingSet.has(fid)) continue
+      avatarLoadingSet.add(fid)
+      try {
+        const url = await fetchWebChatAvatarBlobUrl(token, acc, fid)
+        if (url) {
+          avatarUrls.value = { ...avatarUrls.value, [fid]: url }
+        }
+      } finally {
+        avatarLoadingSet.delete(fid)
+      }
+    }
+  }
+  const concurrency = Math.min(3, pending.length)
+  for (let i = 0; i < concurrency; i++) {
+    worker()
+  }
+}
+
+const revokeAllAvatarUrls = () => {
+  for (const url of Object.values(avatarUrls.value)) {
+    try {
+      window.URL.revokeObjectURL(url)
+    } catch {}
+  }
+  avatarUrls.value = {}
+  avatarLoadingSet.clear()
+}
+
+const loadInitialData = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  loadingAccounts.value = true
+  try {
+    const [accRes, globalRes] = await Promise.all([
+      listAccounts(token).catch(() => ({ accounts: [], total: 0 })),
+      getGlobalSettings(token).catch(() => null),
+    ])
+    accounts.value = (accRes.accounts || []).map((a) => a.name)
+    if (accounts.value.length > 0 && !selectedAccount.value) {
+      selectedAccount.value = accounts.value[0]
+    }
+    if (globalRes) {
+      if (globalRes.web_chat_dialog_limit) {
+        configuredDialogLimit.value = globalRes.web_chat_dialog_limit
+        dialogLimit.value = globalRes.web_chat_dialog_limit
+      }
+      if (globalRes.web_chat_message_limit) {
+        configuredMessageLimit.value = globalRes.web_chat_message_limit
+      }
+      if (globalRes.web_chat_idle_ttl_seconds) {
+        configuredIdleTtl.value = globalRes.web_chat_idle_ttl_seconds
+      }
+    }
+  } finally {
+    loadingAccounts.value = false
+  }
+}
+
+const loadDialogsForTab = async (tab: string, force = false) => {
+  if (!selectedAccount.value) return
+  if (!force && dialogsByTab.value[tab] && dialogsByTab.value[tab].length > 0) {
+    queueAvatarsForDialogs(dialogsByTab.value[tab])
+    return
+  }
+  const token = localStorage.getItem('tg-signer-token') || ''
+  loadingDialogs.value = true
+  try {
+    let list: WebChatDialog[] = []
+    if (tab === 'archived') {
+      list = await listWebChatDialogs(token, selectedAccount.value, {
+        limit: dialogLimit.value,
+        archived: true,
+      })
+    } else if (tab.startsWith('folder:')) {
+      const fid = Number(tab.slice(7))
+      list = await listWebChatDialogs(token, selectedAccount.value, {
+        limit: dialogLimit.value,
+        folder_id: fid,
+      })
+    } else {
+      list = await listWebChatDialogs(token, selectedAccount.value, {
+        limit: dialogLimit.value,
+        archived: false,
+      })
+    }
+    dialogsByTab.value = { ...dialogsByTab.value, [tab]: list }
+    connected.value = true
+    queueAvatarsForDialogs(list)
+  } catch (e: any) {
+    toast.error(e.message || '加载会话列表失败')
+  } finally {
+    loadingDialogs.value = false
+  }
+}
+
+const connectAndRefresh = async () => {
+  if (!selectedAccount.value) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  loadingDialogs.value = true
+  try {
+    const [folderList, mainDialogs] = await Promise.all([
+      listWebChatFolders(token, selectedAccount.value).catch(() => []),
+      listWebChatDialogs(token, selectedAccount.value, {
+        limit: dialogLimit.value,
+        archived: false,
+      }),
+    ])
+    folders.value = Array.isArray(folderList) ? folderList : []
+    dialogsByTab.value = { all: mainDialogs }
+    activeTab.value = 'all'
+    activeForumDialog.value = null
+    activeTopic.value = null
+    forumTopics.value = []
+    connected.value = true
+    queueAvatarsForDialogs(mainDialogs)
+  } catch (e: any) {
+    toast.error(e.message || '连接失败')
+  } finally {
+    loadingDialogs.value = false
+  }
+}
+
+const switchTab = async (tab: string) => {
+  closeMenus()
+  activeForumDialog.value = null
+  activeTopic.value = null
+  forumTopics.value = []
+  activeTab.value = tab
+  dialogLimit.value = configuredDialogLimit.value
+  await loadDialogsForTab(tab, false)
+}
+
+const loadMoreDialogs = async () => {
+  dialogLimit.value = Math.min(80, dialogLimit.value + 20)
+  await loadDialogsForTab(activeTab.value, true)
+}
+
+const openTargetLink = async () => {
+  const raw = searchQuery.value.trim()
+  if (!raw || !selectedAccount.value || resolvingTarget.value) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  resolvingTarget.value = true
+  try {
+    const dialog = await resolveWebChatTarget(token, selectedAccount.value, raw)
+    connected.value = true
+    const current = [...(dialogsByTab.value[activeTab.value] || [])]
+    if (!current.some((d) => d.chat_id === dialog.chat_id)) {
+      current.unshift(dialog)
+      dialogsByTab.value = { ...dialogsByTab.value, [activeTab.value]: current }
+    }
+    queueAvatarsForDialogs([dialog])
+    searchQuery.value = ''
+    await selectDialog(dialog)
+  } catch (e: any) {
+    toast.error(e.message || '无法解析目标会话')
+  } finally {
+    resolvingTarget.value = false
+  }
+}
+
+const fetchDialogHistory = async (
+  dialog: WebChatDialog,
+  limit = configuredMessageLimit.value,
+  markRead = true,
+  topicId?: number
+) => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  loadingMessages.value = true
+  try {
+    const res = await getWebChatMessages(token, selectedAccount.value, dialog.chat_id, {
+      limit,
+      topic_id: topicId,
+      mark_read: markRead,
+    })
+    messages.value = res.messages || []
+    hasMoreMessages.value = Boolean(res.has_more)
+    if (markRead && !topicId) {
+      dialog.unread_count = 0
+    }
+    connected.value = true
+    scrollToBottom(true)
+  } catch (e: any) {
+    toast.error(e.message || '加载消息失败')
+  } finally {
+    loadingMessages.value = false
+  }
+}
+
+const openForumTopics = async (dialog: WebChatDialog) => {
+  activeForumDialog.value = dialog
+  activeDialog.value = dialog
+  activeTopic.value = null
+  forumTopics.value = []
+  messages.value = []
+  hasMoreMessages.value = false
+  replyToMsg.value = null
+  editingMsg.value = null
+  loadingTopics.value = true
+  const token = localStorage.getItem('tg-signer-token') || ''
+  try {
+    const topics = await listWebChatTopics(token, selectedAccount.value, dialog.chat_id, 25)
+    forumTopics.value = Array.isArray(topics) ? topics : []
+  } catch (e: any) {
+    toast.error(e.message || '加载群组话题失败')
+    forumTopics.value = []
+  } finally {
+    loadingTopics.value = false
+  }
+}
+
+const selectTopic = async (topic: WebChatTopic) => {
+  if (!activeForumDialog.value) return
+  activeDialog.value = activeForumDialog.value
+  activeTopic.value = topic
+  messages.value = []
+  hasMoreMessages.value = false
+  replyToMsg.value = null
+  editingMsg.value = null
+  topic.unread_count = 0
+  await fetchDialogHistory(activeForumDialog.value, configuredMessageLimit.value, false, topic.id)
+}
+
+const exitForumTopics = () => {
+  activeForumDialog.value = null
+  activeTopic.value = null
+  forumTopics.value = []
+  activeDialog.value = null
+  messages.value = []
+}
+
+const selectDialog = async (dialog: WebChatDialog) => {
+  closeMenus()
+  activeDialog.value = dialog
+  activeTopic.value = null
+  messages.value = []
+  hasMoreMessages.value = false
+  replyToMsg.value = null
+  editingMsg.value = null
+  archivedHistoryLoaded.value = false
+
+  // Archived chats NEVER auto-load chat history or topics
+  if (dialog.is_archived || activeTab.value === 'archived') {
+    activeForumDialog.value = null
+    return
+  }
+
+  // Forum supergroup -> show Topics list in left sidebar
+  if (dialog.is_forum) {
+    await openForumTopics(dialog)
+    return
+  }
+
+  activeForumDialog.value = null
+  await fetchDialogHistory(dialog, configuredMessageLimit.value, true)
+}
+
+const handleMobileBack = () => {
+  if (activeForumDialog.value && activeTopic.value) {
+    activeTopic.value = null
+    messages.value = []
+    return
+  }
+  activeDialog.value = null
+  activeForumDialog.value = null
+  activeTopic.value = null
+}
+
+const loadArchivedHistoryOnce = async () => {
+  if (!activeDialog.value) return
+  archivedHistoryLoaded.value = true
+  await fetchDialogHistory(activeDialog.value, Math.min(15, configuredMessageLimit.value), false)
+}
+
+const loadOlderMessages = async () => {
+  if (!activeDialog.value || !selectedAccount.value || loadingOlder.value || messages.value.length === 0) return
+  const firstId = messages.value[0].id
+  const token = localStorage.getItem('tg-signer-token') || ''
+  loadingOlder.value = true
+  try {
+    const res = await getWebChatMessages(token, selectedAccount.value, activeDialog.value.chat_id, {
+      limit: configuredMessageLimit.value,
+      before_id: firstId,
+      topic_id: activeTopic.value?.id,
+    })
+    const older = res.messages || []
+    if (older.length > 0) {
+      const existingIds = new Set(messages.value.map((m) => m.id))
+      const uniqueOlder = older.filter((m) => !existingIds.has(m.id))
+      messages.value = [...uniqueOlder, ...messages.value]
+    }
+    hasMoreMessages.value = Boolean(res.has_more) && older.length > 0
+  } catch (e: any) {
+    toast.error(e.message || '加载历史消息失败')
+  } finally {
+    loadingOlder.value = false
+  }
+}
+
+const pollNewMessages = async (force = false) => {
+  if (!activeDialog.value || !selectedAccount.value || !connected.value) return
+  if (activeDialog.value.is_forum && !activeTopic.value && !isCurrentArchivedChat.value) return
+  if (isCurrentArchivedChat.value && !force) return
+  if (isCurrentArchivedChat.value && !archivedHistoryLoaded.value) return
+  if (!force && (!autoPollEnabled.value || document.visibilityState !== 'visible')) return
+  if (pollingInFlight) return
+  pollingInFlight = true
+  const token = localStorage.getItem('tg-signer-token') || ''
+  const chatId = activeDialog.value.chat_id
+  const topicId = activeTopic.value?.id
+  const lastId = messages.value.length > 0 ? messages.value[messages.value.length - 1].id : 0
+  try {
+    const res = await getWebChatMessages(token, selectedAccount.value, chatId, {
+      limit: Math.min(15, configuredMessageLimit.value),
+      after_id: lastId || undefined,
+      topic_id: topicId,
+    })
+    if (activeDialog.value?.chat_id !== chatId || activeTopic.value?.id !== topicId) return
+    const incoming = res.messages || []
+    if (incoming.length > 0) {
+      const existingIds = new Set(messages.value.map((m) => m.id))
+      const fresh = incoming.filter((m) => !existingIds.has(m.id))
+      if (fresh.length > 0) {
+        messages.value.push(...fresh)
+        const newest = fresh[fresh.length - 1]
+        const preview = newest.text || (newest.media_type ? `[${newest.media_type}]` : '')
+        if (activeTopic.value) {
+          activeTopic.value.last_message = preview
+          activeTopic.value.last_message_date = newest.date
+        }
+        activeDialog.value.last_message = preview
+        activeDialog.value.last_message_date = newest.date
+        scrollToBottom(false)
+      }
+    }
+  } catch {
+    // Silent on background poll
+  } finally {
+    pollingInFlight = false
+  }
+}
+
+const startEditMessage = (msg: WebChatMessage) => {
+  closeMenus()
+  if (!msg.is_outgoing) return
+  replyToMsg.value = null
+  editingMsg.value = msg
+  draftText.value = msg.text || ''
+  nextTick(() => composerInput.value?.focus())
+}
+
+const startReplyMessage = (msg: WebChatMessage) => {
+  closeMenus()
+  editingMsg.value = null
+  replyToMsg.value = msg
+  nextTick(() => composerInput.value?.focus())
+}
+
+const cancelComposeMode = () => {
+  if (editingMsg.value) {
+    editingMsg.value = null
+    draftText.value = ''
+  }
+  replyToMsg.value = null
+}
+
+const copyMessageText = async (msg: WebChatMessage) => {
+  closeMenus()
+  const txt = (msg.text || '').trim()
+  if (!txt) return
+  try {
+    await navigator.clipboard.writeText(txt)
+    toast.success(t('chat.copied'))
+  } catch {
+    toast.error('Copy failed')
+  }
+}
+
+const handleMessageBodyClick = (e: MouseEvent) => {
+  const target = e.target as HTMLElement | null
+  if (!target) return
+  const spoiler = target.closest('[data-spoiler]') as HTMLElement | null
+  if (spoiler) {
+    spoiler.classList.toggle('tg-spoiler-revealed')
+    return
+  }
+  const cmdBtn = target.closest('[data-cmd]') as HTMLElement | null
+  if (cmdBtn) {
+    const cmd = cmdBtn.getAttribute('data-cmd')
+    if (cmd) {
+      handleSendOrEdit(cmd)
+    }
+  }
+}
+
+const handleSendOrEdit = async (overrideText?: string) => {
+  const text = (overrideText ?? draftText.value).trim()
+  if (!text || !activeDialog.value || !selectedAccount.value || sending.value) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  sending.value = true
+  try {
+    if (!overrideText && editingMsg.value) {
+      const targetId = editingMsg.value.id
+      const updated = await editWebChatMessage(token, {
+        account_name: selectedAccount.value,
+        chat_id: activeDialog.value.chat_id,
+        message_id: targetId,
+        text,
+      })
+      const idx = messages.value.findIndex((m) => m.id === targetId)
+      if (idx !== -1) {
+        messages.value[idx] = {
+          ...messages.value[idx],
+          ...updated,
+          text: updated.text || text,
+          is_edited: true,
+        }
+      }
+      if (messages.value.length > 0 && messages.value[messages.value.length - 1].id === targetId) {
+        activeDialog.value.last_message = updated.text || text
+      }
+      editingMsg.value = null
+      draftText.value = ''
+      return
+    }
+
+    const sent = await sendWebChatMessage(token, {
+      account_name: selectedAccount.value,
+      chat_id: activeDialog.value.chat_id,
+      text,
+      reply_to_message_id: replyToMsg.value?.id,
+      topic_id: activeTopic.value?.id,
+    })
+    if (!overrideText) {
+      draftText.value = ''
+    }
+    replyToMsg.value = null
+    if (isCurrentArchivedChat.value) {
+      archivedHistoryLoaded.value = true
+    }
+    if (!messages.value.some((m) => m.id === sent.id)) {
+      messages.value.push(sent)
+    }
+    if (activeTopic.value) {
+      activeTopic.value.last_message = sent.text
+      activeTopic.value.last_message_date = sent.date
+    }
+    activeDialog.value.last_message = sent.text
+    activeDialog.value.last_message_date = sent.date
+    scrollToBottom(true)
+    setTimeout(() => pollNewMessages(true), 1200)
+  } catch (e: any) {
+    toast.error(e.message || (editingMsg.value ? '编辑失败' : '发送失败'))
+  } finally {
+    sending.value = false
+  }
+}
+
+const handleMarkDialogRead = async (dialog: WebChatDialog, read: boolean) => {
+  closeMenus()
+  if (!selectedAccount.value) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  try {
+    await markWebChatRead(token, {
+      account_name: selectedAccount.value,
+      chat_id: dialog.chat_id,
+      read,
+    })
+    dialog.unread_count = read ? 0 : Math.max(1, dialog.unread_count || 1)
+    toast.success(read ? t('chat.markedRead') : t('chat.markedUnread'))
+  } catch (e: any) {
+    toast.error(e.message || '操作失败')
+  }
+}
+
+const handleToggleArchiveDialog = async (dialog: WebChatDialog) => {
+  closeMenus()
+  if (!selectedAccount.value) return
+  const nextArchived = !(dialog.is_archived || activeTab.value === 'archived')
+  const token = localStorage.getItem('tg-signer-token') || ''
+  try {
+    await setWebChatArchive(token, {
+      account_name: selectedAccount.value,
+      chat_id: dialog.chat_id,
+      archived: nextArchived,
+    })
+    dialog.is_archived = nextArchived
+    const curList = (dialogsByTab.value[activeTab.value] || []).filter((d) => d.chat_id !== dialog.chat_id)
+    dialogsByTab.value = { ...dialogsByTab.value, [activeTab.value]: curList }
+    const otherTab = nextArchived ? 'archived' : 'all'
+    if (dialogsByTab.value[otherTab]) {
+      const nextMap = { ...dialogsByTab.value }
+      delete nextMap[otherTab]
+      dialogsByTab.value = nextMap
+    }
+    if (activeDialog.value?.chat_id === dialog.chat_id) {
+      activeDialog.value = null
+      activeForumDialog.value = null
+      activeTopic.value = null
+      messages.value = []
+    }
+    toast.success(nextArchived ? t('chat.archivedSuccess') : t('chat.unarchivedSuccess'))
+  } catch (e: any) {
+    toast.error(e.message || '归档操作失败')
+  }
+}
+
+const handleInlineButtonClick = async (msg: WebChatMessage, btn: WebChatInlineButton) => {
+  if (btn.url && !btn.callback_data) {
+    window.open(btn.url, '_blank', 'noopener,noreferrer')
+    return
+  }
+  if (!btn.callback_data || !activeDialog.value || !selectedAccount.value) return
+  const key = `${msg.id}:${btn.callback_data}`
+  if (clickingBtnKey.value) return
+  clickingBtnKey.value = key
+  const token = localStorage.getItem('tg-signer-token') || ''
+  try {
+    const res = await clickWebChatButton(token, {
+      account_name: selectedAccount.value,
+      chat_id: activeDialog.value.chat_id,
+      message_id: msg.id,
+      callback_data: btn.callback_data,
+    })
+    if (res.message) {
+      toast.info(res.message)
+    } else {
+      toast.success(`已点击「${btn.text}」`)
+    }
+    if (res.url) {
+      window.open(res.url, '_blank', 'noopener,noreferrer')
+    }
+    setTimeout(() => pollNewMessages(true), 1000)
+  } catch (e: any) {
+    toast.error(e.message || '点击按钮失败')
+  } finally {
+    clickingBtnKey.value = null
+  }
+}
+
+const handleDeleteMessage = async (msg: WebChatMessage) => {
+  closeMenus()
+  if (!activeDialog.value || !selectedAccount.value) return
+  if (!confirm(t('chat.deleteConfirm'))) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  try {
+    await deleteWebChatMessage(token, {
+      account_name: selectedAccount.value,
+      chat_id: activeDialog.value.chat_id,
+      message_id: msg.id,
+      revoke: true,
+    })
+    messages.value = messages.value.filter((m) => m.id !== msg.id)
+    if (editingMsg.value?.id === msg.id) {
+      cancelComposeMode()
+    }
+  } catch (e: any) {
+    toast.error(e.message || '删除失败')
+  }
+}
+
+const handleDisconnect = async (silent = false) => {
+  closeMenus()
+  const token = localStorage.getItem('tg-signer-token') || ''
+  connected.value = false
+  activeDialog.value = null
+  activeForumDialog.value = null
+  activeTopic.value = null
+  forumTopics.value = []
+  messages.value = []
+  folders.value = []
+  dialogsByTab.value = {}
+  activeTab.value = 'all'
+  editingMsg.value = null
+  replyToMsg.value = null
+  revokeAllAvatarUrls()
+  if (!token) return
+  try {
+    await disconnectWebChat(token)
+    if (!silent) toast.info(t('chat.disconnected'))
+  } catch {}
+}
+
+const handleInputKeydown = (e: KeyboardEvent) => {
+  if (e.key === 'Escape') {
+    cancelComposeMode()
+    return
+  }
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault()
+    handleSendOrEdit()
+  }
+}
+
+watch(selectedAccount, async (nextAcc, prevAcc) => {
+  if (prevAcc && nextAcc !== prevAcc && connected.value) {
+    activeDialog.value = null
+    activeForumDialog.value = null
+    activeTopic.value = null
+    forumTopics.value = []
+    messages.value = []
+    folders.value = []
+    dialogsByTab.value = {}
+    activeTab.value = 'all'
+    revokeAllAvatarUrls()
+    await connectAndRefresh()
+  }
+})
+
+onMounted(() => {
+  loadInitialData()
+  window.addEventListener('click', closeMenus)
+  pollTimer = setInterval(() => {
+    pollNewMessages(false)
+  }, 3500)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('click', closeMenus)
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+  revokeAllAvatarUrls()
+  if (connected.value) {
+    const token = localStorage.getItem('tg-signer-token') || ''
+    if (token) {
+      disconnectWebChat(token).catch(() => {})
+    }
+  }
+})
+</script>
+
+<template>
+  <div class="flex flex-col h-[calc(100vh-7.5rem)] min-h-[520px] bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 overflow-hidden">
+    <!-- Top Slim Status & Account Bar -->
+    <div class="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-gray-200 dark:border-gray-800/60 bg-gray-50/80 dark:bg-gray-950/60 shrink-0">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="text-xs text-gray-500 hidden sm:inline">{{ t('chat.selectAccount') }}:</span>
+        <select
+          v-model="selectedAccount"
+          :disabled="loadingAccounts || accounts.length === 0"
+          class="h-8 px-2.5 text-xs font-mono bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400 max-w-[180px]"
+        >
+          <option v-if="accounts.length === 0" value="">{{ t('chat.noAccounts') }}</option>
+          <option v-for="acc in accounts" :key="acc" :value="acc">{{ acc }}</option>
+        </select>
+
+        <span
+          class="hidden md:inline-flex items-center gap-1.5 px-2 py-1 text-[11px] border"
+          :class="
+            connected
+              ? 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-400 border-emerald-200/80 dark:border-emerald-800/50'
+              : 'bg-gray-100 dark:bg-gray-800/70 text-gray-500 border-gray-200 dark:border-gray-700'
+          "
+        >
+          <span class="w-1.5 h-1.5 rounded-full" :class="connected ? 'bg-emerald-500' : 'bg-gray-400'"></span>
+          <span>仅拉近 {{ configuredMessageLimit }} 条 · 归档不读 · {{ configuredIdleTtl }}s 自动释放</span>
+        </span>
+      </div>
+
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          @click="router.push('/settings')"
+          class="inline-flex items-center gap-1 h-8 px-2 text-xs border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 hover:border-gray-400 transition-colors"
+          :title="t('chat.openSettings')"
+        >
+          <Settings class="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          v-if="connected"
+          type="button"
+          @click="autoPollEnabled = !autoPollEnabled"
+          class="inline-flex items-center gap-1 h-8 px-2 text-xs border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-300 hover:border-gray-400 transition-colors"
+          :title="autoPollEnabled ? t('chat.autoPollOn') : t('chat.autoPollOff')"
+        >
+          <Pause v-if="autoPollEnabled" class="w-3 h-3 text-emerald-500" />
+          <Play v-else class="w-3 h-3 text-gray-400" />
+          <span class="hidden sm:inline">{{ autoPollEnabled ? t('chat.autoPollOn') : t('chat.autoPollOff') }}</span>
+        </button>
+
+        <button
+          type="button"
+          @click="connected ? loadDialogsForTab(activeTab, true) : connectAndRefresh()"
+          :disabled="!selectedAccount || loadingDialogs"
+          class="inline-flex items-center gap-1 h-8 px-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 hover:border-gray-400 transition-colors disabled:opacity-40"
+        >
+          <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': loadingDialogs }" />
+          <span class="hidden sm:inline">{{ t('chat.refresh') }}</span>
+        </button>
+
+        <button
+          v-if="connected"
+          type="button"
+          @click="handleDisconnect(false)"
+          class="inline-flex items-center gap-1 h-8 px-2.5 text-xs border border-rose-200 dark:border-rose-900/60 bg-white dark:bg-gray-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
+        >
+          <Power class="w-3.5 h-3.5" />
+          <span class="hidden sm:inline">{{ t('chat.disconnect') }}</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Eco Standby Screen -->
+    <div v-if="!connected && !loadingDialogs" class="flex-1 flex flex-col items-center justify-center p-6 text-center">
+      <div class="w-14 h-14 bg-gray-100 dark:bg-gray-800/80 border border-gray-200 dark:border-gray-700 flex items-center justify-center mb-4">
+        <Zap class="w-6 h-6 text-emerald-500" stroke-width="1.6" />
+      </div>
+      <p class="text-sm font-medium text-gray-900 dark:text-gray-100 mb-1.5">{{ t('chat.standbyTitle') }}</p>
+      <p class="text-xs text-gray-500 max-w-md leading-relaxed mb-5">{{ t('chat.standbyHint') }}</p>
+      <button
+        type="button"
+        @click="connectAndRefresh"
+        :disabled="!selectedAccount"
+        class="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors disabled:opacity-40"
+      >
+        <MessageSquare class="w-4 h-4" />
+        <span>{{ t('chat.connectNow') }}</span>
+      </button>
+    </div>
+
+    <!-- Main 2-Pane Telegram Web Interface -->
+    <div v-else class="flex-1 flex overflow-hidden min-h-0">
+      <!-- Left Pane: Forum Topics View OR Folders + Dialogs List -->
+      <aside
+        class="w-full md:w-72 lg:w-80 shrink-0 border-r border-gray-200 dark:border-gray-800/60 flex flex-col bg-gray-50/40 dark:bg-gray-950/30 min-h-0"
+        :class="showMobileChatPane ? 'hidden md:flex' : 'flex'"
+      >
+        <!-- ===== Forum Topics Sub-List Mode ===== -->
+        <template v-if="activeForumDialog">
+          <div class="flex items-center gap-2 px-3 h-12 border-b border-gray-200 dark:border-gray-800/60 bg-white/80 dark:bg-gray-900/80 shrink-0">
+            <button
+              type="button"
+              @click="exitForumTopics"
+              class="inline-flex items-center gap-1 px-1.5 py-1 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors shrink-0"
+            >
+              <ArrowLeft class="w-3.5 h-3.5" />
+              <span>{{ t('chat.topicsBack') }}</span>
+            </button>
+            <div class="h-4 w-px bg-gray-200 dark:bg-gray-800 shrink-0"></div>
+            <div class="min-w-0 flex-1">
+              <div class="text-xs font-medium text-gray-900 dark:text-gray-100 truncate">{{ activeForumDialog.title }}</div>
+            </div>
+            <button
+              type="button"
+              @click="openForumTopics(activeForumDialog)"
+              class="p-1 text-gray-400 hover:text-gray-900 dark:hover:text-gray-100"
+            >
+              <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': loadingTopics }" />
+            </button>
+          </div>
+
+          <div class="flex-1 overflow-y-auto custom-scrollbar divide-y divide-gray-100 dark:divide-gray-800/50">
+            <div v-if="loadingTopics" class="flex items-center justify-center py-14">
+              <Loader2 class="w-5 h-5 animate-spin text-gray-400" />
+            </div>
+            <div v-else-if="forumTopics.length === 0" class="px-4 py-12 text-center text-xs text-gray-400">
+              {{ t('chat.noTopics') }}
+            </div>
+            <button
+              v-for="topic in forumTopics"
+              :key="topic.id"
+              type="button"
+              @click="selectTopic(topic)"
+              class="w-full text-left px-3 py-2.5 flex items-center gap-2.5 hover:bg-gray-100/80 dark:hover:bg-gray-800/60 transition-colors"
+              :class="activeTopic?.id === topic.id ? 'bg-gray-100 dark:bg-gray-800/80' : ''"
+            >
+              <div
+                class="w-8 h-8 shrink-0 flex items-center justify-center rounded-md text-white"
+                :style="{ backgroundColor: formatTopicColor(topic.icon_color) }"
+              >
+                <Hash class="w-4 h-4" />
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center justify-between gap-1.5">
+                  <div class="flex items-center gap-1 min-w-0">
+                    <span class="text-xs font-medium text-gray-900 dark:text-gray-100 truncate">{{ topic.title }}</span>
+                    <Lock v-if="topic.is_closed" class="w-3 h-3 text-gray-400 shrink-0" />
+                  </div>
+                  <span class="text-[10px] font-mono text-gray-400 shrink-0">{{ formatTime(topic.last_message_date) }}</span>
+                </div>
+                <div class="flex items-center justify-between gap-1.5 mt-0.5">
+                  <span class="text-[11px] text-gray-500 truncate">{{ topic.last_message || `#${topic.id}` }}</span>
+                  <span
+                    v-if="topic.unread_count > 0"
+                    class="px-1.5 py-0 text-[10px] font-mono font-semibold bg-emerald-500 text-white rounded-full shrink-0"
+                  >
+                    {{ topic.unread_count > 99 ? '99+' : topic.unread_count }}
+                  </span>
+                </div>
+              </div>
+            </button>
+          </div>
+        </template>
+
+        <!-- ===== Main Dialogs List + Folders Mode ===== -->
+        <template v-else>
+          <!-- Telegram Native Chat Folders & Archived Tabs -->
+          <div class="flex items-center gap-1 px-2 py-1.5 border-b border-gray-200 dark:border-gray-800/60 overflow-x-auto no-scrollbar shrink-0 bg-white/80 dark:bg-gray-900/80">
+            <button
+              type="button"
+              @click="switchTab('all')"
+              class="px-2.5 py-1 text-[11px] font-medium whitespace-nowrap border transition-colors shrink-0"
+              :class="
+                activeTab === 'all'
+                  ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100'
+                  : 'bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-400 border-gray-200 dark:border-gray-800 hover:border-gray-400'
+              "
+            >
+              {{ t('chat.folderAll') }}
+            </button>
+
+            <button
+              v-for="f in folders"
+              :key="f.id"
+              type="button"
+              @click="switchTab(`folder:${f.id}`)"
+              class="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium whitespace-nowrap border transition-colors shrink-0"
+              :class="
+                activeTab === `folder:${f.id}`
+                  ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100'
+                  : 'bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-400 border-gray-200 dark:border-gray-800 hover:border-gray-400'
+              "
+            >
+              <span v-if="f.emoticon">{{ f.emoticon }}</span>
+              <Folder v-else class="w-3 h-3 opacity-70" />
+              <span>{{ f.title }}</span>
+            </button>
+
+            <button
+              type="button"
+              @click="switchTab('archived')"
+              class="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium whitespace-nowrap border transition-colors shrink-0 ml-auto"
+              :class="
+                activeTab === 'archived'
+                  ? 'bg-amber-600 text-white border-amber-600'
+                  : 'bg-gray-50 dark:bg-gray-950 text-gray-500 border-dashed border-gray-300 dark:border-gray-700 hover:border-gray-400'
+              "
+            >
+              <Archive class="w-3 h-3" />
+              <span>{{ t('chat.folderArchived') }}</span>
+            </button>
+          </div>
+
+          <!-- Search & Direct Open @username / t.me Link -->
+          <div class="p-2 border-b border-gray-200 dark:border-gray-800/60 flex items-center gap-1.5 shrink-0">
+            <div class="relative flex-1 min-w-0">
+              <Search class="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                v-model="searchQuery"
+                @keydown.enter="looksLikeTargetLink && openTargetLink()"
+                :placeholder="t('chat.searchPlaceholder')"
+                class="w-full h-8 pl-8 pr-2 text-xs bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+              />
+            </div>
+            <button
+              v-if="looksLikeTargetLink"
+              type="button"
+              @click="openTargetLink"
+              :disabled="resolvingTarget"
+              class="h-8 px-2.5 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 shrink-0 disabled:opacity-50"
+            >
+              {{ resolvingTarget ? '...' : t('chat.openTarget') }}
+            </button>
+          </div>
+
+          <!-- Dialog Rows -->
+          <div class="flex-1 overflow-y-auto custom-scrollbar divide-y divide-gray-100 dark:divide-gray-800/50">
+            <div v-if="loadingDialogs && currentDialogs.length === 0" class="flex items-center justify-center py-14">
+              <Loader2 class="w-5 h-5 animate-spin text-gray-400" />
+            </div>
+            <div v-else-if="filteredDialogs.length === 0" class="px-4 py-12 text-center text-xs text-gray-400">
+              {{ t('chat.emptyDialogs') }}
+            </div>
+            <div
+              v-for="d in filteredDialogs"
+              :key="d.chat_id"
+              @click="selectDialog(d)"
+              @contextmenu="openDialogContextMenu(d, $event)"
+              class="group w-full text-left px-3 py-2.5 flex items-center gap-2.5 hover:bg-gray-100/80 dark:hover:bg-gray-800/60 transition-colors cursor-pointer"
+              :class="activeDialog?.chat_id === d.chat_id ? 'bg-gray-100 dark:bg-gray-800/80' : ''"
+            >
+              <!-- Lazy Chat Avatar with Crisp Fallback -->
+              <div class="w-9 h-9 shrink-0 rounded-full overflow-hidden bg-gray-200/80 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center text-gray-600 dark:text-gray-300 font-semibold text-xs">
+                <img
+                  v-if="d.photo_file_id && avatarUrls[d.photo_file_id]"
+                  :src="avatarUrls[d.photo_file_id]"
+                  :alt="d.title"
+                  loading="lazy"
+                  class="w-full h-full object-cover"
+                />
+                <span v-else-if="d.title">{{ getAvatarInitial(d.title) }}</span>
+                <component v-else :is="getDialogIcon(d.type)" class="w-4 h-4" />
+              </div>
+
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center justify-between gap-1.5">
+                  <div class="flex items-center gap-1 min-w-0">
+                    <span class="text-xs font-medium text-gray-900 dark:text-gray-100 truncate">{{ d.title }}</span>
+                    <span
+                      v-if="d.is_forum"
+                      class="inline-flex items-center gap-0.5 px-1 py-0 text-[9px] font-medium bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 border border-indigo-200/80 dark:border-indigo-800/50 shrink-0"
+                    >
+                      <Hash class="w-2.5 h-2.5" />{{ t('chat.topics') }}
+                    </span>
+                  </div>
+                  <span class="text-[10px] font-mono text-gray-400 shrink-0">{{ formatTime(d.last_message_date) }}</span>
+                </div>
+                <div class="flex items-center justify-between gap-1.5 mt-0.5">
+                  <span class="text-[11px] text-gray-500 truncate">{{ d.last_message || (d.username ? `@${d.username}` : d.type) }}</span>
+                  <div class="flex items-center gap-1 shrink-0">
+                    <button
+                      v-if="d.unread_count > 0"
+                      type="button"
+                      @click.stop="handleMarkDialogRead(d, true)"
+                      class="hidden group-hover:inline-flex p-0.5 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+                      :title="t('chat.markRead')"
+                    >
+                      <CheckCheck class="w-3.5 h-3.5" />
+                    </button>
+                    <span
+                      v-if="d.unread_count > 0"
+                      class="px-1.5 py-0 text-[10px] font-mono font-semibold bg-emerald-500 text-white rounded-full"
+                    >
+                      {{ d.unread_count > 99 ? '99+' : d.unread_count }}
+                    </span>
+                    <button
+                      type="button"
+                      @click.stop="openDialogContextMenu(d, $event)"
+                      class="p-0.5 text-gray-400 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:text-gray-800 dark:hover:text-gray-200 transition-opacity"
+                    >
+                      <MoreVertical class="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="canLoadMoreDialogs" class="p-2.5 flex justify-center">
+              <button
+                type="button"
+                @click="loadMoreDialogs"
+                :disabled="loadingDialogs"
+                class="w-full py-1.5 text-[11px] text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 bg-white dark:bg-gray-900 border border-dashed border-gray-300 dark:border-gray-700 transition-colors disabled:opacity-50"
+              >
+                {{ loadingDialogs ? t('common.loading') : t('chat.loadMoreDialogs') }}
+              </button>
+            </div>
+          </div>
+        </template>
+      </aside>
+
+      <!-- Right Pane: Active Conversation or Topic -->
+      <section
+        class="flex-1 flex flex-col min-w-0 min-h-0 bg-white dark:bg-gray-900"
+        :class="showMobileChatPane ? 'flex' : 'hidden md:flex'"
+      >
+        <!-- Empty Selection Placeholder -->
+        <div v-if="!activeDialog" class="flex-1 flex flex-col items-center justify-center p-6 text-center">
+          <MessageSquare class="w-10 h-10 text-gray-300 dark:text-gray-700 mb-3" stroke-width="1.3" />
+          <p class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t('chat.pickDialogTitle') }}</p>
+          <p class="text-xs text-gray-500 max-w-sm mt-1.5 leading-relaxed">{{ t('chat.pickDialogHint') }}</p>
+        </div>
+
+        <!-- Forum Group Opened Without Topic Selected Yet (Desktop Hint) -->
+        <div
+          v-else-if="activeDialog.is_forum && !activeTopic && !isCurrentArchivedChat"
+          class="flex-1 flex flex-col items-center justify-center p-6 text-center"
+        >
+          <div class="w-12 h-12 rounded-full bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/50 flex items-center justify-center mb-3 text-indigo-500">
+            <Hash class="w-5 h-5" />
+          </div>
+          <p class="text-sm font-medium text-gray-800 dark:text-gray-200">{{ t('chat.pickTopicTitle') }}</p>
+          <p class="text-xs text-gray-500 max-w-sm mt-1.5 leading-relaxed">{{ t('chat.pickTopicHint') }}</p>
+        </div>
+
+        <template v-else>
+          <!-- Chat Header with Avatar, Topic Badge & Client Actions -->
+          <div class="flex items-center justify-between gap-2 px-3 sm:px-4 h-12 border-b border-gray-200 dark:border-gray-800/60 bg-gray-50/50 dark:bg-gray-950/40 shrink-0">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                @click="handleMobileBack"
+                class="md:hidden p-1.5 -ml-1 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"
+                :title="t('chat.backToList')"
+              >
+                <ArrowLeft class="w-4 h-4" />
+              </button>
+              <div class="w-8 h-8 shrink-0 rounded-full overflow-hidden bg-gray-200/80 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center text-gray-600 dark:text-gray-300 text-xs font-semibold">
+                <img
+                  v-if="activeDialog.photo_file_id && avatarUrls[activeDialog.photo_file_id]"
+                  :src="avatarUrls[activeDialog.photo_file_id]"
+                  :alt="activeDialog.title"
+                  class="w-full h-full object-cover"
+                />
+                <span v-else>{{ getAvatarInitial(activeDialog.title) }}</span>
+              </div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-xs sm:text-sm font-medium text-gray-900 dark:text-gray-100 truncate">
+                    {{ activeTopic ? `# ${activeTopic.title}` : activeDialog.title }}
+                  </span>
+                  <span
+                    v-if="isCurrentArchivedChat"
+                    class="px-1.5 py-0 text-[10px] bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50 shrink-0"
+                  >
+                    {{ t('chat.folderArchived') }}
+                  </span>
+                </div>
+                <div class="text-[10px] font-mono text-gray-400 truncate">
+                  {{ activeTopic ? activeDialog.title : (activeDialog.username ? `@${activeDialog.username}` : `ID: ${activeDialog.chat_id}`) }}
+                </div>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                @click="handleMarkDialogRead(activeDialog, true)"
+                class="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-gray-600 dark:text-gray-300 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                :title="t('chat.markRead')"
+              >
+                <CheckCheck class="w-3.5 h-3.5" />
+                <span class="hidden sm:inline">{{ t('chat.markRead') }}</span>
+              </button>
+
+              <button
+                type="button"
+                @click="handleToggleArchiveDialog(activeDialog)"
+                class="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                :title="isCurrentArchivedChat ? t('chat.unarchiveChat') : t('chat.archiveChat')"
+              >
+                <ArchiveRestore v-if="isCurrentArchivedChat" class="w-3.5 h-3.5" />
+                <Archive v-else class="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                @click="isCurrentArchivedChat && !archivedHistoryLoaded ? loadArchivedHistoryOnce() : pollNewMessages(true)"
+                class="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                :title="t('chat.refresh')"
+              >
+                <RefreshCw class="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <!-- Archived Guard -->
+          <div
+            v-if="isCurrentArchivedChat && !archivedHistoryLoaded"
+            class="flex-1 flex flex-col items-center justify-center p-6 text-center bg-gray-50/40 dark:bg-gray-950/40"
+          >
+            <div class="w-12 h-12 bg-amber-50 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/50 flex items-center justify-center mb-3 text-amber-600 dark:text-amber-400">
+              <Archive class="w-5 h-5" />
+            </div>
+            <p class="text-xs sm:text-sm font-medium text-gray-900 dark:text-gray-100 mb-1">
+              {{ t('chat.archivedNoReadTitle') }}
+            </p>
+            <p class="text-xs text-gray-500 max-w-sm leading-relaxed mb-4">
+              {{ t('chat.archivedNoReadDesc') }}
+            </p>
+            <div class="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                @click="loadArchivedHistoryOnce"
+                class="px-3.5 py-1.5 text-xs font-medium border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-200 hover:border-gray-500 transition-colors"
+              >
+                {{ t('chat.archivedLoadOnce') }}
+              </button>
+              <button
+                type="button"
+                @click="handleMarkDialogRead(activeDialog, true)"
+                class="inline-flex items-center gap-1 px-3 py-1.5 text-xs border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:border-emerald-400 transition-colors"
+              >
+                <CheckCheck class="w-3.5 h-3.5" />
+                <span>{{ t('chat.markRead') }}</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Messages Stream -->
+          <div
+            v-else
+            ref="messagesContainer"
+            class="flex-1 overflow-y-auto px-3 sm:px-5 py-4 space-y-3 bg-gray-50/40 dark:bg-gray-950/40 custom-scrollbar"
+          >
+            <div v-if="hasMoreMessages" class="flex justify-center pb-1">
+              <button
+                type="button"
+                @click="loadOlderMessages"
+                :disabled="loadingOlder"
+                class="px-3 py-1 text-[11px] text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 transition-colors disabled:opacity-50"
+              >
+                {{ loadingOlder ? t('common.loading') : t('chat.loadMore') }}
+              </button>
+            </div>
+
+            <div v-if="loadingMessages" class="flex items-center justify-center py-16">
+              <Loader2 class="w-5 h-5 animate-spin text-gray-400" />
+            </div>
+
+            <div v-else-if="messages.length === 0" class="text-center py-16 text-xs text-gray-400">
+              {{ t('chat.noMessages') }}
+            </div>
+
+            <div
+              v-for="msg in messages"
+              :key="msg.id"
+              class="flex flex-col group"
+              :class="msg.is_outgoing ? 'items-end' : 'items-start'"
+            >
+              <div class="max-w-[88%] sm:max-w-[75%] space-y-1">
+                <!-- Bubble -->
+                <div
+                  @contextmenu="openMsgContextMenu(msg, $event)"
+                  class="relative px-3 py-2 border text-xs leading-relaxed break-words whitespace-pre-wrap transition-colors"
+                  :class="[
+                    msg.is_outgoing
+                      ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-800 dark:border-gray-200 tg-bubble-out'
+                      : 'bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 border-gray-200 dark:border-gray-800 tg-bubble-in',
+                    editingMsg?.id === msg.id ? 'ring-2 ring-amber-500' : '',
+                  ]"
+                >
+                  <div
+                    v-if="!msg.is_outgoing && msg.sender_name && (activeDialog.type === 'group' || activeDialog.type === 'supergroup')"
+                    class="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 mb-0.5"
+                  >
+                    {{ msg.sender_name }}
+                  </div>
+
+                  <div
+                    v-if="msg.reply_to?.text"
+                    class="mb-1.5 pl-2 border-l-2 text-[11px] opacity-75 truncate"
+                    :class="msg.is_outgoing ? 'border-emerald-400 dark:border-emerald-600' : 'border-gray-400'"
+                  >
+                    {{ msg.reply_to.text }}
+                  </div>
+
+                  <div
+                    v-if="msg.media_type"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 mb-1 text-[10px] font-mono border"
+                    :class="
+                      msg.is_outgoing
+                        ? 'bg-white/10 border-white/20 text-gray-200 dark:bg-black/10 dark:border-black/20 dark:text-gray-700'
+                        : 'bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300'
+                    "
+                  >
+                    <ImageIcon v-if="msg.media_type === 'photo' || msg.media_type === 'gif'" class="w-3 h-3" />
+                    <FileText v-else class="w-3 h-3" />
+                    <span>{{ formatMediaBadge(msg.media_type) }}</span>
+                  </div>
+
+                  <!-- Safe Rich Formatted Telegram Message Body -->
+                  <div
+                    v-if="msg.formatted_html || msg.text"
+                    class="tg-rich-text"
+                    @click="handleMessageBodyClick"
+                    v-html="msg.formatted_html || msg.text"
+                  ></div>
+
+                  <!-- Timestamp + Edited + Quick Action Toolbar -->
+                  <div class="flex items-center justify-end gap-2 mt-1.5 text-[10px] font-mono opacity-65">
+                    <span v-if="msg.is_edited" class="italic">{{ t('chat.edited') }}</span>
+                    <span>{{ formatTime(msg.date) }}</span>
+                    <CheckCheck v-if="msg.is_outgoing" class="w-3 h-3 text-emerald-400 dark:text-emerald-600" />
+                    <button
+                      type="button"
+                      @click.stop="startReplyMessage(msg)"
+                      class="hover:opacity-100 transition-opacity"
+                      :title="t('chat.reply')"
+                    >
+                      <Reply class="w-3 h-3" />
+                    </button>
+                    <button
+                      v-if="msg.is_outgoing && msg.text"
+                      type="button"
+                      @click.stop="startEditMessage(msg)"
+                      class="hover:opacity-100 transition-opacity"
+                      :title="t('chat.edit')"
+                    >
+                      <Pencil class="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      @click.stop="handleDeleteMessage(msg)"
+                      class="hover:text-rose-400 transition-colors"
+                      :title="t('chat.delete')"
+                    >
+                      <Trash2 class="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      @click.stop="openMsgContextMenu(msg, $event)"
+                      class="hover:opacity-100 transition-opacity"
+                    >
+                      <MoreVertical class="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Interactive Inline Keyboard Buttons -->
+                <div v-if="msg.inline_buttons?.length" class="space-y-1">
+                  <div
+                    v-for="(row, rIdx) in msg.inline_buttons"
+                    :key="rIdx"
+                    class="flex flex-wrap gap-1"
+                  >
+                    <button
+                      v-for="(btn, bIdx) in row"
+                      :key="bIdx"
+                      type="button"
+                      @click="handleInlineButtonClick(msg, btn)"
+                      :disabled="clickingBtnKey === `${msg.id}:${btn.callback_data}`"
+                      class="flex-1 min-w-[72px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] font-medium bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-200 border border-gray-300 dark:border-gray-700 hover:border-gray-900 dark:hover:border-gray-300 transition-colors disabled:opacity-50"
+                    >
+                      <Loader2 v-if="clickingBtnKey === `${msg.id}:${btn.callback_data}`" class="w-3 h-3 animate-spin" />
+                      <span class="truncate">{{ btn.text }}</span>
+                      <ExternalLink v-if="btn.url && !btn.callback_data" class="w-3 h-3 opacity-60 shrink-0" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bot Reply Keyboard Bar -->
+          <div
+            v-if="latestReplyKeyboard.length > 0 && (!isCurrentArchivedChat || archivedHistoryLoaded)"
+            class="px-3 py-2 border-t border-gray-200 dark:border-gray-800/60 bg-gray-50/70 dark:bg-gray-950/60 space-y-1.5 max-h-32 overflow-y-auto shrink-0"
+          >
+            <div v-for="(row, rIdx) in latestReplyKeyboard" :key="rIdx" class="flex gap-1.5">
+              <button
+                v-for="(label, bIdx) in row"
+                :key="bIdx"
+                type="button"
+                @click="handleSendOrEdit(label)"
+                :disabled="sending"
+                class="flex-1 px-2 py-1.5 text-xs bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 hover:border-gray-500 text-gray-800 dark:text-gray-200 truncate transition-colors"
+              >
+                {{ label }}
+              </button>
+            </div>
+          </div>
+
+          <!-- Edit Mode Banner -->
+          <div
+            v-if="editingMsg"
+            class="flex items-center justify-between gap-2 px-3 py-1.5 bg-amber-50/90 dark:bg-amber-950/40 border-t border-amber-200 dark:border-amber-800/50 text-xs shrink-0"
+          >
+            <div class="flex items-center gap-1.5 min-w-0">
+              <Pencil class="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+              <span class="text-amber-700 dark:text-amber-300 font-medium shrink-0">{{ t('chat.editingMsg') }}:</span>
+              <span class="text-gray-700 dark:text-gray-300 truncate">{{ editingMsg.text }}</span>
+            </div>
+            <button type="button" @click="cancelComposeMode" class="text-gray-500 hover:text-gray-900 dark:hover:text-gray-100">
+              <X class="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <!-- Reply Banner -->
+          <div
+            v-else-if="replyToMsg"
+            class="flex items-center justify-between gap-2 px-3 py-1.5 bg-gray-100/80 dark:bg-gray-800/60 border-t border-gray-200 dark:border-gray-800 text-xs shrink-0"
+          >
+            <div class="flex items-center gap-1.5 min-w-0">
+              <Reply class="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+              <span class="text-gray-500 shrink-0">{{ t('chat.replyingTo') }}:</span>
+              <span class="text-gray-800 dark:text-gray-200 truncate">{{ replyToMsg.text || `[${replyToMsg.media_type}]` }}</span>
+            </div>
+            <button type="button" @click="replyToMsg = null" class="text-gray-400 hover:text-gray-900 dark:hover:text-gray-100">
+              <X class="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <!-- Message Composer -->
+          <div class="p-2.5 sm:p-3 border-t border-gray-200 dark:border-gray-800/60 bg-white dark:bg-gray-900 flex items-end gap-2 shrink-0">
+            <textarea
+              ref="composerInput"
+              v-model="draftText"
+              rows="1"
+              @keydown="handleInputKeydown"
+              :placeholder="t('chat.inputPlaceholder')"
+              class="flex-1 min-h-[38px] max-h-28 px-3 py-2 text-xs bg-gray-50/70 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400 resize-none"
+            ></textarea>
+            <button
+              type="button"
+              @click="handleSendOrEdit()"
+              :disabled="sending || !draftText.trim()"
+              class="h-[38px] px-3.5 inline-flex items-center gap-1.5 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors disabled:opacity-40 shrink-0"
+            >
+              <Loader2 v-if="sending" class="w-3.5 h-3.5 animate-spin" />
+              <Check v-else-if="editingMsg" class="w-3.5 h-3.5" />
+              <Send v-else class="w-3.5 h-3.5" />
+              <span class="hidden sm:inline">{{ editingMsg ? t('common.save') : t('chat.send') }}</span>
+            </button>
+          </div>
+        </template>
+      </section>
+    </div>
+
+    <!-- Telegram-Style Message Context Menu -->
+    <div
+      v-if="msgMenu"
+      @click.stop
+      class="fixed z-[120] w-40 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-xl py-1 text-xs"
+      :style="{ left: `${msgMenu.x}px`, top: `${msgMenu.y}px` }"
+    >
+      <button
+        type="button"
+        @click="startReplyMessage(msgMenu.msg)"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+      >
+        <Reply class="w-3.5 h-3.5 text-gray-400" />
+        <span>{{ t('chat.reply') }}</span>
+      </button>
+      <button
+        v-if="msgMenu.msg.is_outgoing && msgMenu.msg.text"
+        type="button"
+        @click="startEditMessage(msgMenu.msg)"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+      >
+        <Pencil class="w-3.5 h-3.5 text-amber-500" />
+        <span>{{ t('chat.edit') }}</span>
+      </button>
+      <button
+        v-if="msgMenu.msg.text"
+        type="button"
+        @click="copyMessageText(msgMenu.msg)"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+      >
+        <Copy class="w-3.5 h-3.5 text-gray-400" />
+        <span>{{ t('chat.copy') }}</span>
+      </button>
+      <div class="my-1 border-t border-gray-100 dark:border-gray-800"></div>
+      <button
+        type="button"
+        @click="handleDeleteMessage(msgMenu.msg)"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+      >
+        <Trash2 class="w-3.5 h-3.5" />
+        <span>{{ t('chat.delete') }}</span>
+      </button>
+    </div>
+
+    <!-- Telegram-Style Dialog Context Menu -->
+    <div
+      v-if="dialogMenu"
+      @click.stop
+      class="fixed z-[120] w-44 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-xl py-1 text-xs"
+      :style="{ left: `${dialogMenu.x}px`, top: `${dialogMenu.y}px` }"
+    >
+      <button
+        type="button"
+        @click="handleMarkDialogRead(dialogMenu.dialog, true)"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+      >
+        <MailOpen class="w-3.5 h-3.5 text-emerald-500" />
+        <span>{{ t('chat.markRead') }}</span>
+      </button>
+      <button
+        type="button"
+        @click="handleMarkDialogRead(dialogMenu.dialog, false)"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+      >
+        <Mail class="w-3.5 h-3.5 text-gray-400" />
+        <span>{{ t('chat.markUnread') }}</span>
+      </button>
+      <div class="my-1 border-t border-gray-100 dark:border-gray-800"></div>
+      <button
+        type="button"
+        @click="handleToggleArchiveDialog(dialogMenu.dialog)"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+      >
+        <ArchiveRestore v-if="dialogMenu.dialog.is_archived || activeTab === 'archived'" class="w-3.5 h-3.5 text-amber-500" />
+        <Archive v-else class="w-3.5 h-3.5 text-amber-500" />
+        <span>{{ dialogMenu.dialog.is_archived || activeTab === 'archived' ? t('chat.unarchiveChat') : t('chat.archiveChat') }}</span>
+      </button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Telegram Rich Message Formatting Styles */
+.tg-rich-text :deep(strong) {
+  font-weight: 600;
+}
+.tg-rich-text :deep(em) {
+  font-style: italic;
+}
+.tg-rich-text :deep(u) {
+  text-decoration: underline;
+}
+.tg-rich-text :deep(s) {
+  text-decoration: line-through;
+  opacity: 0.75;
+}
+.tg-rich-text :deep(.tg-code) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background-color: rgba(127, 127, 127, 0.16);
+}
+.tg-rich-text :deep(.tg-pre) {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-radius: 4px;
+  background-color: rgba(0, 0, 0, 0.22);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  overflow-x: auto;
+  white-space: pre;
+}
+.tg-bubble-in .tg-rich-text :deep(.tg-pre) {
+  background-color: rgba(17, 24, 39, 0.06);
+}
+:global(.dark) .tg-bubble-in .tg-rich-text :deep(.tg-pre) {
+  background-color: rgba(0, 0, 0, 0.4);
+}
+.tg-rich-text :deep(.tg-quote) {
+  margin: 4px 0;
+  padding: 2px 8px;
+  border-left: 2px solid #10b981;
+  background-color: rgba(16, 185, 129, 0.08);
+  opacity: 0.92;
+}
+.tg-rich-text :deep(.tg-link) {
+  color: #38bdf8;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.tg-bubble-in .tg-rich-text :deep(.tg-link) {
+  color: #0284c7;
+}
+:global(.dark) .tg-bubble-in .tg-rich-text :deep(.tg-link) {
+  color: #38bdf8;
+}
+.tg-rich-text :deep(.tg-cmd) {
+  color: #10b981;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.tg-rich-text :deep(.tg-mention) {
+  color: #10b981;
+  font-weight: 500;
+}
+.tg-rich-text :deep(.tg-spoiler) {
+  background-color: currentColor;
+  color: transparent;
+  border-radius: 3px;
+  padding: 0 3px;
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.15s ease;
+}
+.tg-rich-text :deep(.tg-spoiler.tg-spoiler-revealed) {
+  background-color: rgba(127, 127, 127, 0.15);
+  color: inherit;
+  user-select: text;
+}
+</style>

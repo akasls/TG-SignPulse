@@ -15,25 +15,25 @@ defineEmits<{
 <template>
   <Teleport to="body">
     <Transition name="modal">
-      <div v-if="isOpen" class="fixed inset-0 z-[100] flex items-center justify-center">
+      <div v-if="isOpen" class="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4">
         <!-- Backdrop -->
         <div class="absolute inset-0 bg-gray-900/40 dark:bg-black/60 backdrop-blur-sm" @click="$emit('close')"></div>
         
         <!-- Modal Panel -->
-        <div :class="['relative w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 shadow-xl overflow-hidden flex flex-col', maxWidthClass || 'max-w-md']">
+        <div :class="['relative w-full max-h-[90vh] bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 shadow-xl overflow-hidden flex flex-col', maxWidthClass || 'max-w-md']">
           <!-- Header -->
-          <div class="flex items-center justify-between px-5 h-14 border-b border-gray-200 dark:border-gray-800/60 bg-gray-50 dark:bg-gray-900">
-            <div class="flex items-center gap-3">
-              <h3 class="text-sm font-medium text-gray-900 dark:text-gray-100">{{ title }}</h3>
+          <div class="flex items-center justify-between gap-2 px-4 sm:px-5 h-13 sm:h-14 border-b border-gray-200 dark:border-gray-800/60 bg-gray-50 dark:bg-gray-900 shrink-0">
+            <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+              <h3 class="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">{{ title }}</h3>
               <slot name="header-extra"></slot>
             </div>
-            <button @click="$emit('close')" class="text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 transition-colors">
+            <button @click="$emit('close')" class="text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 transition-colors shrink-0 p-1">
               <X class="w-4 h-4" />
             </button>
           </div>
           
           <!-- Content -->
-          <div class="p-5 overflow-y-auto max-h-[70vh] custom-scrollbar">
+          <div class="p-4 sm:p-5 overflow-y-auto max-h-[75vh] custom-scrollbar">
             <slot></slot>
           </div>
           

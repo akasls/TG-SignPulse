@@ -6,6 +6,7 @@ import { login } from '../lib/api'
 import { useAuthStore } from '../stores/auth'
 import { useI18n } from '../composables/useI18n'
 import { useTheme } from '../composables/useTheme'
+import BrandLogo from '../components/BrandLogo.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -63,7 +64,7 @@ const openGithub = () => {
   <div class="min-h-screen bg-gray-50 dark:bg-gray-950 flex flex-col items-center justify-center font-sans">
     <div class="w-full max-w-sm px-8 py-10 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60">
       <div class="mb-8 text-center">
-        <div class="w-12 h-12 bg-gray-900 dark:bg-gray-100 mx-auto flex items-center justify-center text-white dark:text-gray-950 font-bold text-lg mb-4">TG</div>
+        <BrandLogo size="lg" class="mx-auto mb-4" />
         <h1 class="text-xl font-medium text-gray-900 dark:text-gray-100 tracking-wide">SIGNPULSE</h1>
       </div>
 

@@ -208,6 +208,7 @@ try:
 
     async def _patched_file_storage_open(self):
         path = self.database
+        path.parent.mkdir(parents=True, exist_ok=True)
         file_exists = path.is_file()
 
         self.conn = _original_sqlite3_connect(str(path), timeout=30, check_same_thread=False)

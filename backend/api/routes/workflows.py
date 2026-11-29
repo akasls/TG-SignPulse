@@ -1,0 +1,339 @@
+"""Workflow CRUD, execution, history, and real-time log streaming API routes."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Dict, List, Optional
+
+from fastapi import (
+    APIRouter,
+    Body,
+    Depends,
+    HTTPException,
+    Query,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
+)
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from backend.core.auth import get_current_user, verify_token
+from backend.core.database import get_db
+from backend.services.workflows import get_builtin_templates, get_workflow_service
+
+router = APIRouter()
+
+
+class WorkflowCreate(BaseModel):
+    name: str = Field(..., description="Workflow name")
+    description: str = Field("", description="Optional workflow description")
+    account_names: List[str] = Field(default_factory=lambda: ["*"], description="Target accounts or ['*']")
+    account_interval: str = Field("2-5", description="Delay between accounts (seconds or min-max)")
+    target_bot: str = Field("", description="Default target bot/chat URL or @username")
+    auto_start_target: bool = Field(False, description="Send /start automatically to target_bot before steps")
+    trigger_mode: str = Field("manual", description="manual | daily | range")
+    schedule_time: str = Field("08:00", description="HH:MM for daily mode")
+    range_start: str = Field("08:00", description="HH:MM for range mode start")
+    range_end: str = Field("09:00", description="HH:MM for range mode end")
+    enabled: bool = Field(True, description="Whether scheduled execution is enabled")
+    steps: List[Dict[str, Any]] = Field(..., description="Ordered workflow steps")
+    edges: Optional[List[Dict[str, Any]]] = Field(default=None, description="Optional visual canvas edges")
+
+
+class WorkflowUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    account_names: Optional[List[str]] = None
+    account_interval: Optional[str] = None
+    target_bot: Optional[str] = None
+    auto_start_target: Optional[bool] = None
+    trigger_mode: Optional[str] = None
+    schedule_time: Optional[str] = None
+    range_start: Optional[str] = None
+    range_end: Optional[str] = None
+    enabled: Optional[bool] = None
+    steps: Optional[List[Dict[str, Any]]] = None
+    edges: Optional[List[Dict[str, Any]]] = None
+
+
+class WorkflowRunRequest(BaseModel):
+    account_names: Optional[List[str]] = None
+
+
+@router.get("")
+def list_workflows(current_user=Depends(get_current_user)):
+    return get_workflow_service().list_workflows()
+
+
+@router.get("/templates")
+def list_workflow_templates(current_user=Depends(get_current_user)):
+    return get_builtin_templates()
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_workflow(
+    payload: WorkflowCreate,
+    current_user=Depends(get_current_user),
+):
+    try:
+        wf = get_workflow_service().create_workflow(
+            name=payload.name,
+            description=payload.description,
+            account_names=payload.account_names,
+            account_interval=payload.account_interval,
+            target_bot=payload.target_bot,
+            auto_start_target=payload.auto_start_target,
+            steps=payload.steps,
+            edges=payload.edges,
+            trigger_mode=payload.trigger_mode,
+            schedule_time=payload.schedule_time,
+            range_start=payload.range_start,
+            range_end=payload.range_end,
+            enabled=payload.enabled,
+        )
+        from backend.scheduler import sync_jobs
+
+        await sync_jobs()
+        return wf
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+
+
+@router.get("/{workflow_id}")
+def get_workflow(
+    workflow_id: str,
+    current_user=Depends(get_current_user),
+):
+    try:
+        wf = get_workflow_service().get_workflow(workflow_id)
+        if not wf:
+            raise HTTPException(status_code=404, detail="工作流不存在")
+        return wf
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/{workflow_id}")
+async def update_workflow(
+    workflow_id: str,
+    payload: WorkflowUpdate,
+    current_user=Depends(get_current_user),
+):
+    try:
+        updated = get_workflow_service().update_workflow(
+            workflow_id,
+            name=payload.name,
+            description=payload.description,
+            account_names=payload.account_names,
+            account_interval=payload.account_interval,
+            target_bot=payload.target_bot,
+            auto_start_target=payload.auto_start_target,
+            steps=payload.steps,
+            edges=payload.edges,
+            trigger_mode=payload.trigger_mode,
+            schedule_time=payload.schedule_time,
+            range_start=payload.range_start,
+            range_end=payload.range_end,
+            enabled=payload.enabled,
+        )
+        if not updated:
+            raise HTTPException(status_code=404, detail="工作流不存在")
+        from backend.scheduler import sync_jobs
+
+        await sync_jobs()
+        return updated
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+
+
+@router.delete("/{workflow_id}")
+async def delete_workflow(
+    workflow_id: str,
+    current_user=Depends(get_current_user),
+):
+    try:
+        deleted = get_workflow_service().delete_workflow(workflow_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="工作流不存在")
+        from backend.scheduler import sync_jobs
+
+        await sync_jobs()
+        return {"ok": True}
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/{workflow_id}/duplicate", status_code=status.HTTP_201_CREATED)
+async def duplicate_workflow(
+    workflow_id: str,
+    current_user=Depends(get_current_user),
+):
+    try:
+        cloned = get_workflow_service().duplicate_workflow(workflow_id)
+        if not cloned:
+            raise HTTPException(status_code=404, detail="工作流不存在")
+        from backend.scheduler import sync_jobs
+
+        await sync_jobs()
+        return cloned
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/{workflow_id}/run/start")
+async def start_workflow_run(
+    workflow_id: str,
+    payload: Optional[WorkflowRunRequest] = Body(default=None),
+    current_user=Depends(get_current_user),
+):
+    try:
+        account_names = payload.account_names if payload else None
+        return await get_workflow_service().start_workflow_run(
+            workflow_id,
+            account_names=account_names,
+        )
+    except ValueError as exc:
+        detail = str(exc)
+        code = 404 if "不存在" in detail else 400
+        raise HTTPException(status_code=code, detail=detail) from exc
+
+
+@router.post("/{workflow_id}/run/stop")
+async def stop_workflow_run(
+    workflow_id: str,
+    current_user=Depends(get_current_user),
+):
+    try:
+        return await get_workflow_service().stop_workflow_run(workflow_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/{workflow_id}/run/status")
+def get_workflow_run_status(
+    workflow_id: str,
+    current_user=Depends(get_current_user),
+):
+    try:
+        return get_workflow_service().get_run_status(workflow_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/{workflow_id}/history")
+def get_workflow_history(
+    workflow_id: str,
+    limit: int = Query(20, ge=1, le=100),
+    current_user=Depends(get_current_user),
+):
+    try:
+        wf = get_workflow_service().get_workflow(workflow_id)
+        if not wf:
+            raise HTTPException(status_code=404, detail="工作流不存在")
+        return get_workflow_service().get_history(workflow_id, limit=limit)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.websocket("/ws/{workflow_id}")
+async def workflow_logs_ws(
+    websocket: WebSocket,
+    workflow_id: str,
+    token: str = Query(...),
+    db: Session = Depends(get_db),
+):
+    try:
+        user = verify_token(token, db)
+        if not user:
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            return
+    except Exception:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    await websocket.accept()
+    last_log_idx = 0
+    last_snapshot_sig = None
+    seen_activity = False
+    connected_at = asyncio.get_running_loop().time()
+
+    try:
+        while True:
+            run_status = get_workflow_service().get_run_status(workflow_id)
+            logs = run_status.get("logs") or []
+            state = run_status.get("state", "idle")
+            is_running = state == "running"
+            if is_running or bool(logs):
+                seen_activity = True
+
+            snapshot_sig = (
+                state,
+                run_status.get("success"),
+                run_status.get("success_count"),
+                run_status.get("failed_count"),
+                tuple(
+                    (r.get("account_name"), r.get("status"), r.get("steps_completed"), r.get("error"))
+                    for r in run_status.get("account_results", [])
+                ),
+            )
+
+            if len(logs) > last_log_idx or snapshot_sig != last_snapshot_sig:
+                new_logs = logs[last_log_idx:]
+                await websocket.send_json(
+                    {
+                        "type": "update",
+                        "logs": new_logs,
+                        "state": state,
+                        "is_running": is_running,
+                        "success": run_status.get("success"),
+                        "total_accounts": run_status.get("total_accounts", 0),
+                        "success_count": run_status.get("success_count", 0),
+                        "failed_count": run_status.get("failed_count", 0),
+                        "account_results": run_status.get("account_results", []),
+                    }
+                )
+                last_log_idx = len(logs)
+                last_snapshot_sig = snapshot_sig
+
+            if (
+                not is_running
+                and last_log_idx >= len(logs)
+                and (seen_activity or asyncio.get_running_loop().time() - connected_at >= 15)
+            ):
+                await websocket.send_json(
+                    {
+                        "type": "done",
+                        "state": state,
+                        "is_running": False,
+                        "success": run_status.get("success"),
+                    }
+                )
+                break
+
+            await asyncio.sleep(0.5)
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        try:
+            await websocket.close()
+        except Exception:
+            pass

@@ -140,6 +140,56 @@ async def _job_run_sign_task(account_name: str, task_name: str) -> None:
         trim_memory()
 
 
+async def _job_run_workflow(workflow_id: str) -> None:
+    """运行定时工作流任务的 Job 包装器"""
+    import asyncio
+    import logging
+    import random
+    from datetime import datetime, timedelta
+
+    from backend.services.workflows import get_workflow_service
+
+    logger = logging.getLogger("backend.scheduler")
+    try:
+        wf_service = get_workflow_service()
+        wf = wf_service.get_workflow(workflow_id)
+        if not wf or not wf.get("enabled", True):
+            return
+
+        if wf.get("trigger_mode") == "range":
+            start_str = wf.get("range_start")
+            end_str = wf.get("range_end")
+            if start_str and end_str:
+                try:
+                    start_t = _parse_clock_time(start_str)
+                    end_t = _parse_clock_time(end_str)
+                    now = datetime.now()
+                    start_dt = now.replace(hour=start_t.hour, minute=start_t.minute, second=0, microsecond=0)
+                    end_dt = now.replace(hour=end_t.hour, minute=end_t.minute, second=0, microsecond=0)
+                    if end_dt < start_dt:
+                        end_dt += timedelta(days=1)
+                    total_sec = (end_dt - start_dt).total_seconds()
+                    if total_sec > 0:
+                        delay = random.uniform(0, total_sec)
+                        logger.info(
+                            "Scheduler: 工作流 %s 随机时间段模式 (%s-%s)，将在 %d 秒后执行",
+                            wf.get("name"),
+                            start_str,
+                            end_str,
+                            int(delay),
+                        )
+                        await asyncio.sleep(delay)
+                except Exception as exc:
+                    logger.warning("Scheduler: 计算工作流随机延迟失败: %s", exc)
+
+        logger.info("Scheduler: 正在运行定时工作流 %s (%s)", wf.get("name"), workflow_id)
+        await wf_service.start_workflow_run(workflow_id)
+    except Exception as exc:
+        logger.error("Scheduler: 运行工作流 %s 失败: %s", workflow_id, exc, exc_info=True)
+    finally:
+        trim_memory()
+
+
 async def _job_maintenance() -> None:
     """每日维护任务：清理旧日志等"""
     db: Session = get_session_local()()
@@ -178,7 +228,7 @@ async def sync_jobs() -> None:
         existing_ids = {
             job.id
             for job in scheduler.get_jobs()
-            if job.id.startswith("db-") or job.id.startswith("sign-")
+            if job.id.startswith("db-") or job.id.startswith("sign-") or job.id.startswith("wf-")
         }
         desired_ids = set()
 
@@ -246,6 +296,36 @@ async def sync_jobs() -> None:
                     )
             except Exception as e:
                 print(f"Error scheduling sign task {task_name}: {e}")
+
+        # 3. 同步定时工作流任务 (Workflow)
+        try:
+            from backend.services.workflows import get_workflow_service
+
+            wf_list = get_workflow_service().list_workflows()
+            for wf in wf_list:
+                wf_id = str(wf.get("id") or "").strip()
+                mode = str(wf.get("trigger_mode") or "manual").strip()
+                if not wf_id or mode not in ("daily", "range") or not wf.get("enabled", True):
+                    continue
+                job_id = f"wf-{wf_id}"
+                desired_ids.add(job_id)
+                try:
+                    clock_str = wf.get("range_start") if mode == "range" else wf.get("schedule_time")
+                    trigger = create_cron_trigger(str(clock_str or "08:00"))
+                    if job_id in existing_ids:
+                        scheduler.reschedule_job(job_id, trigger=trigger)
+                    else:
+                        scheduler.add_job(
+                            _job_run_workflow,
+                            trigger=trigger,
+                            id=job_id,
+                            args=[wf_id],
+                            replace_existing=True,
+                        )
+                except Exception as exc:
+                    print(f"Error scheduling workflow {wf_id}: {exc}")
+        except Exception as exc:
+            print(f"Error syncing workflow jobs: {exc}")
 
         # remove obsolete jobs
         for job_id in existing_ids - desired_ids:

@@ -1,0 +1,1985 @@
+<script setup lang="ts">
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import {
+  ArrowLeft,
+  ArrowUp,
+  ArrowDown,
+  Bot,
+  Sparkles,
+  UserPlus,
+  ShieldCheck,
+  Send,
+  MousePointerClick,
+  CheckCircle2,
+  Clock,
+  Plus,
+  Play,
+  Save,
+  LayoutGrid,
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
+  Trash2,
+  Power,
+  X,
+  Copy,
+  Shuffle,
+  Hand,
+} from 'lucide-vue-next'
+import MultiSelect from '../MultiSelect.vue'
+import {
+  createWorkflow,
+  updateWorkflow,
+  listAccounts,
+  type WorkflowEdge,
+  type WorkflowItem,
+  type WorkflowStep,
+  type WorkflowStepType,
+  type WorkflowTriggerMode,
+} from '../../lib/api'
+import { useI18n } from '../../composables/useI18n'
+import { useToast } from '../../composables/useToast'
+
+const { t, locale } = useI18n()
+const toast = useToast()
+
+const props = defineProps<{
+  workflow?: WorkflowItem | null
+}>()
+
+const emit = defineEmits<{
+  (e: 'back'): void
+  (e: 'saved', wf: WorkflowItem, runAfter: boolean): void
+}>()
+
+// Desktop node geometry
+const TRIGGER_W = 204
+const TRIGGER_H = 78
+const NODE_W = 204
+const NODE_H = 74
+const COL_GAP = 256
+
+// Workflow metadata + Start Trigger
+const name = ref('')
+const description = ref('')
+const targetBot = ref('')
+const autoStartTarget = ref(false)
+const accounts = ref<string[]>([])
+const selectedAccounts = ref<string[]>([])
+const allAccountsMode = ref(true)
+const accountInterval = ref('2-5')
+const triggerMode = ref<WorkflowTriggerMode>('manual')
+const scheduleTime = ref('08:00')
+const rangeStart = ref('08:00')
+const rangeEnd = ref('09:30')
+const scheduleEnabled = ref(true)
+const saving = ref(false)
+const errorMsg = ref('')
+
+// Canvas graph state
+const triggerPos = ref({ x: 40, y: 140 })
+const nodes = ref<WorkflowStep[]>([])
+const edges = ref<WorkflowEdge[]>([])
+const selectedNodeId = ref<string | null>(null)
+
+// Pan & zoom (desktop)
+const canvasRef = ref<HTMLElement | null>(null)
+const pan = ref({ x: 0, y: 0 })
+const zoom = ref(1)
+
+// Interaction state (desktop)
+const draggingNodeId = ref<string | null>(null)
+const dragStartMouse = ref({ x: 0, y: 0 })
+const dragStartPos = ref({ x: 0, y: 0 })
+const didDragMove = ref(false)
+
+const isPanning = ref(false)
+const panStartMouse = ref({ x: 0, y: 0 })
+const panStartOffset = ref({ x: 0, y: 0 })
+
+const connectingFrom = ref<string | null>(null)
+const connectCursor = ref({ x: 0, y: 0 })
+const hoveredTargetId = ref<string | null>(null)
+
+// Node insertion popovers (desktop + mobile)
+const pickerContext = ref<
+  | null
+  | {
+      mode: 'append'
+      sourceId: string
+      x: number
+      y: number
+    }
+  | {
+      mode: 'insert'
+      edgeId: string
+      sourceId: string
+      targetId: string
+      x: number
+      y: number
+    }
+>(null)
+const mobileInsertIndex = ref<number | null>(null)
+
+const accountOptions = computed(() => accounts.value.map((a) => ({ label: a, value: a })))
+
+// Strictly 5 clean task nodes exposed in the palette
+interface NodeMeta {
+  type: WorkflowStepType
+  icon: any
+  colorBar: string
+  iconClass: string
+  hintZh: string
+  hintEn: string
+}
+
+const nodePalette: NodeMeta[] = [
+  {
+    type: 'click_button',
+    icon: MousePointerClick,
+    colorBar: 'bg-violet-500',
+    iconClass: 'text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-950/60',
+    hintZh: '点击机器人内联按钮或回复菜单',
+    hintEn: 'Click bot inline or menu button',
+  },
+  {
+    type: 'send_message',
+    icon: Send,
+    colorBar: 'bg-amber-500',
+    iconClass: 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/60',
+    hintZh: '发送 /start、/checkin 或任意消息',
+    hintEn: 'Send /start, /checkin or any text',
+  },
+  {
+    type: 'verify_group',
+    icon: ShieldCheck,
+    colorBar: 'bg-indigo-500',
+    iconClass: 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/60',
+    hintZh: '自动过机器人签到验证及入群验证(AI/算术/按钮/小程序)',
+    hintEn: 'Auto-solve bot check-in & group verification',
+  },
+  {
+    type: 'join_chat',
+    icon: UserPlus,
+    colorBar: 'bg-emerald-500',
+    iconClass: 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60',
+    hintZh: '加指定或机器人要求的群/频道，精准点自己验证消息与小程序',
+    hintEn: 'Join groups/channels & pass own verification',
+  },
+  {
+    type: 'check_result',
+    icon: CheckCircle2,
+    colorBar: 'bg-sky-500',
+    iconClass: 'text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/60',
+    hintZh: '检查回复关键词判断任务成功还是失败',
+    hintEn: 'Verify reply keywords to judge pass/fail',
+  },
+]
+
+// Fallback metadata for legacy saved workflows (backward compatibility)
+const legacyNodeMeta: Record<string, NodeMeta> = {
+  start_bot: {
+    type: 'start_bot',
+    icon: Bot,
+    colorBar: 'bg-sky-500',
+    iconClass: 'text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/60',
+    hintZh: '启动机器人',
+    hintEn: 'Open bot',
+  },
+  auto_join_required: {
+    type: 'auto_join_required',
+    icon: Sparkles,
+    colorBar: 'bg-emerald-500',
+    iconClass: 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60',
+    hintZh: '自动加群并验证',
+    hintEn: 'Auto join required chats',
+  },
+  wait: {
+    type: 'wait',
+    icon: Clock,
+    colorBar: 'bg-gray-400',
+    iconClass: 'text-gray-600 dark:text-gray-400 bg-gray-100 dark:bg-gray-800',
+    hintZh: '等待延迟',
+    hintEn: 'Wait seconds',
+  },
+}
+
+const getMeta = (type: WorkflowStepType): NodeMeta =>
+  nodePalette.find((p) => p.type === type) || legacyNodeMeta[type] || nodePalette[0]
+
+const makeId = () => `n_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+
+const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140): WorkflowStep => {
+  const base: WorkflowStep = { id: makeId(), type, enabled: true, delay_after: '', x, y }
+  switch (type) {
+    case 'click_button':
+      return { ...base, button_text: '', target: '', wait_timeout: 15, optional: false }
+    case 'send_message':
+      return { ...base, text: '', target: '', wait_reply_seconds: 2 }
+    case 'verify_group':
+      return {
+        ...base,
+        target: '',
+        verify_keywords: '',
+        wait_timeout: 12,
+        use_ai: true,
+        ai_prompt: '',
+        optional: true,
+      }
+    case 'join_chat':
+      return {
+        ...base,
+        targets: '',
+        auto_extract_from_reply: false,
+        target: '',
+        verify_button_text: '',
+        resend_start_after_join: false,
+        join_interval: '1-3',
+        auto_verify_group: true,
+        verify_timeout: 12,
+        use_ai_verify: true,
+        ignore_errors: true,
+      }
+    case 'check_result':
+      return {
+        ...base,
+        target: '',
+        success_keywords: '成功, 已签到',
+        failure_keywords: '失败, 错误',
+        wait_timeout: 8,
+      }
+    case 'start_bot':
+      return { ...base, bot_url: '', wait_reply_seconds: 3 }
+    case 'auto_join_required':
+      return {
+        ...base,
+        target: '',
+        verify_button_text: '',
+        resend_start_after_join: true,
+        auto_verify_group: true,
+        verify_timeout: 12,
+        use_ai_verify: true,
+        join_interval: '1-3',
+        wait_timeout: 10,
+        max_joins: 10,
+        ignore_errors: true,
+      }
+    case 'wait':
+      return { ...base, seconds: '2' }
+  }
+}
+
+const delayPresets = [
+  { label: '无', value: '' },
+  { label: '1s', value: '1' },
+  { label: '2s', value: '2' },
+  { label: '1-3s', value: '1-3' },
+  { label: '3-5s', value: '3-5' },
+]
+
+const getNodeBox = (id: string) => {
+  if (id === 'trigger') {
+    return { x: triggerPos.value.x, y: triggerPos.value.y, w: TRIGGER_W, h: TRIGGER_H }
+  }
+  const n = nodes.value.find((item) => item.id === id)
+  return { x: n?.x ?? 0, y: n?.y ?? 0, w: NODE_W, h: NODE_H }
+}
+
+const getOrderedNodes = (): WorkflowStep[] => {
+  const byId = new Map(nodes.value.map((n) => [n.id, n]))
+  const adj = new Map<string, string[]>()
+  for (const e of edges.value) {
+    const arr = adj.get(e.source) || []
+    arr.push(e.target)
+    adj.set(e.source, arr)
+  }
+  const ordered: WorkflowStep[] = []
+  const visited = new Set<string>()
+  const queue = [...(adj.get('trigger') || [])]
+  while (queue.length > 0) {
+    const id = queue.shift()!
+    if (visited.has(id)) continue
+    visited.add(id)
+    const node = byId.get(id)
+    if (node) ordered.push(node)
+    for (const nextId of adj.get(id) || []) {
+      if (!visited.has(nextId)) queue.push(nextId)
+    }
+  }
+  for (const n of nodes.value) {
+    if (!visited.has(n.id)) ordered.push(n)
+  }
+  return ordered
+}
+
+const orderedNodes = computed(() => getOrderedNodes())
+
+const nodeStepIndex = computed(() => {
+  const map: Record<string, number> = {}
+  orderedNodes.value.forEach((n, idx) => {
+    map[n.id] = idx + 1
+  })
+  return map
+})
+
+const fitView = () => {
+  const el = canvasRef.value
+  if (!el || el.clientWidth === 0) {
+    pan.value = { x: 0, y: 0 }
+    zoom.value = 1
+    return
+  }
+  const boxes = [getNodeBox('trigger'), ...nodes.value.map((n) => getNodeBox(n.id))]
+  const minX = Math.min(...boxes.map((b) => b.x))
+  const maxX = Math.max(...boxes.map((b) => b.x + b.w)) + 84
+  const minY = Math.min(...boxes.map((b) => b.y))
+  const maxY = Math.max(...boxes.map((b) => b.y + b.h)) + 28
+  const contentW = Math.max(200, maxX - minX)
+  const contentH = Math.max(120, maxY - minY)
+  const availW = Math.max(320, el.clientWidth - 48)
+  const availH = Math.max(220, el.clientHeight - 104)
+  const nextZoom = Math.max(0.6, Math.min(1, Number(Math.min(availW / contentW, availH / contentH).toFixed(2))))
+  zoom.value = nextZoom
+  pan.value = {
+    x: Math.round(24 - minX * nextZoom),
+    y: Math.round(Math.max(24, (availH - contentH * nextZoom) / 2) - minY * nextZoom),
+  }
+}
+
+const autoLayout = () => {
+  triggerPos.value = { x: 40, y: 140 }
+  const ordered = getOrderedNodes()
+  ordered.forEach((n, idx) => {
+    n.x = 40 + (idx + 1) * COL_GAP
+    n.y = 140
+  })
+  requestAnimationFrame(fitView)
+}
+
+const buildLinearEdges = (list: WorkflowStep[]): WorkflowEdge[] => {
+  const res: WorkflowEdge[] = []
+  let prev = 'trigger'
+  for (const n of list) {
+    res.push({ id: `e_${prev}_${n.id}`, source: prev, target: n.id })
+    prev = n.id
+  }
+  return res
+}
+
+const rebuildOrderAndLayout = (list: WorkflowStep[]) => {
+  nodes.value = list.map((n, idx) => ({
+    ...n,
+    x: 40 + (idx + 1) * COL_GAP,
+    y: 140,
+  }))
+  edges.value = buildLinearEdges(nodes.value)
+}
+
+const initCanvas = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  try {
+    const res = await listAccounts(token)
+    accounts.value = (res.accounts || []).map((a) => a.name)
+  } catch {}
+
+  if (props.workflow) {
+    name.value = props.workflow.name || ''
+    description.value = props.workflow.description || ''
+    targetBot.value = props.workflow.target_bot || ''
+    autoStartTarget.value = Boolean(props.workflow.auto_start_target)
+    accountInterval.value = props.workflow.account_interval || '2-5'
+    triggerMode.value = props.workflow.trigger_mode || 'manual'
+    scheduleTime.value = props.workflow.schedule_time || '08:00'
+    rangeStart.value = props.workflow.range_start || '08:00'
+    rangeEnd.value = props.workflow.range_end || '09:30'
+    scheduleEnabled.value = props.workflow.enabled !== false
+    const accs = props.workflow.account_names || ['*']
+    if (accs.includes('*')) {
+      allAccountsMode.value = true
+      selectedAccounts.value = [...accounts.value]
+    } else {
+      allAccountsMode.value = false
+      selectedAccounts.value = accs.filter((a) => accounts.value.includes(a))
+    }
+
+    const cloned = (props.workflow.steps || []).map((s, idx) => ({
+      ...s,
+      delay_after: s.delay_after || '',
+      x: s.x ?? 40 + (idx + 1) * COL_GAP,
+      y: s.y ?? 140,
+    }))
+    nodes.value = cloned
+    edges.value =
+      props.workflow.edges && props.workflow.edges.length > 0
+        ? props.workflow.edges.map((e) => ({ ...e }))
+        : buildLinearEdges(cloned)
+    selectedNodeId.value = window.innerWidth >= 1024 ? cloned[0]?.id || 'trigger' : null
+  } else {
+    name.value = ''
+    description.value = ''
+    targetBot.value = ''
+    autoStartTarget.value = false
+    accountInterval.value = '2-5'
+    triggerMode.value = 'manual'
+    scheduleTime.value = '08:00'
+    rangeStart.value = '08:00'
+    rangeEnd.value = '09:30'
+    scheduleEnabled.value = true
+    allAccountsMode.value = true
+    selectedAccounts.value = [...accounts.value]
+    nodes.value = []
+    edges.value = []
+    selectedNodeId.value = window.innerWidth >= 1024 ? 'trigger' : null
+  }
+  requestAnimationFrame(fitView)
+}
+
+onMounted(() => {
+  initCanvas()
+  window.addEventListener('pointermove', onPointerMove)
+  window.addEventListener('pointerup', onPointerUp)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('pointermove', onPointerMove)
+  window.removeEventListener('pointerup', onPointerUp)
+})
+
+watch(
+  () => props.workflow?.id,
+  () => {
+    initCanvas()
+  }
+)
+
+// SVG Bézier helpers
+const makeBezierPath = (x1: number, y1: number, x2: number, y2: number) => {
+  const dx = Math.max(52, Math.abs(x2 - x1) * 0.45)
+  return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
+}
+
+const renderedEdges = computed(() =>
+  edges.value.map((e) => {
+    const src = getNodeBox(e.source)
+    const tgt = getNodeBox(e.target)
+    const x1 = src.x + src.w
+    const y1 = src.y + src.h / 2
+    const x2 = tgt.x
+    const y2 = tgt.y + tgt.h / 2
+    return {
+      ...e,
+      x1,
+      y1,
+      x2,
+      y2,
+      midX: (x1 + x2) / 2,
+      midY: (y1 + y2) / 2,
+      path: makeBezierPath(x1, y1, x2, y2),
+    }
+  })
+)
+
+const leafNodeIds = computed(() => {
+  const hasOut = new Set(edges.value.map((e) => e.source))
+  const ids: string[] = []
+  if (!hasOut.has('trigger')) ids.push('trigger')
+  for (const n of nodes.value) {
+    if (!hasOut.has(n.id)) ids.push(n.id)
+  }
+  return ids
+})
+
+const draftConnectionPath = computed(() => {
+  if (!connectingFrom.value) return ''
+  const src = getNodeBox(connectingFrom.value)
+  return makeBezierPath(src.x + src.w, src.y + src.h / 2, connectCursor.value.x, connectCursor.value.y)
+})
+
+const selectedNode = computed(() => {
+  if (!selectedNodeId.value || selectedNodeId.value === 'trigger') return null
+  return nodes.value.find((n) => n.id === selectedNodeId.value) || null
+})
+
+const clientToWorld = (clientX: number, clientY: number) => {
+  const rect = canvasRef.value?.getBoundingClientRect()
+  if (!rect) return { x: 0, y: 0 }
+  return {
+    x: (clientX - rect.left - pan.value.x) / zoom.value,
+    y: (clientY - rect.top - pan.value.y) / zoom.value,
+  }
+}
+
+const startCanvasPan = (e: PointerEvent) => {
+  pickerContext.value = null
+  selectedNodeId.value = null
+  isPanning.value = true
+  panStartMouse.value = { x: e.clientX, y: e.clientY }
+  panStartOffset.value = { ...pan.value }
+}
+
+const startNodeDrag = (id: string, e: PointerEvent) => {
+  e.stopPropagation()
+  pickerContext.value = null
+  draggingNodeId.value = id
+  didDragMove.value = false
+  dragStartMouse.value = { x: e.clientX, y: e.clientY }
+  const box = getNodeBox(id)
+  dragStartPos.value = { x: box.x, y: box.y }
+}
+
+const startConnect = (sourceId: string, e: PointerEvent) => {
+  e.stopPropagation()
+  pickerContext.value = null
+  connectingFrom.value = sourceId
+  connectCursor.value = clientToWorld(e.clientX, e.clientY)
+}
+
+const onPointerMove = (e: PointerEvent) => {
+  if (draggingNodeId.value) {
+    const dx = (e.clientX - dragStartMouse.value.x) / zoom.value
+    const dy = (e.clientY - dragStartMouse.value.y) / zoom.value
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+      didDragMove.value = true
+    }
+    const nx = Math.round(dragStartPos.value.x + dx)
+    const ny = Math.round(dragStartPos.value.y + dy)
+    if (draggingNodeId.value === 'trigger') {
+      triggerPos.value = { x: nx, y: ny }
+    } else {
+      const target = nodes.value.find((n) => n.id === draggingNodeId.value)
+      if (target) {
+        target.x = nx
+        target.y = ny
+      }
+    }
+    return
+  }
+
+  if (isPanning.value) {
+    pan.value = {
+      x: panStartOffset.value.x + (e.clientX - panStartMouse.value.x),
+      y: panStartOffset.value.y + (e.clientY - panStartMouse.value.y),
+    }
+    return
+  }
+
+  if (connectingFrom.value) {
+    connectCursor.value = clientToWorld(e.clientX, e.clientY)
+  }
+}
+
+const wouldCreateCycle = (src: string, tgt: string): boolean => {
+  if (src === tgt) return true
+  const adj = new Map<string, string[]>()
+  for (const e of edges.value) {
+    const list = adj.get(e.source) || []
+    list.push(e.target)
+    adj.set(e.source, list)
+  }
+  const visited = new Set<string>()
+  const stack = [tgt]
+  while (stack.length) {
+    const cur = stack.pop()!
+    if (cur === src) return true
+    if (visited.has(cur)) continue
+    visited.add(cur)
+    for (const nxt of adj.get(cur) || []) stack.push(nxt)
+  }
+  return false
+}
+
+const finishConnectOnNode = (targetId: string) => {
+  if (!connectingFrom.value || targetId === 'trigger') return
+  const src = connectingFrom.value
+  connectingFrom.value = null
+  hoveredTargetId.value = null
+  if (wouldCreateCycle(src, targetId)) return
+  const exists = edges.value.some((e) => e.source === src && e.target === targetId)
+  if (!exists) {
+    edges.value.push({ id: `e_${src}_${targetId}_${Date.now().toString(36)}`, source: src, target: targetId })
+  }
+}
+
+const onPointerUp = () => {
+  if (draggingNodeId.value) {
+    if (!didDragMove.value) {
+      selectedNodeId.value = draggingNodeId.value
+    }
+    draggingNodeId.value = null
+  }
+  isPanning.value = false
+  if (connectingFrom.value) {
+    if (hoveredTargetId.value) {
+      finishConnectOnNode(hoveredTargetId.value)
+    } else {
+      connectingFrom.value = null
+    }
+  }
+}
+
+const onWheel = (e: WheelEvent) => {
+  if (!e.ctrlKey && !e.metaKey) return
+  e.preventDefault()
+  const delta = e.deltaY > 0 ? -0.1 : 0.1
+  zoom.value = Math.max(0.5, Math.min(1.5, Number((zoom.value + delta).toFixed(2))))
+}
+
+// Append a node quickly from the bottom dock (both desktop & mobile)
+const quickAppendStep = (type: WorkflowStepType) => {
+  pickerContext.value = null
+  mobileInsertIndex.value = null
+  const ordered = getOrderedNodes()
+  const lastId = ordered.length > 0 ? ordered[ordered.length - 1].id : 'trigger'
+  const src = getNodeBox(lastId)
+  const created = createDefaultNode(type, src.x + COL_GAP, src.y)
+  nodes.value.push(created)
+  edges.value.push({ id: `e_${lastId}_${created.id}`, source: lastId, target: created.id })
+  selectedNodeId.value = created.id
+  requestAnimationFrame(fitView)
+}
+
+// Mobile insert at specific index
+const mobileInsertAt = (index: number, type: WorkflowStepType) => {
+  const list = [...getOrderedNodes()]
+  const created = createDefaultNode(type, 40 + (index + 1) * COL_GAP, 140)
+  list.splice(index, 0, created)
+  rebuildOrderAndLayout(list)
+  mobileInsertIndex.value = null
+  selectedNodeId.value = created.id
+}
+
+// Mobile reorder step up/down
+const moveStepOrder = (index: number, delta: -1 | 1) => {
+  const list = [...getOrderedNodes()]
+  const targetIdx = index + delta
+  if (targetIdx < 0 || targetIdx >= list.length) return
+  const [item] = list.splice(index, 1)
+  list.splice(targetIdx, 0, item)
+  rebuildOrderAndLayout(list)
+}
+
+const openAppendPicker = (sourceId: string, e: MouseEvent) => {
+  e.stopPropagation()
+  const box = getNodeBox(sourceId)
+  pickerContext.value = {
+    mode: 'append',
+    sourceId,
+    x: box.x + box.w + 52,
+    y: Math.max(20, box.y - 40),
+  }
+}
+
+const openInsertPicker = (edge: WorkflowEdge, midX: number, midY: number, e: MouseEvent) => {
+  e.stopPropagation()
+  pickerContext.value = {
+    mode: 'insert',
+    edgeId: edge.id,
+    sourceId: edge.source,
+    targetId: edge.target,
+    x: midX - 10,
+    y: midY + 14,
+  }
+}
+
+const selectNodeTypeFromPicker = (type: WorkflowStepType) => {
+  const ctx = pickerContext.value
+  if (!ctx) return
+  pickerContext.value = null
+
+  if (ctx.mode === 'append') {
+    const src = getNodeBox(ctx.sourceId)
+    const created = createDefaultNode(type, src.x + COL_GAP, src.y)
+    nodes.value.push(created)
+    edges.value.push({ id: `e_${ctx.sourceId}_${created.id}`, source: ctx.sourceId, target: created.id })
+    selectedNodeId.value = created.id
+  } else {
+    const src = getNodeBox(ctx.sourceId)
+    const created = createDefaultNode(type, src.x + COL_GAP, src.y)
+    nodes.value.push(created)
+    const downstream = new Set<string>()
+    const queue = [ctx.targetId]
+    while (queue.length) {
+      const cur = queue.shift()!
+      if (downstream.has(cur)) continue
+      downstream.add(cur)
+      for (const e of edges.value) {
+        if (e.source === cur) queue.push(e.target)
+      }
+    }
+    for (const n of nodes.value) {
+      if (downstream.has(n.id)) {
+        n.x = (n.x ?? 0) + COL_GAP
+      }
+    }
+    edges.value = edges.value.filter((e) => e.id !== ctx.edgeId)
+    edges.value.push(
+      { id: `e_${ctx.sourceId}_${created.id}`, source: ctx.sourceId, target: created.id },
+      { id: `e_${created.id}_${ctx.targetId}`, source: created.id, target: ctx.targetId }
+    )
+    selectedNodeId.value = created.id
+  }
+  requestAnimationFrame(fitView)
+}
+
+const removeEdge = (edgeId: string, e: MouseEvent) => {
+  e.stopPropagation()
+  edges.value = edges.value.filter((ed) => ed.id !== edgeId)
+}
+
+const deleteNode = (nodeId: string) => {
+  const incoming = edges.value.filter((e) => e.target === nodeId)
+  const outgoing = edges.value.filter((e) => e.source === nodeId)
+  edges.value = edges.value.filter((e) => e.source !== nodeId && e.target !== nodeId)
+  if (incoming.length === 1 && outgoing.length === 1) {
+    const src = incoming[0].source
+    const tgt = outgoing[0].target
+    if (src !== tgt && !edges.value.some((e) => e.source === src && e.target === tgt)) {
+      edges.value.push({ id: `e_${src}_${tgt}`, source: src, target: tgt })
+    }
+  }
+  nodes.value = nodes.value.filter((n) => n.id !== nodeId)
+  if (selectedNodeId.value === nodeId) {
+    selectedNodeId.value = null
+  }
+}
+
+const duplicateNode = (node: WorkflowStep) => {
+  const created: WorkflowStep = {
+    ...node,
+    id: makeId(),
+    x: (node.x ?? 300) + 40,
+    y: (node.y ?? 140) + 96,
+  }
+  nodes.value.push(created)
+  selectedNodeId.value = created.id
+}
+
+const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolean } => {
+  switch (node.type) {
+    case 'start_bot': {
+      const url = (node.bot_url || '').trim()
+      if (!url) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
+      const short = url.replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '')
+      return { text: short, needsConfig: false }
+    }
+    case 'auto_join_required': {
+      const parts = [node.auto_verify_group !== false ? '自动加群 + 过验证' : '自动加群']
+      if (node.verify_button_text?.trim()) parts.push(`点「${node.verify_button_text.trim()}」`)
+      return { text: parts.join(' · '), needsConfig: false }
+    }
+    case 'join_chat': {
+      const lines = (node.targets || '')
+        .split(/[\r\n,，]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+      const autoMode = Boolean(node.auto_extract_from_reply)
+      if (!autoMode && !lines.length) {
+        return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
+      }
+      const parts: string[] = []
+      if (autoMode) parts.push('自动提取回复中的群')
+      if (lines.length === 1) parts.push(lines[0].replace(/^https?:\/\/t\.me\//i, ''))
+      else if (lines.length > 1) parts.push(`${lines.length} 个群/频道`)
+      if (node.auto_verify_group !== false) parts.push('过验证')
+      return { text: parts.join(' · '), needsConfig: false }
+    }
+    case 'verify_group': {
+      return {
+        text: node.use_ai !== false ? '按钮 / 算术 / AI / 小程序' : '按钮 / 算术 / 小程序',
+        needsConfig: false,
+      }
+    }
+    case 'click_button': {
+      const btn = (node.button_text || '').trim()
+      if (!btn) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
+      return { text: `点击「${btn}」`, needsConfig: false }
+    }
+    case 'send_message': {
+      const txt = (node.text || '').trim()
+      if (!txt) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
+      return { text: txt, needsConfig: false }
+    }
+    case 'check_result': {
+      const ok = (node.success_keywords || '').trim()
+      const fail = (node.failure_keywords || '').trim()
+      if (!ok && !fail) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
+      if (ok) return { text: `包含: ${ok}`, needsConfig: false }
+      return { text: `不含: ${fail}`, needsConfig: false }
+    }
+    case 'wait':
+      return { text: `等 ${node.seconds || '2'} 秒`, needsConfig: false }
+  }
+}
+
+const triggerTargetDisplay = computed(() => {
+  const raw = targetBot.value.trim()
+  if (!raw) return locale.value === 'zh' ? '点击设置目标机器人' : 'Click to set target bot'
+  return raw.replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '@').replace(/^@@+/, '@').split('?')[0]
+})
+
+const triggerScheduleLabel = computed(() => {
+  if (triggerMode.value === 'daily') {
+    return `${t('workflows.trigger.badgeDaily')} ${scheduleTime.value}`
+  }
+  if (triggerMode.value === 'range') {
+    return `${rangeStart.value}-${rangeEnd.value} ${t('workflows.trigger.badgeRandom')}`
+  }
+  return t('workflows.trigger.badgeManual')
+})
+
+const triggerAccountSummary = computed(() => {
+  if (allAccountsMode.value) return t('workflows.allAccounts')
+  if (selectedAccounts.value.length === 0) return t('multiSelect.placeholder')
+  if (selectedAccounts.value.length === 1) return selectedAccounts.value[0]
+  return `${selectedAccounts.value.length} ${t('workflows.accountsCount')}`
+})
+
+const triggerIcon = computed(() => {
+  if (triggerMode.value === 'daily') return Clock
+  if (triggerMode.value === 'range') return Shuffle
+  return Hand
+})
+
+const submit = async (runAfter: boolean) => {
+  errorMsg.value = ''
+  const ordered = getOrderedNodes()
+  if (ordered.length === 0) {
+    errorMsg.value = t('workflows.noStepsWarning')
+    return
+  }
+
+  if (!name.value.trim()) {
+    const rawTarget = targetBot.value.trim()
+    if (rawTarget) {
+      const cleaned = rawTarget.replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '').split('?')[0].replace(/^@/, '')
+      name.value = cleaned ? `${cleaned} 任务` : `任务_${new Date().toLocaleTimeString('en-GB', { hour12: false })}`
+    } else {
+      name.value = `任务_${new Date().toLocaleTimeString('en-GB', { hour12: false })}`
+    }
+  }
+
+  const token = localStorage.getItem('tg-signer-token') || ''
+  const payload = {
+    name: name.value.trim(),
+    description: description.value.trim(),
+    target_bot: targetBot.value.trim(),
+    auto_start_target: autoStartTarget.value,
+    account_names: allAccountsMode.value ? ['*'] : selectedAccounts.value,
+    account_interval: accountInterval.value.trim() || '2-5',
+    trigger_mode: triggerMode.value,
+    schedule_time: scheduleTime.value || '08:00',
+    range_start: rangeStart.value || '08:00',
+    range_end: rangeEnd.value || '09:30',
+    enabled: scheduleEnabled.value,
+    steps: ordered,
+    edges: edges.value,
+  }
+
+  saving.value = true
+  try {
+    const saved = props.workflow
+      ? await updateWorkflow(token, props.workflow.id, payload)
+      : await createWorkflow(token, payload)
+    toast.success(props.workflow ? t('workflows.updated') : t('workflows.created'))
+    emit('saved', saved, runAfter)
+  } catch (e: any) {
+    errorMsg.value = e.message || t('taskModal.saveFailed')
+    toast.error(errorMsg.value)
+  } finally {
+    saving.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="flex flex-col min-h-[calc(100vh-8rem)] md:h-[calc(100vh-7.5rem)] md:min-h-[560px] bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 overflow-hidden">
+    <!-- Top Slim Responsive Toolbar (No Templates) -->
+    <div class="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-gray-200 dark:border-gray-800/60 bg-gray-50/80 dark:bg-gray-950/60 shrink-0">
+      <div class="flex items-center gap-2 min-w-0 flex-1 basis-[200px]">
+        <button
+          type="button"
+          @click="emit('back')"
+          class="inline-flex items-center gap-1 px-2 py-1.5 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-200/70 dark:hover:bg-gray-800 transition-colors shrink-0"
+        >
+          <ArrowLeft class="w-3.5 h-3.5" />
+          <span class="hidden sm:inline">{{ t('workflows.canvas.back') }}</span>
+        </button>
+
+        <div class="h-4 w-px bg-gray-200 dark:bg-gray-800 shrink-0"></div>
+
+        <input
+          v-model="name"
+          :placeholder="t('workflows.namePlaceholder')"
+          class="w-full min-w-[100px] sm:max-w-[260px] flex-1 h-8 px-2 text-sm font-medium bg-transparent border border-transparent hover:border-gray-200 dark:hover:border-gray-800 focus:border-gray-400 dark:focus:border-gray-600 focus:bg-white dark:focus:bg-gray-900 text-gray-900 dark:text-gray-100 outline-none transition-colors"
+        />
+      </div>
+
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
+        <button
+          type="button"
+          @click="autoLayout"
+          class="hidden md:inline-flex items-center gap-1 h-9 px-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-300 hover:border-gray-400 transition-colors"
+          :title="t('workflows.canvas.autoLayout')"
+        >
+          <LayoutGrid class="w-3.5 h-3.5" />
+          <span>{{ t('workflows.canvas.autoLayout') }}</span>
+        </button>
+
+        <button
+          type="button"
+          @click="submit(false)"
+          :disabled="saving"
+          class="inline-flex items-center gap-1 h-8 sm:h-9 px-2.5 sm:px-3 text-xs font-medium border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors disabled:opacity-50"
+        >
+          <Save class="w-3.5 h-3.5" />
+          <span>{{ saving ? t('workflows.saving') : t('common.save') }}</span>
+        </button>
+
+        <button
+          type="button"
+          @click="submit(true)"
+          :disabled="saving"
+          class="inline-flex items-center gap-1 sm:gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3.5 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors disabled:opacity-50"
+        >
+          <Play class="w-3.5 h-3.5" />
+          <span>{{ t('workflows.saveAndRun') }}</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Error Banner -->
+    <div
+      v-if="errorMsg"
+      class="px-4 py-2 text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border-b border-rose-200 dark:border-rose-800/50 flex items-center justify-between"
+    >
+      <span>{{ errorMsg }}</span>
+      <button type="button" @click="errorMsg = ''" class="text-rose-500 hover:text-rose-700">
+        <X class="w-3.5 h-3.5" />
+      </button>
+    </div>
+
+    <!-- Main Split: Canvas (Mobile Vertical / Desktop n8n) + Adaptive Inspector -->
+    <div class="relative flex-1 flex flex-col md:flex-row overflow-hidden">
+      <!-- ==================== MOBILE VERTICAL FLOW (< md) ==================== -->
+      <div class="md:hidden flex-1 overflow-y-auto canvas-grid px-3 py-4 pb-6 flex flex-col items-center">
+        <!-- Mobile Trigger Card -->
+        <button
+          type="button"
+          @click="selectedNodeId = 'trigger'"
+          class="w-full max-w-md text-left bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border border-gray-800 dark:border-gray-200 p-3.5 shadow-xs flex items-center gap-3 transition-all"
+          :class="selectedNodeId === 'trigger' ? 'ring-2 ring-emerald-500' : ''"
+        >
+          <div class="w-9 h-9 bg-emerald-500/20 text-emerald-400 dark:text-emerald-600 flex items-center justify-center shrink-0">
+            <component :is="triggerIcon" class="w-4 h-4" />
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-semibold truncate">{{ triggerTargetDisplay }}</span>
+              <span class="text-[10px] font-mono opacity-80 shrink-0">{{ triggerScheduleLabel }}</span>
+            </div>
+            <div class="text-[11px] opacity-75 font-mono truncate mt-0.5">
+              {{ triggerAccountSummary }}{{ autoStartTarget ? ' · /start' : '' }}
+            </div>
+          </div>
+        </button>
+
+        <!-- Mobile Connected Steps -->
+        <template v-for="(node, idx) in orderedNodes" :key="`m_${node.id}`">
+          <!-- Vertical Wire + Insert (+) -->
+          <div class="flex flex-col items-center my-0.5">
+            <div class="w-px h-3.5 bg-gray-300 dark:bg-gray-700"></div>
+            <button
+              type="button"
+              @click="mobileInsertIndex = mobileInsertIndex === idx ? null : idx"
+              class="w-6 h-6 rounded-full bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-700 text-gray-500 hover:text-gray-900 dark:hover:text-white flex items-center justify-center shadow-xs"
+              :title="t('workflows.canvas.insertNode')"
+            >
+              <Plus class="w-3 h-3" />
+            </button>
+            <div class="w-px h-3.5 bg-gray-300 dark:bg-gray-700"></div>
+          </div>
+
+          <!-- Inline Insert Picker for Mobile -->
+          <div
+            v-if="mobileInsertIndex === idx"
+            class="w-full max-w-md mb-2 p-2 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-md grid grid-cols-2 gap-1.5"
+          >
+            <button
+              v-for="item in nodePalette"
+              :key="`mins_${idx}_${item.type}`"
+              type="button"
+              @click="mobileInsertAt(idx, item.type)"
+              class="flex items-center gap-1.5 px-2.5 py-2 text-xs text-gray-800 dark:text-gray-200 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 hover:border-gray-400"
+            >
+              <component :is="item.icon" class="w-3.5 h-3.5 shrink-0 text-gray-500" />
+              <span class="truncate">{{ t(`workflows.step.${item.type}`) }}</span>
+            </button>
+          </div>
+
+          <!-- Mobile Step Card -->
+          <div class="w-full max-w-md">
+            <div
+              @click="selectedNodeId = node.id"
+              class="relative bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-3 pl-4 flex items-center gap-3 shadow-xs active:scale-[0.99] transition-all cursor-pointer"
+              :class="[
+                selectedNodeId === node.id ? 'ring-2 ring-gray-900 dark:ring-gray-100 border-transparent' : '',
+                !node.enabled ? 'opacity-50' : '',
+              ]"
+            >
+              <div class="absolute left-0 top-0 bottom-0 w-1" :class="getMeta(node.type).colorBar"></div>
+
+              <div class="w-9 h-9 flex items-center justify-center shrink-0" :class="getMeta(node.type).iconClass">
+                <component :is="getMeta(node.type).icon" class="w-4 h-4" />
+              </div>
+
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[10px] font-mono text-gray-400">#{{ idx + 1 }}</span>
+                  <span class="text-xs font-medium text-gray-900 dark:text-gray-100 truncate">
+                    {{ t(`workflows.step.${node.type}`) }}
+                  </span>
+                  <span
+                    class="w-1.5 h-1.5 rounded-full shrink-0"
+                    :class="getNodeSummary(node).needsConfig ? 'bg-amber-500' : 'bg-emerald-500'"
+                  ></span>
+                </div>
+                <div
+                  class="text-[11px] truncate mt-0.5 font-mono"
+                  :class="getNodeSummary(node).needsConfig ? 'text-amber-600 dark:text-amber-400' : 'text-gray-500'"
+                >
+                  {{ getNodeSummary(node).text }}
+                </div>
+              </div>
+
+              <!-- Quick Mobile Reorder & Delete -->
+              <div @click.stop class="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  :disabled="idx === 0"
+                  @click="moveStepOrder(idx, -1)"
+                  class="p-1.5 text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 disabled:opacity-25"
+                >
+                  <ArrowUp class="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  :disabled="idx === orderedNodes.length - 1"
+                  @click="moveStepOrder(idx, 1)"
+                  class="p-1.5 text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 disabled:opacity-25"
+                >
+                  <ArrowDown class="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  @click="deleteNode(node.id)"
+                  class="p-1.5 text-gray-400 hover:text-rose-500"
+                >
+                  <Trash2 class="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <!-- Per-Step Delay Pill Directly Underneath Card -->
+            <div class="flex justify-center mt-1">
+              <button
+                type="button"
+                @click="selectedNodeId = node.id"
+                class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono border transition-colors"
+                :class="
+                  node.delay_after
+                    ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/50'
+                    : 'bg-white/80 dark:bg-gray-900/80 text-gray-400 border-dashed border-gray-300 dark:border-gray-700 hover:text-gray-700'
+                "
+              >
+                <Clock class="w-2.5 h-2.5" />
+                <span>{{ node.delay_after ? `延迟 ${node.delay_after}s` : '+ 添加延迟' }}</span>
+              </button>
+            </div>
+          </div>
+        </template>
+
+        <!-- Bottom Connector into Mobile 5-Node Add Grid -->
+        <div class="w-px h-5 bg-gray-300 dark:bg-gray-700 my-1"></div>
+
+        <div class="w-full max-w-md bg-white dark:bg-gray-900 border border-dashed border-gray-300 dark:border-gray-700 p-3 space-y-2">
+          <div class="text-[11px] font-medium text-gray-500 flex items-center gap-1">
+            <Plus class="w-3.5 h-3.5" />
+            <span>{{ t('workflows.addStep') }}</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button
+              v-for="item in nodePalette"
+              :key="`m_add_${item.type}`"
+              type="button"
+              @click="quickAppendStep(item.type)"
+              class="flex items-center gap-2 p-2.5 text-left bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 hover:border-gray-500 transition-colors"
+            >
+              <div class="w-7 h-7 flex items-center justify-center shrink-0" :class="item.iconClass">
+                <component :is="item.icon" class="w-3.5 h-3.5" />
+              </div>
+              <span class="text-xs font-medium text-gray-800 dark:text-gray-200 truncate">
+                {{ t(`workflows.step.${item.type}`) }}
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== DESKTOP N8N DOT-GRID CANVAS (md+) ==================== -->
+      <div
+        ref="canvasRef"
+        @pointerdown="startCanvasPan"
+        @wheel="onWheel"
+        class="hidden md:block relative flex-1 overflow-hidden select-none canvas-grid"
+        :class="isPanning ? 'cursor-grabbing' : 'cursor-grab'"
+      >
+        <!-- Transformed World Layer -->
+        <div
+          class="absolute inset-0 origin-top-left"
+          :style="{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }"
+        >
+          <!-- SVG Wire Layer -->
+          <svg class="absolute inset-0 overflow-visible pointer-events-none" width="1" height="1">
+            <defs>
+              <marker
+                id="wf-arrow"
+                viewBox="0 0 10 10"
+                refX="8"
+                refY="5"
+                markerWidth="6"
+                markerHeight="6"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" class="fill-gray-400 dark:fill-gray-600" />
+              </marker>
+            </defs>
+
+            <g v-for="edge in renderedEdges" :key="edge.id">
+              <path
+                :d="edge.path"
+                fill="none"
+                stroke-width="2"
+                class="stroke-gray-300 dark:stroke-gray-700"
+                marker-end="url(#wf-arrow)"
+              />
+            </g>
+
+            <g v-for="leafId in leafNodeIds" :key="`stub_${leafId}`">
+              <line
+                :x1="getNodeBox(leafId).x + getNodeBox(leafId).w"
+                :y1="getNodeBox(leafId).y + getNodeBox(leafId).h / 2"
+                :x2="getNodeBox(leafId).x + getNodeBox(leafId).w + 42"
+                :y2="getNodeBox(leafId).y + getNodeBox(leafId).h / 2"
+                stroke-width="1.5"
+                stroke-dasharray="4 4"
+                class="stroke-gray-300 dark:stroke-gray-700"
+              />
+            </g>
+
+            <path
+              v-if="connectingFrom"
+              :d="draftConnectionPath"
+              fill="none"
+              stroke-width="2"
+              stroke-dasharray="5 4"
+              class="stroke-emerald-500"
+            />
+          </svg>
+
+          <!-- Edge Midpoint Controls (+ Insert / × Disconnect) -->
+          <div
+            v-for="edge in renderedEdges"
+            :key="`ctrl_${edge.id}`"
+            class="absolute -translate-x-1/2 -translate-y-1/2 flex items-center gap-0.5 group z-10"
+            :style="{ left: `${edge.midX}px`, top: `${edge.midY}px` }"
+          >
+            <button
+              type="button"
+              @pointerdown.stop
+              @click="openInsertPicker(edge, edge.midX, edge.midY, $event)"
+              class="w-5 h-5 flex items-center justify-center rounded-full bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-700 text-gray-500 hover:text-gray-900 dark:hover:text-white hover:border-gray-900 dark:hover:border-gray-300 shadow-xs transition-all"
+              :title="t('workflows.canvas.insertNode')"
+            >
+              <Plus class="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              @pointerdown.stop
+              @click="removeEdge(edge.id, $event)"
+              class="w-4 h-4 hidden group-hover:flex items-center justify-center rounded-full bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-700 text-gray-400 hover:text-rose-500 hover:border-rose-400 shadow-xs transition-all"
+              :title="t('workflows.canvas.deleteEdge')"
+            >
+              <X class="w-2.5 h-2.5" />
+            </button>
+          </div>
+
+          <!-- Trigger Start Node (Target Bot + Schedule + Accounts) -->
+          <div
+            @pointerdown="startNodeDrag('trigger', $event)"
+            class="absolute bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border border-gray-800 dark:border-gray-200 shadow-sm hover:shadow-md transition-shadow cursor-pointer flex items-center px-3.5 gap-3 z-20"
+            :class="selectedNodeId === 'trigger' ? 'ring-2 ring-emerald-500 ring-offset-2 ring-offset-gray-50 dark:ring-offset-gray-950' : ''"
+            :style="{
+              left: `${triggerPos.x}px`,
+              top: `${triggerPos.y}px`,
+              width: `${TRIGGER_W}px`,
+              height: `${TRIGGER_H}px`,
+            }"
+          >
+            <div class="w-9 h-9 bg-emerald-500/20 text-emerald-400 dark:text-emerald-600 flex items-center justify-center shrink-0">
+              <component :is="triggerIcon" class="w-4 h-4" />
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="text-xs font-semibold tracking-wide truncate">{{ triggerTargetDisplay }}</div>
+              <div class="text-[10px] opacity-80 font-mono truncate mt-0.5">
+                {{ triggerScheduleLabel }} · {{ triggerAccountSummary }}
+              </div>
+            </div>
+            <button
+              type="button"
+              @pointerdown="startConnect('trigger', $event)"
+              class="absolute -right-2 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-emerald-500 border-2 border-white dark:border-gray-950 hover:scale-125 transition-transform cursor-crosshair"
+              title="拖拽连线"
+            />
+          </div>
+
+          <!-- Task Nodes -->
+          <div
+            v-for="node in nodes"
+            :key="node.id"
+            @pointerdown="startNodeDrag(node.id, $event)"
+            @pointerenter="connectingFrom && (hoveredTargetId = node.id)"
+            @pointerleave="hoveredTargetId === node.id && (hoveredTargetId = null)"
+            class="group absolute bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 shadow-xs hover:shadow-md transition-all cursor-pointer flex items-center pl-3.5 pr-3 gap-2.5 z-20"
+            :class="[
+              selectedNodeId === node.id ? 'ring-2 ring-gray-900 dark:ring-gray-100 border-transparent' : '',
+              hoveredTargetId === node.id ? 'ring-2 ring-emerald-500' : '',
+              !node.enabled ? 'opacity-50' : '',
+            ]"
+            :style="{
+              left: `${node.x ?? 0}px`,
+              top: `${node.y ?? 0}px`,
+              width: `${NODE_W}px`,
+              height: `${NODE_H}px`,
+            }"
+          >
+            <div class="absolute left-0 top-0 bottom-0 w-1" :class="getMeta(node.type).colorBar"></div>
+
+            <!-- Step Number Badge -->
+            <span class="absolute -top-2 left-2.5 px-1.5 py-0 text-[10px] font-mono font-semibold bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 border border-gray-200 dark:border-gray-700">
+              {{ nodeStepIndex[node.id] || '' }}
+            </span>
+
+            <!-- Left Input Port -->
+            <div
+              class="absolute -left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-white dark:bg-gray-900 border-2 border-gray-400 dark:border-gray-600 transition-transform"
+              :class="hoveredTargetId === node.id ? 'border-emerald-500 scale-125 bg-emerald-500/20' : ''"
+            />
+
+            <div class="w-9 h-9 flex items-center justify-center shrink-0" :class="getMeta(node.type).iconClass">
+              <component :is="getMeta(node.type).icon" class="w-4 h-4" />
+            </div>
+
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5">
+                <span class="text-xs font-medium text-gray-900 dark:text-gray-100 truncate">
+                  {{ t(`workflows.step.${node.type}`) }}
+                </span>
+                <span
+                  class="w-1.5 h-1.5 rounded-full shrink-0"
+                  :class="getNodeSummary(node).needsConfig ? 'bg-amber-500' : 'bg-emerald-500'"
+                ></span>
+              </div>
+              <div
+                class="text-[11px] truncate mt-0.5 font-mono"
+                :class="getNodeSummary(node).needsConfig ? 'text-amber-600 dark:text-amber-400' : 'text-gray-500'"
+              >
+                {{ getNodeSummary(node).text }}
+              </div>
+            </div>
+
+            <!-- Quick Hover Actions -->
+            <div class="hidden group-hover:flex items-center gap-0.5 absolute -top-2.5 right-1.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 px-0.5 py-0.5 shadow-xs">
+              <button
+                type="button"
+                @pointerdown.stop
+                @click.stop="node.enabled = !node.enabled"
+                class="p-0.5 text-gray-400 hover:text-emerald-500"
+                :title="node.enabled ? t('workflows.disableStep') : t('workflows.enableStep')"
+              >
+                <Power class="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                @pointerdown.stop
+                @click.stop="deleteNode(node.id)"
+                class="p-0.5 text-gray-400 hover:text-rose-500"
+                :title="t('workflows.delete')"
+              >
+                <Trash2 class="w-3 h-3" />
+              </button>
+            </div>
+
+            <!-- Per-Step Delay Badge Right Below Node -->
+            <button
+              type="button"
+              @pointerdown.stop
+              @click.stop="selectedNodeId = node.id"
+              class="absolute -bottom-5 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono border whitespace-nowrap transition-opacity"
+              :class="
+                node.delay_after
+                  ? 'bg-amber-50 dark:bg-amber-950/80 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/60 opacity-100'
+                  : 'bg-white/90 dark:bg-gray-900/90 text-gray-400 border-dashed border-gray-300 dark:border-gray-700 opacity-0 group-hover:opacity-100 hover:text-gray-700'
+              "
+            >
+              <Clock class="w-2.5 h-2.5" />
+              <span>{{ node.delay_after ? `延迟 ${node.delay_after}s` : '+ 延迟' }}</span>
+            </button>
+
+            <!-- Right Output Port -->
+            <button
+              type="button"
+              @pointerdown="startConnect(node.id, $event)"
+              class="absolute -right-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-white dark:bg-gray-900 border-2 border-gray-400 dark:border-gray-500 hover:border-emerald-500 hover:bg-emerald-500 hover:scale-125 transition-all cursor-crosshair"
+              title="拖拽连线到下一步"
+            />
+          </div>
+
+          <!-- End-of-Chain Quick-Add (+) -->
+          <button
+            v-for="leafId in leafNodeIds"
+            :key="`add_${leafId}`"
+            type="button"
+            @pointerdown.stop
+            @click="openAppendPicker(leafId, $event)"
+            class="absolute -translate-y-1/2 w-8 h-8 flex items-center justify-center bg-white dark:bg-gray-900 border border-dashed border-gray-400 dark:border-gray-600 text-gray-500 hover:text-gray-900 dark:hover:text-white hover:border-solid hover:border-gray-900 dark:hover:border-gray-200 shadow-xs transition-all z-20"
+            :style="{
+              left: `${getNodeBox(leafId).x + getNodeBox(leafId).w + 42}px`,
+              top: `${getNodeBox(leafId).y + getNodeBox(leafId).h / 2}px`,
+            }"
+            :title="t('workflows.canvas.addNode')"
+          >
+            <Plus class="w-4 h-4" />
+          </button>
+
+          <!-- Floating Node Picker Popover (5 Nodes Only) -->
+          <div
+            v-if="pickerContext"
+            @pointerdown.stop
+            class="absolute z-40 w-68 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-xl py-1.5"
+            :style="{ left: `${pickerContext.x}px`, top: `${pickerContext.y}px` }"
+          >
+            <div class="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 border-b border-gray-100 dark:border-gray-800">
+              {{ t('workflows.canvas.addNode') }}
+            </div>
+            <button
+              v-for="item in nodePalette"
+              :key="item.type"
+              type="button"
+              @click="selectNodeTypeFromPicker(item.type)"
+              class="w-full text-left px-3 py-2 flex items-start gap-2.5 hover:bg-gray-50 dark:hover:bg-gray-800/70 transition-colors"
+            >
+              <div class="w-7 h-7 flex items-center justify-center shrink-0 mt-0.5" :class="item.iconClass">
+                <component :is="item.icon" class="w-3.5 h-3.5" />
+              </div>
+              <div class="min-w-0">
+                <div class="text-xs font-medium text-gray-900 dark:text-gray-100">
+                  {{ t(`workflows.step.${item.type}`) }}
+                </div>
+                <div class="text-[10px] text-gray-500 leading-snug mt-0.5">
+                  {{ locale === 'zh' ? item.hintZh : item.hintEn }}
+                </div>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <!-- Bottom 5-Node Quick-Add Bar + Zoom -->
+        <div
+          @pointerdown.stop
+          class="absolute bottom-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none"
+        >
+          <div class="pointer-events-auto flex flex-wrap items-center gap-1.5 bg-white/95 dark:bg-gray-900/95 border border-gray-200 dark:border-gray-800 px-2.5 py-1.5 shadow-sm">
+            <span class="text-[11px] text-gray-400 mr-1">{{ t('workflows.addStep') }}:</span>
+            <button
+              v-for="item in nodePalette"
+              :key="`dock_${item.type}`"
+              type="button"
+              @click="quickAppendStep(item.type)"
+              class="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] text-gray-700 dark:text-gray-300 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 hover:border-gray-500 dark:hover:border-gray-500 hover:text-gray-900 dark:hover:text-white transition-colors"
+              :title="locale === 'zh' ? item.hintZh : item.hintEn"
+            >
+              <component :is="item.icon" class="w-3 h-3 text-gray-500" />
+              <span>{{ t(`workflows.step.${item.type}`) }}</span>
+            </button>
+          </div>
+
+          <div class="pointer-events-auto flex items-center bg-white/95 dark:bg-gray-900/95 border border-gray-200 dark:border-gray-800 shadow-xs text-xs">
+            <button
+              type="button"
+              @click="zoom = Math.max(0.5, Number((zoom - 0.1).toFixed(2)))"
+              class="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"
+            >
+              <ZoomOut class="w-3.5 h-3.5" />
+            </button>
+            <span class="px-1.5 font-mono text-[11px] text-gray-600 dark:text-gray-400">
+              {{ Math.round(zoom * 100) }}%
+            </span>
+            <button
+              type="button"
+              @click="zoom = Math.min(1.5, Number((zoom + 0.1).toFixed(2)))"
+              class="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"
+            >
+              <ZoomIn class="w-3.5 h-3.5" />
+            </button>
+            <div class="w-px h-4 bg-gray-200 dark:bg-gray-800"></div>
+            <button
+              type="button"
+              @click="fitView"
+              class="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"
+              title="Reset view"
+            >
+              <Maximize2 class="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mobile / Tablet Backdrop for Bottom-Sheet Inspector -->
+      <div
+        v-if="selectedNodeId"
+        @click="selectedNodeId = null"
+        class="fixed inset-0 bg-black/40 backdrop-blur-[1px] z-40 lg:hidden"
+      ></div>
+
+      <!-- Adaptive Inspector: Bottom Sheet on < lg, Right Side Panel on lg+ -->
+      <aside
+        v-if="selectedNodeId"
+        class="fixed inset-x-0 bottom-0 z-50 max-h-[82vh] rounded-t-xl border-t shadow-2xl lg:static lg:inset-auto lg:z-30 lg:w-80 lg:max-h-none lg:rounded-none lg:border-t-0 lg:border-l lg:shadow-none shrink-0 border-gray-200 dark:border-gray-800/60 bg-white dark:bg-gray-900 flex flex-col overflow-hidden"
+      >
+        <!-- Mobile Drag Handle Indicator -->
+        <div class="flex justify-center pt-2 pb-0.5 lg:hidden bg-gray-50/70 dark:bg-gray-950/50">
+          <div class="w-10 h-1 rounded-full bg-gray-300 dark:bg-gray-700"></div>
+        </div>
+
+        <!-- Trigger Node Inspector (Target Bot + Schedule + Accounts) -->
+        <template v-if="selectedNodeId === 'trigger'">
+          <div class="flex items-center justify-between px-4 h-12 border-b border-gray-200 dark:border-gray-800/60 bg-gray-50/70 dark:bg-gray-950/50 shrink-0">
+            <div class="flex items-center gap-2 min-w-0">
+              <component :is="triggerIcon" class="w-4 h-4 text-emerald-500 shrink-0" />
+              <span class="text-xs font-semibold text-gray-900 dark:text-gray-100 truncate">{{ t('workflows.trigger.title') }}</span>
+            </div>
+            <button type="button" @click="selectedNodeId = null" class="p-1 text-gray-400 hover:text-gray-900 dark:hover:text-gray-100">
+              <X class="w-4 h-4" />
+            </button>
+          </div>
+
+          <div class="p-4 space-y-4 overflow-y-auto flex-1 text-left">
+            <!-- Target Bot / Chat (No separate Open Bot node needed) -->
+            <div class="space-y-1.5">
+              <label class="text-xs font-medium text-gray-700 dark:text-gray-300">{{ t('workflows.targetBot') }}</label>
+              <input
+                v-model="targetBot"
+                :placeholder="t('workflows.targetBotPlaceholder')"
+                class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+              />
+              <p class="text-[10px] text-gray-500 leading-relaxed">{{ t('workflows.targetBotHint') }}</p>
+              <label class="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none pt-1">
+                <input type="checkbox" v-model="autoStartTarget" class="mt-0.5 accent-gray-900 dark:accent-gray-100" />
+                <span class="leading-snug">{{ t('workflows.autoStartTarget') }}</span>
+              </label>
+            </div>
+
+            <!-- 3 Simple Trigger Mode Cards -->
+            <div class="space-y-2 pt-3 border-t border-gray-100 dark:border-gray-800/60">
+              <button
+                type="button"
+                @click="triggerMode = 'manual'"
+                class="w-full text-left p-2.5 border transition-colors flex items-start gap-2.5"
+                :class="
+                  triggerMode === 'manual'
+                    ? 'border-gray-900 dark:border-gray-100 bg-gray-50 dark:bg-gray-800/70'
+                    : 'border-gray-200 dark:border-gray-800 hover:border-gray-400'
+                "
+              >
+                <Hand class="w-4 h-4 mt-0.5 shrink-0 text-gray-600 dark:text-gray-300" />
+                <div>
+                  <div class="text-xs font-medium text-gray-900 dark:text-gray-100">{{ t('workflows.trigger.manual') }}</div>
+                  <div class="text-[11px] text-gray-500 mt-0.5">{{ t('workflows.trigger.manualDesc') }}</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                @click="triggerMode = 'daily'"
+                class="w-full text-left p-2.5 border transition-colors flex items-start gap-2.5"
+                :class="
+                  triggerMode === 'daily'
+                    ? 'border-gray-900 dark:border-gray-100 bg-gray-50 dark:bg-gray-800/70'
+                    : 'border-gray-200 dark:border-gray-800 hover:border-gray-400'
+                "
+              >
+                <Clock class="w-4 h-4 mt-0.5 shrink-0 text-sky-500" />
+                <div>
+                  <div class="text-xs font-medium text-gray-900 dark:text-gray-100">{{ t('workflows.trigger.daily') }}</div>
+                  <div class="text-[11px] text-gray-500 mt-0.5">{{ t('workflows.trigger.dailyDesc') }}</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                @click="triggerMode = 'range'"
+                class="w-full text-left p-2.5 border transition-colors flex items-start gap-2.5"
+                :class="
+                  triggerMode === 'range'
+                    ? 'border-gray-900 dark:border-gray-100 bg-gray-50 dark:bg-gray-800/70'
+                    : 'border-gray-200 dark:border-gray-800 hover:border-gray-400'
+                "
+              >
+                <Shuffle class="w-4 h-4 mt-0.5 shrink-0 text-emerald-500" />
+                <div>
+                  <div class="text-xs font-medium text-gray-900 dark:text-gray-100">{{ t('workflows.trigger.range') }}</div>
+                  <div class="text-[11px] text-gray-500 mt-0.5">{{ t('workflows.trigger.rangeDesc') }}</div>
+                </div>
+              </button>
+            </div>
+
+            <!-- Time Pickers -->
+            <div v-if="triggerMode === 'daily'" class="space-y-1.5">
+              <label class="text-xs text-gray-500">{{ t('workflows.trigger.time') }}</label>
+              <input
+                v-model="scheduleTime"
+                type="time"
+                class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+              />
+            </div>
+
+            <div v-else-if="triggerMode === 'range'" class="grid grid-cols-2 gap-2.5">
+              <div class="space-y-1">
+                <label class="text-[11px] text-gray-500">{{ t('workflows.trigger.startTime') }}</label>
+                <input
+                  v-model="rangeStart"
+                  type="time"
+                  class="w-full h-9 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                />
+              </div>
+              <div class="space-y-1">
+                <label class="text-[11px] text-gray-500">{{ t('workflows.trigger.endTime') }}</label>
+                <input
+                  v-model="rangeEnd"
+                  type="time"
+                  class="w-full h-9 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                />
+              </div>
+            </div>
+
+            <label
+              v-if="triggerMode !== 'manual'"
+              class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none"
+            >
+              <input type="checkbox" v-model="scheduleEnabled" class="accent-gray-900 dark:accent-gray-100" />
+              <span>{{ t('workflows.trigger.enabled') }}</span>
+            </label>
+
+            <!-- Account Selection -->
+            <div class="space-y-1.5 pt-2 border-t border-gray-100 dark:border-gray-800/60">
+              <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.linkedAccounts') }}</label>
+              <MultiSelect
+                v-model="selectedAccounts"
+                :options="accountOptions"
+                :allMode="allAccountsMode"
+                @update:allMode="allAccountsMode = $event"
+              />
+            </div>
+
+            <details class="pt-2 border-t border-gray-100 dark:border-gray-800/60">
+              <summary class="text-[11px] text-gray-500 cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
+              <div class="mt-3 space-y-3">
+                <div class="space-y-1">
+                  <label class="text-[11px] text-gray-500">{{ t('workflows.accountInterval') }}</label>
+                  <input
+                    v-model="accountInterval"
+                    :placeholder="t('workflows.accountIntervalPlaceholder')"
+                    class="w-full h-8 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none"
+                  />
+                </div>
+                <div class="space-y-1">
+                  <label class="text-[11px] text-gray-500">{{ t('workflows.description') }}</label>
+                  <textarea
+                    v-model="description"
+                    rows="2"
+                    :placeholder="t('workflows.descriptionPlaceholder')"
+                    class="w-full p-2 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none"
+                  ></textarea>
+                </div>
+              </div>
+            </details>
+          </div>
+        </template>
+
+        <!-- Step Node Inspector -->
+        <template v-else-if="selectedNode">
+          <div class="flex items-center justify-between px-4 h-12 border-b border-gray-200 dark:border-gray-800/60 bg-gray-50/70 dark:bg-gray-950/50 shrink-0">
+            <div class="flex items-center gap-2 min-w-0">
+              <component :is="getMeta(selectedNode.type).icon" class="w-4 h-4 shrink-0 text-gray-700 dark:text-gray-300" />
+              <span class="text-xs font-semibold text-gray-900 dark:text-gray-100 truncate">
+                {{ t(`workflows.step.${selectedNode.type}`) }}
+              </span>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                @click="duplicateNode(selectedNode)"
+                class="p-1 text-gray-400 hover:text-gray-900 dark:hover:text-gray-100"
+                :title="t('workflows.duplicate')"
+              >
+                <Copy class="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                @click="deleteNode(selectedNode.id)"
+                class="p-1 text-gray-400 hover:text-rose-500"
+                :title="t('workflows.delete')"
+              >
+                <Trash2 class="w-3.5 h-3.5" />
+              </button>
+              <button type="button" @click="selectedNodeId = null" class="p-1 text-gray-400 hover:text-gray-900 dark:hover:text-gray-100">
+                <X class="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div class="p-4 space-y-4 overflow-y-auto flex-1 text-left">
+            <!-- 1. click_button -->
+            <template v-if="selectedNode.type === 'click_button'">
+              <p class="text-[11px] text-gray-500 leading-relaxed">
+                {{ locale === 'zh' ? '填按钮上的几个字即可，带表情符号也能自动认出并点击；支持内联按钮、回复键盘与小程序按钮。' : 'Enter a few words from the button text; emojis are ignored automatically.' }}
+              </p>
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.field.buttonText') }}</label>
+                <input
+                  v-model="selectedNode.button_text"
+                  :placeholder="t('workflows.field.buttonTextPlaceholder')"
+                  class="w-full h-9 px-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                />
+              </div>
+
+              <label class="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400 cursor-pointer select-none">
+                <input type="checkbox" v-model="selectedNode.optional" class="accent-gray-900 dark:accent-gray-100" />
+                <span>{{ t('workflows.field.optionalStep') }}</span>
+              </label>
+
+              <details class="pt-2 border-t border-gray-100 dark:border-gray-800/60">
+                <summary class="text-[11px] text-gray-500 cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
+                <div class="mt-3 space-y-3">
+                  <div class="space-y-1">
+                    <label class="text-[11px] text-gray-500">{{ t('workflows.field.timeout') }}</label>
+                    <input
+                      v-model.number="selectedNode.wait_timeout"
+                      type="number"
+                      min="1"
+                      max="120"
+                      class="w-full h-8 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 outline-none"
+                    />
+                  </div>
+                  <div class="space-y-1">
+                    <label class="text-[11px] text-gray-500">{{ t('workflows.field.targetOverride') }}</label>
+                    <input
+                      v-model="selectedNode.target"
+                      :placeholder="t('workflows.field.targetOverridePlaceholder')"
+                      class="w-full h-8 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 outline-none"
+                    />
+                  </div>
+                </div>
+              </details>
+            </template>
+
+            <!-- 2. send_message -->
+            <template v-else-if="selectedNode.type === 'send_message'">
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.field.messageText') }}</label>
+                <textarea
+                  v-model="selectedNode.text"
+                  rows="3"
+                  :placeholder="t('workflows.field.messageTextPlaceholder')"
+                  class="w-full p-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                ></textarea>
+              </div>
+              <details class="pt-2 border-t border-gray-100 dark:border-gray-800/60">
+                <summary class="text-[11px] text-gray-500 cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
+                <div class="mt-3 space-y-3">
+                  <div class="space-y-1">
+                    <label class="text-[11px] text-gray-500">{{ t('workflows.field.waitReply') }}</label>
+                    <input
+                      v-model.number="selectedNode.wait_reply_seconds"
+                      type="number"
+                      min="0"
+                      max="60"
+                      class="w-full h-8 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 outline-none"
+                    />
+                  </div>
+                  <div class="space-y-1">
+                    <label class="text-[11px] text-gray-500">{{ t('workflows.field.targetOverride') }}</label>
+                    <input
+                      v-model="selectedNode.target"
+                      :placeholder="t('workflows.field.targetOverridePlaceholder')"
+                      class="w-full h-8 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 outline-none"
+                    />
+                  </div>
+                </div>
+              </details>
+            </template>
+
+            <!-- 3. verify_group (Smart Verify: Bot Check-in + Group Join + Mini App) -->
+            <template v-else-if="selectedNode.type === 'verify_group'">
+              <p class="text-[11px] text-indigo-700 dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/60 dark:border-indigo-800/40 p-2.5 leading-relaxed">
+                {{ t('workflows.canvas.autoVerifyDesc') }}
+              </p>
+
+              <label class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none">
+                <input type="checkbox" v-model="selectedNode.use_ai" class="accent-gray-900 dark:accent-gray-100" />
+                <span>{{ t('workflows.canvas.useAiVerify') }}</span>
+              </label>
+
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.canvas.verifyKeywords') }}</label>
+                <input
+                  v-model="selectedNode.verify_keywords"
+                  :placeholder="t('workflows.canvas.verifyKeywordsPlaceholder')"
+                  class="w-full h-9 px-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                />
+              </div>
+
+              <details class="pt-2 border-t border-gray-100 dark:border-gray-800/60">
+                <summary class="text-[11px] text-gray-500 cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
+                <div class="mt-3 space-y-3 text-xs text-gray-600 dark:text-gray-400">
+                  <div class="space-y-1">
+                    <label class="text-[11px] text-gray-500">{{ t('workflows.field.targetOverride') }}</label>
+                    <input
+                      v-model="selectedNode.target"
+                      :placeholder="t('workflows.field.targetOverridePlaceholder')"
+                      class="w-full h-8 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 outline-none"
+                    />
+                  </div>
+                  <div class="space-y-1">
+                    <label class="text-[11px] text-gray-500">{{ t('workflows.field.timeout') }}</label>
+                    <input
+                      v-model.number="selectedNode.wait_timeout"
+                      type="number"
+                      min="1"
+                      max="90"
+                      class="w-full h-8 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 outline-none"
+                    />
+                  </div>
+                  <div class="space-y-1">
+                    <label class="text-[11px] text-gray-500">{{ t('workflows.canvas.aiPrompt') }}</label>
+                    <input
+                      v-model="selectedNode.ai_prompt"
+                      class="w-full h-8 px-2 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 outline-none"
+                    />
+                  </div>
+                  <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" v-model="selectedNode.optional" class="accent-gray-900 dark:accent-gray-100" />
+                    <span>{{ t('workflows.field.optionalStep') }}</span>
+                  </label>
+                </div>
+              </details>
+            </template>
+
+            <!-- 4. join_chat (Unified: Manual Links + Auto Extract from Bot Reply + Own-Message & Mini App Verify) -->
+            <template v-else-if="selectedNode.type === 'join_chat'">
+              <label class="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none p-2.5 bg-emerald-50/60 dark:bg-emerald-950/25 border border-emerald-200/70 dark:border-emerald-800/40">
+                <input type="checkbox" v-model="selectedNode.auto_extract_from_reply" class="mt-0.5 accent-gray-900 dark:accent-gray-100" />
+                <span>
+                  <span class="font-medium block">{{ t('workflows.field.autoExtractJoin') }}</span>
+                  <span class="text-[10px] text-gray-500 block mt-0.5">{{ t('workflows.field.autoJoinHint') }}</span>
+                </span>
+              </label>
+
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">
+                  {{ t('workflows.field.joinTargets') }}
+                  <span v-if="selectedNode.auto_extract_from_reply" class="text-[10px] text-gray-400 font-normal">({{ locale === 'zh' ? '选填，可额外补充' : 'optional extra' }})</span>
+                </label>
+                <textarea
+                  v-model="selectedNode.targets"
+                  rows="3"
+                  :placeholder="t('workflows.field.joinTargetsPlaceholder')"
+                  class="w-full p-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                ></textarea>
+              </div>
+
+              <label class="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none">
+                <input type="checkbox" v-model="selectedNode.auto_verify_group" class="mt-0.5 accent-gray-900 dark:accent-gray-100" />
+                <span>
+                  <span class="font-medium block">{{ t('workflows.canvas.autoVerifyGroup') }}</span>
+                  <span class="text-[10px] text-gray-500 block mt-0.5">{{ t('workflows.canvas.autoVerifyDesc') }}</span>
+                </span>
+              </label>
+
+              <div v-if="selectedNode.auto_extract_from_reply" class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.field.verifyBtn') }}</label>
+                <input
+                  v-model="selectedNode.verify_button_text"
+                  :placeholder="t('workflows.field.verifyBtnPlaceholder')"
+                  class="w-full h-9 px-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                />
+              </div>
+
+              <details class="pt-2 border-t border-gray-100 dark:border-gray-800/60">
+                <summary class="text-[11px] text-gray-500 cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
+                <div class="mt-3 space-y-3 text-xs text-gray-600 dark:text-gray-400">
+                  <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" v-model="selectedNode.use_ai_verify" class="accent-gray-900 dark:accent-gray-100" />
+                    <span>{{ t('workflows.canvas.useAiVerify') }}</span>
+                  </label>
+                  <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" v-model="selectedNode.resend_start_after_join" class="accent-gray-900 dark:accent-gray-100" />
+                    <span>{{ t('workflows.field.resendStart') }}</span>
+                  </label>
+                  <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" v-model="selectedNode.ignore_errors" class="accent-gray-900 dark:accent-gray-100" />
+                    <span>{{ t('workflows.field.ignoreErrors') }}</span>
+                  </label>
+                  <div class="space-y-1">
+                    <label class="text-[11px] text-gray-500">{{ t('workflows.field.joinInterval') }}</label>
+                    <input
+                      v-model="selectedNode.join_interval"
+                      placeholder="1-3"
+                      class="w-full h-8 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 outline-none"
+                    />
+                  </div>
+                </div>
+              </details>
+            </template>
+
+            <!-- 5. check_result (Result Verification) -->
+            <template v-else-if="selectedNode.type === 'check_result'">
+              <p class="text-[11px] text-sky-700 dark:text-sky-300 bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200/60 dark:border-sky-800/40 p-2.5 leading-relaxed">
+                {{ t('workflows.field.checkResultHint') }}
+              </p>
+
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.field.successKeywords') }}</label>
+                <textarea
+                  v-model="selectedNode.success_keywords"
+                  rows="2"
+                  :placeholder="t('workflows.field.successKeywordsPlaceholder')"
+                  class="w-full p-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                ></textarea>
+              </div>
+
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.field.failureKeywords') }}</label>
+                <textarea
+                  v-model="selectedNode.failure_keywords"
+                  rows="2"
+                  :placeholder="t('workflows.field.failureKeywordsPlaceholder')"
+                  class="w-full p-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                ></textarea>
+              </div>
+
+              <details class="pt-2 border-t border-gray-100 dark:border-gray-800/60">
+                <summary class="text-[11px] text-gray-500 cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
+                <div class="mt-3 space-y-3">
+                  <div class="space-y-1">
+                    <label class="text-[11px] text-gray-500">{{ t('workflows.field.timeout') }}</label>
+                    <input
+                      v-model.number="selectedNode.wait_timeout"
+                      type="number"
+                      min="1"
+                      max="60"
+                      class="w-full h-8 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 outline-none"
+                    />
+                  </div>
+                  <div class="space-y-1">
+                    <label class="text-[11px] text-gray-500">{{ t('workflows.field.targetOverride') }}</label>
+                    <input
+                      v-model="selectedNode.target"
+                      :placeholder="t('workflows.field.targetOverridePlaceholder')"
+                      class="w-full h-8 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 outline-none"
+                    />
+                  </div>
+                </div>
+              </details>
+            </template>
+
+            <!-- Legacy node types support (only if editing an older saved workflow) -->
+            <template v-else-if="selectedNode.type === 'start_bot'">
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.field.botUrl') }}</label>
+                <input
+                  v-model="selectedNode.bot_url"
+                  :placeholder="t('workflows.field.botUrlPlaceholder')"
+                  class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                />
+              </div>
+            </template>
+            <template v-else-if="selectedNode.type === 'auto_join_required'">
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.field.verifyBtn') }}</label>
+                <input
+                  v-model="selectedNode.verify_button_text"
+                  :placeholder="t('workflows.field.verifyBtnPlaceholder')"
+                  class="w-full h-9 px-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                />
+              </div>
+            </template>
+            <template v-else-if="selectedNode.type === 'wait'">
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.field.waitSeconds') }}</label>
+                <input
+                  v-model="selectedNode.seconds"
+                  :placeholder="t('workflows.field.waitSecondsPlaceholder')"
+                  class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                />
+              </div>
+            </template>
+
+            <!-- Universal Per-Step Post-Delay Section (On EVERY Step Node) -->
+            <div v-if="selectedNode.type !== 'wait'" class="pt-3 border-t border-gray-200/80 dark:border-gray-800/80 space-y-2">
+              <label class="flex items-center gap-1.5 text-xs font-medium text-gray-700 dark:text-gray-300">
+                <Clock class="w-3.5 h-3.5 text-amber-500" />
+                <span>{{ t('workflows.field.delayAfter') }}</span>
+              </label>
+              <input
+                v-model="selectedNode.delay_after"
+                :placeholder="t('workflows.field.delayAfterPlaceholder')"
+                class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+              />
+              <div class="flex flex-wrap gap-1.5">
+                <button
+                  v-for="preset in delayPresets"
+                  :key="preset.label"
+                  type="button"
+                  @click="selectedNode.delay_after = preset.value"
+                  class="px-2 py-0.5 text-[11px] font-mono border transition-colors"
+                  :class="
+                    (selectedNode.delay_after || '') === preset.value
+                      ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100'
+                      : 'bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 border-gray-200 dark:border-gray-800 hover:border-gray-400'
+                  "
+                >
+                  {{ preset.label }}
+                </button>
+              </div>
+            </div>
+          </div>
+        </template>
+      </aside>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.canvas-grid {
+  background-color: #f9fafb;
+  background-image: radial-gradient(#d1d5db 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+:global(.dark) .canvas-grid {
+  background-color: #030712;
+  background-image: radial-gradient(#1f2937 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+</style>

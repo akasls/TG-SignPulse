@@ -11,6 +11,9 @@ const settings = ref({
   dataDir: '',
   proxy: '',
   concurrency: 1,
+  webChatDialogLimit: 25,
+  webChatMessageLimit: 20,
+  webChatIdleTtl: 90,
   botEnabled: false,
   botLoginNotify: false,
   botTaskFailure: false,
@@ -56,6 +59,9 @@ onMounted(async () => {
     settings.value.dataDir = res.data_dir || ''
     settings.value.proxy = res.global_proxy || ''
     settings.value.concurrency = res.tg_global_concurrency || 1
+    settings.value.webChatDialogLimit = res.web_chat_dialog_limit || 25
+    settings.value.webChatMessageLimit = res.web_chat_message_limit || 20
+    settings.value.webChatIdleTtl = res.web_chat_idle_ttl_seconds || 90
     settings.value.botEnabled = res.telegram_bot_notify_enabled || false
     settings.value.botLoginNotify = res.telegram_bot_login_notify_enabled || false
     settings.value.botTaskFailure = res.telegram_bot_task_failure_enabled || false
@@ -90,6 +96,9 @@ const saveSettings = async () => {
       data_dir: settings.value.dataDir || null,
       global_proxy: settings.value.proxy || null,
       tg_global_concurrency: settings.value.concurrency || 1,
+      web_chat_dialog_limit: settings.value.webChatDialogLimit || 25,
+      web_chat_message_limit: settings.value.webChatMessageLimit || 20,
+      web_chat_idle_ttl_seconds: settings.value.webChatIdleTtl || 90,
     })
     showToast(t('settings.saveSuccess'))
   } catch (e: any) {
@@ -257,6 +266,20 @@ const handleImport = async (e: Event) => {
             <div class="space-y-1.5">
               <label class="text-xs text-gray-500 block">{{ t('settings.concurrency') }}</label>
               <input v-model.number="settings.concurrency" type="number" min="1" max="10" :placeholder="t('settings.concurrencyPlaceholder')" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800 placeholder:text-gray-400">
+            </div>
+            <div class="pt-2 border-t border-gray-100 dark:border-gray-800/60 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div class="space-y-1.5">
+                <label class="text-xs text-gray-500 block">{{ t('settings.webChatDialogLimit') }}</label>
+                <input v-model.number="settings.webChatDialogLimit" type="number" min="5" max="80" placeholder="25" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm font-mono outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+              </div>
+              <div class="space-y-1.5">
+                <label class="text-xs text-gray-500 block">{{ t('settings.webChatMessageLimit') }}</label>
+                <input v-model.number="settings.webChatMessageLimit" type="number" min="5" max="60" placeholder="20" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm font-mono outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+              </div>
+              <div class="space-y-1.5">
+                <label class="text-xs text-gray-500 block">{{ t('settings.webChatIdleTtl') }}</label>
+                <input v-model.number="settings.webChatIdleTtl" type="number" min="15" max="1800" placeholder="90" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm font-mono outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+              </div>
             </div>
             <div class="pt-2">
               <button @click="saveSettings" :disabled="loading" class="w-full py-2 text-sm bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors disabled:opacity-50">{{ loading ? t('settings.saving') : t('settings.saveGeneral') }}</button>

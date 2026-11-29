@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue'
-import { listAccounts, listSignTasks, getRecentAccountLogs } from '../lib/api'
+import { listAccounts, listSignTasks, listWorkflows, getRecentAccountLogs } from '../lib/api'
 import { useI18n } from '../composables/useI18n'
 import Modal from '../components/Modal.vue'
 
@@ -43,10 +43,12 @@ const loadDashboardData = async () => {
 
     let accRes: { accounts: any[]; total: number } = { accounts: [], total: 0 }
     let tasksRes: any[] = []
+    let workflowsRes: any[] = []
     let logsRes: any[] = []
 
     try { accRes = await listAccounts(token) } catch (e) { console.error('Failed to load accounts', e) }
     try { tasksRes = await listSignTasks(token) } catch (e) { console.error('Failed to load tasks', e) }
+    try { workflowsRes = await listWorkflows(token) } catch (e) { console.error('Failed to load workflows', e) }
     try { logsRes = await getRecentAccountLogs(token, 20) } catch (e) { console.error('Failed to load logs', e) }
 
     const activeAccs = accRes.accounts ? accRes.accounts.filter((a: any) => a.status === 'connected' || a.status === 'checking').length : 0
@@ -64,9 +66,13 @@ const loadDashboardData = async () => {
       })
     }
 
+    const totalTaskCount =
+      (Array.isArray(tasksRes) ? tasksRes.length : 0) +
+      (Array.isArray(workflowsRes) ? workflowsRes.length : 0)
+
     stats.value = [
       { key: 'dashboard.activeAccounts', value: `${activeAccs}/${accRes.total || 0}` },
-      { key: 'dashboard.totalTasks', value: `${Array.isArray(tasksRes) ? tasksRes.length : 0}` },
+      { key: 'dashboard.totalTasks', value: `${totalTaskCount}` },
       { key: 'dashboard.recentSuccess', value: `${todaySuccess}` },
       { key: 'dashboard.recentFailure', value: `${todayFail}` },
     ]

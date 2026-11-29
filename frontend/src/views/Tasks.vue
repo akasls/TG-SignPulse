@@ -1,395 +1,606 @@
 <script setup lang="ts">
 import { ref, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { Play, FileText, Edit2, Trash2, Plus, Radio, Clock, Shuffle } from 'lucide-vue-next'
-import { listSignTasks, deleteSignTask, startSignTaskRun, listAccounts } from '../lib/api' 
+import {
+  Workflow,
+  Play,
+  FileText,
+  Edit2,
+  Trash2,
+  Plus,
+  Copy,
+  ChevronRight,
+  Bot,
+  Sparkles,
+  UserPlus,
+  ShieldCheck,
+  Send,
+  MousePointerClick,
+  CheckCircle2,
+  Clock,
+  Shuffle,
+  Hand,
+  Users,
+  Radio,
+  Power,
+  AtSign,
+} from 'lucide-vue-next'
+import {
+  listWorkflows,
+  updateWorkflow,
+  deleteWorkflow,
+  duplicateWorkflow,
+  startWorkflowRun,
+  listSignTasks,
+  deleteSignTask,
+  startSignTaskRun,
+  listAccounts,
+  type WorkflowItem,
+  type WorkflowStepType,
+} from '../lib/api'
 import { useI18n } from '../composables/useI18n'
-import AddTaskModal from '../components/tasks/AddTaskModal.vue'
+import { useToast } from '../composables/useToast'
+import WorkflowCanvasEditor from '../components/workflows/WorkflowCanvasEditor.vue'
+import WorkflowLogsModal from '../components/workflows/WorkflowLogsModal.vue'
 import EditTaskModal from '../components/tasks/EditTaskModal.vue'
 import TaskLogsModal from '../components/tasks/TaskLogsModal.vue'
 
 const route = useRoute()
 const { t } = useI18n()
-const tasks = ref<any[]>([])
-const pageLoading = ref(true)
-const showAddModal = ref(false)
-const showEditModal = ref(false)
-const showLogsModal = ref(false)
-const editingTask = ref<any>(null)
-const logsTask = ref<any>(null)
-const logsRunAccount = ref<string>('')  // Account that just executed the task
+const toast = useToast()
 
-// Account selection for run
-const runMenuTask = ref<any>(null)
-const runMenuAccounts = ref<string[]>([])
+// Unified Workflow Tasks (primary)
+const workflows = ref<WorkflowItem[]>([])
 const allAccounts = ref<string[]>([])
+const pageLoading = ref(true)
 
-const loadAllAccounts = async () => {
+// Canvas Editor state
+const showCanvasEditor = ref(false)
+const editingWorkflow = ref<WorkflowItem | null>(null)
+
+// Workflow logs modal
+const showWfLogsModal = ref(false)
+const logsWorkflow = ref<WorkflowItem | null>(null)
+const logsLiveMode = ref(false)
+const runMenuWorkflowId = ref<string | null>(null)
+
+// Legacy Sign Tasks (backward compatibility if user already had old tasks)
+const legacyTasks = ref<any[]>([])
+const showLegacyEditModal = ref(false)
+const editingLegacyTask = ref<any>(null)
+const showLegacyLogsModal = ref(false)
+const logsLegacyTask = ref<any>(null)
+const logsLegacyRunAccount = ref('')
+
+const stepIcons: Record<WorkflowStepType, any> = {
+  start_bot: Bot,
+  auto_join_required: Sparkles,
+  join_chat: UserPlus,
+  verify_group: ShieldCheck,
+  click_button: MousePointerClick,
+  send_message: Send,
+  check_result: CheckCircle2,
+  wait: Clock,
+}
+
+const loadAll = async () => {
   const token = localStorage.getItem('tg-signer-token') || ''
   if (!token) return
   try {
-    const res = await listAccounts(token)
-    allAccounts.value = (res.accounts || []).map((a: any) => a.name)
-  } catch { }
-}
-
-const formatDate = (dateStr: string) => {
-  if (!dateStr) return '-'
-  try {
-    const d = new Date(dateStr)
-    const mo = String(d.getMonth() + 1).padStart(2, '0')
-    const da = String(d.getDate()).padStart(2, '0')
-    const ho = String(d.getHours()).padStart(2, '0')
-    const mi = String(d.getMinutes()).padStart(2, '0')
-    const se = String(d.getSeconds()).padStart(2, '0')
-    return `${mo}/${da} ${ho}:${mi}:${se}`
+    const accountFilter = route.query.account as string | undefined
+    const [wfRes, accRes, legacyRes] = await Promise.all([
+      listWorkflows(token).catch(() => []),
+      listAccounts(token).catch(() => ({ accounts: [], total: 0 })),
+      listSignTasks(token, accountFilter).catch(() => []),
+    ])
+    const allWf = Array.isArray(wfRes) ? wfRes : []
+    workflows.value = accountFilter
+      ? allWf.filter(
+          (w) =>
+            !w.account_names?.length ||
+            w.account_names.includes('*') ||
+            w.account_names.includes(accountFilter)
+        )
+      : allWf
+    allAccounts.value = (accRes.accounts || []).map((a) => a.name)
+    legacyTasks.value = Array.isArray(legacyRes) ? legacyRes : []
   } catch (e) {
-    return dateStr
-  }
-}
-
-const getTaskAccountName = (task: any): string => {
-  // Resolve a usable account name from task data, skipping wildcard '*'
-  const name = task.account_name || ''
-  if (name && name !== '*') return name
-  const names = task.account_names || []
-  for (const n of names) {
-    if (n && n !== '*') return n
-  }
-  return ''
-}
-
-const loadTasks = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
-  if (!token) return
-
-  pageLoading.value = true
-  try {
-    const accountName = route.query.account as string | undefined
-    const res = await listSignTasks(token, accountName)
-    tasks.value = res.map((task: any) => {
-      const firstChat = task.chats && task.chats.length > 0 ? task.chats[0] : null
-      const targetStr = firstChat ? `${firstChat.chat_id}${firstChat.message_thread_id ? '|' + firstChat.message_thread_id : ''}` : t('tasks.noTarget')
-      
-      let scheduleMode = ''
-      let modeIcon: any = Clock
-      if (task.execution_mode === 'listen') {
-        scheduleMode = t('tasks.listenMode')
-        modeIcon = Radio
-      } else if (task.execution_mode === 'range') {
-        scheduleMode = `${task.range_start || '00:00'}-${task.range_end || '23:59'}`
-        modeIcon = Shuffle
-      } else {
-        scheduleMode = task.sign_at || '00:00'
-        modeIcon = Clock
-      }
-                          
-      let lastRunStr = t('tasks.notExecuted')
-      let lastRunSuccess: boolean | null = null
-      // Listen mode tasks run 24H continuously, show "持续运行" instead of "未执行"
-      if (task.execution_mode === 'listen' && !task.last_run) {
-        lastRunStr = t('tasks.continuousRunning')
-      }
-      if (task.last_run) {
-        lastRunSuccess = task.last_run.success
-        lastRunStr = `${task.last_run.success ? t('tasks.success') : t('tasks.failed')}-${formatDate(task.last_run.time)}`
-      }
-
-      return {
-        id: task.name,
-        name: task.name,
-        scheduleMode,
-        targetStr,
-        lastRunStr,
-        lastRunSuccess,
-        modeIcon,
-        isListenMode: task.execution_mode === 'listen',
-        chatAvatarUrl: '',
-        chatName: firstChat ? (firstChat.name || `Chat ${firstChat.chat_id}`) : '',
-        raw: task
-      }
-    })
-
-    // Load chat avatars - prefer chat.source_account (the account that selected the chat),
-    // fall back to first real account from task's account list
-    for (const task of tasks.value) {
-      const firstChat = task.raw.chats?.[0]
-      if (!firstChat) continue
-      const avatarAccount = firstChat.source_account || getTaskAccountName(task.raw)
-      if (avatarAccount) {
-        loadChatAvatar(task, avatarAccount, firstChat.chat_id)
-      }
-    }
-  } catch (e) {
-    console.error('Failed to fetch tasks', e)
+    console.error('Failed to load tasks', e)
   } finally {
     pageLoading.value = false
   }
 }
 
 onMounted(() => {
-  loadTasks()
-  loadAllAccounts()
+  loadAll()
 })
 
-const loadChatAvatar = async (task: any, accountName: string, chatId: number) => {
-  const token = localStorage.getItem('tg-signer-token') || ''
-  // Use chat_id as cache key - avatar is the same regardless of which account fetched it
-  const cacheKey = `chat_avatar_${chatId}`
-  const noAvatarKey = `chat_avatar_${chatId}_404`
-  
-  // Check localStorage cache first (persists across browser sessions)
-  const cached = localStorage.getItem(cacheKey)
-  if (cached && cached !== '__no_avatar__') {
-    task.chatAvatarUrl = cached
-    return
+watch(
+  () => route.query.account,
+  () => {
+    loadAll()
   }
+)
 
-  // Check if we recently confirmed no avatar (within 1 hour) to avoid spam
-  const noAvatarTime = localStorage.getItem(noAvatarKey)
-  if (noAvatarTime) {
-    const age = Date.now() - parseInt(noAvatarTime, 10)
-    if (age < 3600000) {  // 1 hour
-      return
+const openCreateBlank = () => {
+  editingWorkflow.value = null
+  showCanvasEditor.value = true
+}
+
+const openEditWorkflow = (wf: WorkflowItem) => {
+  editingWorkflow.value = wf
+  showCanvasEditor.value = true
+}
+
+const openWorkflowLogs = (wf: WorkflowItem, live = false) => {
+  logsWorkflow.value = wf
+  logsLiveMode.value = live
+  showWfLogsModal.value = true
+}
+
+const getLinkedAccounts = (wf: WorkflowItem): string[] => {
+  if (!wf.account_names?.length || wf.account_names.includes('*')) {
+    return allAccounts.value
+  }
+  return wf.account_names
+}
+
+const formatAccountBadge = (wf: WorkflowItem): string => {
+  if (!wf.account_names?.length || wf.account_names.includes('*')) {
+    return t('workflows.allAccounts')
+  }
+  if (wf.account_names.length === 1) return wf.account_names[0]
+  return `${wf.account_names.length} ${t('workflows.accountsCount')}`
+}
+
+const formatTargetBotBadge = (wf: WorkflowItem): string => {
+  const raw = (wf.target_bot || '').trim()
+  if (!raw) return ''
+  return raw.replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '@').replace(/^@@+/, '@').split('?')[0]
+}
+
+const formatScheduleBadge = (wf: WorkflowItem): { text: string; icon: any; isScheduled: boolean } => {
+  if (wf.trigger_mode === 'daily') {
+    return {
+      text: `${t('workflows.trigger.badgeDaily')} ${wf.schedule_time || '08:00'}`,
+      icon: Clock,
+      isScheduled: true,
     }
   }
-
-  try {
-    const res = await fetch(`/api/sign-tasks/chats/${encodeURIComponent(accountName)}/avatar/${chatId}`, {
-      headers: { Authorization: `Bearer ${token}` }
-    })
-    if (res.ok) {
-      const blob = await res.blob()
-      const url = URL.createObjectURL(blob)
-      task.chatAvatarUrl = url
-      // Clear no-avatar marker
-      localStorage.removeItem(noAvatarKey)
-      // Cache as data URL for persistence
-      try {
-        const reader = new FileReader()
-        reader.onload = () => {
-          if (reader.result) {
-            try {
-              localStorage.setItem(cacheKey, reader.result as string)
-            } catch {
-              // localStorage quota exceeded - fall back to sessionStorage
-              try { sessionStorage.setItem(cacheKey, reader.result as string) } catch {}
-            }
-          }
-        }
-        reader.readAsDataURL(blob)
-      } catch {}
-    } else if (res.status === 404) {
-      // Mark with timestamp to retry after 1 hour
-      try { localStorage.setItem(noAvatarKey, String(Date.now())) } catch {}
+  if (wf.trigger_mode === 'range') {
+    return {
+      text: `${wf.range_start || '08:00'}-${wf.range_end || '09:30'} ${t('workflows.trigger.badgeRandom')}`,
+      icon: Shuffle,
+      isScheduled: true,
     }
-  } catch {
-    // Network error, don't cache
+  }
+  return {
+    text: t('workflows.trigger.badgeManual'),
+    icon: Hand,
+    isScheduled: false,
   }
 }
 
-watch(() => route.query.account, () => {
-  loadTasks()
-})
+const handleToggleScheduleEnabled = async (wf: WorkflowItem) => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  try {
+    await updateWorkflow(token, wf.id, { enabled: wf.enabled === false })
+    await loadAll()
+  } catch (e: any) {
+    toast.error(e.message || 'Update failed')
+  }
+}
 
-const handleDelete = async (task: any) => {
+const handleRunClick = (wf: WorkflowItem) => {
+  const linked = getLinkedAccounts(wf)
+  if (linked.length <= 1) {
+    doRunWorkflow(wf, linked.length === 1 ? [linked[0]] : undefined)
+  } else {
+    runMenuWorkflowId.value = runMenuWorkflowId.value === wf.id ? null : wf.id
+  }
+}
+
+const doRunWorkflow = async (wf: WorkflowItem, accountNames?: string[]) => {
+  runMenuWorkflowId.value = null
+  const token = localStorage.getItem('tg-signer-token') || ''
+  try {
+    await startWorkflowRun(token, wf.id, accountNames)
+    toast.success(t('workflows.started'))
+    await loadAll()
+    const fresh = workflows.value.find((item) => item.id === wf.id) || wf
+    openWorkflowLogs(fresh, true)
+  } catch (e: any) {
+    toast.error(e.message || t('tasks.triggerFailed'))
+  }
+}
+
+const handleSaved = async (wf: WorkflowItem, runAfter: boolean) => {
+  showCanvasEditor.value = false
+  await loadAll()
+  if (runAfter) {
+    await doRunWorkflow(wf)
+  }
+}
+
+const handleDuplicateWorkflow = async (wf: WorkflowItem) => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  try {
+    await duplicateWorkflow(token, wf.id)
+    toast.success(t('workflows.duplicated'))
+    await loadAll()
+  } catch (e: any) {
+    toast.error(e.message || 'Duplicate failed')
+  }
+}
+
+const handleDeleteWorkflow = async (wf: WorkflowItem) => {
+  if (!confirm(`${t('workflows.deleteConfirm')}「${wf.name}」?`)) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  try {
+    await deleteWorkflow(token, wf.id)
+    toast.success(t('workflows.deleted'))
+    await loadAll()
+  } catch (e: any) {
+    toast.error(e.message || t('tasks.deleteFailed'))
+  }
+}
+
+const formatLastRun = (wf: WorkflowItem): { text: string; tone: 'running' | 'success' | 'failed' | 'idle' } => {
+  if (wf.is_running || wf.last_run?.state === 'running') {
+    const done = (wf.last_run?.success_count || 0) + (wf.last_run?.failed_count || 0)
+    const total = wf.last_run?.total_accounts || 0
+    return {
+      text: total > 0 ? `${t('workflows.running')} ${done}/${total}` : t('workflows.running'),
+      tone: 'running',
+    }
+  }
+  if (!wf.last_run) {
+    return { text: t('workflows.notExecuted'), tone: 'idle' }
+  }
+  const lr = wf.last_run
+  if (lr.state === 'cancelled') {
+    return { text: `${t('workflows.statusCancelled')} ${lr.success_count}/${lr.total_accounts}`, tone: 'idle' }
+  }
+  if (lr.success) {
+    return { text: `${t('workflows.statusSuccess')} ${lr.success_count}/${lr.total_accounts}`, tone: 'success' }
+  }
+  return { text: `${t('workflows.statusFailed')} ${lr.success_count}/${lr.total_accounts}`, tone: 'failed' }
+}
+
+// Legacy task handlers
+const getLegacyAccount = (task: any): string => {
+  if (task.account_name && task.account_name !== '*') return task.account_name
+  for (const n of task.account_names || []) {
+    if (n && n !== '*') return n
+  }
+  return allAccounts.value[0] || ''
+}
+
+const runLegacyTask = async (task: any) => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  const acc = getLegacyAccount(task)
+  try {
+    await startSignTaskRun(token, task.name, acc)
+    logsLegacyRunAccount.value = acc
+    logsLegacyTask.value = { name: task.name, raw: task }
+    showLegacyLogsModal.value = true
+  } catch (e: any) {
+    toast.error(e.message || t('tasks.triggerFailed'))
+  }
+}
+
+const deleteLegacyTaskItem = async (task: any) => {
   if (!confirm(`${t('tasks.deleteConfirm')} ${task.name} ?`)) return
   const token = localStorage.getItem('tg-signer-token') || ''
   try {
-    const accountName = getTaskAccountName(task.raw) || undefined
-    await deleteSignTask(token, task.name, accountName)
-    await loadTasks()
+    await deleteSignTask(token, task.name, getLegacyAccount(task) || undefined)
+    await loadAll()
   } catch (e: any) {
-    alert(`${t('tasks.deleteFailed')}: ${e.message || t('tasks.unknownError')}`)
+    toast.error(e.message || t('tasks.deleteFailed'))
   }
-}
-
-const getTaskRealAccounts = (task: any): string[] => {
-  const names = task.account_names || []
-  if (names.includes('*')) {
-    // Wildcard: expand to all accounts
-    return allAccounts.value.length > 0 ? allAccounts.value : []
-  }
-  return names.filter((n: string) => n && n !== '*')
-}
-
-const handleRun = (task: any) => {
-  const accounts = getTaskRealAccounts(task.raw)
-  if (accounts.length <= 1) {
-    // Single account or no accounts - run directly
-    doRun(task, accounts[0] || getTaskAccountName(task.raw))
-  } else {
-    // Multiple accounts - show selection menu
-    runMenuTask.value = task
-    runMenuAccounts.value = accounts
-  }
-}
-
-const doRun = async (task: any, accountName: string) => {
-  runMenuTask.value = null
-  const token = localStorage.getItem('tg-signer-token') || ''
-  try {
-    await startSignTaskRun(token, task.name, accountName)
-    // Open logs modal with the specific account that was just run
-    logsRunAccount.value = accountName
-    logsTask.value = task
-    showLogsModal.value = true
-  } catch(e: any) {
-    alert(`${t('tasks.triggerFailed')}: ${e.message}`)
-  }
-}
-
-const closeRunMenu = () => {
-  runMenuTask.value = null
-}
-
-const openEdit = (task: any) => {
-  editingTask.value = task.raw
-  showEditModal.value = true
-}
-
-const openLogs = (task: any) => {
-  logsRunAccount.value = ''  // No specific run account, show aggregated history
-  logsTask.value = task
-  showLogsModal.value = true
 }
 </script>
 
 <template>
-  <div class="relative min-h-[80vh]" @click="closeRunMenu">
-    <!-- Page Loading -->
-    <div v-if="pageLoading" class="flex items-center justify-center py-20">
-      <svg class="animate-spin w-6 h-6 text-gray-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
-    </div>
+  <div class="relative min-h-[76vh]" @click="runMenuWorkflowId = null">
+    <!-- Full-Workspace Visual Workflow Canvas Editor -->
+    <WorkflowCanvasEditor
+      v-if="showCanvasEditor"
+      :workflow="editingWorkflow"
+      @back="showCanvasEditor = false"
+      @saved="handleSaved"
+    />
 
-    <!-- Empty State -->
-    <div v-else-if="tasks.length === 0" class="flex flex-col items-center justify-center py-20 text-center">
-      <div class="w-16 h-16 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 flex items-center justify-center mb-4">
-        <svg class="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
-      </div>
-      <p class="text-sm text-gray-900 dark:text-gray-100 font-medium mb-1">{{ t('tasks.empty') }}</p>
-      <p class="text-xs text-gray-500">{{ t('tasks.emptyHint') }}</p>
-    </div>
-
-    <div v-else class="flex flex-col gap-2 pb-20">
-    <div 
-      v-for="task in tasks" :key="task.id"
-      class="group flex flex-col sm:flex-row sm:items-center p-4 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 hover:border-gray-300 dark:hover:border-gray-700 transition-colors"
-    >
-      <!-- Mobile Layout: Avatar + Name + Status -->
-      <div class="flex-1 flex gap-3 w-full overflow-hidden">
-        
-        <!-- Avatar - spans both rows, shown on both mobile and PC -->
-        <div class="w-9 h-9 sm:w-10 sm:h-10 shrink-0 bg-gray-100 dark:bg-gray-800 flex items-center justify-center text-[9px] text-gray-500 border border-gray-200 dark:border-gray-700 overflow-hidden rounded-sm self-center">
-          <img v-if="task.chatAvatarUrl" :src="task.chatAvatarUrl" class="w-full h-full object-cover" />
-          <component v-else :is="task.modeIcon" class="w-4 h-4 sm:w-5 sm:h-5" />
-        </div>
-
-        <!-- Right side: Name row + Badges row -->
-        <div class="flex-1 flex flex-col gap-1.5 min-w-0">
-          <!-- Row 1: Name + Last Run (mobile) / Name (PC) -->
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-sm font-medium text-gray-900 dark:text-gray-200 truncate" :title="task.name">{{ task.name }}</span>
-            <!-- Last Run on mobile only -->
-            <span class="sm:hidden px-2 py-0.5 rounded text-[10px] border shrink-0"
-                   :title="task.lastRunStr"
-                   :class="task.isListenMode && task.lastRunSuccess === null ? 'bg-orange-50 text-orange-600 border-orange-200 dark:bg-orange-900/30 dark:text-orange-400 dark:border-orange-800/50' :
-                           task.lastRunSuccess === null ? 'bg-gray-50 text-gray-500 border-gray-200 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-700' :
-                           (task.lastRunSuccess ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-400 dark:border-emerald-800/50' : 
-                           'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-900/30 dark:text-rose-400 dark:border-rose-800/50')">
-               {{ task.lastRunStr }}
-            </span>
-          </div>
-
-          <!-- Row 2 (PC): Badges row - Schedule + Target + Last Run -->
-          <div class="hidden sm:flex items-center gap-2">
-            <!-- Schedule badge -->
-            <span class="px-2 py-0.5 rounded text-xs font-mono bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300 border border-blue-100 dark:border-blue-800/50 truncate" :title="task.scheduleMode">
-              {{ task.scheduleMode }}
-            </span>
-            <!-- Target badge -->
-            <span class="px-2 py-0.5 rounded text-xs font-mono bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300 border border-gray-200 dark:border-gray-700/50 truncate" :title="task.targetStr">
-              {{ task.targetStr }}
-            </span>
-            <!-- Last Run badge (PC) -->
-            <span class="px-2 py-0.5 rounded text-xs border truncate"
-                  :title="task.lastRunStr"
-                  :class="task.isListenMode && task.lastRunSuccess === null ? 'bg-orange-50 text-orange-600 border-orange-200 dark:bg-orange-900/30 dark:text-orange-400 dark:border-orange-800/50' :
-                          task.lastRunSuccess === null ? 'bg-gray-50 text-gray-500 border-gray-200 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-700' :
-                          (task.lastRunSuccess ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-400 dark:border-emerald-800/50' : 
-                          'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-900/30 dark:text-rose-400 dark:border-rose-800/50')">
-              {{ task.lastRunStr }}
-            </span>
-          </div>
-
-          <!-- Mobile Second Row: Schedule + Target -->
-          <div class="flex sm:hidden items-center gap-2 w-full overflow-hidden">
-            <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300 border border-blue-100 dark:border-blue-800/50 truncate" :title="task.scheduleMode">
-              {{ task.scheduleMode }}
-            </span>
-            <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300 border border-gray-200 dark:border-gray-700/50 truncate" :title="task.targetStr">
-              {{ task.targetStr }}
-            </span>
-          </div>
-        </div>
+    <!-- Task List View -->
+    <template v-else>
+      <div v-if="pageLoading" class="flex items-center justify-center py-20">
+        <svg class="animate-spin w-6 h-6 text-gray-400" viewBox="0 0 24 24" fill="none">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
+          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+        </svg>
       </div>
 
-      <!-- Divider for Actions on Mobile -->
-      <div class="sm:hidden w-full border-t border-dashed border-gray-200 dark:border-gray-700 my-3"></div>
+      <!-- Clean Empty State (No Templates) -->
+      <div v-else-if="workflows.length === 0 && legacyTasks.length === 0" class="flex flex-col items-center justify-center py-20 px-4 text-center">
+        <div class="w-14 h-14 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 flex items-center justify-center mb-4">
+          <Workflow class="w-7 h-7 text-gray-500" stroke-width="1.5" />
+        </div>
+        <p class="text-sm text-gray-900 dark:text-gray-100 font-medium mb-1">{{ t('workflows.empty') }}</p>
+        <p class="text-xs text-gray-500 max-w-sm leading-relaxed mb-5">{{ t('workflows.emptyHint') }}</p>
+        <button
+          type="button"
+          @click="openCreateBlank"
+          class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors"
+        >
+          <Plus class="w-4 h-4" />
+          <span>{{ t('workflows.createTaskBtn') }}</span>
+        </button>
+      </div>
 
-      <!-- Actions Area -->
-      <div class="flex items-center justify-between sm:justify-end gap-2 sm:gap-1.5 mt-2 sm:mt-0 transition-opacity duration-200 shrink-0 sm:pl-4">
-        <div class="relative flex-1 sm:flex-none" @click.stop>
-          <button 
-            @click="task.raw.execution_mode !== 'listen' && handleRun(task)" 
-            class="w-full sm:w-auto flex justify-center items-center gap-1 px-2 py-1.5 rounded transition-colors text-xs"
-            :class="task.raw.execution_mode === 'listen' ? 'text-gray-300 dark:text-gray-700 cursor-not-allowed' : 'text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800'"
-            :title="t('tasks.executeNow')"
-            :disabled="task.raw.execution_mode === 'listen'"
+      <!-- Unified Task Cards List -->
+      <div v-else class="space-y-4 pb-20">
+        <!-- Visual Workflow Tasks -->
+        <div v-if="workflows.length > 0" class="flex flex-col gap-2.5">
+          <div
+            v-for="wf in workflows"
+            :key="wf.id"
+            @click="openEditWorkflow(wf)"
+            class="group flex flex-col lg:flex-row lg:items-center p-3.5 sm:p-4 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 hover:border-gray-300 dark:hover:border-gray-700 transition-colors gap-3 cursor-pointer"
+            :class="wf.enabled === false && formatScheduleBadge(wf).isScheduled ? 'opacity-65' : ''"
           >
-            <Play class="w-3.5 h-3.5" />
-            <span class="text-xs">{{ t('tasks.execute') }}</span>
-          </button>
-          <!-- Account selection dropdown -->
-          <div v-if="runMenuTask === task" class="absolute top-full left-0 sm:right-0 sm:left-auto mt-1 z-50 min-w-[140px] bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded shadow-lg py-1">
-            <div class="px-3 py-1.5 text-[10px] text-gray-400 font-medium uppercase tracking-wide border-b border-gray-100 dark:border-gray-800">{{ t('tasks.selectAccount') }}</div>
-            <button 
-              v-for="acc in runMenuAccounts" :key="acc"
-              @click="doRun(task, acc)"
-              class="w-full text-left px-3 py-1.5 text-xs text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors truncate"
-            >
-              {{ acc }}
-            </button>
+            <div class="flex-1 flex gap-3 min-w-0">
+              <div class="w-9 h-9 sm:w-10 sm:h-10 shrink-0 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center text-gray-600 dark:text-gray-300 self-start sm:self-center">
+                <component :is="formatScheduleBadge(wf).icon" class="w-4 h-4" stroke-width="1.6" />
+              </div>
+
+              <div class="flex-1 min-w-0 space-y-1.5">
+                <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                  <span class="text-sm font-medium text-gray-900 dark:text-gray-100 truncate max-w-full">{{ wf.name }}</span>
+
+                  <!-- Target Bot Badge -->
+                  <span
+                    v-if="formatTargetBotBadge(wf)"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 max-w-[160px] truncate"
+                  >
+                    <AtSign class="w-2.5 h-2.5 shrink-0" />
+                    <span class="truncate">{{ formatTargetBotBadge(wf).replace(/^@/, '') }}</span>
+                  </span>
+
+                  <!-- Schedule Badge -->
+                  <span
+                    class="inline-flex items-center gap-1 px-1.5 sm:px-2 py-0.5 text-[11px] font-mono border"
+                    :class="
+                      formatScheduleBadge(wf).isScheduled
+                        ? 'bg-blue-50 text-blue-700 border-blue-200/80 dark:bg-blue-900/30 dark:text-blue-300 dark:border-blue-800/50'
+                        : 'bg-gray-50 text-gray-600 border-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-700'
+                    "
+                  >
+                    {{ formatScheduleBadge(wf).text }}
+                  </span>
+
+                  <!-- Accounts Badge -->
+                  <span class="inline-flex items-center gap-1 px-1.5 sm:px-2 py-0.5 text-[11px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700">
+                    <Users class="w-3 h-3" />
+                    {{ formatAccountBadge(wf) }}
+                  </span>
+
+                  <!-- Last Run Status -->
+                  <span
+                    class="px-1.5 sm:px-2 py-0.5 text-[11px] border"
+                    :class="{
+                      'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/30 dark:text-blue-300 dark:border-blue-800/50': formatLastRun(wf).tone === 'running',
+                      'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-400 dark:border-emerald-800/50': formatLastRun(wf).tone === 'success',
+                      'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-900/30 dark:text-rose-400 dark:border-rose-800/50': formatLastRun(wf).tone === 'failed',
+                      'bg-gray-50 text-gray-500 border-gray-200 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-700': formatLastRun(wf).tone === 'idle',
+                    }"
+                  >
+                    {{ formatLastRun(wf).text }}
+                  </span>
+                </div>
+
+                <!-- Step Flow Preview -->
+                <div class="flex flex-wrap items-center gap-1 pt-0.5">
+                  <template v-for="(s, idx) in wf.steps.filter(st => st.enabled !== false)" :key="s.id">
+                    <span class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 border border-gray-200 dark:border-gray-800">
+                      <component :is="stepIcons[s.type] || Send" class="w-3 h-3" />
+                      <span>{{ t(`workflows.step.${s.type}`) }}</span>
+                      <span v-if="s.delay_after" class="text-[10px] font-mono text-gray-400">+{{ s.delay_after }}s</span>
+                    </span>
+                    <ChevronRight
+                      v-if="idx < wf.steps.filter(st => st.enabled !== false).length - 1"
+                      class="w-3 h-3 text-gray-400"
+                    />
+                  </template>
+                </div>
+              </div>
+            </div>
+
+            <!-- Actions (Responsive on Mobile) -->
+            <div @click.stop class="flex flex-wrap items-center justify-between sm:justify-end gap-1.5 pt-2.5 lg:pt-0 border-t lg:border-t-0 border-dashed border-gray-200 dark:border-gray-800 shrink-0">
+              <div class="flex items-center gap-1.5">
+                <button
+                  v-if="formatScheduleBadge(wf).isScheduled"
+                  type="button"
+                  @click="handleToggleScheduleEnabled(wf)"
+                  class="p-1.5 border transition-colors"
+                  :class="
+                    wf.enabled !== false
+                      ? 'text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800/50 hover:bg-emerald-50 dark:hover:bg-emerald-950/30'
+                      : 'text-gray-400 border-gray-200 dark:border-gray-800 hover:text-gray-700'
+                  "
+                  :title="wf.enabled !== false ? t('workflows.disableStep') : t('workflows.enableStep')"
+                >
+                  <Power class="w-3.5 h-3.5" />
+                </button>
+
+                <div class="relative">
+                  <button
+                    type="button"
+                    @click="handleRunClick(wf)"
+                    class="flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors"
+                  >
+                    <Play class="w-3.5 h-3.5" />
+                    <span>{{ wf.is_running ? t('workflows.running') : t('workflows.run') }}</span>
+                  </button>
+
+                  <div
+                    v-if="runMenuWorkflowId === wf.id"
+                    class="absolute top-full left-0 sm:right-0 sm:left-auto mt-1 z-50 min-w-[180px] bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-lg py-1"
+                  >
+                    <button
+                      type="button"
+                      @click="doRunWorkflow(wf)"
+                      class="w-full text-left px-3 py-2 text-xs font-medium text-gray-900 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800 border-b border-gray-100 dark:border-gray-800"
+                    >
+                      {{ t('workflows.runAll') }} ({{ getLinkedAccounts(wf).length }})
+                    </button>
+                    <div class="px-3 py-1 text-[10px] text-gray-400 uppercase tracking-wide">
+                      {{ t('workflows.runSingle') }}
+                    </div>
+                    <div class="max-h-48 overflow-y-auto">
+                      <button
+                        v-for="acc in getLinkedAccounts(wf)"
+                        :key="acc"
+                        type="button"
+                        @click="doRunWorkflow(wf, [acc])"
+                        class="w-full text-left px-3 py-1.5 text-xs font-mono text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 truncate"
+                      >
+                        {{ acc }}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-1">
+                <button
+                  type="button"
+                  @click="openWorkflowLogs(wf, wf.is_running)"
+                  class="flex items-center gap-1 px-2 py-1.5 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                >
+                  <FileText class="w-3.5 h-3.5" />
+                  <span>{{ t('workflows.logs') }}</span>
+                </button>
+
+                <button
+                  type="button"
+                  @click="handleDuplicateWorkflow(wf)"
+                  class="flex items-center gap-1 px-2 py-1.5 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                  :title="t('workflows.duplicate')"
+                >
+                  <Copy class="w-3.5 h-3.5" />
+                </button>
+
+                <button
+                  type="button"
+                  @click="openEditWorkflow(wf)"
+                  class="flex items-center gap-1 px-2 py-1.5 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                >
+                  <Edit2 class="w-3.5 h-3.5" />
+                  <span>{{ t('workflows.edit') }}</span>
+                </button>
+
+                <button
+                  type="button"
+                  @click="handleDeleteWorkflow(wf)"
+                  class="flex items-center gap-1 px-2 py-1.5 text-xs text-gray-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors"
+                >
+                  <Trash2 class="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
           </div>
         </div>
-        <button @click="openLogs(task)" class="flex-1 sm:flex-none flex justify-center items-center gap-1 px-2 py-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 rounded transition-colors text-xs" :title="t('tasks.viewLogs')">
-          <FileText class="w-3.5 h-3.5" />
-          <span class="text-xs">{{ t('tasks.logs') }}</span>
-        </button>
-        <button @click="openEdit(task)" class="flex-1 sm:flex-none flex justify-center items-center gap-1 px-2 py-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 rounded transition-colors text-xs" :title="t('tasks.edit')">
-          <Edit2 class="w-3.5 h-3.5" />
-          <span class="text-xs">{{ t('tasks.edit') }}</span>
-        </button>
-        <button @click="handleDelete(task)" class="flex-1 sm:flex-none flex justify-center items-center gap-1 px-2 py-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 rounded transition-colors text-xs" :title="t('tasks.delete')">
-          <Trash2 class="w-3.5 h-3.5" />
-          <span class="text-xs">{{ t('tasks.delete') }}</span>
+
+        <!-- Legacy Sign Tasks (only shown if existing old tasks exist) -->
+        <div v-if="legacyTasks.length > 0" class="space-y-2 pt-3 border-t border-dashed border-gray-200 dark:border-gray-800">
+          <div class="text-xs font-medium text-gray-500">{{ t('workflows.legacySection') }}</div>
+          <div
+            v-for="task in legacyTasks"
+            :key="task.name"
+            class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60"
+          >
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-9 h-9 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center shrink-0">
+                <Radio v-if="task.execution_mode === 'listen'" class="w-4 h-4 text-orange-500" />
+                <Shuffle v-else-if="task.execution_mode === 'range'" class="w-4 h-4 text-blue-500" />
+                <Clock v-else class="w-4 h-4 text-gray-500" />
+              </div>
+              <div class="min-w-0">
+                <div class="text-sm font-medium text-gray-900 dark:text-gray-200 truncate">{{ task.name }}</div>
+                <div class="text-[11px] font-mono text-gray-500">
+                  {{ task.execution_mode === 'listen' ? t('tasks.listenMode') : task.execution_mode === 'range' ? `${task.range_start}-${task.range_end}` : task.sign_at }}
+                </div>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                :disabled="task.execution_mode === 'listen'"
+                @click="runLegacyTask(task)"
+                class="flex items-center gap-1 px-2 py-1 text-xs text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-40"
+              >
+                <Play class="w-3.5 h-3.5" /> {{ t('tasks.execute') }}
+              </button>
+              <button
+                type="button"
+                @click="logsLegacyRunAccount = ''; logsLegacyTask = { name: task.name, raw: task }; showLegacyLogsModal = true"
+                class="flex items-center gap-1 px-2 py-1 text-xs text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"
+              >
+                <FileText class="w-3.5 h-3.5" /> {{ t('tasks.logs') }}
+              </button>
+              <button
+                type="button"
+                @click="editingLegacyTask = task; showLegacyEditModal = true"
+                class="flex items-center gap-1 px-2 py-1 text-xs text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"
+              >
+                <Edit2 class="w-3.5 h-3.5" /> {{ t('tasks.edit') }}
+              </button>
+              <button
+                type="button"
+                @click="deleteLegacyTaskItem(task)"
+                class="flex items-center gap-1 px-2 py-1 text-xs text-gray-500 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10"
+              >
+                <Trash2 class="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- FAB -->
+      <div class="fixed bottom-5 right-5 lg:bottom-8 lg:right-8 z-40">
+        <button
+          type="button"
+          @click="openCreateBlank"
+          class="w-11 h-11 flex items-center justify-center bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border border-gray-800 dark:border-gray-200 shadow-md hover:shadow-lg hover:-translate-y-0.5 active:scale-95 transition-all duration-200"
+          :title="t('workflows.createTitle')"
+        >
+          <Plus class="w-5 h-5" />
         </button>
       </div>
-    </div>
-    </div>
-    
-    <div class="fixed bottom-6 right-6 lg:bottom-8 lg:right-8 z-40 flex flex-col items-end gap-2">
-      <button 
-        @click="showAddModal = true"
-        class="w-11 h-11 flex items-center justify-center bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border border-gray-800 dark:border-gray-200 shadow-md hover:shadow-lg hover:-translate-y-0.5 active:scale-95 transition-all duration-200"
-      >
-        <Plus class="w-5 h-5" />
-      </button>
-    </div>
+    </template>
 
     <!-- Modals -->
-    <AddTaskModal :isOpen="showAddModal" @close="showAddModal = false" @success="loadTasks" />
-    <EditTaskModal :isOpen="showEditModal" :task="editingTask" @close="showEditModal = false" @success="loadTasks" />
-    <TaskLogsModal :isOpen="showLogsModal" :task="logsTask" :runAccount="logsRunAccount" @close="showLogsModal = false" />
+    <WorkflowLogsModal
+      :isOpen="showWfLogsModal"
+      :workflow="logsWorkflow"
+      :liveMode="logsLiveMode"
+      @close="showWfLogsModal = false"
+      @updated="loadAll"
+    />
+    <EditTaskModal
+      :isOpen="showLegacyEditModal"
+      :task="editingLegacyTask"
+      @close="showLegacyEditModal = false"
+      @success="loadAll"
+    />
+    <TaskLogsModal
+      :isOpen="showLegacyLogsModal"
+      :task="logsLegacyTask"
+      :runAccount="logsLegacyRunAccount"
+      @close="showLegacyLogsModal = false"
+    />
   </div>
 </template>
