@@ -34,6 +34,7 @@ import {
   Eye,
   Loader2,
   GitBranch,
+  ArrowRightLeft,
 } from 'lucide-vue-next'
 import MultiSelect from '../MultiSelect.vue'
 import ChatPickerModal from './ChatPickerModal.vue'
@@ -82,6 +83,10 @@ const name = ref('')
 const description = ref('')
 const category = ref<WorkflowCategory>('workflow')
 const targetBot = ref('')
+const targetBots = ref<string[]>([])
+const targetBotInput = ref('')
+const targetInterval = ref('2-5')
+const continueOnTargetError = ref(true)
 const autoStartTarget = ref(false)
 const accounts = ref<string[]>([])
 const selectedAccounts = ref<string[]>([])
@@ -133,7 +138,67 @@ const monitorTestResult = ref<{ matched: boolean; match_info?: { keyword: string
 
 const inspectLoading = ref(false)
 const inspectResult = ref<WorkflowInspectTargetResult | null>(null)
+const inspectTargetChoice = ref('')
 const showTestRunMenu = ref(false)
+
+const formatTargetChip = (raw: string): string => {
+  const s = (raw || '').trim()
+  if (!s) return ''
+  if (s.toLowerCase() === 'me') return locale.value === 'zh' ? '收藏夹 (me)' : 'Saved Messages (me)'
+  if (/^-?\d+$/.test(s)) return s
+  return s.replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '@').replace(/^@@+/, '@').split('?')[0]
+}
+
+const syncTargetBotPrimary = () => {
+  targetBot.value = targetBots.value[0] || ''
+  if (!targetBots.value.includes(inspectTargetChoice.value)) {
+    inspectTargetChoice.value = targetBots.value[0] || ''
+  }
+}
+
+const addTargetBotsFromRaw = (raw?: string): number => {
+  const source = raw !== undefined ? raw : targetBotInput.value
+  const items = source
+    .split(/[\r\n,，]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (!items.length) {
+    if (raw === undefined) targetBotInput.value = ''
+    return 0
+  }
+  const seen = new Set(targetBots.value.map((x) => x.toLowerCase()))
+  let added = 0
+  for (const item of items) {
+    const key = item.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    targetBots.value.push(item)
+    added++
+  }
+  if (raw === undefined) targetBotInput.value = ''
+  if (added > 0) {
+    syncTargetBotPrimary()
+    isDirty.value = true
+  }
+  return added
+}
+
+const removeTargetBot = (idx: number) => {
+  targetBots.value.splice(idx, 1)
+  syncTargetBotPrimary()
+  isDirty.value = true
+}
+
+const handleTargetInputPaste = (e: ClipboardEvent) => {
+  const pasted = e.clipboardData?.getData('text') || ''
+  if (/[\r\n,，]/.test(pasted)) {
+    e.preventDefault()
+    const added = addTargetBotsFromRaw(pasted)
+    if (added > 0) {
+      toast.info(locale.value === 'zh' ? `已批量添加 ${added} 个目标` : `Added ${added} targets`)
+    }
+  }
+}
 
 const weekdayOptions = [
   { id: 0, zh: '一', en: 'Mon' },
@@ -250,8 +315,11 @@ const openChatPicker = (
 const handleChatPicked = (values: string[]) => {
   if (!values.length) return
   const field = chatPicker.value.field
-  if (field === 'targetBot') {
-    targetBot.value = values[0]
+  if (field === 'targetBots') {
+    addTargetBotsFromRaw(values.join('\n'))
+  } else if (field === 'targetBot') {
+    targetBots.value = [values[0]]
+    syncTargetBotPrimary()
   } else if (field === 'listen_chats') {
     const existing = monitorConfig.value.listen_chats
       .split(/[\r\n,，]+/)
@@ -262,7 +330,7 @@ const handleChatPicked = (values: string[]) => {
   } else if (selectedNode.value) {
     if (field === 'node_target_chat') {
       selectedNode.value.target_chat = values[0]
-    } else if (field === 'node_target') {
+    } else if (field === 'node_target' || field === 'node_switch_target') {
       selectedNode.value.target = values[0]
     } else if (field === 'node_targets') {
       const existing = (selectedNode.value.targets || '')
@@ -305,7 +373,21 @@ const runMonitorPreviewTest = async () => {
 }
 
 const handleInspectTarget = async () => {
-  const effectiveTarget = (selectedNode.value?.target || targetBot.value || '').trim()
+  const nodeOverride = (selectedNode.value?.target || '').trim()
+  const switched = selectedNode.value ? effectiveTargetByNodeId.value[selectedNode.value.id] || '' : ''
+  const defaultPrimary = targetBots.value[0] || targetBot.value.trim()
+  const useChoice =
+    !nodeOverride &&
+    targetBots.value.length > 1 &&
+    switched.toLowerCase() === defaultPrimary.toLowerCase() &&
+    inspectTargetChoice.value
+  const effectiveTarget = (
+    nodeOverride ||
+    (useChoice ? inspectTargetChoice.value : switched) ||
+    inspectTargetChoice.value ||
+    defaultPrimary ||
+    targetBotInput.value
+  ).trim()
   if (!effectiveTarget) {
     toast.error(locale.value === 'zh' ? '请先在触发节点设置目标机器人或填写覆盖目标' : 'Please set target bot first')
     return
@@ -415,6 +497,18 @@ const starterScenarios = computed<StarterScenario[]>(() => {
           { ...createDefaultNode('click_button', 296, 140), button_text: '签到' },
           createDefaultNode('verify_group', 296 + COL_GAP, 140),
           createDefaultNode('check_result', 296 + COL_GAP * 2, 140),
+        ],
+      },
+      {
+        id: 'sched_multi_bot',
+        titleZh: '多机器人一条龙签到',
+        titleEn: 'Multi-Bot Chain Check-in',
+        descZh: '先操作第 1 个 Bot → 切换目标到第 2 个 Bot → 继续执行不同步骤',
+        descEn: 'Run step on Bot A -> Switch Target to Bot B -> Continue workflow',
+        buildSteps: () => [
+          { ...createDefaultNode('click_button', 296, 140), button_text: '签到' },
+          createDefaultNode('switch_target', 296 + COL_GAP, 140),
+          { ...createDefaultNode('click_button', 296 + COL_GAP * 2, 140), button_text: '签到' },
         ],
       },
     ]
@@ -607,12 +701,20 @@ const allNodeMetas: NodeMeta[] = [
     hintZh: '按上一步回复关键词决定继续执行或跳过后续（如已签到直接结束）',
     hintEn: 'Continue or stop early based on reply/message keywords',
   },
+  {
+    type: 'switch_target',
+    icon: ArrowRightLeft,
+    colorBar: 'bg-gray-900 dark:bg-gray-200',
+    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    hintZh: '切换到另一个机器人、群组或频道，后续节点自动针对新目标执行',
+    hintEn: 'Switch to another bot, group, or channel for subsequent steps',
+  },
 ]
 
 const nodePalette = computed<NodeMeta[]>(() => {
   const order: WorkflowStepType[] = isMonitorMode.value
-    ? ['forward_message', 'push_notify', 'reply_message', 'ai_reply', 'condition', 'click_button', 'send_message', 'join_chat']
-    : ['click_button', 'send_message', 'verify_group', 'join_chat', 'check_result', 'condition', 'push_notify', 'forward_message']
+    ? ['forward_message', 'push_notify', 'reply_message', 'ai_reply', 'condition', 'switch_target', 'click_button', 'send_message', 'join_chat']
+    : ['click_button', 'send_message', 'switch_target', 'verify_group', 'join_chat', 'check_result', 'condition', 'push_notify', 'forward_message']
   return order.map((tp) => allNodeMetas.find((m) => m.type === tp)!).filter(Boolean)
 })
 
@@ -742,6 +844,13 @@ const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140): WorkflowSt
         on_match: 'stop_success',
         target: '',
       }
+    case 'switch_target':
+      return {
+        ...base,
+        target: '',
+        auto_start: false,
+        wait_reply_seconds: 2,
+      }
     case 'wait':
       return { ...base, seconds: '2' }
   }
@@ -798,6 +907,40 @@ const nodeStepIndex = computed(() => {
     map[n.id] = idx + 1
   })
   return map
+})
+
+const effectiveTargetByNodeId = computed(() => {
+  const map: Record<string, string> = {}
+  let active = (targetBots.value[0] || targetBot.value || '').trim()
+  for (const n of orderedNodes.value) {
+    if (n.type === 'switch_target') {
+      const next = (n.target || '').trim()
+      if (next) active = next
+      map[n.id] = active
+    } else {
+      map[n.id] = (n.target || '').trim() || active
+    }
+  }
+  return map
+})
+
+const nodeTargetBadge = (node: WorkflowStep): string => {
+  if (node.type === 'switch_target' || node.type === 'push_notify' || node.type === 'wait') return ''
+  const defaultStart = (targetBots.value[0] || targetBot.value || '').trim().toLowerCase()
+  const eff = (effectiveTargetByNodeId.value[node.id] || '').trim()
+  if (!eff) return ''
+  const explicitOverride = Boolean((node.target || '').trim())
+  if (!explicitOverride && eff.toLowerCase() === defaultStart) return ''
+  return formatTargetChip(eff)
+}
+
+const showInspectTargetSelector = computed(() => {
+  if (targetBots.value.length <= 1) return false
+  if (!selectedNode.value) return false
+  if ((selectedNode.value.target || '').trim()) return false
+  const defaultPrimary = (targetBots.value[0] || '').trim().toLowerCase()
+  const eff = (effectiveTargetByNodeId.value[selectedNode.value.id] || '').trim().toLowerCase()
+  return !eff || eff === defaultPrimary
 })
 
 const fitView = () => {
@@ -863,7 +1006,18 @@ const initCanvas = async () => {
   if (props.workflow) {
     name.value = props.workflow.name || ''
     description.value = props.workflow.description || ''
-    targetBot.value = props.workflow.target_bot || ''
+    const initialTargets =
+      Array.isArray(props.workflow.target_bots) && props.workflow.target_bots.length > 0
+        ? [...props.workflow.target_bots]
+        : props.workflow.target_bot
+          ? [props.workflow.target_bot]
+          : []
+    targetBots.value = initialTargets
+    targetBot.value = initialTargets[0] || ''
+    targetBotInput.value = ''
+    targetInterval.value = props.workflow.target_interval || '2-5'
+    continueOnTargetError.value = props.workflow.continue_on_target_error !== false
+    inspectTargetChoice.value = initialTargets[0] || ''
     autoStartTarget.value = Boolean(props.workflow.auto_start_target)
     accountInterval.value = props.workflow.account_interval || '2-5'
     triggerMode.value = props.workflow.trigger_mode || 'manual'
@@ -919,7 +1073,12 @@ const initCanvas = async () => {
     category.value = initCat
     name.value = ''
     description.value = ''
+    targetBots.value = []
     targetBot.value = ''
+    targetBotInput.value = ''
+    targetInterval.value = '2-5'
+    continueOnTargetError.value = true
+    inspectTargetChoice.value = ''
     autoStartTarget.value = false
     accountInterval.value = '2-5'
     triggerMode.value =
@@ -975,7 +1134,7 @@ const handleEditorKeydown = (e: KeyboardEvent) => {
 }
 
 watch(
-  [name, description, targetBot, autoStartTarget, triggerMode, scheduleTime, rangeStart, rangeEnd, scheduleDays, scheduleEnabled, monitorConfig, nodes, edges],
+  [name, description, targetBot, targetBots, targetInterval, continueOnTargetError, autoStartTarget, triggerMode, scheduleTime, rangeStart, rangeEnd, scheduleDays, scheduleEnabled, monitorConfig, nodes, edges],
   () => {
     if (!hydrating.value) {
       isDirty.value = true
@@ -1393,6 +1552,12 @@ const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolea
       const act = node.on_match === 'continue' ? '命中才继续' : '命中即跳过'
       return { text: `${act}: ${kws}`, needsConfig: false }
     }
+    case 'switch_target': {
+      const tgt = (node.target || '').trim()
+      if (!tgt) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
+      const label = formatTargetChip(tgt)
+      return { text: node.auto_start ? `切到 ${label} + /start` : `切到 ${label}`, needsConfig: false }
+    }
     case 'wait':
       return { text: `等 ${node.seconds || '2'} 秒`, needsConfig: false }
   }
@@ -1405,9 +1570,15 @@ const triggerTargetDisplay = computed(() => {
     const first = kws.split(/[\n,，]+/).map((s) => s.trim()).filter(Boolean)
     return first.length > 1 ? `监控: ${first[0]} 等 ${first.length} 词` : `监控: ${first[0]}`
   }
-  const raw = targetBot.value.trim()
-  if (!raw) return locale.value === 'zh' ? '点击设置目标机器人' : 'Click to set target bot'
-  return raw.replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '@').replace(/^@@+/, '@').split('?')[0]
+  if (targetBots.value.length > 1) {
+    const first = formatTargetChip(targetBots.value[0])
+    return locale.value === 'zh'
+      ? `${first} 等 ${targetBots.value.length} 个目标`
+      : `${first} +${targetBots.value.length - 1} more`
+  }
+  const raw = (targetBots.value[0] || targetBotInput.value || targetBot.value || '').trim()
+  if (!raw) return locale.value === 'zh' ? '点击设置目标机器人 / 群' : 'Click to set target bot/chat'
+  return formatTargetChip(raw)
 })
 
 const triggerScheduleLabel = computed(() => {
@@ -1447,6 +1618,11 @@ const selectTriggerMode = (mode: WorkflowTriggerMode) => {
 const submit = async (runAfter: boolean, testAccounts?: string[]) => {
   showTestRunMenu.value = false
   errorMsg.value = ''
+  // Auto-flush any target typed into the input box so beginners don't lose it if they forgot to press Enter
+  if (triggerMode.value !== 'monitor' && targetBotInput.value.trim()) {
+    addTargetBotsFromRaw()
+  }
+  syncTargetBotPrimary()
   const ordered = getOrderedNodes()
   if (ordered.length === 0) {
     errorMsg.value = t('workflows.noStepsWarning')
@@ -1478,10 +1654,17 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
       const firstKw = monitorConfig.value.keywords.split(/[\n,，]+/).map((s) => s.trim()).filter(Boolean)[0] || ''
       name.value = firstKw ? `监控_${firstKw.slice(0, 16)}` : `监控_${new Date().toLocaleTimeString('en-GB', { hour12: false })}`
     } else {
-      const rawTarget = targetBot.value.trim()
+      const rawTarget = (targetBots.value[0] || targetBot.value || '').trim()
       if (rawTarget) {
         const cleaned = rawTarget.replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '').split('?')[0].replace(/^@/, '')
-        name.value = cleaned ? `${cleaned} 任务` : `任务_${new Date().toLocaleTimeString('en-GB', { hour12: false })}`
+        if (cleaned) {
+          name.value =
+            targetBots.value.length > 1
+              ? `${cleaned} 等${targetBots.value.length}目标`
+              : `${cleaned} 任务`
+        } else {
+          name.value = `任务_${new Date().toLocaleTimeString('en-GB', { hour12: false })}`
+        }
       } else {
         name.value = `任务_${new Date().toLocaleTimeString('en-GB', { hour12: false })}`
       }
@@ -1500,7 +1683,10 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
     name: name.value.trim(),
     description: description.value.trim(),
     category: finalCategory,
-    target_bot: targetBot.value.trim(),
+    target_bot: targetBots.value[0] || '',
+    target_bots: [...targetBots.value],
+    target_interval: targetInterval.value.trim() || '2-5',
+    continue_on_target_error: continueOnTargetError.value,
     auto_start_target: autoStartTarget.value,
     account_names: allAccountsMode.value ? ['*'] : selectedAccounts.value,
     account_interval: accountInterval.value.trim() || '2-5',
@@ -1729,6 +1915,13 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     class="w-1.5 h-1.5 rounded-full shrink-0"
                     :class="getNodeSummary(node).needsConfig ? 'bg-amber-500' : 'bg-emerald-500'"
                   ></span>
+                  <span
+                    v-if="nodeTargetBadge(node)"
+                    class="px-1 py-0 text-[9px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 truncate max-w-[90px]"
+                    :title="effectiveTargetByNodeId[node.id]"
+                  >
+                    {{ nodeTargetBadge(node) }}
+                  </span>
                 </div>
                 <div
                   class="text-[11px] truncate mt-0.5 font-mono"
@@ -1973,10 +2166,19 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           >
             <div class="absolute left-0 top-0 bottom-0 w-1" :class="getMeta(node.type).colorBar"></div>
 
-            <!-- Step Number Badge -->
-            <span class="absolute -top-2 left-2.5 px-1.5 py-0 text-[10px] font-mono font-semibold bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 border border-gray-200 dark:border-gray-700">
-              {{ nodeStepIndex[node.id] || '' }}
-            </span>
+            <!-- Step Number Badge + Optional Switched Target Badge -->
+            <div class="absolute -top-2 left-2.5 flex items-center gap-1">
+              <span class="px-1.5 py-0 text-[10px] font-mono font-semibold bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 border border-gray-200 dark:border-gray-700">
+                {{ nodeStepIndex[node.id] || '' }}
+              </span>
+              <span
+                v-if="nodeTargetBadge(node)"
+                class="px-1.5 py-0 text-[9px] font-mono bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-300 border border-gray-300 dark:border-gray-700 truncate max-w-[110px]"
+                :title="effectiveTargetByNodeId[node.id]"
+              >
+                {{ nodeTargetBadge(node) }}
+              </span>
+            </div>
 
             <!-- Left Input Port -->
             <div
@@ -2432,27 +2634,90 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               </div>
             </template>
 
-            <!-- Scheduled / Manual Target Bot & Time Pickers -->
+            <!-- Scheduled / Manual Target Bots (Single or Multi-Target Batch) & Time Pickers -->
             <template v-else>
-              <div class="space-y-1.5 pt-2 border-t border-gray-100 dark:border-gray-800/60">
+              <div class="space-y-2 pt-2 border-t border-gray-100 dark:border-gray-800/60">
                 <div class="flex items-center justify-between gap-2">
-                  <label class="text-xs font-medium text-gray-700 dark:text-gray-300">{{ t('workflows.targetBot') }}</label>
+                  <label class="text-xs font-medium text-gray-700 dark:text-gray-300">
+                    {{ locale === 'zh' ? '目标机器人 / 群组（支持多个）' : 'Target Bots / Chats (Multi)' }}
+                  </label>
                   <button
                     type="button"
-                    @click="openChatPicker('targetBot', { title: locale === 'zh' ? '选择目标机器人 / 群组' : 'Pick Target Bot / Chat' })"
-                    class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900"
+                    @click="openChatPicker('targetBots', { multi: true, allowMe: true, title: locale === 'zh' ? '选择目标机器人 / 群组（可多选）' : 'Pick Target Bots / Chats' })"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900 shrink-0"
                   >
                     <ListChecks class="w-3 h-3" />
-                    <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
+                    <span>{{ locale === 'zh' ? '选会话(可多选)' : 'Pick Multi' }}</span>
                   </button>
                 </div>
-                <input
-                  v-model="targetBot"
-                  :placeholder="t('workflows.targetBotPlaceholder')"
-                  class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
-                />
-                <p class="text-[10px] text-gray-500 leading-relaxed">{{ t('workflows.targetBotHint') }}</p>
-                <label class="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none pt-1">
+
+                <!-- Added Target Chips -->
+                <div v-if="targetBots.length > 0" class="flex flex-wrap gap-1.5">
+                  <span
+                    v-for="(tb, tbIdx) in targetBots"
+                    :key="`tb_${tbIdx}_${tb}`"
+                    class="inline-flex items-center gap-1 max-w-full px-2 py-1 text-[11px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-gray-200 border border-gray-200 dark:border-gray-700"
+                    :title="tb"
+                  >
+                    <span class="text-[10px] text-gray-400">{{ tbIdx + 1 }}.</span>
+                    <span class="truncate max-w-[165px]">{{ formatTargetChip(tb) }}</span>
+                    <button
+                      type="button"
+                      @click="removeTargetBot(tbIdx)"
+                      class="text-gray-400 hover:text-rose-500 shrink-0"
+                      :aria-label="locale === 'zh' ? '移除目标' : 'Remove target'"
+                    >
+                      <X class="w-3 h-3" />
+                    </button>
+                  </span>
+                </div>
+
+                <!-- Quick Add Input (Enter or Button or Multi-line Paste) -->
+                <div class="flex gap-1.5">
+                  <input
+                    v-model="targetBotInput"
+                    @keydown.enter.prevent="addTargetBotsFromRaw()"
+                    @paste="handleTargetInputPaste"
+                    :placeholder="locale === 'zh' ? '输入 @bot / t.me链接 / 群ID，回车添加' : 'Enter @bot / t.me link / ID, Enter to add'"
+                    class="flex-1 min-w-0 h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                  />
+                  <button
+                    type="button"
+                    @click="addTargetBotsFromRaw()"
+                    :disabled="!targetBotInput.trim()"
+                    class="h-9 px-2.5 text-xs border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-200 hover:border-gray-500 shrink-0 disabled:opacity-40"
+                  >
+                    {{ locale === 'zh' ? '添加' : 'Add' }}
+                  </button>
+                </div>
+
+                <p class="text-[10px] text-gray-500 leading-relaxed">
+                  {{ locale === 'zh' ? '填 1 个即单目标执行；填多个将自动依次执行同一套步骤（也可粘贴多行批量添加）。若各群步骤不同，请在画布中加「切换目标」节点。' : 'Add 1 for single target, or multiple to run the same steps across all targets sequentially. For different steps per bot, add a Switch Target node.' }}
+                </p>
+
+                <!-- Multi-target batch options (only shown when >1 targets are configured) -->
+                <div
+                  v-if="targetBots.length > 1"
+                  class="p-2.5 bg-gray-50/80 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 space-y-2"
+                >
+                  <div class="text-[11px] font-medium text-gray-700 dark:text-gray-300">
+                    {{ locale === 'zh' ? `批量轮询模式：依次对以上 ${targetBots.length} 个目标执行画布步骤` : `Batch mode: run canvas steps for all ${targetBots.length} targets` }}
+                  </div>
+                  <div class="space-y-1">
+                    <label class="text-[11px] text-gray-500">{{ locale === 'zh' ? '目标间随机间隔 (秒)' : 'Delay Between Targets (s)' }}</label>
+                    <input
+                      v-model="targetInterval"
+                      placeholder="2-5"
+                      class="w-full h-8 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                    />
+                  </div>
+                  <label class="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none">
+                    <input type="checkbox" v-model="continueOnTargetError" class="mt-0.5 accent-gray-900 dark:accent-gray-100" />
+                    <span class="leading-snug">{{ locale === 'zh' ? '某个目标失败时，继续执行下一个目标' : 'Continue next target if one fails' }}</span>
+                  </label>
+                </div>
+
+                <label class="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none pt-0.5">
                   <input type="checkbox" v-model="autoStartTarget" class="mt-0.5 accent-gray-900 dark:accent-gray-100" />
                   <span class="leading-snug">{{ t('workflows.autoStartTarget') }}</span>
                 </label>
@@ -2654,16 +2919,26 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               <div class="space-y-1.5">
                 <div class="flex items-center justify-between gap-2">
                   <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.field.buttonText') }}</label>
-                  <button
-                    type="button"
-                    @click="handleInspectTarget"
-                    :disabled="inspectLoading"
-                    class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900 disabled:opacity-50"
-                  >
-                    <Loader2 v-if="inspectLoading" class="w-3 h-3 animate-spin" />
-                    <Eye v-else class="w-3 h-3" />
-                    <span>{{ locale === 'zh' ? '读取最新按钮' : 'Inspect Buttons' }}</span>
-                  </button>
+                  <div class="flex items-center gap-1">
+                    <select
+                      v-if="showInspectTargetSelector"
+                      v-model="inspectTargetChoice"
+                      class="h-6 max-w-[100px] px-1 text-[10px] font-mono border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 outline-none"
+                      :title="locale === 'zh' ? '选择要读取哪个目标的按钮' : 'Target to inspect'"
+                    >
+                      <option v-for="tb in targetBots" :key="`icb_${tb}`" :value="tb">{{ formatTargetChip(tb) }}</option>
+                    </select>
+                    <button
+                      type="button"
+                      @click="handleInspectTarget"
+                      :disabled="inspectLoading"
+                      class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900 disabled:opacity-50 shrink-0"
+                    >
+                      <Loader2 v-if="inspectLoading" class="w-3 h-3 animate-spin" />
+                      <Eye v-else class="w-3 h-3" />
+                      <span>{{ locale === 'zh' ? '读取最新按钮' : 'Inspect Buttons' }}</span>
+                    </button>
+                  </div>
                 </div>
                 <input
                   v-model="selectedNode.button_text"
@@ -2930,16 +3205,26 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
               <div class="flex items-center justify-between gap-2">
                 <span class="text-[11px] text-gray-500">{{ locale === 'zh' ? '不确定机器人回复文案？可读取参考' : 'Preview recent bot replies' }}</span>
-                <button
-                  type="button"
-                  @click="handleInspectTarget"
-                  :disabled="inspectLoading"
-                  class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900 disabled:opacity-50"
-                >
-                  <Loader2 v-if="inspectLoading" class="w-3 h-3 animate-spin" />
-                  <Eye v-else class="w-3 h-3" />
-                  <span>{{ locale === 'zh' ? '读取最新回复' : 'Inspect' }}</span>
-                </button>
+                <div class="flex items-center gap-1 shrink-0">
+                  <select
+                    v-if="showInspectTargetSelector"
+                    v-model="inspectTargetChoice"
+                    class="h-6 max-w-[96px] px-1 text-[10px] font-mono border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 outline-none"
+                    :title="locale === 'zh' ? '选择要读取哪个目标的回复' : 'Target to inspect'"
+                  >
+                    <option v-for="tb in targetBots" :key="`icr_${tb}`" :value="tb">{{ formatTargetChip(tb) }}</option>
+                  </select>
+                  <button
+                    type="button"
+                    @click="handleInspectTarget"
+                    :disabled="inspectLoading"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900 disabled:opacity-50"
+                  >
+                    <Loader2 v-if="inspectLoading" class="w-3 h-3 animate-spin" />
+                    <Eye v-else class="w-3 h-3" />
+                    <span>{{ locale === 'zh' ? '读取最新回复' : 'Inspect' }}</span>
+                  </button>
+                </div>
               </div>
 
               <div v-if="inspectResult?.messages?.length" class="p-2 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 space-y-1.5 max-h-36 overflow-y-auto">
@@ -3261,6 +3546,47 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   <option value="stop_success">{{ locale === 'zh' ? '跳过后续节点，直接标记成功结束' : 'Skip remaining steps & finish OK' }}</option>
                   <option value="continue">{{ locale === 'zh' ? '继续执行后续节点（不满足则跳过）' : 'Continue only when matched' }}</option>
                 </select>
+              </div>
+            </template>
+
+            <!-- 11. switch_target (Multi-Bot / Multi-Group Chaining) -->
+            <template v-else-if="selectedNode.type === 'switch_target'">
+              <p class="text-[11px] text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 p-2.5 leading-relaxed">
+                {{ locale === 'zh' ? '执行到这里后，把后续所有节点的默认目标切换为新的机器人、群组或频道（例如先在 @bot_a 签到，再切到 @bot_b 领奖励）。' : 'Switches the active bot, group, or channel for all subsequent nodes.' }}
+              </p>
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <label class="text-xs font-medium text-gray-600 dark:text-gray-400">
+                    {{ locale === 'zh' ? '切换到目标机器人 / 群组' : 'New Target Bot / Chat' }}
+                  </label>
+                  <button
+                    type="button"
+                    @click="openChatPicker('node_switch_target', { allowMe: true, title: locale === 'zh' ? '选择要切换的目标会话' : 'Pick Target to Switch To' })"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900"
+                  >
+                    <ListChecks class="w-3 h-3" />
+                    <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
+                  </button>
+                </div>
+                <input
+                  v-model="selectedNode.target"
+                  :placeholder="locale === 'zh' ? '@用户名 / https://t.me/xxx_bot / 群ID / me' : '@username / t.me link / chat ID / me'"
+                  class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                />
+              </div>
+              <label class="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none">
+                <input type="checkbox" v-model="selectedNode.auto_start" class="mt-0.5 accent-gray-900 dark:accent-gray-100" />
+                <span class="leading-snug">{{ locale === 'zh' ? '切换后自动发送 /start（适用于需要激活菜单的 Bot）' : 'Auto-send /start after switching' }}</span>
+              </label>
+              <div v-if="selectedNode.auto_start" class="space-y-1">
+                <label class="text-[11px] text-gray-500">{{ t('workflows.field.waitReply') }}</label>
+                <input
+                  v-model.number="selectedNode.wait_reply_seconds"
+                  type="number"
+                  min="0"
+                  max="30"
+                  class="w-full h-8 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 outline-none"
+                />
               </div>
             </template>
 

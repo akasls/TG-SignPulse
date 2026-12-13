@@ -48,6 +48,9 @@ class WorkflowCreate(BaseModel):
     account_names: List[str] = Field(default_factory=lambda: ["*"], description="Target accounts or ['*']")
     account_interval: str = Field("2-5", description="Delay between accounts (seconds or min-max)")
     target_bot: str = Field("", description="Default target bot/chat URL or @username")
+    target_bots: Optional[List[str]] = Field(default=None, description="Multiple target bots/chats for batch execution")
+    target_interval: str = Field("2-5", description="Delay between targets when multiple targets are configured")
+    continue_on_target_error: bool = Field(True, description="Continue to next target if one target fails")
     auto_start_target: bool = Field(False, description="Send /start automatically to target_bot before steps")
     trigger_mode: str = Field("manual", description="manual | daily | range | monitor")
     schedule_time: str = Field("08:00", description="HH:MM for daily mode")
@@ -68,6 +71,9 @@ class WorkflowUpdate(BaseModel):
     account_names: Optional[List[str]] = None
     account_interval: Optional[str] = None
     target_bot: Optional[str] = None
+    target_bots: Optional[List[str]] = None
+    target_interval: Optional[str] = None
+    continue_on_target_error: Optional[bool] = None
     auto_start_target: Optional[bool] = None
     trigger_mode: Optional[str] = None
     schedule_time: Optional[str] = None
@@ -197,6 +203,9 @@ async def create_workflow(
             account_names=payload.account_names,
             account_interval=payload.account_interval,
             target_bot=payload.target_bot,
+            target_bots=payload.target_bots,
+            target_interval=payload.target_interval,
+            continue_on_target_error=payload.continue_on_target_error,
             auto_start_target=payload.auto_start_target,
             steps=payload.steps,
             edges=payload.edges,
@@ -249,6 +258,9 @@ async def update_workflow(
             account_names=payload.account_names,
             account_interval=payload.account_interval,
             target_bot=payload.target_bot,
+            target_bots=payload.target_bots,
+            target_interval=payload.target_interval,
+            continue_on_target_error=payload.continue_on_target_error,
             auto_start_target=payload.auto_start_target,
             steps=payload.steps,
             edges=payload.edges,

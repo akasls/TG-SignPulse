@@ -1297,3 +1297,183 @@ async def test_security_hardening_totp_jwt_revocation_media_ssrf_and_ratelimit(t
     assert wf_service.delete_workflow(wf1["id"]) is True
     await asyncio.sleep(0)
     assert dummy_retry.cancelled() is True
+
+
+@pytest.mark.asyncio
+async def test_multi_target_batch_and_switch_target_workflow(tmp_path, monkeypatch):
+    from backend.services import workflows as wf_mod
+
+    class _FakeMultiTargetClient:
+        def __init__(self):
+            self.start_count = 0
+            self.stop_count = 0
+            self.sent: list[tuple[Any, str]] = []
+            self._msg_id = 100
+            self._chat_ids = {
+                "bot_a": 1001,
+                "bot_b": 1002,
+                "bot_c": 1003,
+            }
+            self._replies = {
+                1001: "签到成功，当前积分: 100",
+                1002: "系统维护失败",
+                1003: "签到成功，当前积分: 300",
+            }
+
+        async def __aenter__(self):
+            await self.start()
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            await self.stop()
+            return False
+
+        async def start(self):
+            self.start_count += 1
+
+        async def stop(self):
+            self.stop_count += 1
+
+        async def get_chat(self, peer):
+            key = str(peer).lstrip("@").lower()
+            cid = self._chat_ids.get(key, 1099)
+            return SimpleNamespace(id=cid, username=key, title=key)
+
+        async def send_message(self, chat_id, text, **kwargs):
+            self._msg_id += 1
+            if chat_id == 1002 and text == "/checkin":
+                raise RuntimeError("bot_b timeout")
+            self.sent.append((chat_id, text))
+            return SimpleNamespace(id=self._msg_id, text=text)
+
+        async def get_chat_history(self, chat_id, limit=5):
+            txt = self._replies.get(chat_id, "ok")
+            yield SimpleNamespace(
+                id=self._msg_id + 1,
+                text=txt,
+                caption="",
+                from_user=SimpleNamespace(id=chat_id, is_self=False, is_bot=True),
+                outgoing=False,
+            )
+
+    fake_client = _FakeMultiTargetClient()
+    wf_service = WorkflowService(client_factory=lambda _acc: fake_client)
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: (tmp_path / "wf_multi"))
+    (tmp_path / "wf_multi").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    client, headers = _FakeAuthFixture.build_client()
+
+    # 1. Create multi-target batch workflow via API
+    create_res = client.post(
+        "/api/workflows",
+        json={
+            "name": "多目标批量签到",
+            "category": "scheduled",
+            "trigger_mode": "daily",
+            "target_bots": ["@bot_a", "https://t.me/bot_b", "@bot_c", "@BOT_A"],
+            "target_interval": "0",
+            "continue_on_target_error": True,
+            "account_names": ["acc1"],
+            "steps": [
+                {"type": "send_message", "text": "/checkin", "wait_reply_seconds": 0},
+                {
+                    "type": "check_result",
+                    "success_keywords": "签到成功",
+                    "failure_keywords": "失败",
+                    "extract_regex": r"积分[:：]\s*(\d+)",
+                    "wait_timeout": 1,
+                },
+            ],
+        },
+        headers=headers,
+    )
+    assert create_res.status_code == 201
+    wf = create_res.json()
+    assert wf["target_bot"] == "@bot_a"
+    assert wf["target_bots"] == ["@bot_a", "https://t.me/bot_b", "@bot_c"]
+    assert wf["target_interval"] == "0"
+    assert wf["continue_on_target_error"] is True
+
+    # 2. Export & duplicate preserve multi-target fields
+    exported = wf_service.export_single_workflow(wf["id"])
+    assert exported is not None
+    assert exported["target_bots"] == ["@bot_a", "https://t.me/bot_b", "@bot_c"]
+    assert exported["target_interval"] == "0"
+    assert exported["continue_on_target_error"] is True
+
+    dup = wf_service.duplicate_workflow(wf["id"])
+    assert dup is not None
+    assert dup["target_bots"] == ["@bot_a", "https://t.me/bot_b", "@bot_c"]
+
+    # 3. Execute batch multi-target workflow: middle target fails, others still succeed
+    logs: list[str] = []
+    ok, err_msg, completed, extracted = await wf_service._execute_for_account(
+        account_name="acc1",
+        workflow=wf,
+        steps=wf["steps"],
+        log_fn=logs.append,
+    )
+    assert fake_client.start_count == 1
+    assert fake_client.stop_count == 1
+    assert ok is False  # 1 of 3 failed
+    assert "2/3 目标成功" in err_msg
+    assert (1001, "/checkin") in fake_client.sent
+    assert (1003, "/checkin") in fake_client.sent
+    assert "@bot_a: 100" in extracted
+    assert "@bot_c: 300" in extracted
+
+    # 4. Execute switch_target chained workflow (different bots in one workflow)
+    fake_client.sent.clear()
+    chain_wf = wf_service.create_workflow(
+        name="多Bot串联",
+        category="workflow",
+        trigger_mode="manual",
+        target_bot="@bot_a",
+        account_names=["acc1"],
+        steps=[
+            {"type": "send_message", "text": "/step_a", "wait_reply_seconds": 0},
+            {"type": "switch_target", "target": "@bot_c", "auto_start": True, "wait_reply_seconds": 0},
+            {"type": "send_message", "text": "/step_c", "wait_reply_seconds": 0},
+        ],
+    )
+    chain_logs: list[str] = []
+    ok2, err2, completed2, _ = await wf_service._execute_for_account(
+        account_name="acc1",
+        workflow=chain_wf,
+        steps=chain_wf["steps"],
+        log_fn=chain_logs.append,
+    )
+    assert ok2 is True, err2
+    assert completed2 == 3
+    assert fake_client.sent == [
+        (1001, "/step_a"),
+        (1003, "/start"),
+        (1003, "/step_c"),
+    ]
+
+    # 5. Legacy multi-chat SignTask migration inserts switch_target between chats
+    migrated = wf_service.migrate_legacy_sign_task(
+        {
+            "name": "old_multi_chat",
+            "execution_mode": "fixed",
+            "sign_at": "0 8 * * *",
+            "account_names": ["acc1"],
+            "chats": [
+                {
+                    "chat_id": -100111,
+                    "actions": [{"action": 1, "text": "/sign1"}],
+                },
+                {
+                    "chat_id": -100222,
+                    "actions": [{"action": 1, "text": "/sign2"}],
+                },
+            ],
+        }
+    )
+    assert migrated["target_bot"] == "-100111"
+    assert migrated["target_bots"] == ["-100111"]
+    step_types = [s["type"] for s in migrated["steps"]]
+    assert step_types == ["send_message", "switch_target", "send_message"]
+    assert migrated["steps"][1]["target"] == "-100222"
+    assert migrated["steps"][2].get("target", "") == ""

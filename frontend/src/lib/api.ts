@@ -1013,6 +1013,7 @@ export type WorkflowStepType =
   | "click_button"
   | "check_result"
   | "condition"
+  | "switch_target"
   | "wait"
   | "forward_message"
   | "push_notify"
@@ -1097,6 +1098,8 @@ export interface WorkflowStep {
   operator?: "contains" | "not_contains" | "regex";
   keywords?: string;
   on_match?: "continue" | "stop_success";
+  // switch_target
+  auto_start?: boolean;
   // wait (legacy)
   seconds?: string;
 }
@@ -1120,6 +1123,9 @@ export interface WorkflowItem {
   description: string;
   category?: WorkflowCategory;
   target_bot?: string;
+  target_bots?: string[];
+  target_interval?: string;
+  continue_on_target_error?: boolean;
   auto_start_target?: boolean;
   account_names: string[];
   account_interval: string;
@@ -1198,6 +1204,9 @@ export interface SaveWorkflowPayload {
   description?: string;
   category?: WorkflowCategory;
   target_bot?: string;
+  target_bots?: string[];
+  target_interval?: string;
+  continue_on_target_error?: boolean;
   auto_start_target?: boolean;
   account_names: string[];
   account_interval?: string;

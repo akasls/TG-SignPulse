@@ -205,6 +205,7 @@ const stepIcons: Record<WorkflowStepType, any> = {
   send_message: Send,
   check_result: CheckCircle2,
   condition: GitBranch,
+  switch_target: ArrowRightLeft,
   forward_message: Forward,
   push_notify: Bell,
   reply_message: Reply,
@@ -251,6 +252,8 @@ const visibleWorkflows = computed(() => {
       wf.name,
       wf.description || '',
       wf.target_bot || '',
+      ...(wf.target_bots || []),
+      ...(wf.steps || []).map((s) => s.target || ''),
       wf.monitor_config?.keywords || '',
       wf.monitor_config?.listen_chats || '',
       ...(wf.account_names || []),
@@ -353,6 +356,38 @@ const formatAccountBadge = (wf: WorkflowItem): string => {
   return `${wf.account_names.length} ${t('workflows.accountsCount')}`
 }
 
+const cleanTargetDisplay = (raw: string): string => {
+  const s = (raw || '').trim()
+  if (!s) return ''
+  if (s.toLowerCase() === 'me') return 'me'
+  if (/^-?\d+$/.test(s)) return s
+  return s.replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '@').replace(/^@@+/, '@').split('?')[0]
+}
+
+const collectWorkflowTargets = (wf: WorkflowItem): string[] => {
+  const list: string[] = []
+  const seen = new Set<string>()
+  const push = (v?: string) => {
+    const c = cleanTargetDisplay(v || '')
+    if (!c) return
+    const key = c.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    list.push(c)
+  }
+  if (Array.isArray(wf.target_bots) && wf.target_bots.length > 0) {
+    wf.target_bots.forEach((b) => push(b))
+  } else if (wf.target_bot) {
+    push(wf.target_bot)
+  }
+  for (const s of wf.steps || []) {
+    if (s.enabled !== false && s.type === 'switch_target' && s.target) {
+      push(s.target)
+    }
+  }
+  return list
+}
+
 const formatTargetBotBadge = (wf: WorkflowItem): string => {
   if (wf.trigger_mode === 'monitor') {
     const kws = (wf.monitor_config?.keywords || '').trim()
@@ -360,9 +395,14 @@ const formatTargetBotBadge = (wf: WorkflowItem): string => {
     const parts = kws.split(/[\n,，]+/).map((s) => s.trim()).filter(Boolean)
     return parts.length > 1 ? `${parts[0]} +${parts.length - 1}` : parts[0] || ''
   }
-  const raw = (wf.target_bot || '').trim()
-  if (!raw) return ''
-  return raw.replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '@').replace(/^@@+/, '@').split('?')[0]
+  const targets = collectWorkflowTargets(wf)
+  if (!targets.length) return ''
+  return targets.length > 1 ? `${targets[0]} +${targets.length - 1}` : targets[0]
+}
+
+const formatTargetBotTooltip = (wf: WorkflowItem): string => {
+  if (wf.trigger_mode === 'monitor') return wf.monitor_config?.keywords || ''
+  return collectWorkflowTargets(wf).join(' · ')
 }
 
 const formatScheduleBadge = (
@@ -619,6 +659,9 @@ const submitImportSingle = async () => {
       description: String(item.description || ''),
       category: item.category || activeCategory.value,
       target_bot: String(item.target_bot || ''),
+      target_bots: Array.isArray(item.target_bots) ? item.target_bots : undefined,
+      target_interval: item.target_interval ? String(item.target_interval) : undefined,
+      continue_on_target_error: item.continue_on_target_error !== undefined ? Boolean(item.continue_on_target_error) : undefined,
       auto_start_target: Boolean(item.auto_start_target),
       account_names: Array.isArray(item.account_names) && item.account_names.length ? item.account_names : ['*'],
       account_interval: String(item.account_interval || '2-5'),
@@ -916,7 +959,8 @@ const deleteLegacyTaskItem = async (task: any) => {
                   <!-- Target Bot or Monitor Keywords Badge -->
                   <span
                     v-if="formatTargetBotBadge(wf)"
-                    class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 max-w-[180px] truncate"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 max-w-[200px] truncate"
+                    :title="formatTargetBotTooltip(wf)"
                   >
                     <Radio v-if="wf.trigger_mode === 'monitor'" class="w-2.5 h-2.5 shrink-0" />
                     <AtSign v-else class="w-2.5 h-2.5 shrink-0" />

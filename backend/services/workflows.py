@@ -66,6 +66,7 @@ SUPPORTED_STEP_TYPES = {
     "click_button",
     "check_result",
     "condition",
+    "switch_target",
     "wait",
     "forward_message",
     "push_notify",
@@ -76,6 +77,41 @@ SUPPORTED_STEP_TYPES = {
 SUPPORTED_CATEGORIES = {"scheduled", "monitor", "workflow"}
 _WF_TEMPLATE_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
 _WEEKDAY_CRON_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def normalize_target_bots(
+    target_bots: Optional[Iterable[Any]] = None,
+    target_bot: Optional[str] = None,
+    *,
+    validate: bool = False,
+) -> List[str]:
+    """Normalize multi-target bot/chat list while staying 100% compatible with legacy single target_bot."""
+    raw_items: List[str] = []
+    if target_bots is not None:
+        if isinstance(target_bots, str):
+            raw_items.extend(_split_lines_or_commas(target_bots, split_commas=True))
+        else:
+            for item in target_bots:
+                if item is None:
+                    continue
+                raw_items.extend(_split_lines_or_commas(str(item), split_commas=True))
+    if not raw_items and target_bot:
+        raw_items.extend(_split_lines_or_commas(str(target_bot), split_commas=True))
+
+    cleaned: List[str] = []
+    seen: set[str] = set()
+    for item in raw_items:
+        val = str(item or "").strip()
+        if not val:
+            continue
+        key = val.lower()
+        if key in seen:
+            continue
+        if validate and key != "me":
+            parse_bot_url(val)
+        seen.add(key)
+        cleaned.append(val)
+    return cleaned
 
 
 def normalize_schedule_days(days: Optional[Iterable[Any]]) -> List[int]:
@@ -697,6 +733,19 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
                 "target": str(step.get("target") or "").strip(),
             }
         )
+    elif step_type == "switch_target":
+        target = str(step.get("target") or "").strip()
+        if enabled and not target:
+            raise ValueError("「切换目标」节点需要填写目标机器人或群组地址")
+        if target and target.lower() != "me":
+            parse_bot_url(target)
+        base.update(
+            {
+                "target": target,
+                "auto_start": bool(step.get("auto_start", False)),
+                "wait_reply_seconds": max(0.0, min(float(step.get("wait_reply_seconds", 2) or 2), 30.0)),
+            }
+        )
     elif step_type == "wait":
         seconds = str(step.get("seconds") or "2").strip() or "2"
         base.update({"seconds": seconds})
@@ -859,10 +908,17 @@ class WorkflowService:
             schedule_days=schedule_days,
             enabled=enabled_flag,
         )
+        normalized_targets = normalize_target_bots(
+            wf.get("target_bots"), wf.get("target_bot"), validate=False
+        )
+        primary_target = normalized_targets[0] if normalized_targets else str(wf.get("target_bot") or "")
         return {
             **wf,
             "category": category,
-            "target_bot": str(wf.get("target_bot") or ""),
+            "target_bot": primary_target,
+            "target_bots": normalized_targets,
+            "target_interval": str(wf.get("target_interval") or "2-5").strip() or "2-5",
+            "continue_on_target_error": bool(wf.get("continue_on_target_error", True)),
             "auto_start_target": bool(wf.get("auto_start_target", False)),
             "enabled": enabled_flag,
             "trigger_mode": trigger_mode,
@@ -932,6 +988,9 @@ class WorkflowService:
         account_names: Optional[List[str]] = None,
         account_interval: str = "2-5",
         target_bot: str = "",
+        target_bots: Optional[List[str]] = None,
+        target_interval: str = "2-5",
+        continue_on_target_error: bool = True,
         auto_start_target: bool = False,
         steps: List[Dict[str, Any]],
         edges: Optional[List[Dict[str, Any]]] = None,
@@ -952,9 +1011,8 @@ class WorkflowService:
         if not steps:
             raise ValueError("请至少添加一个任务节点")
 
-        clean_target_bot = str(target_bot or "").strip()
-        if clean_target_bot:
-            parse_bot_url(clean_target_bot)
+        normalized_targets = normalize_target_bots(target_bots, target_bot, validate=True)
+        clean_target_bot = normalized_targets[0] if normalized_targets else ""
 
         normalized_steps = [normalize_step(step) for step in steps]
         if not any(step.get("enabled", True) for step in normalized_steps):
@@ -980,6 +1038,9 @@ class WorkflowService:
             "account_names": self._normalize_account_names(account_names),
             "account_interval": str(account_interval or "2-5").strip() or "2-5",
             "target_bot": clean_target_bot,
+            "target_bots": normalized_targets,
+            "target_interval": str(target_interval or "2-5").strip() or "2-5",
+            "continue_on_target_error": bool(continue_on_target_error),
             "auto_start_target": bool(auto_start_target),
             "trigger_mode": mode,
             "schedule_time": t_sched,
@@ -1012,6 +1073,9 @@ class WorkflowService:
         account_names: Optional[List[str]] = None,
         account_interval: Optional[str] = None,
         target_bot: Optional[str] = None,
+        target_bots: Optional[List[str]] = None,
+        target_interval: Optional[str] = None,
+        continue_on_target_error: Optional[bool] = None,
         auto_start_target: Optional[bool] = None,
         steps: Optional[List[Dict[str, Any]]] = None,
         edges: Optional[List[Dict[str, Any]]] = None,
@@ -1045,11 +1109,18 @@ class WorkflowService:
                 target["account_names"] = self._normalize_account_names(account_names)
             if account_interval is not None:
                 target["account_interval"] = str(account_interval).strip() or "2-5"
-            if target_bot is not None:
-                clean_tb = str(target_bot).strip()
-                if clean_tb:
-                    parse_bot_url(clean_tb)
-                target["target_bot"] = clean_tb
+            if target_bots is not None:
+                norm_targets = normalize_target_bots(target_bots, validate=True)
+                target["target_bots"] = norm_targets
+                target["target_bot"] = norm_targets[0] if norm_targets else ""
+            elif target_bot is not None:
+                norm_targets = normalize_target_bots(None, target_bot, validate=True)
+                target["target_bots"] = norm_targets
+                target["target_bot"] = norm_targets[0] if norm_targets else ""
+            if target_interval is not None:
+                target["target_interval"] = str(target_interval).strip() or "2-5"
+            if continue_on_target_error is not None:
+                target["continue_on_target_error"] = bool(continue_on_target_error)
             if auto_start_target is not None:
                 target["auto_start_target"] = bool(auto_start_target)
             if any(v is not None for v in (trigger_mode, schedule_time, range_start, range_end)):
@@ -1152,6 +1223,9 @@ class WorkflowService:
             account_names=existing.get("account_names", ["*"]),
             account_interval=existing.get("account_interval", "2-5"),
             target_bot=existing.get("target_bot", ""),
+            target_bots=existing.get("target_bots"),
+            target_interval=existing.get("target_interval", "2-5"),
+            continue_on_target_error=bool(existing.get("continue_on_target_error", True)),
             auto_start_target=bool(existing.get("auto_start_target", False)),
             steps=cloned_steps,
             edges=cloned_edges or None,
@@ -1215,6 +1289,9 @@ class WorkflowService:
             "description": wf.get("description", ""),
             "category": wf.get("category", "workflow"),
             "target_bot": wf.get("target_bot", ""),
+            "target_bots": wf.get("target_bots", []),
+            "target_interval": wf.get("target_interval", "2-5"),
+            "continue_on_target_error": bool(wf.get("continue_on_target_error", True)),
             "auto_start_target": bool(wf.get("auto_start_target", False)),
             "account_names": ["*"],
             "account_interval": wf.get("account_interval", "2-5"),
@@ -1466,13 +1543,22 @@ class WorkflowService:
                 enabled=bool(task.get("enabled", True)),
             )
 
-        # Scheduled fixed / range sign task
+        # Scheduled fixed / range sign task (insert switch_target nodes cleanly for multi-chat legacy tasks)
         steps = []
         for idx, ch in enumerate(chats):
             if not isinstance(ch, dict):
                 continue
-            override = "" if idx == 0 else str(ch.get("chat_id") or "")
-            steps.extend(_convert_actions(ch.get("actions") or [], chat_target=override))
+            ch_id_str = str(ch.get("chat_id") or "").strip()
+            if idx > 0 and ch_id_str:
+                steps.append(
+                    {
+                        "type": "switch_target",
+                        "target": ch_id_str,
+                        "auto_start": False,
+                        "wait_reply_seconds": 1,
+                    }
+                )
+            steps.extend(_convert_actions(ch.get("actions") or [], chat_target=""))
         if not steps:
             steps.append({"type": "send_message", "text": "/checkin", "wait_reply_seconds": 2})
 
@@ -2275,64 +2361,126 @@ class WorkflowService:
                         except Exception:
                             ctx["me"] = None
 
-                        # Pre-resolve default target bot/chat configured on Trigger node
-                        target_bot = str((workflow or {}).get("target_bot") or "").strip()
-                        if target_bot:
-                            parsed = parse_bot_url(target_bot)
-                            chat = await self._call_tg_with_flood_retry(
-                                lambda: client.get_chat(parsed.peer),
-                                log_fn,
-                                f"定位目标对象 {parsed.display}",
-                            )
-                            chat_id = getattr(chat, "id", parsed.peer)
-                            username = getattr(chat, "username", None) or parsed.username
-                            title = getattr(chat, "first_name", None) or getattr(chat, "title", None) or parsed.display
-                            ctx["current_chat_id"] = chat_id
-                            ctx["current_bot_username"] = username
-                            ctx["current_start_param"] = parsed.start_param
-                            log_fn(f"已定位目标会话: {title} ({parsed.display}, ID={chat_id})")
-                            if bool((workflow or {}).get("auto_start_target", False)):
-                                sent = await self._send_start_command(
-                                    client, chat_id, username, parsed.start_param, log_fn
-                                )
-                                if sent is not None:
-                                    ctx["last_sent_msg_id"] = getattr(sent, "id", 0) or 0
-                                await asyncio.sleep(2.0)
+                        # Resolve single or multi-target list configured on Trigger node
+                        wf_targets = normalize_target_bots(
+                            (workflow or {}).get("target_bots"),
+                            (workflow or {}).get("target_bot"),
+                            validate=False,
+                        )
+                        target_slots: List[str] = wf_targets if wf_targets else [""]
+                        is_multi_target = len(target_slots) > 1
+                        continue_on_target_error = bool((workflow or {}).get("continue_on_target_error", True))
+                        target_interval = str((workflow or {}).get("target_interval") or "2-5")
+                        all_extracted: List[str] = []
+                        target_errors: List[str] = []
+                        targets_ok = 0
 
-                        for idx, step in enumerate(steps, start=1):
-                            log_fn(f"节点 {idx}/{len(steps)}: {self._step_label(step)}")
-                            max_retries = max(0, min(int(step.get("retry_count", 0) or 0), 3))
-                            on_error = str(step.get("on_error") or "stop").strip().lower()
-                            step_succeeded = False
-                            last_step_exc: Optional[Exception] = None
-                            for attempt in range(max_retries + 1):
-                                try:
-                                    await self._execute_step(client, step, ctx, log_fn)
-                                    step_succeeded = True
-                                    break
-                                except asyncio.CancelledError:
-                                    raise
-                                except Exception as step_exc:
-                                    last_step_exc = step_exc
-                                    if attempt < max_retries:
-                                        log_fn(
-                                            f"节点执行失败（{step_exc}），将在 1.5s 后进行第 {attempt + 1}/{max_retries} 次重试..."
-                                        )
-                                        await asyncio.sleep(1.5)
+                        for t_idx, target_bot in enumerate(target_slots, start=1):
+                            ctx["current_chat_id"] = None
+                            ctx["current_bot_username"] = None
+                            ctx["current_start_param"] = None
+                            ctx["last_joined_chat_id"] = None
+                            ctx["last_sent_msg_id"] = 0
+                            ctx["last_callback_answer"] = ""
+                            ctx["extracted_values"] = []
+                            ctx["stop_early"] = False
+
+                            target_label = target_bot or "默认目标"
+                            if is_multi_target:
+                                log_fn(f"── 目标 [{t_idx}/{len(target_slots)}] {target_label} ──")
+                            try:
+                                if target_bot:
+                                    if target_bot.lower() == "me":
+                                        ctx["current_chat_id"] = "me"
+                                        log_fn("已定位目标会话: 收藏夹 (me)")
                                     else:
+                                        parsed = parse_bot_url(target_bot)
+                                        chat = await self._call_tg_with_flood_retry(
+                                            lambda p=parsed: client.get_chat(p.peer),
+                                            log_fn,
+                                            f"定位目标对象 {parsed.display}",
+                                        )
+                                        chat_id = getattr(chat, "id", parsed.peer)
+                                        username = getattr(chat, "username", None) or parsed.username
+                                        title = getattr(chat, "first_name", None) or getattr(chat, "title", None) or parsed.display
+                                        ctx["current_chat_id"] = chat_id
+                                        ctx["current_bot_username"] = username
+                                        ctx["current_start_param"] = parsed.start_param
+                                        log_fn(f"已定位目标会话: {title} ({parsed.display}, ID={chat_id})")
+                                        if bool((workflow or {}).get("auto_start_target", False)):
+                                            sent = await self._send_start_command(
+                                                client, chat_id, username, parsed.start_param, log_fn
+                                            )
+                                            if sent is not None:
+                                                ctx["last_sent_msg_id"] = getattr(sent, "id", 0) or 0
+                                            await asyncio.sleep(2.0)
+
+                                for idx, step in enumerate(steps, start=1):
+                                    log_fn(f"节点 {idx}/{len(steps)}: {self._step_label(step)}")
+                                    max_retries = max(0, min(int(step.get("retry_count", 0) or 0), 3))
+                                    on_error = str(step.get("on_error") or "stop").strip().lower()
+                                    step_succeeded = False
+                                    last_step_exc: Optional[Exception] = None
+                                    for attempt in range(max_retries + 1):
+                                        try:
+                                            await self._execute_step(client, step, ctx, log_fn)
+                                            step_succeeded = True
+                                            break
+                                        except asyncio.CancelledError:
+                                            raise
+                                        except Exception as step_exc:
+                                            last_step_exc = step_exc
+                                            if attempt < max_retries:
+                                                log_fn(
+                                                    f"节点执行失败（{step_exc}），将在 1.5s 后进行第 {attempt + 1}/{max_retries} 次重试..."
+                                                )
+                                                await asyncio.sleep(1.5)
+                                            else:
+                                                break
+                                    if not step_succeeded:
+                                        if on_error == "continue":
+                                            log_fn(f"节点失败已按策略忽略并继续: {last_step_exc}")
+                                        else:
+                                            raise last_step_exc or RuntimeError("节点执行失败")
+                                    if not is_multi_target:
+                                        completed += 1
+                                    if ctx.get("stop_early"):
                                         break
-                            if not step_succeeded:
-                                if on_error == "continue":
-                                    log_fn(f"节点失败已按策略忽略并继续: {last_step_exc}")
+                                    after_delay = parse_delay_seconds(step.get("delay_after"), default=0.0)
+                                    if after_delay > 0:
+                                        log_fn(f"节点后等待 {after_delay:.1f} 秒...")
+                                        await asyncio.sleep(after_delay)
+
+                                targets_ok += 1
+                                if is_multi_target:
+                                    completed = len(steps)
+                                    for ev in ctx.get("extracted_values") or []:
+                                        all_extracted.append(f"{target_label}: {ev}")
                                 else:
-                                    raise last_step_exc or RuntimeError("节点执行失败")
-                            completed += 1
-                            if ctx.get("stop_early"):
-                                break
-                            after_delay = parse_delay_seconds(step.get("delay_after"), default=0.0)
-                            if after_delay > 0:
-                                log_fn(f"节点后等待 {after_delay:.1f} 秒...")
-                                await asyncio.sleep(after_delay)
+                                    all_extracted.extend(ctx.get("extracted_values") or [])
+                            except asyncio.CancelledError:
+                                raise
+                            except Exception as target_exc:
+                                if not is_multi_target:
+                                    raise
+                                err_str = str(target_exc) or type(target_exc).__name__
+                                target_errors.append(f"{target_label} ({err_str})")
+                                log_fn(f"目标 {target_label} 执行失败: {err_str}")
+                                for ev in ctx.get("extracted_values") or []:
+                                    all_extracted.append(f"{target_label}: {ev}")
+                                if not continue_on_target_error:
+                                    raise
+
+                            if is_multi_target and t_idx < len(target_slots):
+                                gap = parse_delay_seconds(target_interval, default=2.0)
+                                if gap > 0:
+                                    log_fn(f"等待 {gap:.1f} 秒后切换下一个目标...")
+                                    await asyncio.sleep(gap)
+
+                        ctx["extracted_values"] = all_extracted
+                        if is_multi_target and target_errors:
+                            summary_err = f"{targets_ok}/{len(target_slots)} 目标成功，失败: {'; '.join(target_errors[:4])}"
+                            return False, summary_err, completed, " | ".join(all_extracted)
             extracted_summary = " | ".join(ctx.get("extracted_values") or [])
             return True, "", completed, extracted_summary
         except asyncio.CancelledError:
@@ -2362,6 +2510,8 @@ class WorkflowService:
             return "验证结果"
         if t == "condition":
             return f"条件判断（{step.get('keywords', '')[:20]}）"
+        if t == "switch_target":
+            return f"切换目标 -> {step.get('target', '')}"
         if t == "forward_message":
             return f"转发消息 -> {step.get('target_chat', '')}"
         if t == "push_notify":
@@ -3267,6 +3417,44 @@ class WorkflowService:
             if delay > 0:
                 log_fn(f"等待 {delay:.1f} 秒...")
                 await asyncio.sleep(delay)
+            return
+
+        if step_type == "switch_target":
+            raw_target = str(step.get("target") or "").strip()
+            if not raw_target:
+                raise ValueError("「切换目标」节点未填写目标会话")
+            if raw_target.lower() == "me":
+                ctx["current_chat_id"] = "me"
+                ctx["current_bot_username"] = None
+                ctx["current_start_param"] = None
+                ctx["last_sent_msg_id"] = 0
+                ctx["last_callback_answer"] = ""
+                log_fn("已切换后续目标为: 收藏夹 (me)")
+                return
+            parsed = parse_bot_url(raw_target)
+            chat = await self._call_tg_with_flood_retry(
+                lambda: client.get_chat(parsed.peer),
+                log_fn,
+                f"切换目标会话 {parsed.display}",
+            )
+            chat_id = getattr(chat, "id", parsed.peer)
+            username = getattr(chat, "username", None) or parsed.username
+            title = getattr(chat, "first_name", None) or getattr(chat, "title", None) or parsed.display
+            ctx["current_chat_id"] = chat_id
+            ctx["current_bot_username"] = username
+            ctx["current_start_param"] = parsed.start_param
+            ctx["last_sent_msg_id"] = 0
+            ctx["last_callback_answer"] = ""
+            log_fn(f"已切换后续目标为: {title} ({parsed.display}, ID={chat_id})")
+            if bool(step.get("auto_start", False)):
+                sent = await self._send_start_command(
+                    client, chat_id, username, parsed.start_param, log_fn
+                )
+                if sent is not None:
+                    ctx["last_sent_msg_id"] = getattr(sent, "id", 0) or 0
+                wait_sec = max(0.0, min(float(step.get("wait_reply_seconds", 2) or 2), 30.0))
+                if wait_sec > 0:
+                    await asyncio.sleep(wait_sec)
             return
 
         if step_type == "condition":
