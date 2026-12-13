@@ -2484,7 +2484,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               type="button"
               @pointerdown.stop
               @click="openInsertPicker(edge, edge.midX, edge.midY, $event)"
-              class="w-5 h-5 flex items-center justify-center rounded-full bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-700 text-gray-500 hover:text-gray-900 dark:hover:text-white hover:border-gray-900 dark:hover:border-gray-300 shadow-xs transition-all"
+              class="w-5 h-5 flex items-center justify-center rounded-full bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] hover:border-[#0088cc] shadow-xs transition-all"
               :title="t('workflows.canvas.insertNode')"
             >
               <Plus class="w-3 h-3" />
@@ -2493,7 +2493,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               type="button"
               @pointerdown.stop
               @click="removeEdge(edge.id, $event)"
-              class="w-4 h-4 hidden group-hover:flex items-center justify-center rounded-full bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-700 text-gray-400 hover:text-rose-500 hover:border-rose-400 shadow-xs transition-all"
+              class="w-4 h-4 hidden group-hover:flex items-center justify-center rounded-full bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-rose-500 hover:border-rose-400 shadow-xs transition-all"
               :title="t('workflows.canvas.deleteEdge')"
             >
               <X class="w-2.5 h-2.5" />
@@ -2577,7 +2577,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-1.5">
-                <span class="text-xs font-medium text-gray-900 dark:text-gray-100 truncate">
+                <span class="text-xs font-medium text-[var(--tg-text)] truncate">
                   {{ t(`workflows.step.${node.type}`) }}
                 </span>
                 <span
@@ -2587,7 +2587,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               </div>
               <div
                 class="text-[11px] truncate mt-0.5 font-mono"
-                :class="getNodeSummary(node).needsConfig ? 'text-amber-600 dark:text-amber-400' : 'text-gray-500'"
+                :class="getNodeSummary(node).needsConfig ? 'text-amber-600 dark:text-amber-400' : 'text-[var(--tg-muted)]'"
               >
                 {{ getNodeSummary(node).text }}
               </div>
@@ -2835,7 +2835,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           <div class="p-4 pb-8 space-y-4 overflow-y-auto flex-1 text-left">
             <!-- 4 Clean Trigger Mode Cards (Scheduled Daily / Scheduled Random / Monitor / Manual Workflow) -->
             <div class="space-y-1.5">
-              <label class="text-xs font-medium text-gray-700 dark:text-gray-300">{{ locale === 'zh' ? '任务触发方式' : 'Trigger Type' }}</label>
+              <label class="text-xs font-medium text-[var(--tg-text)]">{{ locale === 'zh' ? '任务触发方式' : 'Trigger Type' }}</label>
               <div class="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
@@ -2894,10 +2894,10 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- Monitor Trigger Settings -->
             <template v-if="triggerMode === 'monitor'">
-              <div class="space-y-3 pt-2 border-t border-gray-100 dark:border-gray-800/60">
+              <div class="space-y-3 pt-2 border-t border-[var(--tg-border)]">
                 <div class="space-y-1.5">
                   <div class="flex items-center justify-between gap-2">
-                    <label class="text-xs font-medium text-gray-700 dark:text-gray-300">{{ locale === 'zh' ? '监听群组 / 频道（选填）' : 'Listen Chats (Optional)' }}</label>
+                    <label class="text-xs font-medium text-[var(--tg-text)]">{{ locale === 'zh' ? '监听群组 / 频道（选填）' : 'Listen Chats (Optional)' }}</label>
                     <button
                       type="button"
                       @click="openChatPicker('listen_chats', { multi: true, title: locale === 'zh' ? '选择要监听的群组/频道' : 'Pick Chats to Monitor' })"
@@ -2916,7 +2916,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 </div>
 
                 <div class="space-y-1.5">
-                  <label class="text-xs font-medium text-gray-700 dark:text-gray-300">{{ locale === 'zh' ? '触发关键词 / 正则' : 'Trigger Keywords / Regex' }}</label>
+                  <label class="text-xs font-medium text-[var(--tg-text)]">{{ locale === 'zh' ? '触发关键词 / 正则' : 'Trigger Keywords / Regex' }}</label>
                   <textarea
                     v-model="monitorConfig.keywords"
                     rows="2"
@@ -2937,7 +2937,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 </div>
 
                 <div class="space-y-1.5">
-                  <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '屏蔽关键词（选填）' : 'Exclude Keywords (Optional)' }}</label>
+                  <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '屏蔽关键词（选填）' : 'Exclude Keywords (Optional)' }}</label>
                   <input
                     v-model="monitorConfig.exclude_keywords"
                     :placeholder="locale === 'zh' ? '命中这些词时不触发，如：广告, 已结束' : 'Skip if contains any of these'"
@@ -2947,7 +2947,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
                 <div class="grid grid-cols-2 gap-2">
                   <div class="space-y-1">
-                    <label class="text-[11px] text-gray-500">{{ locale === 'zh' ? '匹配模式' : 'Match Mode' }}</label>
+                    <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '匹配模式' : 'Match Mode' }}</label>
                     <select
                       v-model="monitorConfig.match_mode"
                       class="w-full h-8 px-2 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
@@ -2958,7 +2958,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     </select>
                   </div>
                   <div class="space-y-1">
-                    <label class="text-[11px] text-gray-500">{{ locale === 'zh' ? '冷却时间 (秒)' : 'Cooldown (s)' }}</label>
+                    <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '冷却时间 (秒)' : 'Cooldown (s)' }}</label>
                     <input
                       v-model.number="monitorConfig.cooldown_seconds"
                       type="number"
@@ -2970,7 +2970,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 </div>
 
                 <div class="space-y-1">
-                  <label class="text-[11px] text-gray-500">{{ locale === 'zh' ? '免打扰时段（选填，留空全天）' : 'Quiet Hours (optional)' }}</label>
+                  <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '免打扰时段（选填，留空全天）' : 'Quiet Hours (optional)' }}</label>
                   <input
                     v-model="monitorConfig.quiet_hours"
                     placeholder="00:00-07:00"
@@ -2978,7 +2978,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   />
                 </div>
 
-                <div class="flex flex-wrap gap-x-4 gap-y-2 text-xs text-gray-700 dark:text-gray-300">
+                <div class="flex flex-wrap gap-x-4 gap-y-2 text-xs text-[var(--tg-text)]">
                   <label class="flex items-center gap-1.5 cursor-pointer">
                     <input type="checkbox" v-model="monitorConfig.ignore_self" class="accent-[#0088cc] dark:accent-[#5eb5f7]" />
                     <span>{{ locale === 'zh' ? '忽略自己消息' : 'Ignore self' }}</span>
@@ -2993,14 +2993,14 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   </label>
                 </div>
 
-                <label class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none pt-1">
+                <label class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none pt-1">
                   <input type="checkbox" v-model="scheduleEnabled" class="accent-[#0088cc] dark:accent-[#5eb5f7]" />
                   <span>{{ locale === 'zh' ? '启用实时监控' : 'Enable live monitoring' }}</span>
                 </label>
 
                 <!-- Live Monitor Rule Tester (No Save Required) -->
-                <div class="pt-2.5 border-t border-gray-100 dark:border-gray-800/60 space-y-2">
-                  <div class="text-[11px] font-medium text-gray-600 dark:text-gray-400">
+                <div class="pt-2.5 border-t border-[var(--tg-border)] space-y-2">
+                  <div class="text-[11px] font-medium text-[var(--tg-muted)]">
                     {{ locale === 'zh' ? '即时测试规则（无需先保存）' : 'Test Rule Live' }}
                   </div>
                   <div class="flex gap-1.5">
@@ -3008,24 +3008,24 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                       v-model="monitorSampleText"
                       @keydown.enter="runMonitorPreviewTest"
                       :placeholder="locale === 'zh' ? '粘贴一段群消息试试能否命中...' : 'Paste sample message...'"
-                      class="flex-1 h-8 px-2 text-xs bg-gray-50/70 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                      class="flex-1 h-8 px-2.5 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
                     />
                     <button
                       type="button"
                       @click="runMonitorPreviewTest"
                       :disabled="monitorTestLoading"
-                      class="h-8 px-2.5 text-xs border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-200 hover:border-gray-500 shrink-0 disabled:opacity-40"
+                      class="h-8 px-3 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc] shrink-0 disabled:opacity-40 transition-colors"
                     >
                       {{ monitorTestLoading ? '...' : (locale === 'zh' ? '测试' : 'Test') }}
                     </button>
                   </div>
                   <div
                     v-if="monitorTestResult"
-                    class="p-2 text-[11px] border font-mono"
+                    class="p-2.5 rounded-xl text-[11px] border font-mono"
                     :class="
                       monitorTestResult.matched
-                        ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/50 text-emerald-700 dark:text-emerald-300'
-                        : 'bg-gray-50 dark:bg-gray-950 border-gray-200 dark:border-gray-800 text-gray-500'
+                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-[var(--tg-subtle)] border-[var(--tg-border)] text-[var(--tg-muted)]'
                     "
                   >
                     <div v-if="monitorTestResult.matched">
@@ -3041,15 +3041,15 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- Scheduled / Manual Target Bots (Single or Multi-Target Batch) & Time Pickers -->
             <template v-else>
-              <div class="space-y-2 pt-2 border-t border-gray-100 dark:border-gray-800/60">
+              <div class="space-y-2 pt-2 border-t border-[var(--tg-border)]">
                 <div class="flex items-center justify-between gap-2">
-                  <label class="text-xs font-medium text-gray-700 dark:text-gray-300">
+                  <label class="text-xs font-medium text-[var(--tg-text)]">
                     {{ locale === 'zh' ? '目标机器人 / 群组（支持多个）' : 'Target Bots / Chats (Multi)' }}
                   </label>
                   <button
                     type="button"
                     @click="openChatPicker('targetBots', { multi: true, allowMe: true, title: locale === 'zh' ? '选择目标机器人 / 群组（可多选）' : 'Pick Target Bots / Chats' })"
-                    class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900 shrink-0"
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] border border-[var(--tg-border)] hover:border-[#0088cc] bg-[var(--tg-surface)] shrink-0 transition-colors"
                   >
                     <ListChecks class="w-3 h-3" />
                     <span>{{ locale === 'zh' ? '选会话(可多选)' : 'Pick Multi' }}</span>
@@ -3061,15 +3061,15 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   <span
                     v-for="(tb, tbIdx) in targetBots"
                     :key="`tb_${tbIdx}_${tb}`"
-                    class="inline-flex items-center gap-1 max-w-full px-2 py-1 text-[11px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-gray-200 border border-gray-200 dark:border-gray-700"
+                    class="inline-flex items-center gap-1 max-w-full px-2.5 py-1 rounded-full text-[11px] font-mono bg-[var(--tg-subtle)] text-[var(--tg-text)] border border-[var(--tg-border)]"
                     :title="tb"
                   >
-                    <span class="text-[10px] text-gray-400">{{ tbIdx + 1 }}.</span>
+                    <span class="text-[10px] text-[var(--tg-muted)]">{{ tbIdx + 1 }}.</span>
                     <span class="truncate max-w-[165px]">{{ formatTargetChip(tb) }}</span>
                     <button
                       type="button"
                       @click="removeTargetBot(tbIdx)"
-                      class="text-gray-400 hover:text-rose-500 shrink-0"
+                      class="text-[var(--tg-muted)] hover:text-rose-500 shrink-0"
                       :aria-label="locale === 'zh' ? '移除目标' : 'Remove target'"
                     >
                       <X class="w-3 h-3" />
@@ -3116,13 +3116,13 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                       class="w-full h-8 px-2.5 rounded-xl text-xs font-mono border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
                     />
                   </div>
-                  <label class="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none">
+                  <label class="flex items-start gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none">
                     <input type="checkbox" v-model="continueOnTargetError" class="mt-0.5 accent-[#0088cc] dark:accent-[#5eb5f7]" />
                     <span class="leading-snug">{{ locale === 'zh' ? '某个目标失败时，继续执行下一个目标' : 'Continue next target if one fails' }}</span>
                   </label>
                 </div>
 
-                <label class="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none pt-0.5">
+                <label class="flex items-start gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none pt-0.5">
                   <input type="checkbox" v-model="autoStartTarget" class="mt-0.5 accent-[#0088cc] dark:accent-[#5eb5f7]" />
                   <span class="leading-snug">{{ t('workflows.autoStartTarget') }}</span>
                 </label>
@@ -3131,7 +3131,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               <!-- Quick Time Presets -->
               <div v-if="triggerMode === 'daily' || triggerMode === 'range'" class="space-y-2">
                 <div class="space-y-1">
-                  <div class="text-[11px] text-gray-500">{{ locale === 'zh' ? '常用时间预设' : 'Quick Time Presets' }}</div>
+                  <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '常用时间预设' : 'Quick Time Presets' }}</div>
                   <div class="flex flex-wrap gap-1">
                     <button
                       v-for="tp in timeQuickPresets"
@@ -3152,7 +3152,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 </div>
 
                 <div v-if="triggerMode === 'daily'" class="space-y-1">
-                  <label class="text-xs text-gray-500">{{ t('workflows.trigger.time') }}</label>
+                  <label class="text-xs text-[var(--tg-muted)]">{{ t('workflows.trigger.time') }}</label>
                   <input
                     v-model="scheduleTime"
                     type="time"
@@ -3162,7 +3162,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
                 <div v-else class="grid grid-cols-2 gap-2.5">
                   <div class="space-y-1">
-                    <label class="text-[11px] text-gray-500">{{ t('workflows.trigger.startTime') }}</label>
+                    <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.trigger.startTime') }}</label>
                     <input
                       v-model="rangeStart"
                       type="time"
@@ -3170,7 +3170,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     />
                   </div>
                   <div class="space-y-1">
-                    <label class="text-[11px] text-gray-500">{{ t('workflows.trigger.endTime') }}</label>
+                    <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.trigger.endTime') }}</label>
                     <input
                       v-model="rangeEnd"
                       type="time"
@@ -3181,17 +3181,17 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
                 <!-- Weekday Selector -->
                 <div class="space-y-1">
-                  <div class="flex items-center justify-between text-[11px] text-gray-500">
+                  <div class="flex items-center justify-between text-[11px] text-[var(--tg-muted)]">
                     <span>{{ locale === 'zh' ? '执行周期（不选=每天）' : 'Weekdays (none = daily)' }}</span>
                     <button
                       v-if="scheduleDays.length > 0"
                       type="button"
                       @click="scheduleDays = []"
-                      class="underline hover:text-gray-900 dark:hover:text-gray-100"
+                      class="underline hover:text-[var(--tg-text)]"
                     >
                       {{ locale === 'zh' ? '恢复每天' : 'Reset daily' }}
                     </button>
-                    <span v-else class="text-[10px] text-gray-400 font-mono">
+                    <span v-else class="text-[10px] text-[var(--tg-muted)] font-mono">
                       {{ locale === 'zh' ? '当前: 每天' : 'Daily' }}
                     </span>
                   </div>
@@ -3215,12 +3215,12 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   </div>
                 </div>
 
-                <div v-if="nextRunPreview" class="text-[11px] font-mono text-gray-500">
+                <div v-if="nextRunPreview" class="text-[11px] font-mono text-[var(--tg-muted)]">
                   {{ locale === 'zh' ? `下次预计执行：${nextRunPreview}` : `Next run: ${nextRunPreview}` }}
                 </div>
 
                 <div class="space-y-1 pt-1">
-                  <label class="text-[11px] text-gray-500">{{ locale === 'zh' ? '定时失败自动补跑（仅补跑失败账号 1 次）' : 'Auto-retry failed accounts once' }}</label>
+                  <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '定时失败自动补跑（仅补跑失败账号 1 次）' : 'Auto-retry failed accounts once' }}</label>
                   <select
                     v-model.number="retryFailedAfterMinutes"
                     class="w-full h-8 px-2 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
@@ -3235,7 +3235,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
               <label
                 v-if="triggerMode !== 'manual'"
-                class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none"
+                class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none"
               >
                 <input type="checkbox" v-model="scheduleEnabled" class="accent-[#0088cc] dark:accent-[#5eb5f7]" />
                 <span>{{ t('workflows.trigger.enabled') }}</span>
@@ -3243,8 +3243,8 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             </template>
 
             <!-- Account Selection -->
-            <div class="space-y-1.5 pt-2 border-t border-gray-100 dark:border-gray-800/60">
-              <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.linkedAccounts') }}</label>
+            <div class="space-y-1.5 pt-2 border-t border-[var(--tg-border)]">
+              <label class="text-xs font-medium text-[var(--tg-muted)]">{{ t('workflows.linkedAccounts') }}</label>
               <MultiSelect
                 v-model="selectedAccounts"
                 :options="accountOptions"
@@ -3253,11 +3253,11 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               />
             </div>
 
-            <details class="pt-2 border-t border-gray-100 dark:border-gray-800/60">
-              <summary class="text-[11px] text-gray-500 cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
+            <details class="pt-2 border-t border-[var(--tg-border)]">
+              <summary class="text-[11px] text-[var(--tg-muted)] cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
               <div class="mt-3 space-y-3">
                 <div class="space-y-1">
-                  <label class="text-[11px] text-gray-500">{{ t('workflows.accountInterval') }}</label>
+                  <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.accountInterval') }}</label>
                   <input
                     v-model="accountInterval"
                     :placeholder="t('workflows.accountIntervalPlaceholder')"
@@ -3265,7 +3265,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   />
                 </div>
                 <div class="space-y-1">
-                  <label class="text-[11px] text-gray-500">{{ t('workflows.description') }}</label>
+                  <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.description') }}</label>
                   <textarea
                     v-model="description"
                     rows="2"
@@ -3282,8 +3282,8 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         <template v-else-if="selectedNode">
           <div class="flex items-center justify-between px-4 h-12 border-b border-[var(--tg-border)] bg-[var(--tg-subtle)]/70 shrink-0">
             <div class="flex items-center gap-2 min-w-0">
-              <component :is="getMeta(selectedNode.type).icon" class="w-4 h-4 shrink-0 text-gray-700 dark:text-gray-300" />
-              <span class="text-xs font-semibold text-gray-900 dark:text-gray-100 truncate">
+              <component :is="getMeta(selectedNode.type).icon" class="w-4 h-4 shrink-0 text-[var(--tg-text)]" />
+              <span class="text-xs font-semibold text-[var(--tg-text)] truncate">
                 {{ t(`workflows.step.${selectedNode.type}`) }}
               </span>
             </div>
@@ -3291,7 +3291,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               <button
                 type="button"
                 @click="duplicateNode(selectedNode)"
-                class="p-1 text-gray-400 hover:text-gray-900 dark:hover:text-gray-100"
+                class="p-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
                 :title="t('workflows.duplicate')"
               >
                 <Copy class="w-3.5 h-3.5" />
@@ -3299,7 +3299,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               <button
                 type="button"
                 @click="deleteNode(selectedNode.id)"
-                class="p-1 text-gray-400 hover:text-rose-500"
+                class="p-1 text-[var(--tg-muted)] hover:text-rose-500"
                 :title="t('workflows.delete')"
               >
                 <Trash2 class="w-3.5 h-3.5" />
@@ -3307,7 +3307,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               <button
                 type="button"
                 @click="selectedNodeId = null"
-                class="p-1 text-gray-400 hover:text-gray-900 dark:hover:text-gray-100"
+                class="p-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
                 :aria-label="locale === 'zh' ? '关闭配置面板' : 'Close inspector'"
               >
                 <X class="w-4 h-4" />
@@ -3318,7 +3318,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           <div class="p-4 pb-8 space-y-4 overflow-y-auto flex-1 text-left">
             <!-- 1. click_button -->
             <template v-if="selectedNode.type === 'click_button'">
-              <p class="text-[11px] text-gray-500 leading-relaxed">
+              <p class="text-[11px] text-[var(--tg-muted)] leading-relaxed">
                 {{ locale === 'zh' ? '填按钮上的几个字即可，带表情符号也能自动认出并点击；支持内联按钮、回复键盘与小程序按钮。' : 'Enter a few words from the button text; emojis are ignored automatically.' }}
               </p>
               <div class="space-y-1.5">
@@ -3350,10 +3350,10 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   :placeholder="t('workflows.field.buttonTextPlaceholder')"
                   class="w-full h-9 px-2.5 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
                 />
-                <div v-if="inspectResult" class="p-2 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 space-y-1.5">
-                  <div class="flex items-center justify-between text-[10px] text-gray-500">
+                <div v-if="inspectResult" class="p-2.5 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] space-y-1.5">
+                  <div class="flex items-center justify-between text-[10px] text-[var(--tg-muted)]">
                     <span>{{ locale === 'zh' ? `点选填入按钮（${inspectResult.chat_title || inspectResult.username || inspectResult.chat_id}）` : `Pick button (${inspectResult.chat_title || inspectResult.username || inspectResult.chat_id})` }}</span>
-                    <button type="button" @click="inspectResult = null" class="hover:text-gray-800 dark:hover:text-gray-200">
+                    <button type="button" @click="inspectResult = null" class="hover:text-[var(--tg-text)]">
                       <X class="w-3 h-3" />
                     </button>
                   </div>
@@ -3363,27 +3363,27 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                       :key="btn"
                       type="button"
                       @click="selectedNode.button_text = btn; isDirty = true"
-                      class="px-2 py-0.5 text-[11px] border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-200 hover:border-gray-900 dark:hover:border-gray-200"
+                      class="px-2 py-0.5 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] transition-colors"
                     >
                       {{ btn }}
                     </button>
                   </div>
-                  <div v-else class="text-[11px] text-gray-400">
+                  <div v-else class="text-[11px] text-[var(--tg-muted)]">
                     {{ locale === 'zh' ? '最近 3 条机器人消息未发现按钮，可先发送 /start 再读取。' : 'No buttons found in recent messages.' }}
                   </div>
                 </div>
               </div>
 
-              <label class="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400 cursor-pointer select-none">
+              <label class="flex items-center gap-2 text-xs text-[var(--tg-muted)] cursor-pointer select-none">
                 <input type="checkbox" v-model="selectedNode.optional" class="accent-[#0088cc] dark:accent-[#5eb5f7]" />
                 <span>{{ t('workflows.field.optionalStep') }}</span>
               </label>
 
-              <details class="pt-2 border-t border-gray-100 dark:border-gray-800/60">
-                <summary class="text-[11px] text-gray-500 cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
+              <details class="pt-2 border-t border-[var(--tg-border)]">
+                <summary class="text-[11px] text-[var(--tg-muted)] cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
                 <div class="mt-3 space-y-3">
                   <div class="space-y-1">
-                    <label class="text-[11px] text-gray-500">{{ t('workflows.field.timeout') }}</label>
+                    <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.field.timeout') }}</label>
                     <input
                       v-model.number="selectedNode.wait_timeout"
                       type="number"
@@ -3394,7 +3394,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   </div>
                   <div class="space-y-1">
                     <div class="flex items-center justify-between gap-2">
-                      <label class="text-[11px] text-gray-500">{{ t('workflows.field.targetOverride') }}</label>
+                      <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.field.targetOverride') }}</label>
                       <button
                         type="button"
                         @click="openChatPicker('node_target', { title: locale === 'zh' ? '选择本步目标会话' : 'Pick Step Target' })"
@@ -3416,7 +3416,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             <!-- 2. send_message -->
             <template v-else-if="selectedNode.type === 'send_message'">
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.field.messageText') }}</label>
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ t('workflows.field.messageText') }}</label>
                 <textarea
                   v-model="selectedNode.text"
                   rows="3"
@@ -3435,11 +3435,11 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   </button>
                 </div>
               </div>
-              <details class="pt-2 border-t border-gray-100 dark:border-gray-800/60">
-                <summary class="text-[11px] text-gray-500 cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
+              <details class="pt-2 border-t border-[var(--tg-border)]">
+                <summary class="text-[11px] text-[var(--tg-muted)] cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
                 <div class="mt-3 space-y-3">
                   <div class="space-y-1">
-                    <label class="text-[11px] text-gray-500">{{ t('workflows.field.waitReply') }}</label>
+                    <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.field.waitReply') }}</label>
                     <input
                       v-model.number="selectedNode.wait_reply_seconds"
                       type="number"
@@ -3450,7 +3450,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   </div>
                   <div class="space-y-1">
                     <div class="flex items-center justify-between gap-2">
-                      <label class="text-[11px] text-gray-500">{{ t('workflows.field.targetOverride') }}</label>
+                      <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.field.targetOverride') }}</label>
                       <button
                         type="button"
                         @click="openChatPicker('node_target', { allowMe: true, title: locale === 'zh' ? '选择本步目标会话' : 'Pick Step Target' })"
@@ -3475,13 +3475,13 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 {{ t('workflows.canvas.autoVerifyDesc') }}
               </p>
 
-              <label class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none">
+              <label class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none">
                 <input type="checkbox" v-model="selectedNode.use_ai" class="accent-[#0088cc] dark:accent-[#5eb5f7]" />
                 <span>{{ t('workflows.canvas.useAiVerify') }}</span>
               </label>
 
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.canvas.verifyKeywords') }}</label>
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ t('workflows.canvas.verifyKeywords') }}</label>
                 <input
                   v-model="selectedNode.verify_keywords"
                   :placeholder="t('workflows.canvas.verifyKeywordsPlaceholder')"
@@ -3489,11 +3489,11 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 />
               </div>
 
-              <details class="pt-2 border-t border-gray-100 dark:border-gray-800/60">
-                <summary class="text-[11px] text-gray-500 cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
-                <div class="mt-3 space-y-3 text-xs text-gray-600 dark:text-gray-400">
+              <details class="pt-2 border-t border-[var(--tg-border)]">
+                <summary class="text-[11px] text-[var(--tg-muted)] cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
+                <div class="mt-3 space-y-3 text-xs text-[var(--tg-muted)]">
                   <div class="space-y-1">
-                    <label class="text-[11px] text-gray-500">{{ t('workflows.field.targetOverride') }}</label>
+                    <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.field.targetOverride') }}</label>
                     <input
                       v-model="selectedNode.target"
                       :placeholder="t('workflows.field.targetOverridePlaceholder')"
@@ -3501,7 +3501,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     />
                   </div>
                   <div class="space-y-1">
-                    <label class="text-[11px] text-gray-500">{{ t('workflows.field.timeout') }}</label>
+                    <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.field.timeout') }}</label>
                     <input
                       v-model.number="selectedNode.wait_timeout"
                       type="number"
@@ -3511,7 +3511,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     />
                   </div>
                   <div class="space-y-1">
-                    <label class="text-[11px] text-gray-500">{{ t('workflows.canvas.aiPrompt') }}</label>
+                    <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.canvas.aiPrompt') }}</label>
                     <input
                       v-model="selectedNode.ai_prompt"
                       class="w-full h-8 px-2 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
@@ -3527,19 +3527,19 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- 4. join_chat (Unified: Manual Links + Auto Extract from Bot Reply + Own-Message & Mini App Verify) -->
             <template v-else-if="selectedNode.type === 'join_chat'">
-              <label class="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none p-2.5 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800">
+              <label class="flex items-start gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none p-2.5 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)]">
                 <input type="checkbox" v-model="selectedNode.auto_extract_from_reply" class="mt-0.5 accent-[#0088cc] dark:accent-[#5eb5f7]" />
                 <span>
                   <span class="font-medium block">{{ t('workflows.field.autoExtractJoin') }}</span>
-                  <span class="text-[10px] text-gray-500 block mt-0.5">{{ t('workflows.field.autoJoinHint') }}</span>
+                  <span class="text-[10px] text-[var(--tg-muted)] block mt-0.5">{{ t('workflows.field.autoJoinHint') }}</span>
                 </span>
               </label>
 
               <div class="space-y-1.5">
                 <div class="flex items-center justify-between gap-2">
-                  <label class="text-xs font-medium text-gray-600 dark:text-gray-400">
+                  <label class="text-xs font-medium text-[var(--tg-muted)]">
                     {{ t('workflows.field.joinTargets') }}
-                    <span v-if="selectedNode.auto_extract_from_reply" class="text-[10px] text-gray-400 font-normal">({{ locale === 'zh' ? '选填，可额外补充' : 'optional extra' }})</span>
+                    <span v-if="selectedNode.auto_extract_from_reply" class="text-[10px] text-[var(--tg-muted)] font-normal">({{ locale === 'zh' ? '选填，可额外补充' : 'optional extra' }})</span>
                   </label>
                   <button
                     type="button"
@@ -3558,16 +3558,16 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 ></textarea>
               </div>
 
-              <label class="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none">
+              <label class="flex items-start gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none">
                 <input type="checkbox" v-model="selectedNode.auto_verify_group" class="mt-0.5 accent-[#0088cc] dark:accent-[#5eb5f7]" />
                 <span>
                   <span class="font-medium block">{{ t('workflows.canvas.autoVerifyGroup') }}</span>
-                  <span class="text-[10px] text-gray-500 block mt-0.5">{{ t('workflows.canvas.autoVerifyDesc') }}</span>
+                  <span class="text-[10px] text-[var(--tg-muted)] block mt-0.5">{{ t('workflows.canvas.autoVerifyDesc') }}</span>
                 </span>
               </label>
 
               <div v-if="selectedNode.auto_extract_from_reply" class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.field.verifyBtn') }}</label>
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ t('workflows.field.verifyBtn') }}</label>
                 <input
                   v-model="selectedNode.verify_button_text"
                   :placeholder="t('workflows.field.verifyBtnPlaceholder')"
@@ -3575,9 +3575,9 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 />
               </div>
 
-              <details class="pt-2 border-t border-gray-100 dark:border-gray-800/60">
-                <summary class="text-[11px] text-gray-500 cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
-                <div class="mt-3 space-y-3 text-xs text-gray-600 dark:text-gray-400">
+              <details class="pt-2 border-t border-[var(--tg-border)]">
+                <summary class="text-[11px] text-[var(--tg-muted)] cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
+                <div class="mt-3 space-y-3 text-xs text-[var(--tg-muted)]">
                   <label class="flex items-center gap-2 cursor-pointer">
                     <input type="checkbox" v-model="selectedNode.use_ai_verify" class="accent-[#0088cc] dark:accent-[#5eb5f7]" />
                     <span>{{ t('workflows.canvas.useAiVerify') }}</span>
@@ -3591,7 +3591,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     <span>{{ t('workflows.field.ignoreErrors') }}</span>
                   </label>
                   <div class="space-y-1">
-                    <label class="text-[11px] text-gray-500">{{ t('workflows.field.joinInterval') }}</label>
+                    <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.field.joinInterval') }}</label>
                     <input
                       v-model="selectedNode.join_interval"
                       placeholder="1-3"
@@ -3609,12 +3609,12 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               </p>
 
               <div class="flex items-center justify-between gap-2">
-                <span class="text-[11px] text-gray-500">{{ locale === 'zh' ? '不确定机器人回复文案？可读取参考' : 'Preview recent bot replies' }}</span>
+                <span class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '不确定机器人回复文案？可读取参考' : 'Preview recent bot replies' }}</span>
                 <div class="flex items-center gap-1 shrink-0">
                   <select
                     v-if="showInspectTargetSelector"
                     v-model="inspectTargetChoice"
-                    class="h-6 max-w-[96px] px-1 text-[10px] font-mono border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 outline-none"
+                    class="h-6 max-w-[96px] px-1.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
                     :title="locale === 'zh' ? '选择要读取哪个目标的回复' : 'Target to inspect'"
                   >
                     <option v-for="tb in targetBots" :key="`icr_${tb}`" :value="tb">{{ formatTargetChip(tb) }}</option>
@@ -3623,7 +3623,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     type="button"
                     @click="handleInspectTarget"
                     :disabled="inspectLoading"
-                    class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900 disabled:opacity-50"
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-[#0088cc] dark:text-[#5eb5f7] border border-[var(--tg-border)] hover:border-[#0088cc] bg-[var(--tg-subtle)] disabled:opacity-50 transition-colors"
                   >
                     <Loader2 v-if="inspectLoading" class="w-3 h-3 animate-spin" />
                     <Eye v-else class="w-3 h-3" />
@@ -3632,24 +3632,24 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 </div>
               </div>
 
-              <div v-if="inspectResult?.messages?.length" class="p-2 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 space-y-1.5 max-h-36 overflow-y-auto">
-                <div class="flex items-center justify-between text-[10px] text-gray-500">
+              <div v-if="inspectResult?.messages?.length" class="p-2.5 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] space-y-1.5 max-h-36 overflow-y-auto">
+                <div class="flex items-center justify-between text-[10px] text-[var(--tg-muted)]">
                   <span>{{ locale === 'zh' ? '最近回复（可供对照关键词）' : 'Recent bot replies' }}</span>
-                  <button type="button" @click="inspectResult = null" class="hover:text-gray-800 dark:hover:text-gray-200">
+                  <button type="button" @click="inspectResult = null" class="hover:text-[var(--tg-text)]">
                     <X class="w-3 h-3" />
                   </button>
                 </div>
                 <div
                   v-for="m in inspectResult.messages"
                   :key="m.id"
-                  class="text-[11px] font-mono text-gray-700 dark:text-gray-300 p-1.5 bg-white dark:bg-gray-900 border border-gray-200/70 dark:border-gray-800 whitespace-pre-wrap break-all"
+                  class="text-[11px] font-mono text-[var(--tg-text)] p-2 rounded-lg bg-[var(--tg-surface)] border border-[var(--tg-border)] whitespace-pre-wrap break-all"
                 >
                   {{ m.text || (locale === 'zh' ? '[无文本内容]' : '[No text]') }}
                 </div>
               </div>
 
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.field.successKeywords') }}</label>
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ t('workflows.field.successKeywords') }}</label>
                 <textarea
                   v-model="selectedNode.success_keywords"
                   rows="2"
@@ -3659,7 +3659,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               </div>
 
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.field.failureKeywords') }}</label>
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ t('workflows.field.failureKeywords') }}</label>
                 <textarea
                   v-model="selectedNode.failure_keywords"
                   rows="2"
@@ -3744,11 +3744,11 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 </div>
               </div>
 
-              <details class="pt-2 border-t border-gray-100 dark:border-gray-800/60">
-                <summary class="text-[11px] text-gray-500 cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
+              <details class="pt-2 border-t border-[var(--tg-border)]">
+                <summary class="text-[11px] text-[var(--tg-muted)] cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
                 <div class="mt-3 space-y-3">
                   <div class="space-y-1">
-                    <label class="text-[11px] text-gray-500">{{ t('workflows.field.timeout') }}</label>
+                    <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.field.timeout') }}</label>
                     <input
                       v-model.number="selectedNode.wait_timeout"
                       type="number"
@@ -3759,7 +3759,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   </div>
                   <div class="space-y-1">
                     <div class="flex items-center justify-between gap-2">
-                      <label class="text-[11px] text-gray-500">{{ t('workflows.field.targetOverride') }}</label>
+                      <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.field.targetOverride') }}</label>
                       <button
                         type="button"
                         @click="openChatPicker('node_target', { title: locale === 'zh' ? '选择本步目标会话' : 'Pick Step Target' })"
@@ -3891,7 +3891,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               </p>
               <div class="space-y-1.5">
                 <div class="flex items-center justify-between gap-2">
-                  <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '目标会话' : 'Target Chat' }}</label>
+                  <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '目标会话' : 'Target Chat' }}</label>
                   <button
                     type="button"
                     @click="openChatPicker('node_target_chat', { allowMe: true, title: locale === 'zh' ? '选择转发目标会话' : 'Pick Forward Target' })"
@@ -3908,7 +3908,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 />
               </div>
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '转发方式' : 'Forward Mode' }}</label>
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '转发方式' : 'Forward Mode' }}</label>
                 <select
                   v-model="selectedNode.mode"
                   class="w-full h-9 px-2.5 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
@@ -3918,7 +3918,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 </select>
               </div>
               <div v-if="selectedNode.mode === 'copy'" class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '自定义前缀（选填）' : 'Prefix (Optional)' }}</label>
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '自定义前缀（选填）' : 'Prefix (Optional)' }}</label>
                 <input
                   v-model="selectedNode.copy_prefix"
                   placeholder="【{chat_title}】{sender}:"
@@ -3944,7 +3944,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 {{ locale === 'zh' ? '使用系统设置中的推送渠道发送通知，点击下方变量标签可一键插入正文。' : 'Push alert via configured notification channel. Click variable chips to insert.' }}
               </p>
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '推送渠道' : 'Channel' }}</label>
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '推送渠道' : 'Channel' }}</label>
                 <select
                   v-model="selectedNode.channel"
                   class="w-full h-9 px-2.5 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
@@ -3956,14 +3956,14 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 </select>
               </div>
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '通知标题' : 'Title' }}</label>
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '通知标题' : 'Title' }}</label>
                 <input
                   v-model="selectedNode.title"
                   class="w-full h-9 px-2.5 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
                 />
               </div>
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '通知正文模板' : 'Body Template' }}</label>
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '通知正文模板' : 'Body Template' }}</label>
                 <textarea
                   v-model="selectedNode.body"
                   rows="3"
@@ -3981,7 +3981,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   </button>
                 </div>
               </div>
-              <label class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer">
+              <label class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer">
                 <input type="checkbox" v-model="selectedNode.include_url" class="accent-[#0088cc] dark:accent-[#5eb5f7]" />
                 <span>{{ locale === 'zh' ? '附带原消息直达链接' : 'Include message link' }}</span>
               </label>
@@ -3993,7 +3993,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 {{ locale === 'zh' ? '在触发群组/会话内立即回复或跟发口令，可点选下方变量标签插入。' : 'Reply immediately in the triggered chat. Click variable chips to insert.' }}
               </p>
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '回复内容' : 'Reply Text' }}</label>
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '回复内容' : 'Reply Text' }}</label>
                 <textarea
                   v-model="selectedNode.text"
                   rows="3"
@@ -4012,7 +4012,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   </button>
                 </div>
               </div>
-              <label class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer">
+              <label class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer">
                 <input type="checkbox" v-model="selectedNode.quote_trigger" class="accent-[#0088cc] dark:accent-[#5eb5f7]" />
                 <span>{{ locale === 'zh' ? '引用原消息回复' : 'Quote triggered message' }}</span>
               </label>
@@ -4024,7 +4024,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 {{ locale === 'zh' ? '调用系统设置中的 AI 模型总结、提取信息或生成回复，并按下方选择自动推送、转发或直接回复。' : 'Use configured AI model to summarize, extract, or draft a reply.' }}
               </p>
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? 'AI 处理指令（Prompt）' : 'AI Prompt' }}</label>
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? 'AI 处理指令（Prompt）' : 'AI Prompt' }}</label>
                 <textarea
                   v-model="selectedNode.prompt"
                   rows="3"
@@ -4043,7 +4043,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 </div>
               </div>
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? 'AI 结果输出方式' : 'Output Action' }}</label>
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? 'AI 结果输出方式' : 'Output Action' }}</label>
                 <select
                   v-model="selectedNode.action"
                   class="w-full h-9 px-2.5 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
@@ -4055,7 +4055,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               </div>
               <div v-if="selectedNode.action === 'forward'" class="space-y-1.5">
                 <div class="flex items-center justify-between gap-2">
-                  <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '目标会话' : 'Target Chat' }}</label>
+                  <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '目标会话' : 'Target Chat' }}</label>
                   <button
                     type="button"
                     @click="openChatPicker('node_target_chat', { allowMe: true, title: locale === 'zh' ? '选择 AI 发送目标会话' : 'Pick AI Output Chat' })"
@@ -4071,7 +4071,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   class="w-full h-9 px-2.5 text-xs font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
                 />
               </div>
-              <label v-if="selectedNode.action === 'reply'" class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer">
+              <label v-if="selectedNode.action === 'reply'" class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer">
                 <input type="checkbox" v-model="selectedNode.quote_trigger" class="accent-[#0088cc] dark:accent-[#5eb5f7]" />
                 <span>{{ locale === 'zh' ? '引用原消息回复' : 'Quote triggered message' }}</span>
               </label>
@@ -4083,7 +4083,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 {{ locale === 'zh' ? '根据触发消息或机器人最新回复的文字，决定继续执行还是直接跳过后续节点（例如检测到「今日已签到」直接成功结束）。' : 'Decide whether to continue or stop early based on message/reply keywords.' }}
               </p>
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '判断方式' : 'Operator' }}</label>
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '判断方式' : 'Operator' }}</label>
                 <select
                   v-model="selectedNode.operator"
                   class="w-full h-9 px-2.5 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
@@ -4094,7 +4094,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 </select>
               </div>
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '判断关键词（逗号或换行分隔）' : 'Keywords' }}</label>
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '判断关键词（逗号或换行分隔）' : 'Keywords' }}</label>
                 <textarea
                   v-model="selectedNode.keywords"
                   rows="2"
@@ -4103,7 +4103,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 ></textarea>
               </div>
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '条件满足时动作' : 'When Matched' }}</label>
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '条件满足时动作' : 'When Matched' }}</label>
                 <select
                   v-model="selectedNode.on_match"
                   class="w-full h-9 px-2.5 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
@@ -4121,7 +4121,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               </p>
               <div class="space-y-1.5">
                 <div class="flex items-center justify-between gap-2">
-                  <label class="text-xs font-medium text-gray-600 dark:text-gray-400">
+                  <label class="text-xs font-medium text-[var(--tg-muted)]">
                     {{ locale === 'zh' ? '切换到目标机器人 / 群组' : 'New Target Bot / Chat' }}
                   </label>
                   <button
@@ -4139,12 +4139,12 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   class="w-full h-9 px-2.5 text-xs font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
                 />
               </div>
-              <label class="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none">
+              <label class="flex items-start gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none">
                 <input type="checkbox" v-model="selectedNode.auto_start" class="mt-0.5 accent-[#0088cc] dark:accent-[#5eb5f7]" />
                 <span class="leading-snug">{{ locale === 'zh' ? '切换后自动发送 /start（适用于需要激活菜单的 Bot）' : 'Auto-send /start after switching' }}</span>
               </label>
               <div v-if="selectedNode.auto_start" class="space-y-1">
-                <label class="text-[11px] text-gray-500">{{ t('workflows.field.waitReply') }}</label>
+                <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.field.waitReply') }}</label>
                 <input
                   v-model.number="selectedNode.wait_reply_seconds"
                   type="number"
@@ -4158,7 +4158,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             <!-- Legacy node types support (only if editing an older saved workflow) -->
             <template v-else-if="selectedNode.type === 'start_bot'">
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.field.botUrl') }}</label>
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ t('workflows.field.botUrl') }}</label>
                 <input
                   v-model="selectedNode.bot_url"
                   :placeholder="t('workflows.field.botUrlPlaceholder')"
@@ -4168,7 +4168,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             </template>
             <template v-else-if="selectedNode.type === 'auto_join_required'">
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.field.verifyBtn') }}</label>
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ t('workflows.field.verifyBtn') }}</label>
                 <input
                   v-model="selectedNode.verify_button_text"
                   :placeholder="t('workflows.field.verifyBtnPlaceholder')"
@@ -4178,7 +4178,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             </template>
             <template v-else-if="selectedNode.type === 'wait'">
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.field.waitSeconds') }}</label>
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ t('workflows.field.waitSeconds') }}</label>
                 <input
                   v-model="selectedNode.seconds"
                   :placeholder="t('workflows.field.waitSecondsPlaceholder')"
@@ -4188,10 +4188,10 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             </template>
 
             <!-- Universal Per-Step Post-Delay & Fault Tolerance Section -->
-            <div v-if="selectedNode.type !== 'wait'" class="pt-3 border-t border-gray-200/80 dark:border-gray-800/80 space-y-3">
+            <div v-if="selectedNode.type !== 'wait'" class="pt-3 border-t border-[var(--tg-border)] space-y-3">
               <div class="grid grid-cols-2 gap-2">
                 <div class="space-y-1">
-                  <label class="text-[11px] text-gray-500 block">{{ locale === 'zh' ? '失败重试次数' : 'Retries' }}</label>
+                  <label class="text-[11px] text-[var(--tg-muted)] block">{{ locale === 'zh' ? '失败重试次数' : 'Retries' }}</label>
                   <select
                     v-model.number="selectedNode.retry_count"
                     class="w-full h-8 px-2 text-xs font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
@@ -4203,7 +4203,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   </select>
                 </div>
                 <div class="space-y-1">
-                  <label class="text-[11px] text-gray-500 block">{{ locale === 'zh' ? '失败处理' : 'On Error' }}</label>
+                  <label class="text-[11px] text-[var(--tg-muted)] block">{{ locale === 'zh' ? '失败处理' : 'On Error' }}</label>
                   <select
                     v-model="selectedNode.on_error"
                     class="w-full h-8 px-2 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
@@ -4215,8 +4215,8 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               </div>
 
               <div class="space-y-2">
-                <label class="flex items-center gap-1.5 text-xs font-medium text-gray-700 dark:text-gray-300">
-                  <Clock class="w-3.5 h-3.5 text-gray-500" />
+                <label class="flex items-center gap-1.5 text-xs font-medium text-[var(--tg-text)]">
+                  <Clock class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
                   <span>{{ t('workflows.field.delayAfter') }}</span>
                 </label>
                 <input

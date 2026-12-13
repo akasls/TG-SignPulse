@@ -447,7 +447,7 @@ onMounted(() => {
     <div class="rounded-2xl tg-panel p-3 sm:p-5 flex-1 min-h-[500px] overflow-y-auto">
       <!-- Page Loading -->
       <div v-if="pageLoading" class="flex items-center justify-center py-20">
-        <svg class="animate-spin w-6 h-6 text-gray-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+        <svg class="animate-spin w-6 h-6 text-[#0088cc] dark:text-[#5eb5f7]" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
       </div>
       <div v-else-if="activeTab === 'tasks'" class="font-mono text-xs space-y-0">
         <!-- Empty state -->
@@ -596,7 +596,7 @@ onMounted(() => {
         <div class="flex items-center justify-between gap-3">
           <div class="flex items-center gap-3">
             <div class="w-2 h-2 rounded-full" :class="selectedLog.status === 'success' ? 'bg-emerald-500' : 'bg-rose-500'"></div>
-            <span class="font-medium text-gray-900 dark:text-gray-100">{{ selectedLog.status === 'success' ? t('logs.execSuccess') : t('logs.execFailed') }}</span>
+            <span class="font-medium text-[var(--tg-text)]">{{ selectedLog.status === 'success' ? t('logs.execSuccess') : t('logs.execFailed') }}</span>
           </div>
           <button
             v-if="selectedLog.status === 'error'"

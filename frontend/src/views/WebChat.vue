@@ -2346,10 +2346,10 @@ onUnmounted(() => {
             </div>
 
             <div v-if="loadingMessages" class="flex items-center justify-center py-16">
-              <Loader2 class="w-5 h-5 animate-spin text-gray-400" />
+              <Loader2 class="w-5 h-5 animate-spin text-[#0088cc] dark:text-[#5eb5f7]" />
             </div>
 
-            <div v-else-if="messages.length === 0" class="text-center py-16 text-xs text-gray-400">
+            <div v-else-if="messages.length === 0" class="text-center py-16 text-xs text-[var(--tg-muted)]">
               {{ t('chat.noMessages') }}
             </div>
 
@@ -2381,7 +2381,7 @@ onUnmounted(() => {
                   <div
                     v-if="msg.reply_to?.text"
                     class="mb-1.5 pl-2 border-l-2 text-[11px] opacity-75 truncate"
-                    :class="msg.is_outgoing ? 'border-emerald-400 dark:border-emerald-600' : 'border-gray-400'"
+                    :class="msg.is_outgoing ? 'border-emerald-400 dark:border-emerald-600' : 'border-[#0088cc]/60 dark:border-[#5eb5f7]/60'"
                   >
                     {{ msg.reply_to.text }}
                   </div>
