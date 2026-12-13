@@ -34,33 +34,33 @@ const openGithub = () => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-gray-50 dark:bg-gray-950 flex flex-col items-center justify-center font-sans px-4">
-    <div class="w-full max-w-md p-8 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 text-center shadow-sm">
-      <div class="w-14 h-14 bg-gray-100 dark:bg-gray-800 mx-auto flex items-center justify-center text-gray-700 dark:text-gray-200 mb-6 rounded-full">
+  <div class="min-h-screen bg-[var(--tg-bg)] flex flex-col items-center justify-center font-sans px-4">
+    <div class="w-full max-w-md p-8 rounded-2xl tg-panel text-center">
+      <div class="w-14 h-14 bg-[#e5f3fb] dark:bg-[#233245] border border-[var(--tg-border)] mx-auto flex items-center justify-center text-[#0088cc] dark:text-[#5eb5f7] mb-6 rounded-2xl">
         <FileQuestion class="w-8 h-8 stroke-[1.5]" />
       </div>
 
-      <div class="text-5xl font-mono font-bold text-gray-900 dark:text-gray-100 tracking-wider mb-2">404</div>
-      <h1 class="text-lg font-medium text-gray-900 dark:text-gray-100 mb-2">{{ t('notFound.title') }}</h1>
-      <p class="text-sm text-gray-500 dark:text-gray-400 mb-8 leading-relaxed">{{ t('notFound.desc') }}</p>
+      <div class="text-5xl font-mono font-bold text-[var(--tg-text)] tracking-wider mb-2">404</div>
+      <h1 class="text-lg font-semibold text-[var(--tg-text)] mb-2">{{ t('notFound.title') }}</h1>
+      <p class="text-sm text-[var(--tg-muted)] mb-8 leading-relaxed">{{ t('notFound.desc') }}</p>
 
       <button
         @click="handleRedirect"
-        class="w-full inline-flex items-center justify-center gap-2 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 py-2.5 px-4 font-medium hover:bg-gray-800 dark:hover:bg-white transition-colors"
+        class="w-full inline-flex items-center justify-center gap-2 rounded-xl tg-accent-btn py-2.5 px-4 text-sm font-medium"
       >
         <ArrowLeft class="w-4 h-4" />
         <span>{{ isAuthed ? t('notFound.backHome') : t('notFound.goToLogin') }}</span>
       </button>
 
       <!-- Footer icons -->
-      <div class="flex items-center justify-center gap-3 mt-8 pt-6 border-t border-gray-200 dark:border-gray-800/60">
-        <button @click="openGithub" class="w-8 h-8 flex items-center justify-center text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 transition-colors rounded" title="GitHub">
+      <div class="flex items-center justify-center gap-3 mt-8 pt-6 border-t border-[var(--tg-border)]">
+        <button @click="openGithub" class="w-8 h-8 flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors rounded-xl" title="GitHub">
           <Github class="w-4 h-4" />
         </button>
-        <button @click="toggleLanguage" class="w-8 h-8 flex items-center justify-center text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 transition-colors rounded" :title="locale === 'zh' ? 'English' : '中文'">
+        <button @click="toggleLanguage" class="w-8 h-8 flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors rounded-xl" :title="locale === 'zh' ? 'English' : '中文'">
           <Globe class="w-4 h-4" />
         </button>
-        <button @click="toggleTheme" class="w-8 h-8 flex items-center justify-center text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 transition-colors rounded" :title="isDark ? t('common.lightMode') : t('common.darkMode')">
+        <button @click="toggleTheme" class="w-8 h-8 flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors rounded-xl" :title="isDark ? t('common.lightMode') : t('common.darkMode')">
           <Moon v-if="!isDark" class="w-4 h-4" />
           <Sun v-else class="w-4 h-4" />
         </button>

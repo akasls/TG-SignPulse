@@ -210,7 +210,7 @@ const formatDate = (dateStr: string) => {
           </span>
           {{ t('taskLogs.running') }}
         </span>
-        <button @click="loadLogs" :disabled="loading" class="p-1.5 text-gray-500 hover:text-blue-500 rounded-lg hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors disabled:opacity-50">
+        <button @click="loadLogs" :disabled="loading" class="p-1.5 text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] rounded-xl hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-50">
           <RefreshCw class="w-4 h-4" :class="{'animate-spin': loading}" />
         </button>
       </div>
@@ -219,10 +219,10 @@ const formatDate = (dateStr: string) => {
     <div class="px-1 min-h-[400px] max-h-[60vh] overflow-y-auto flex flex-col">
       <!-- Real-time logs section -->
       <div v-if="realtimeLogs.length > 0 || isRunning" class="mb-4">
-        <div class="text-xs font-medium text-gray-500 mb-2">{{ t('taskLogs.realtimeLogs') }}</div>
-        <div ref="logContainer" class="p-3 bg-gray-950 text-green-400 rounded border border-gray-800 text-xs font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto">
+        <div class="text-xs font-medium text-[var(--tg-muted)] mb-2">{{ t('taskLogs.realtimeLogs') }}</div>
+        <div ref="logContainer" class="p-3 bg-[#0e1621] text-emerald-400 rounded-xl border border-[var(--tg-border)] text-xs font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto">
           <div v-for="(line, i) in realtimeLogs" :key="i" class="leading-relaxed">{{ line }}</div>
-          <div v-if="isRunning && realtimeLogs.length === 0" class="text-gray-500 flex items-center gap-2">
+          <div v-if="isRunning && realtimeLogs.length === 0" class="text-slate-400 flex items-center gap-2">
             <Loader2 class="w-3 h-3 animate-spin" /> {{ t('taskLogs.waitingOutput') }}
           </div>
         </div>
@@ -230,42 +230,42 @@ const formatDate = (dateStr: string) => {
 
       <!-- History logs section -->
       <div v-if="loading && logs.length === 0 && realtimeLogs.length === 0" class="flex items-center justify-center h-40">
-        <Loader2 class="w-6 h-6 animate-spin text-gray-400" />
+        <Loader2 class="w-6 h-6 animate-spin text-[var(--tg-muted)]" />
       </div>
       
-      <div v-else-if="logs.length === 0 && realtimeLogs.length === 0 && !isRunning" class="flex flex-col items-center justify-center h-40 text-gray-400 text-sm">
+      <div v-else-if="logs.length === 0 && realtimeLogs.length === 0 && !isRunning" class="flex flex-col items-center justify-center h-40 text-[var(--tg-muted)] text-sm">
         <span>{{ t('taskLogs.noLogs') }}</span>
       </div>
 
       <div v-if="logs.length > 0" class="space-y-3">
-        <div class="text-xs font-medium text-gray-500 mb-2">{{ t('taskLogs.history') }}</div>
-        <div v-for="(log, idx) in logs" :key="idx" class="p-3 bg-gray-50 dark:bg-gray-900/50 rounded-lg border border-gray-100 dark:border-gray-800 text-sm">
+        <div class="text-xs font-medium text-[var(--tg-muted)] mb-2">{{ t('taskLogs.history') }}</div>
+        <div v-for="(log, idx) in logs" :key="idx" class="p-3.5 bg-[var(--tg-subtle)] rounded-xl border border-[var(--tg-border)] text-sm">
           <div class="flex items-center justify-between mb-2">
-            <span class="font-medium flex items-center gap-4 text-gray-900 dark:text-gray-200">
+            <span class="font-medium flex items-center gap-3 text-[var(--tg-text)]">
               <span>{{ t('taskLogs.account') }}{{ log.account_name || t('taskLogs.unknown') }}</span>
-              <span class="px-2 py-0.5 rounded text-xs border"
-                    :class="log.success ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-400 dark:border-emerald-800/50' : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-900/30 dark:text-rose-400 dark:border-rose-800/50'">
+              <span class="px-2 py-0.5 rounded-full text-[11px] border"
+                    :class="log.success ? 'bg-emerald-500/10 text-emerald-700 border-emerald-500/20 dark:text-emerald-400' : 'bg-rose-500/10 text-rose-700 border-rose-500/20 dark:text-rose-400'">
                 {{ log.success ? t('taskLogs.success') : t('taskLogs.failed') }}
               </span>
             </span>
-            <span class="text-xs text-gray-500">{{ formatDate(log.time || log.created_at) }}</span>
+            <span class="text-xs font-mono text-[var(--tg-muted)]">{{ formatDate(log.time || log.created_at) }}</span>
           </div>
 
-          <div v-if="log.last_target_message || log.bot_message" class="mt-2 text-sm text-gray-700 dark:text-gray-300">
-            <div class="font-semibold mb-1">{{ t('taskLogs.lastResponse') }}</div>
-            <div class="whitespace-pre-wrap break-all p-2 bg-white dark:bg-gray-800 rounded border border-gray-200 dark:border-gray-700 text-xs">{{ log.last_target_message || log.bot_message }}</div>
+          <div v-if="log.last_target_message || log.bot_message" class="mt-2 text-xs text-[var(--tg-text)]">
+            <div class="font-semibold mb-1 text-[var(--tg-muted)]">{{ t('taskLogs.lastResponse') }}</div>
+            <div class="whitespace-pre-wrap break-all p-2.5 bg-[var(--tg-surface)] rounded-xl border border-[var(--tg-border)] text-xs">{{ log.last_target_message || log.bot_message }}</div>
           </div>
           
           <div v-if="log.flow_logs && log.flow_logs.length > 0" class="mt-3">
-            <div class="font-semibold text-sm mb-1 text-gray-700 dark:text-gray-300">{{ t('taskLogs.logDetail') }}</div>
-            <div class="p-2 bg-gray-900 text-gray-300 rounded border border-gray-700 text-xs font-mono whitespace-pre-wrap break-all max-h-40 overflow-y-auto">
+            <div class="font-semibold text-xs mb-1 text-[var(--tg-muted)]">{{ t('taskLogs.logDetail') }}</div>
+            <div class="p-2.5 bg-[#0e1621] text-slate-200 rounded-xl border border-[var(--tg-border)] text-xs font-mono whitespace-pre-wrap break-all max-h-40 overflow-y-auto">
               <div v-for="(line, i) in log.flow_logs" :key="i">{{ line }}</div>
-              <div v-if="log.flow_truncated" class="text-gray-500 italic mt-1">{{ t('taskLogs.truncated') }}</div>
+              <div v-if="log.flow_truncated" class="text-slate-400 italic mt-1">{{ t('taskLogs.truncated') }}</div>
             </div>
           </div>
-          <div v-else-if="log.message || log.summary" class="mt-3 text-sm text-gray-700 dark:text-gray-300">
-            <div class="font-semibold mb-1">{{ t('taskLogs.logDetail') }}</div>
-            <div class="p-2 bg-gray-900 text-gray-300 rounded border border-gray-700 text-xs font-mono whitespace-pre-wrap break-all max-h-40 overflow-y-auto">{{ log.message || log.summary }}</div>
+          <div v-else-if="log.message || log.summary" class="mt-3 text-xs">
+            <div class="font-semibold mb-1 text-[var(--tg-muted)]">{{ t('taskLogs.logDetail') }}</div>
+            <div class="p-2.5 bg-[#0e1621] text-slate-200 rounded-xl border border-[var(--tg-border)] text-xs font-mono whitespace-pre-wrap break-all max-h-40 overflow-y-auto">{{ log.message || log.summary }}</div>
           </div>
         </div>
       </div>

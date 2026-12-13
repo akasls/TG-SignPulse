@@ -582,7 +582,7 @@ const handleImport = async (e: Event) => {
 
           <div class="space-y-4">
             <div class="space-y-1.5">
-              <label class="text-xs text-gray-500 block">{{ locale === 'zh' ? '推送渠道' : 'Push Channel' }}</label>
+              <label class="text-xs text-[var(--tg-muted)] block">{{ locale === 'zh' ? '推送渠道' : 'Push Channel' }}</label>
               <div class="grid grid-cols-3 gap-1.5">
                 <button
                   v-for="ch in [

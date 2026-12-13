@@ -434,11 +434,11 @@ const goTasks = (name: string) => {
 
     <!-- Empty State -->
     <div v-else-if="accounts.length === 0" class="flex flex-col items-center justify-center py-20 text-center">
-      <div class="w-16 h-16 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 flex items-center justify-center mb-4">
-        <svg class="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+      <div class="w-16 h-16 rounded-2xl tg-panel flex items-center justify-center mb-4">
+        <svg class="w-8 h-8 text-[var(--tg-muted)]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
       </div>
-      <p class="text-sm text-gray-900 dark:text-gray-100 font-medium mb-1">{{ t('accounts.empty') }}</p>
-      <p class="text-xs text-gray-500">{{ t('accounts.emptyHint') }}</p>
+      <p class="text-sm text-[var(--tg-text)] font-medium mb-1">{{ t('accounts.empty') }}</p>
+      <p class="text-xs text-[var(--tg-muted)]">{{ t('accounts.emptyHint') }}</p>
     </div>
 
     <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4 pb-20">
@@ -502,33 +502,33 @@ const goTasks = (name: string) => {
         </div>
 
         <!-- Actions -->
-        <div class="mt-auto pt-3 border-t border-gray-100 dark:border-gray-800/40 grid grid-cols-6 gap-1">
-          <button @click="goChat(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800/50 rounded transition-colors" :title="locale === 'zh' ? '进入网页聊天' : 'Open Web Chat'">
+        <div class="mt-auto pt-3 border-t border-[var(--tg-border)] grid grid-cols-6 gap-1">
+          <button @click="goChat(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="locale === 'zh' ? '进入网页聊天' : 'Open Web Chat'">
             <MessageSquare class="w-3.5 h-3.5" />
             <span class="text-[10px]">{{ locale === 'zh' ? '聊天' : 'Chat' }}</span>
           </button>
-          <button @click="handleCheck(acc.name)" :disabled="checkingAccount === acc.name" class="flex flex-col items-center gap-0.5 py-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800/50 rounded transition-colors disabled:opacity-50" :title="t('accounts.checkStatus')">
+          <button @click="handleCheck(acc.name)" :disabled="checkingAccount === acc.name" class="flex flex-col items-center gap-0.5 py-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors disabled:opacity-50" :title="t('accounts.checkStatus')">
             <svg v-if="checkingAccount === acc.name" class="animate-spin w-3.5 h-3.5" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
             <Play v-else class="w-3.5 h-3.5" />
             <span class="text-[10px]">{{ t('accounts.check') }}</span>
           </button>
-          <button @click="goTasks(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800/50 rounded transition-colors" :title="t('accounts.viewTasks')">
+          <button @click="goTasks(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="t('accounts.viewTasks')">
             <Zap class="w-3.5 h-3.5" />
             <span class="text-[10px]">{{ t('accounts.tasks') }}</span>
           </button>
-          <button @click="goLogs(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800/50 rounded transition-colors" :title="t('accounts.viewLogs')">
+          <button @click="goLogs(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="t('accounts.viewLogs')">
             <FileText class="w-3.5 h-3.5" />
             <span class="text-[10px]">{{ t('accounts.logs') }}</span>
           </button>
-          <button @click="handleExportSession(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800/50 rounded transition-colors" :title="locale === 'zh' ? '导出 Session String' : 'Export Session'">
+          <button @click="handleExportSession(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="locale === 'zh' ? '导出 Session String' : 'Export Session'">
             <KeyRound class="w-3.5 h-3.5" />
             <span class="text-[10px]">Session</span>
           </button>
           <div class="flex items-center justify-center gap-0.5">
-            <button @click="openEdit(acc.raw)" class="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800/50 rounded transition-colors" :title="t('accounts.edit')">
+            <button @click="openEdit(acc.raw)" class="p-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="t('accounts.edit')">
               <Edit2 class="w-3.5 h-3.5" />
             </button>
-            <button @click="handleDelete(acc.name)" class="p-1.5 text-gray-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 rounded transition-colors" :title="t('accounts.deleteBtn')">
+            <button @click="handleDelete(acc.name)" class="p-1.5 text-[var(--tg-muted)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors" :title="t('accounts.deleteBtn')">
               <Trash2 class="w-3.5 h-3.5" />
             </button>
           </div>

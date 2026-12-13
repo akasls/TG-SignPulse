@@ -78,23 +78,23 @@ const selectedLabel = computed(() => {
     <div v-if="isOpen" class="absolute z-[60] w-full mt-1 rounded-xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl py-1 max-h-60 overflow-y-auto">
       <!-- All Accounts option (first, independent) -->
       <button type="button" @click.stop="toggleAllMode"
-        class="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 dark:hover:bg-gray-800/50 flex items-center justify-between border-b border-gray-100 dark:border-gray-800/40 mb-1"
-        :class="allMode ? 'text-blue-600 dark:text-blue-400 bg-blue-50/50 dark:bg-blue-500/10' : 'text-gray-700 dark:text-gray-300'">
+        class="w-full text-left px-3 py-2 text-xs hover:bg-[var(--tg-subtle)] flex items-center justify-between border-b border-[var(--tg-border)] mb-1"
+        :class="allMode ? 'text-[#0077b5] dark:text-[#7dd3fc] bg-[#e5f3fb]/60 dark:bg-[#2b5278]/50' : 'text-[var(--tg-text)]'">
         <span class="truncate font-medium">{{ t('multiSelect.allAccounts') }}</span>
         <Check v-if="allMode" class="w-4 h-4 flex-shrink-0" />
       </button>
       <!-- Individual accounts -->
       <button v-for="opt in options" :key="opt.value" type="button"
         @click.stop="select(opt.value)"
-        class="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 dark:hover:bg-gray-800/50 flex items-center justify-between"
+        class="w-full text-left px-3 py-2 text-xs hover:bg-[var(--tg-subtle)] flex items-center justify-between"
         :class="[
           allMode ? 'opacity-40 pointer-events-none' : '',
-          !allMode && modelValue.includes(opt.value) ? 'text-blue-600 dark:text-blue-400 bg-blue-50/50 dark:bg-blue-500/10' : 'text-gray-700 dark:text-gray-300'
+          !allMode && modelValue.includes(opt.value) ? 'text-[#0077b5] dark:text-[#7dd3fc] bg-[#e5f3fb]/60 dark:bg-[#2b5278]/50' : 'text-[var(--tg-text)]'
         ]">
         <span class="truncate">{{ opt.label }}</span>
         <Check v-if="!allMode && modelValue.includes(opt.value)" class="w-4 h-4 flex-shrink-0" />
       </button>
-      <div v-if="!options.length" class="px-3 py-2 text-sm text-gray-400">{{ t('multiSelect.noOptions') }}</div>
+      <div v-if="!options.length" class="px-3 py-2 text-xs text-[var(--tg-muted)]">{{ t('multiSelect.noOptions') }}</div>
     </div>
   </div>
 </template>

@@ -437,16 +437,16 @@ onMounted(() => {
       <div v-else-if="activeTab === 'tasks'" class="font-mono text-xs space-y-0">
         <!-- Empty state -->
         <div v-if="logs.length === 0" class="flex flex-col items-center justify-center py-16 text-center font-sans">
-          <p class="text-sm text-gray-500">{{ t('logs.empty') }}</p>
-          <p class="text-xs text-gray-400 mt-1">{{ t('logs.emptyHint') }}</p>
+          <p class="text-sm text-[var(--tg-text)] font-medium">{{ t('logs.empty') }}</p>
+          <p class="text-xs text-[var(--tg-muted)] mt-1">{{ t('logs.emptyHint') }}</p>
         </div>
         <div class="overflow-x-auto">
           <div v-for="log in logs" :key="log.id" 
             @click="openLogDetail(log)"
-            class="group flex items-center gap-4 hover:bg-gray-50 dark:hover:bg-gray-800/30 px-2 py-1.5 transition-colors cursor-pointer whitespace-nowrap min-w-max">
-            <span class="text-gray-500 dark:text-gray-600 shrink-0 w-[140px]">{{ log.time }}</span>
-            <span class="text-gray-700 dark:text-gray-400 shrink-0 w-24 truncate">{{ log.account }}</span>
-            <span class="text-gray-600 dark:text-gray-500 shrink-0 w-28 truncate">{{ log.task }}</span>
+            class="group flex items-center gap-4 rounded-lg hover:bg-[var(--tg-subtle)] px-2.5 py-1.5 transition-colors cursor-pointer whitespace-nowrap min-w-max">
+            <span class="text-[var(--tg-muted)] shrink-0 w-[140px]">{{ log.time }}</span>
+            <span class="text-[var(--tg-text)]/80 shrink-0 w-24 truncate">{{ log.account }}</span>
+            <span class="text-[var(--tg-muted)] shrink-0 w-28 truncate">{{ log.task }}</span>
             <div class="shrink-0 w-4 flex items-center justify-center">
               <div v-if="log.status === 'success'" class="w-1.5 h-1.5 rounded-full bg-emerald-500"></div>
               <div v-else-if="log.status === 'error'" class="w-1.5 h-1.5 rounded-full bg-rose-500"></div>
@@ -454,7 +454,7 @@ onMounted(() => {
             <span 
               class="truncate max-w-[360px] flex-1"
               :class="{
-                'text-gray-800 dark:text-gray-300': log.status === 'success',
+                'text-[var(--tg-text)]': log.status === 'success',
                 'text-rose-600 dark:text-rose-400/90': log.status === 'error',
               }"
             >
@@ -463,7 +463,7 @@ onMounted(() => {
             <button
               type="button"
               @click="handleDeleteTaskLog(log, $event)"
-              class="opacity-0 group-hover:opacity-100 p-1 text-gray-400 hover:text-rose-500 transition-opacity shrink-0"
+              class="opacity-0 group-hover:opacity-100 p-1 text-[var(--tg-muted)] hover:text-rose-500 transition-opacity shrink-0"
               :title="locale === 'zh' ? '删除该条记录' : 'Delete'"
             >
               <Trash2 class="w-3.5 h-3.5" />
@@ -543,11 +543,11 @@ onMounted(() => {
         </div>
       </div>
 
-      <div v-else class="font-mono text-xs space-y-2">
-        <div v-for="log in loginLogs" :key="log.id" class="group flex items-start gap-4 hover:bg-gray-50 dark:hover:bg-gray-800/30 px-2 py-1.5 -mx-2 transition-colors">
-          <span class="text-gray-500 dark:text-gray-600 shrink-0">{{ log.time }}</span>
-          <span class="text-gray-700 dark:text-gray-400 shrink-0 w-24 truncate">{{ log.username }}</span>
-          <span class="text-gray-500 dark:text-gray-500 shrink-0 w-32 truncate">{{ log.ip }}</span>
+      <div v-else class="font-mono text-xs space-y-1.5">
+        <div v-for="log in loginLogs" :key="log.id" class="group flex items-start gap-4 rounded-lg hover:bg-[var(--tg-subtle)] px-2.5 py-1.5 transition-colors">
+          <span class="text-[var(--tg-muted)] shrink-0">{{ log.time }}</span>
+          <span class="text-[var(--tg-text)]/80 shrink-0 w-24 truncate">{{ log.username }}</span>
+          <span class="text-[var(--tg-muted)] shrink-0 w-32 truncate">{{ log.ip }}</span>
           
           <div class="shrink-0 w-4 flex items-center justify-center mt-0.5">
             <div v-if="log.status === 'success'" class="w-1.5 h-1.5 rounded-full bg-emerald-500"></div>
@@ -557,7 +557,7 @@ onMounted(() => {
           <span 
             class="truncate flex-1"
             :class="{
-              'text-gray-800 dark:text-gray-300': log.status === 'success',
+              'text-[var(--tg-text)]': log.status === 'success',
               'text-rose-600 dark:text-rose-400/90': log.status === 'error'
             }"
           >
@@ -566,7 +566,7 @@ onMounted(() => {
           <button
             type="button"
             @click="handleDeleteLoginLog(log.id)"
-            class="opacity-0 group-hover:opacity-100 p-1 text-gray-400 hover:text-rose-500 transition-opacity shrink-0"
+            class="opacity-0 group-hover:opacity-100 p-1 text-[var(--tg-muted)] hover:text-rose-500 transition-opacity shrink-0"
             :title="locale === 'zh' ? '删除该条记录' : 'Delete'"
           >
             <Trash2 class="w-3.5 h-3.5" />
