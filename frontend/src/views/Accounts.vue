@@ -139,9 +139,11 @@ const loadAvatar = async (acc: any) => {
     const res = await fetch(`/api/accounts/${encodeURIComponent(acc.name)}/avatar`, {
       headers: { Authorization: `Bearer ${token}` },
     })
-    if (res.ok) {
+    if (res.status === 200) {
       const blob = await res.blob()
-      acc.avatarUrl = URL.createObjectURL(blob)
+      if (blob.size > 0) {
+        acc.avatarUrl = URL.createObjectURL(blob)
+      }
     }
   } catch {
     // Keep initials fallback
@@ -411,9 +413,18 @@ const goTasks = (name: string) => {
           </div>
           
           <!-- Status Indicator -->
-          <div class="flex items-center gap-2 shrink-0">
-            <span v-if="acc.status !== 'active'" class="text-[10px]" :class="acc.status === 'empty' ? 'text-amber-600 dark:text-amber-500/70' : 'text-rose-600 dark:text-rose-500'">
-              {{ acc.message }}
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span
+              class="text-[10px]"
+              :class="
+                acc.status === 'active'
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : acc.status === 'empty'
+                    ? 'text-amber-600 dark:text-amber-500/70'
+                    : 'text-rose-600 dark:text-rose-500'
+              "
+            >
+              {{ acc.status === 'active' ? (locale === 'zh' ? '正常' : 'Active') : acc.message }}
             </span>
             <div 
               class="w-1.5 h-1.5 rounded-full"
@@ -479,6 +490,8 @@ const goTasks = (name: string) => {
       
       <button 
         @click="showAddMenu = !showAddMenu"
+        :title="locale === 'zh' ? '添加 Telegram 账号' : 'Add Telegram account'"
+        :aria-label="locale === 'zh' ? '添加 Telegram 账号' : 'Add Telegram account'"
         class="w-11 h-11 flex items-center justify-center bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border border-gray-800 dark:border-gray-200 shadow-md hover:shadow-lg hover:-translate-y-0.5 active:scale-95 transition-all duration-200"
       >
         <Plus class="w-5 h-5 transition-transform duration-200" :class="{ 'rotate-45': showAddMenu }" />

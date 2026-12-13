@@ -927,10 +927,10 @@ async def test_runtime_proxy_digest_health_and_workflow_log_delete(tmp_path, mon
     assert got_cfg["account_health_check_enabled"] is True
     assert got_cfg["account_health_check_time"] == "07:15"
 
-    # 3. Runtime status & manual release
+    # 3. Runtime status & manual release (Windows/Linux must report > 0 MB RSS)
     rt = client.get("/api/config/runtime-status", headers=headers)
     assert rt.status_code == 200
-    assert rt.json()["rss_mb"] >= 0
+    assert rt.json()["rss_mb"] > 0
     rel = client.post("/api/config/runtime-release", headers=headers)
     assert rel.status_code == 200
     assert rel.json()["ok"] is True

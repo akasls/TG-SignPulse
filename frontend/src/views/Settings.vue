@@ -453,8 +453,8 @@ const handleImport = async (e: Event) => {
         <section class="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 p-6 flex-1">
           <div class="mb-6 border-b border-gray-200 dark:border-gray-800/60 pb-3 flex items-center justify-between gap-2">
             <div>
-              <h2 class="text-base font-medium text-gray-900 dark:text-gray-100">{{ t('settings.botNotify') }}</h2>
-              <p class="text-[10px] text-gray-500 mt-1">{{ t('settings.botDesc') }}</p>
+              <h2 class="text-base font-medium text-gray-900 dark:text-gray-100">{{ locale === 'zh' ? '通知推送中心' : 'Push Notification Center' }}</h2>
+              <p class="text-[10px] text-gray-500 mt-1">{{ locale === 'zh' ? '统一配置 Telegram Bot / Bark / Webhook 推送渠道与定时报告' : 'Configure Telegram Bot, Bark, or Webhook alerts and daily digests' }}</p>
             </div>
             <div class="flex items-center gap-2 shrink-0">
               <button
@@ -468,6 +468,7 @@ const handleImport = async (e: Event) => {
               <button 
                 type="button"
                 @click="settings.botEnabled = !settings.botEnabled"
+                :aria-label="locale === 'zh' ? '启用或关闭通知推送' : 'Toggle push notifications'"
                 class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none"
                 :class="settings.botEnabled ? 'bg-gray-900 dark:bg-gray-100' : 'bg-gray-300 dark:bg-gray-700'"
               >
@@ -538,7 +539,7 @@ const handleImport = async (e: Event) => {
               </label>
             </div>
 
-            <!-- Scheduled Daily Digest & Account Health Check -->
+            <!-- Scheduled Daily Digest & Account Health Check (aligned time inputs) -->
             <div class="pt-3 border-t border-gray-100 dark:border-gray-800/60 space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <label class="flex items-center gap-2 cursor-pointer">
@@ -548,11 +549,6 @@ const handleImport = async (e: Event) => {
                   </span>
                 </label>
                 <div class="flex items-center gap-1.5">
-                  <input
-                    v-model="settings.dailyDigestTime"
-                    type="time"
-                    class="h-7 px-2 text-xs font-mono border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none"
-                  />
                   <button
                     type="button"
                     @click="handleTriggerDigest"
@@ -561,6 +557,12 @@ const handleImport = async (e: Event) => {
                   >
                     {{ digestSending ? (locale === 'zh' ? '发送中...' : 'Sending...') : (locale === 'zh' ? '立即发一次' : 'Send Now') }}
                   </button>
+                  <input
+                    v-model="settings.dailyDigestTime"
+                    type="time"
+                    :aria-label="locale === 'zh' ? '每日汇总发送时间' : 'Daily digest time'"
+                    class="h-7 w-[92px] px-2 text-xs font-mono border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none"
+                  />
                 </div>
               </div>
 
@@ -574,7 +576,8 @@ const handleImport = async (e: Event) => {
                 <input
                   v-model="settings.accountHealthCheckTime"
                   type="time"
-                  class="h-7 px-2 text-xs font-mono border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none"
+                  :aria-label="locale === 'zh' ? '账号轻巡检时间' : 'Health check time'"
+                  class="h-7 w-[92px] px-2 text-xs font-mono border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none"
                 />
               </div>
             </div>
@@ -602,21 +605,19 @@ const handleImport = async (e: Event) => {
             {{ dataLoading ? t('settings.processing') : t('settings.exportJson') }}
           </button>
 
-          <div class="relative flex-1">
-            <input 
-              type="file" 
-              accept="application/json" 
+          <label
+            class="flex-1 flex items-center justify-center px-4 py-2 text-sm text-gray-700 dark:text-gray-200 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800/60 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors cursor-pointer"
+            :class="dataLoading ? 'opacity-50 pointer-events-none' : ''"
+          >
+            <span>{{ t('settings.importJson') }}</span>
+            <input
+              type="file"
+              accept="application/json"
               @change="handleImport"
-              class="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
+              class="hidden"
               :disabled="dataLoading"
             />
-            <button 
-              :disabled="dataLoading"
-              class="w-full px-4 py-2 text-sm text-gray-700 dark:text-gray-200 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800/60 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors disabled:opacity-50"
-            >
-              {{ t('settings.importJson') }}
-            </button>
-          </div>
+          </label>
         </div>
       </section>
 

@@ -454,7 +454,7 @@ const applyStarterScenario = (scenario: StarterScenario) => {
   }
   selectedNodeId.value = 'trigger'
   requestAnimationFrame(fitView)
-  toast.success(locale.value === 'zh' ? `已套用「${scenario.titleZh}」，填好左侧触发目标即可保存` : `Applied "${scenario.titleEn}"`)
+  toast.success(locale.value === 'zh' ? `已套用「${scenario.titleZh}」，填好触发目标即可保存` : `Applied "${scenario.titleEn}"`)
 }
 
 const handleBack = async () => {
@@ -2127,6 +2127,8 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               type="button"
               @click="zoom = Math.max(0.5, Number((zoom - 0.1).toFixed(2)))"
               class="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"
+              :aria-label="locale === 'zh' ? '缩小画布' : 'Zoom out'"
+              :title="locale === 'zh' ? '缩小画布' : 'Zoom out'"
             >
               <ZoomOut class="w-3.5 h-3.5" />
             </button>
@@ -2137,6 +2139,8 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               type="button"
               @click="zoom = Math.min(1.5, Number((zoom + 0.1).toFixed(2)))"
               class="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"
+              :aria-label="locale === 'zh' ? '放大画布' : 'Zoom in'"
+              :title="locale === 'zh' ? '放大画布' : 'Zoom in'"
             >
               <ZoomIn class="w-3.5 h-3.5" />
             </button>
@@ -2145,18 +2149,19 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               type="button"
               @click="fitView"
               class="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"
-              title="Reset view"
+              :aria-label="locale === 'zh' ? '自适应视图' : 'Reset view'"
+              :title="locale === 'zh' ? '自适应视图' : 'Reset view'"
             >
               <Maximize2 class="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
 
-        <!-- Desktop Empty-Canvas Starter Scenarios Overlay -->
+        <!-- Desktop Empty-Canvas Starter Scenarios Overlay (positioned cleanly clear of Trigger node) -->
         <div
           v-if="nodes.length === 0"
           @pointerdown.stop
-          class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 w-[92%] max-w-lg bg-white/95 dark:bg-gray-900/95 border border-gray-200 dark:border-gray-800 shadow-sm p-4 space-y-3"
+          class="absolute left-[308px] right-4 top-6 xl:top-1/2 xl:-translate-y-1/2 z-20 max-w-2xl bg-white/95 dark:bg-gray-900/95 border border-gray-200 dark:border-gray-800 shadow-sm p-4 space-y-3"
         >
           <div class="flex items-center justify-between">
             <div>
@@ -2168,7 +2173,10 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               </div>
             </div>
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div
+            class="grid gap-2"
+            :class="starterScenarios.length === 3 ? 'grid-cols-1 xl:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'"
+          >
             <button
               v-for="sc in starterScenarios"
               :key="`d_sc_${sc.id}`"
@@ -2207,12 +2215,17 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               <component :is="triggerIcon" class="w-4 h-4 text-emerald-500 shrink-0" />
               <span class="text-xs font-semibold text-gray-900 dark:text-gray-100 truncate">{{ t('workflows.trigger.title') }}</span>
             </div>
-            <button type="button" @click="selectedNodeId = null" class="p-1 text-gray-400 hover:text-gray-900 dark:hover:text-gray-100">
+            <button
+              type="button"
+              @click="selectedNodeId = null"
+              class="p-1 text-gray-400 hover:text-gray-900 dark:hover:text-gray-100"
+              :aria-label="locale === 'zh' ? '关闭配置面板' : 'Close inspector'"
+            >
               <X class="w-4 h-4" />
             </button>
           </div>
 
-          <div class="p-4 space-y-4 overflow-y-auto flex-1 text-left">
+          <div class="p-4 pb-8 space-y-4 overflow-y-auto flex-1 text-left">
             <!-- 4 Clean Trigger Mode Cards (Scheduled Daily / Scheduled Random / Monitor / Manual Workflow) -->
             <div class="space-y-1.5">
               <label class="text-xs font-medium text-gray-700 dark:text-gray-300">{{ locale === 'zh' ? '任务触发方式' : 'Trigger Type' }}</label>
@@ -2447,16 +2460,25 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
               <!-- Quick Time Presets -->
               <div v-if="triggerMode === 'daily' || triggerMode === 'range'" class="space-y-2">
-                <div class="flex flex-wrap gap-1">
-                  <button
-                    v-for="tp in timeQuickPresets"
-                    :key="tp.label"
-                    type="button"
-                    @click="applyTimePreset(tp)"
-                    class="px-1.5 py-0.5 text-[10px] font-mono border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 hover:border-gray-500"
-                  >
-                    {{ tp.label }}
-                  </button>
+                <div class="space-y-1">
+                  <div class="text-[11px] text-gray-500">{{ locale === 'zh' ? '常用时间预设' : 'Quick Time Presets' }}</div>
+                  <div class="flex flex-wrap gap-1">
+                    <button
+                      v-for="tp in timeQuickPresets"
+                      :key="tp.label"
+                      type="button"
+                      @click="applyTimePreset(tp)"
+                      class="px-1.5 py-0.5 text-[10px] font-mono border transition-colors"
+                      :class="
+                        (tp.mode === 'daily' && triggerMode === 'daily' && scheduleTime === tp.time) ||
+                        (tp.mode === 'range' && triggerMode === 'range' && rangeStart === tp.start && rangeEnd === tp.end)
+                          ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100'
+                          : 'border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 hover:border-gray-500'
+                      "
+                    >
+                      {{ tp.label }}
+                    </button>
+                  </div>
                 </div>
 
                 <div v-if="triggerMode === 'daily'" class="space-y-1">
@@ -2497,8 +2519,11 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                       @click="scheduleDays = []"
                       class="underline hover:text-gray-900 dark:hover:text-gray-100"
                     >
-                      {{ locale === 'zh' ? '每天' : 'Every day' }}
+                      {{ locale === 'zh' ? '恢复每天' : 'Reset daily' }}
                     </button>
+                    <span v-else class="text-[10px] text-gray-400 font-mono">
+                      {{ locale === 'zh' ? '当前: 每天' : 'Daily' }}
+                    </span>
                   </div>
                   <div class="grid grid-cols-7 gap-1">
                     <button
@@ -2508,9 +2533,11 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                       @click="toggleScheduleDay(wd.id)"
                       class="h-7 text-[11px] border transition-colors"
                       :class="
-                        scheduleDays.length === 0 || scheduleDays.includes(wd.id)
-                          ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100'
-                          : 'bg-gray-50 dark:bg-gray-950 text-gray-400 border-gray-200 dark:border-gray-800'
+                        scheduleDays.includes(wd.id)
+                          ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100 font-medium'
+                          : scheduleDays.length === 0
+                            ? 'bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-300 border-gray-300 dark:border-gray-700 hover:border-gray-500'
+                            : 'bg-gray-50 dark:bg-gray-950 text-gray-400 border-gray-200 dark:border-gray-800 hover:border-gray-400'
                       "
                     >
                       {{ locale === 'zh' ? wd.zh : wd.en }}
@@ -2607,13 +2634,18 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               >
                 <Trash2 class="w-3.5 h-3.5" />
               </button>
-              <button type="button" @click="selectedNodeId = null" class="p-1 text-gray-400 hover:text-gray-900 dark:hover:text-gray-100">
+              <button
+                type="button"
+                @click="selectedNodeId = null"
+                class="p-1 text-gray-400 hover:text-gray-900 dark:hover:text-gray-100"
+                :aria-label="locale === 'zh' ? '关闭配置面板' : 'Close inspector'"
+              >
                 <X class="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          <div class="p-4 space-y-4 overflow-y-auto flex-1 text-left">
+          <div class="p-4 pb-8 space-y-4 overflow-y-auto flex-1 text-left">
             <!-- 1. click_button -->
             <template v-if="selectedNode.type === 'click_button'">
               <p class="text-[11px] text-gray-500 leading-relaxed">

@@ -1197,7 +1197,8 @@ onUnmounted(() => {
         <select
           v-model="selectedAccount"
           :disabled="loadingAccounts || accounts.length === 0"
-          class="h-8 px-2.5 text-xs font-mono bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400 max-w-[180px]"
+          :aria-label="t('chat.selectAccount')"
+          class="h-8 px-2.5 py-0 leading-none text-xs font-mono bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400 max-w-[180px]"
         >
           <option v-if="accounts.length === 0" value="">{{ t('chat.noAccounts') }}</option>
           <option v-for="acc in accounts" :key="acc" :value="acc">{{ acc }}</option>

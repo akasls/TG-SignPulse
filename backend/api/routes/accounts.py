@@ -714,11 +714,11 @@ async def get_account_avatar(
     cache_file = avatar_cache_dir / f"{account_name}.jpg"
     no_avatar_marker = avatar_cache_dir / f"{account_name}.no_avatar"
 
-    # 如果已标记为无头像（7天内），直接返回 404
+    # 如果已标记为无头像（7天内），直接返回 204（避免前端控制台报 404 红字）
     if no_avatar_marker.exists():
         age = time.time() - no_avatar_marker.stat().st_mtime
         if age < 604800:
-            raise HTTPException(status_code=404, detail="No avatar available")
+            return Response(status_code=status.HTTP_204_NO_CONTENT)
         else:
             no_avatar_marker.unlink(missing_ok=True)
 
@@ -742,7 +742,7 @@ async def get_account_avatar(
             return FileResponse(cache_file, media_type="image/jpeg")
         no_avatar_marker.write_text("")
 
-    raise HTTPException(status_code=404, detail="No avatar available")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.patch("/{account_name}", response_model=AccountUpdateResponse)

@@ -211,25 +211,25 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
               <span>{{ releasingMemory ? (locale === 'zh' ? '释放中...' : 'Releasing...') : (locale === 'zh' ? '释放空闲内存' : 'Release RAM') }}</span>
             </button>
           </div>
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
-            <div class="p-2 bg-gray-50 dark:bg-gray-950 border border-gray-200/70 dark:border-gray-800">
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono">
+            <div class="p-2.5 bg-gray-50 dark:bg-gray-950 border border-gray-200/70 dark:border-gray-800">
               <div class="text-[10px] text-gray-400 font-sans">{{ locale === 'zh' ? '进程内存' : 'RSS RAM' }}</div>
-              <div class="text-gray-900 dark:text-gray-100 mt-0.5">{{ runtimeStatus.rss_mb }} MB</div>
+              <div class="text-sm font-medium text-gray-900 dark:text-gray-100 mt-0.5">{{ runtimeStatus.rss_mb }} MB</div>
             </div>
-            <div class="p-2 bg-gray-50 dark:bg-gray-950 border border-gray-200/70 dark:border-gray-800">
+            <div class="p-2.5 bg-gray-50 dark:bg-gray-950 border border-gray-200/70 dark:border-gray-800">
               <div class="text-[10px] text-gray-400 font-sans">{{ locale === 'zh' ? '实时监控' : 'Monitors' }}</div>
-              <div class="text-gray-900 dark:text-gray-100 mt-0.5 flex items-center gap-1">
-                <Radio class="w-3 h-3 text-gray-400" />
-                {{ runtimeStatus.active_monitor_workflows }}
+              <div class="text-sm font-medium text-gray-900 dark:text-gray-100 mt-0.5 flex items-center gap-1">
+                <Radio class="w-3.5 h-3.5 text-gray-400" />
+                <span>{{ runtimeStatus.active_monitor_workflows }}</span>
               </div>
             </div>
-            <div class="p-2 bg-gray-50 dark:bg-gray-950 border border-gray-200/70 dark:border-gray-800">
+            <div class="p-2.5 bg-gray-50 dark:bg-gray-950 border border-gray-200/70 dark:border-gray-800">
               <div class="text-[10px] text-gray-400 font-sans">{{ locale === 'zh' ? '定时排程' : 'Jobs' }}</div>
-              <div class="text-gray-900 dark:text-gray-100 mt-0.5">{{ runtimeStatus.scheduled_jobs }}</div>
+              <div class="text-sm font-medium text-gray-900 dark:text-gray-100 mt-0.5">{{ runtimeStatus.scheduled_jobs }}</div>
             </div>
-            <div class="p-2 bg-gray-50 dark:bg-gray-950 border border-gray-200/70 dark:border-gray-800">
+            <div class="p-2.5 bg-gray-50 dark:bg-gray-950 border border-gray-200/70 dark:border-gray-800">
               <div class="text-[10px] text-gray-400 font-sans">WebChat</div>
-              <div class="text-gray-900 dark:text-gray-100 mt-0.5 truncate">
+              <div class="text-sm font-medium text-gray-900 dark:text-gray-100 mt-0.5 truncate">
                 {{ runtimeStatus.web_chat_connected ? runtimeStatus.web_chat_active_account : (locale === 'zh' ? '已休眠' : 'Idle') }}
               </div>
             </div>

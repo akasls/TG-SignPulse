@@ -1157,13 +1157,17 @@ const deleteLegacyTaskItem = async (task: any) => {
         </div>
       </div>
 
-      <!-- FAB -->
-      <div class="fixed bottom-5 right-5 lg:bottom-8 lg:right-8 z-40">
+      <!-- FAB (hidden on empty state to avoid redundant create CTAs) -->
+      <div
+        v-if="!pageLoading && (visibleWorkflows.length > 0 || visibleLegacyTasks.length > 0)"
+        class="fixed bottom-5 right-5 lg:bottom-8 lg:right-8 z-40"
+      >
         <button
           type="button"
           @click="openCreateBlank(activeCategory)"
           class="w-11 h-11 flex items-center justify-center bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border border-gray-800 dark:border-gray-200 shadow-md hover:shadow-lg hover:-translate-y-0.5 active:scale-95 transition-all duration-200"
           :title="createBtnLabel"
+          :aria-label="createBtnLabel"
         >
           <Plus class="w-5 h-5" />
         </button>

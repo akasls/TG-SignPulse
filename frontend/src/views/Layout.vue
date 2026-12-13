@@ -9,7 +9,7 @@ import UserProfileModal from '../components/settings/UserProfileModal.vue'
 
 const route = useRoute()
 const { isDark, toggleTheme } = useTheme()
-const { toggleLanguage, t } = useI18n()
+const { toggleLanguage, t, locale } = useI18n()
 const isMobileMenuOpen = ref(false)
 const showProfileModal = ref(false)
 
@@ -82,19 +82,38 @@ const handleNavClick = () => {
     <main class="flex-1 w-full pl-0 lg:pl-64 flex flex-col min-h-screen transition-all duration-300 max-w-[100vw]">
       <header class="h-16 flex items-center justify-between px-4 lg:px-8 shrink-0 border-b border-transparent">
         <div class="flex items-center gap-3">
-          <button @click="isMobileMenuOpen = true" class="lg:hidden w-8 h-8 flex items-center justify-center text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 transition-colors">
+          <button
+            @click="isMobileMenuOpen = true"
+            class="lg:hidden w-8 h-8 flex items-center justify-center text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 transition-colors"
+            :aria-label="locale === 'zh' ? '打开导航菜单' : 'Open navigation menu'"
+          >
             <Menu class="w-5 h-5" />
           </button>
           <h1 class="text-lg font-medium text-gray-900 dark:text-gray-100 tracking-wide truncate max-w-[150px] sm:max-w-none">{{ currentTitle }}</h1>
         </div>
         <div class="flex items-center gap-2 sm:gap-3">
-          <button @click="openGithub" class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-200 dark:hover:bg-gray-900 transition-colors rounded" title="GitHub">
+          <button
+            @click="openGithub"
+            class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-200 dark:hover:bg-gray-900 transition-colors rounded"
+            title="GitHub"
+            aria-label="GitHub"
+          >
             <Github class="w-4 h-4" />
           </button>
-          <button @click="toggleLanguage" class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-200 dark:hover:bg-gray-900 transition-colors rounded" title="Change Language">
+          <button
+            @click="toggleLanguage"
+            class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-200 dark:hover:bg-gray-900 transition-colors rounded"
+            :title="locale === 'zh' ? '切换语言' : 'Change Language'"
+            :aria-label="locale === 'zh' ? '切换语言' : 'Change Language'"
+          >
             <Globe class="w-4 h-4" />
           </button>
-          <button @click="toggleTheme" class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-200 dark:hover:bg-gray-900 transition-colors rounded" title="Toggle Theme">
+          <button
+            @click="toggleTheme"
+            class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-200 dark:hover:bg-gray-900 transition-colors rounded"
+            :title="locale === 'zh' ? '切换明暗主题' : 'Toggle Theme'"
+            :aria-label="locale === 'zh' ? '切换明暗主题' : 'Toggle Theme'"
+          >
             <Moon v-if="!isDark" class="w-4 h-4" />
             <Sun v-else class="w-4 h-4" />
           </button>
