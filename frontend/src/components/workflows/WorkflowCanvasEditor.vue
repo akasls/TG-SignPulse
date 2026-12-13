@@ -44,6 +44,7 @@ import {
   listAccounts,
   previewMonitorRule,
   inspectWorkflowTarget,
+  aiGenerateWorkflow,
   type WorkflowCategory,
   type WorkflowEdge,
   type WorkflowInspectTargetResult,
@@ -140,6 +141,97 @@ const inspectLoading = ref(false)
 const inspectResult = ref<WorkflowInspectTargetResult | null>(null)
 const inspectTargetChoice = ref('')
 const showTestRunMenu = ref(false)
+const canvasAiPrompt = ref('')
+const canvasAiLoading = ref(false)
+
+const applyGeneratedDraftToCanvas = (draft: WorkflowItem, summary?: string) => {
+  pushUndoSnapshot()
+  hydrating.value = true
+  name.value = draft.name || ''
+  description.value = draft.description || ''
+  const targets =
+    Array.isArray(draft.target_bots) && draft.target_bots.length > 0
+      ? [...draft.target_bots]
+      : draft.target_bot
+        ? [draft.target_bot]
+        : []
+  targetBots.value = targets
+  targetBot.value = targets[0] || ''
+  targetBotInput.value = ''
+  targetInterval.value = draft.target_interval || '2-5'
+  continueOnTargetError.value = draft.continue_on_target_error !== false
+  inspectTargetChoice.value = targets[0] || ''
+  autoStartTarget.value = Boolean(draft.auto_start_target)
+  triggerMode.value = draft.trigger_mode || 'manual'
+  category.value =
+    draft.category ||
+    (triggerMode.value === 'monitor'
+      ? 'monitor'
+      : triggerMode.value === 'daily' || triggerMode.value === 'range'
+        ? 'scheduled'
+        : 'workflow')
+  scheduleTime.value = draft.schedule_time || '08:00'
+  rangeStart.value = draft.range_start || '08:00'
+  rangeEnd.value = draft.range_end || '09:30'
+  scheduleDays.value = Array.isArray(draft.schedule_days) ? [...draft.schedule_days] : []
+  retryFailedAfterMinutes.value = Number(draft.retry_failed_after_minutes || 0)
+  scheduleEnabled.value = draft.enabled !== false
+  if (draft.monitor_config) {
+    monitorConfig.value = {
+      listen_chats: draft.monitor_config.listen_chats || '',
+      keywords: draft.monitor_config.keywords || '',
+      exclude_keywords: draft.monitor_config.exclude_keywords || '',
+      match_mode: draft.monitor_config.match_mode || 'contains',
+      case_sensitive: Boolean(draft.monitor_config.case_sensitive),
+      ignore_self: draft.monitor_config.ignore_self !== false,
+      ignore_bots: Boolean(draft.monitor_config.ignore_bots),
+      cooldown_seconds: draft.monitor_config.cooldown_seconds ?? 3,
+      quiet_hours: draft.monitor_config.quiet_hours || '',
+    }
+  }
+  const cloned = (draft.steps || []).map((s, idx) => ({
+    ...s,
+    delay_after: s.delay_after || '',
+    retry_count: s.retry_count ?? 0,
+    on_error: s.on_error || 'stop',
+    x: s.x ?? 40 + (idx + 1) * COL_GAP,
+    y: s.y ?? 140,
+  }))
+  nodes.value = cloned
+  edges.value = draft.edges?.length ? draft.edges.map((e) => ({ ...e })) : buildLinearEdges(cloned)
+  selectedNodeId.value = window.innerWidth >= 1024 ? 'trigger' : null
+  hydrating.value = false
+  isDirty.value = true
+  requestAnimationFrame(fitView)
+  if (summary) toast.success(summary)
+}
+
+const runCanvasAiGenerate = async () => {
+  const prompt = canvasAiPrompt.value.trim()
+  if (!prompt || canvasAiLoading.value) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  canvasAiLoading.value = true
+  try {
+    const res = await aiGenerateWorkflow(token, {
+      prompt,
+      preferred_category: category.value,
+    })
+    applyGeneratedDraftToCanvas(
+      res.draft,
+      locale.value === 'zh'
+        ? `${res.mode === 'ai' ? 'AI' : '智能解析'}已生成流程：${res.summary}`
+        : `Generated: ${res.summary}`
+    )
+    if (res.warnings?.length) {
+      toast.info(res.warnings[0])
+    }
+    canvasAiPrompt.value = ''
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? 'AI 生成失败' : 'Generation failed'))
+  } finally {
+    canvasAiLoading.value = false
+  }
+}
 
 const formatTargetChip = (raw: string): string => {
   const s = (raw || '').trim()
@@ -1110,7 +1202,7 @@ const initCanvas = async () => {
   inspectResult.value = null
   monitorTestResult.value = null
   hydrating.value = false
-  isDirty.value = false
+  isDirty.value = Boolean(props.workflow && !props.workflow.id)
   requestAnimationFrame(fitView)
 }
 
@@ -1704,11 +1796,12 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
   saving.value = true
   try {
-    const saved = props.workflow
-      ? await updateWorkflow(token, props.workflow.id, payload)
+    const isExisting = Boolean(props.workflow?.id)
+    const saved = isExisting
+      ? await updateWorkflow(token, props.workflow!.id, payload)
       : await createWorkflow(token, payload)
     isDirty.value = false
-    toast.success(props.workflow ? t('workflows.updated') : t('workflows.created'))
+    toast.success(isExisting ? t('workflows.updated') : t('workflows.created'))
     emit('saved', saved, triggerMode.value === 'monitor' ? false : runAfter, testAccounts)
   } catch (e: any) {
     errorMsg.value = e.message || t('taskModal.saveFailed')
@@ -2368,12 +2461,30 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           <div class="flex items-center justify-between">
             <div>
               <div class="text-xs font-medium text-gray-900 dark:text-gray-100">
-                {{ locale === 'zh' ? '新手快捷起手式' : 'Quick Starter Flows' }}
+                {{ locale === 'zh' ? 'AI 一句话生成 / 新手快捷起手式' : 'AI Prompt / Quick Starter Flows' }}
               </div>
               <div class="text-[11px] text-gray-500 mt-0.5">
-                {{ locale === 'zh' ? '点一个常用场景自动搭好节点，或直接从底部栏自由添加节点' : 'Pick a starter flow or add nodes from the bottom dock' }}
+                {{ locale === 'zh' ? '直接用大白话描述需求一键生成流程，或点选下方常用场景' : 'Describe your task in plain language or pick a starter flow' }}
               </div>
             </div>
+          </div>
+          <div class="flex gap-1.5">
+            <input
+              v-model="canvasAiPrompt"
+              @keydown.enter.prevent="runCanvasAiGenerate"
+              :placeholder="locale === 'zh' ? '如：每天8点给 @bot1 和 @bot2 点签到并检查包含签到成功' : 'e.g. Daily 08:00 click check-in on @bot1 and @bot2'"
+              class="flex-1 h-9 px-2.5 text-xs bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-500"
+            />
+            <button
+              type="button"
+              @click="runCanvasAiGenerate"
+              :disabled="canvasAiLoading || !canvasAiPrompt.trim()"
+              class="inline-flex items-center gap-1 h-9 px-3 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white disabled:opacity-40 shrink-0"
+            >
+              <Loader2 v-if="canvasAiLoading" class="w-3.5 h-3.5 animate-spin" />
+              <Sparkles v-else class="w-3.5 h-3.5" />
+              <span>{{ canvasAiLoading ? (locale === 'zh' ? '生成中...' : 'Generating...') : (locale === 'zh' ? 'AI 生成' : 'Generate') }}</span>
+            </button>
           </div>
           <div
             class="grid gap-2"

@@ -1477,3 +1477,108 @@ async def test_multi_target_batch_and_switch_target_workflow(tmp_path, monkeypat
     assert step_types == ["send_message", "switch_target", "send_message"]
     assert migrated["steps"][1]["target"] == "-100222"
     assert migrated["steps"][2].get("target", "") == ""
+
+
+@pytest.mark.asyncio
+async def test_ai_generate_workflow_llm_and_local_fallback(tmp_path, monkeypatch):
+    from backend.services import workflows as wf_mod
+
+    # 1. Local heuristic fallback (when no AI key is configured)
+    wf_local = WorkflowService(ai_tools_factory=lambda: None)
+    monkeypatch.setattr(wf_local, "_workflows_dir", lambda: (tmp_path / "wf_ai_local"))
+    (tmp_path / "wf_ai_local").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_local)
+
+    client, headers = _FakeAuthFixture.build_client()
+
+    # 1a. Multi-bot scheduled check-in with weekdays & verify & extract points
+    r1 = client.post(
+        "/api/workflows/ai-generate",
+        json={
+            "prompt": "每周一三五早上 8:30 给 @emby_bot 和 @cloud_bot 点击「签到」并过验证，检查包含签到成功并提取积分",
+            "preferred_category": "scheduled",
+        },
+        headers=headers,
+    )
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["mode"] == "local"
+    assert d1["draft"]["category"] == "scheduled"
+    assert d1["draft"]["trigger_mode"] == "daily"
+    assert d1["draft"]["schedule_time"] == "08:30"
+    assert d1["draft"]["schedule_days"] == [0, 2, 4]
+    assert d1["draft"]["target_bots"] == ["@emby_bot", "@cloud_bot"]
+    step_types_1 = [s["type"] for s in d1["draft"]["steps"]]
+    assert "click_button" in step_types_1
+    assert "verify_group" in step_types_1
+    assert "check_result" in step_types_1
+
+    # 1b. Monitor keywords with exclude + forward + push
+    r2 = client.post(
+        "/api/workflows/ai-generate",
+        json={
+            "prompt": "监控 @promo_group 群里出现 抽奖、红包、兑换码 时，排除广告，自动转发到收藏夹并推送通知",
+        },
+        headers=headers,
+    )
+    assert r2.status_code == 200
+    d2 = r2.json()
+    assert d2["draft"]["category"] == "monitor"
+    assert d2["draft"]["trigger_mode"] == "monitor"
+    assert "抽奖" in d2["draft"]["monitor_config"]["keywords"]
+    assert "广告" in d2["draft"]["monitor_config"]["exclude_keywords"]
+    assert [s["type"] for s in d2["draft"]["steps"]] == ["forward_message", "push_notify"]
+
+    # 1c. Chained multi-bot with random window inserts switch_target
+    r3 = client.post(
+        "/api/workflows/ai-generate",
+        json={
+            "prompt": "每天 08:00-09:30 随机时段，先给 @bot_a 发送 /checkin，再切到 @bot_b 点击「领奖励」",
+        },
+        headers=headers,
+    )
+    assert r3.status_code == 200
+    d3 = r3.json()
+    assert d3["draft"]["trigger_mode"] == "range"
+    assert d3["draft"]["range_start"] == "08:00"
+    assert d3["draft"]["range_end"] == "09:30"
+    assert d3["draft"]["target_bots"] == ["@bot_a"]
+    assert any(s["type"] == "switch_target" and s["target"] == "@bot_b" for s in d3["draft"]["steps"])
+
+    # 2. LLM AI path (with fenced JSON output from model)
+    class _FakeLLMWorkflowTools:
+        async def get_reply(self, system_prompt: str, user_prompt: str) -> str:
+            return """```json
+{
+  "name": "双Bot智能签到",
+  "category": "scheduled",
+  "trigger_mode": "daily",
+  "schedule_time": "09:15",
+  "target_bots": ["@alpha_bot", "@beta_bot"],
+  "auto_start_target": true,
+  "steps": [
+    {"type": "click_button", "button_text": "每日签到"},
+    {"type": "check_result", "success_keywords": "签到成功"}
+  ],
+  "summary": "每天 09:15 依次为两个机器人点击每日签到并核验结果"
+}
+```"""
+
+    wf_ai = WorkflowService(ai_tools_factory=lambda: _FakeLLMWorkflowTools())
+    monkeypatch.setattr(wf_ai, "_workflows_dir", lambda: (tmp_path / "wf_ai_llm"))
+    (tmp_path / "wf_ai_llm").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_ai)
+
+    r4 = client.post(
+        "/api/workflows/ai-generate",
+        json={"prompt": "每天九点十五帮我去两个机器人点签到"},
+        headers=headers,
+    )
+    assert r4.status_code == 200
+    d4 = r4.json()
+    assert d4["mode"] == "ai"
+    assert d4["draft"]["name"] == "双Bot智能签到"
+    assert d4["draft"]["schedule_time"] == "09:15"
+    assert d4["draft"]["target_bots"] == ["@alpha_bot", "@beta_bot"]
+    assert d4["draft"]["auto_start_target"] is True
+    assert len(d4["draft"]["edges"]) == 2

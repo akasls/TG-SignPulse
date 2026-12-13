@@ -115,6 +115,11 @@ class MigrateLegacyTaskRequest(BaseModel):
     account_name: Optional[str] = None
 
 
+class AIGenerateWorkflowRequest(BaseModel):
+    prompt: str = Field(..., min_length=2, max_length=1500)
+    preferred_category: Optional[str] = Field(default=None, description="scheduled | monitor | workflow")
+
+
 @router.get("")
 def list_workflows(current_user=Depends(get_current_user)):
     return get_workflow_service().list_workflows()
@@ -165,6 +170,21 @@ async def inspect_workflow_target(
             status_code=502,
             detail=f"读取目标会话失败: {str(exc) or type(exc).__name__}",
         ) from exc
+
+
+@router.post("/ai-generate")
+async def ai_generate_workflow(
+    payload: AIGenerateWorkflowRequest,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    try:
+        return await get_workflow_service().generate_workflow_draft(
+            payload.prompt,
+            preferred_category=payload.preferred_category,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("/migrate-legacy", status_code=status.HTTP_201_CREATED)

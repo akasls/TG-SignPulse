@@ -33,6 +33,7 @@ import {
   ArrowRightLeft,
   CalendarClock,
   GitBranch,
+  Loader2,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -43,10 +44,12 @@ import {
   startWorkflowRun,
   exportSingleWorkflow,
   migrateLegacySignTask,
+  aiGenerateWorkflow,
   listSignTasks,
   deleteSignTask,
   startSignTaskRun,
   listAccounts,
+  type AIGenerateWorkflowResult,
   type WorkflowCategory,
   type WorkflowItem,
   type WorkflowStepType,
@@ -101,6 +104,116 @@ const exportJsonText = ref('')
 const showImportModal = ref(false)
 const importJsonText = ref('')
 const importingSingle = ref(false)
+
+// AI Natural-Language Task Generator
+const showAiModal = ref(false)
+const aiPrompt = ref('')
+const aiGenerating = ref(false)
+const aiSavingDirect = ref(false)
+const aiResult = ref<AIGenerateWorkflowResult | null>(null)
+
+const aiExamplePrompts = [
+  {
+    labelZh: '多Bot定时签到',
+    labelEn: 'Multi-Bot Check-in',
+    textZh: '每天早上 8:00 给 @emby_bot 和 @cloud_bot 点击「签到」并过验证，检查包含签到成功并提取积分',
+    textEn: 'Daily at 08:00 click check-in on @emby_bot and @cloud_bot, pass verification and check success',
+  },
+  {
+    labelZh: '关键词监控转发+推送',
+    labelEn: 'Keyword Monitor & Push',
+    textZh: '监控群里出现 抽奖、红包、兑换码 时，排除广告，自动转发到收藏夹并推送通知',
+    textEn: 'Monitor keywords giveaway, code, exclude ad, forward to Saved Messages and push notify',
+  },
+  {
+    labelZh: '多Bot一条龙串联',
+    labelEn: 'Chained Multi-Bot',
+    textZh: '每天 08:00-09:30 随机时段，先给 @bot_a 发送 /checkin，再切到 @bot_b 点击「领奖励」',
+    textEn: 'Randomly between 08:00-09:30 send /checkin to @bot_a then switch to @bot_b and click reward',
+  },
+  {
+    labelZh: '自动加群过验证',
+    labelEn: 'Auto Join & Verify',
+    textZh: '打开 @airdrop_bot 自动提取需要加入的群组并加群过验证',
+    textEn: 'Open @airdrop_bot, auto extract required groups and join with verification',
+  },
+]
+
+const openAiGenerator = () => {
+  aiResult.value = null
+  showAiModal.value = true
+}
+
+const runAiGenerate = async () => {
+  const text = aiPrompt.value.trim()
+  if (!text) {
+    toast.info(locale.value === 'zh' ? '请先输入一段白话任务描述' : 'Please describe the task first')
+    return
+  }
+  const token = localStorage.getItem('tg-signer-token') || ''
+  aiGenerating.value = true
+  aiResult.value = null
+  try {
+    aiResult.value = await aiGenerateWorkflow(token, {
+      prompt: text,
+      preferred_category: activeCategory.value,
+    })
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? 'AI 生成失败' : 'AI generation failed'))
+  } finally {
+    aiGenerating.value = false
+  }
+}
+
+const openAiDraftInCanvas = () => {
+  if (!aiResult.value?.draft) return
+  const draft = aiResult.value.draft
+  showAiModal.value = false
+  editingWorkflow.value = { ...draft, id: '' }
+  creatingCategory.value = resolveWorkflowCategory(draft)
+  showCanvasEditor.value = true
+}
+
+const saveAiDraftDirectly = async () => {
+  if (!aiResult.value?.draft || aiSavingDirect.value) return
+  const d = aiResult.value.draft
+  const token = localStorage.getItem('tg-signer-token') || ''
+  aiSavingDirect.value = true
+  try {
+    const created = await createWorkflow(token, {
+      name: d.name,
+      description: d.description || '',
+      category: d.category,
+      target_bot: d.target_bot || '',
+      target_bots: d.target_bots || [],
+      target_interval: d.target_interval || '2-5',
+      continue_on_target_error: d.continue_on_target_error !== false,
+      auto_start_target: Boolean(d.auto_start_target),
+      account_names: d.account_names?.length ? d.account_names : ['*'],
+      account_interval: d.account_interval || '2-5',
+      trigger_mode: d.trigger_mode || 'manual',
+      schedule_time: d.schedule_time || '08:00',
+      range_start: d.range_start || '08:00',
+      range_end: d.range_end || '09:30',
+      schedule_days: d.schedule_days || [],
+      retry_failed_after_minutes: d.retry_failed_after_minutes || 0,
+      monitor_config: d.monitor_config,
+      enabled: d.enabled !== false,
+      steps: d.steps,
+      edges: d.edges || [],
+    })
+    showAiModal.value = false
+    aiPrompt.value = ''
+    aiResult.value = null
+    activeCategory.value = resolveWorkflowCategory(created)
+    toast.success(locale.value === 'zh' ? `已创建任务「${created.name}」` : `Created "${created.name}"`)
+    await loadAll()
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '保存失败' : 'Save failed'))
+  } finally {
+    aiSavingDirect.value = false
+  }
+}
 
 // Multi-select batch operations
 const selectedWfIds = ref<string[]>([])
@@ -784,6 +897,15 @@ const deleteLegacyTaskItem = async (task: any) => {
         <div class="flex items-center gap-1.5 mb-1.5">
           <button
             type="button"
+            @click="openAiGenerator"
+            class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-gray-800 dark:text-gray-200 border border-gray-300 dark:border-gray-700 hover:border-gray-900 dark:hover:border-gray-200 bg-white dark:bg-gray-900 transition-colors"
+            :title="locale === 'zh' ? '用白话一句话让 AI 自动生成任务流程' : 'Generate workflow with AI from plain text'"
+          >
+            <Sparkles class="w-3.5 h-3.5" />
+            <span>{{ locale === 'zh' ? 'AI 生成任务' : 'AI Generate' }}</span>
+          </button>
+          <button
+            type="button"
             @click="showImportModal = true"
             class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-800 hover:border-gray-400 bg-white dark:bg-gray-900 transition-colors"
             :title="locale === 'zh' ? '导入分享的单条任务 JSON' : 'Import workflow JSON'"
@@ -919,14 +1041,24 @@ const deleteLegacyTaskItem = async (task: any) => {
           }}
         </p>
         <p class="text-xs text-gray-500 max-w-md leading-relaxed mb-5">{{ emptyHintText }}</p>
-        <button
-          type="button"
-          @click="openCreateBlank(activeCategory)"
-          class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors"
-        >
-          <Plus class="w-4 h-4" />
-          <span>{{ createBtnLabel }}</span>
-        </button>
+        <div class="flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            @click="openAiGenerator"
+            class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 hover:border-gray-900 dark:hover:border-gray-200 transition-colors"
+          >
+            <Sparkles class="w-4 h-4" />
+            <span>{{ locale === 'zh' ? 'AI 一句话生成' : 'Generate with AI' }}</span>
+          </button>
+          <button
+            type="button"
+            @click="openCreateBlank(activeCategory)"
+            class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors"
+          >
+            <Plus class="w-4 h-4" />
+            <span>{{ createBtnLabel }}</span>
+          </button>
+        </div>
       </div>
 
       <!-- Unified Task Cards List -->
@@ -1315,6 +1447,123 @@ const deleteLegacyTaskItem = async (task: any) => {
           >
             {{ importingSingle ? (locale === 'zh' ? '导入中...' : 'Importing...') : (locale === 'zh' ? '确认导入' : 'Import') }}
           </button>
+        </div>
+      </div>
+    </Modal>
+
+    <!-- AI Natural-Language Workflow Generator Modal -->
+    <Modal
+      :isOpen="showAiModal"
+      @close="showAiModal = false"
+      :title="locale === 'zh' ? 'AI 白话一键生成任务' : 'AI Task Generator'"
+      maxWidthClass="max-w-xl"
+    >
+      <div class="space-y-3.5">
+        <p class="text-xs text-gray-500 leading-relaxed">
+          {{ locale === 'zh' ? '像聊天一样说出你的想法（支持多 Bot 定时签到、关键词监控转发、多群串联、过验证、结果提取），系统将自动搭好可视化画布供你微调或直接保存。' : 'Describe your automation goal in plain words to generate a ready-to-edit visual workflow.' }}
+        </p>
+
+        <!-- One-click Example Chips -->
+        <div class="space-y-1.5">
+          <div class="text-[11px] text-gray-400">{{ locale === 'zh' ? '试试这些常用说法（点一下填入）' : 'Examples (click to try)' }}</div>
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="ex in aiExamplePrompts"
+              :key="ex.labelEn"
+              type="button"
+              @click="aiPrompt = locale === 'zh' ? ex.textZh : ex.textEn"
+              class="px-2 py-1 text-[11px] border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-700 dark:text-gray-300 hover:border-gray-500 transition-colors"
+            >
+              {{ locale === 'zh' ? ex.labelZh : ex.labelEn }}
+            </button>
+          </div>
+        </div>
+
+        <textarea
+          v-model="aiPrompt"
+          rows="4"
+          @keydown.ctrl.enter.prevent="runAiGenerate"
+          @keydown.meta.enter.prevent="runAiGenerate"
+          :placeholder="locale === 'zh' ? '例如：每天早上 8:00 给 @emby_bot 和 @cloud_bot 点击「签到」并过验证，检查包含签到成功并提取积分' : 'Describe your task...'"
+          class="w-full p-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/60 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-500 leading-relaxed"
+        ></textarea>
+
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[10px] text-gray-400">
+            {{ locale === 'zh' ? 'Ctrl + Enter 快速生成 · 已配置 AI API Key 时调用大模型，未配置时自动本地智能解析' : 'Ctrl+Enter to generate' }}
+          </span>
+          <button
+            type="button"
+            @click="runAiGenerate"
+            :disabled="aiGenerating || !aiPrompt.trim()"
+            class="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white disabled:opacity-40 shrink-0"
+          >
+            <Loader2 v-if="aiGenerating" class="w-3.5 h-3.5 animate-spin" />
+            <Sparkles v-else class="w-3.5 h-3.5" />
+            <span>{{ aiGenerating ? (locale === 'zh' ? '正在生成...' : 'Generating...') : (locale === 'zh' ? '一键生成流程' : 'Generate Flow') }}</span>
+          </button>
+        </div>
+
+        <!-- Generated Preview Card -->
+        <div
+          v-if="aiResult?.draft"
+          class="p-3 bg-gray-50/90 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 space-y-2.5"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="text-xs font-semibold text-gray-900 dark:text-gray-100 truncate">{{ aiResult.draft.name }}</span>
+              <span class="px-1.5 py-0.5 text-[10px] font-mono border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-300">
+                {{ aiResult.mode === 'ai' ? (locale === 'zh' ? 'AI 大模型生成' : 'AI Generated') : (locale === 'zh' ? '本地智能解析' : 'Local Parser') }}
+              </span>
+            </div>
+            <span class="text-[11px] font-mono text-gray-500">
+              {{ formatScheduleBadge(aiResult.draft).text }}
+            </span>
+          </div>
+
+          <p class="text-[11px] text-gray-600 dark:text-gray-400">{{ aiResult.summary }}</p>
+
+          <div v-if="formatTargetBotBadge(aiResult.draft)" class="text-[11px] font-mono text-gray-700 dark:text-gray-300">
+            {{ aiResult.draft.trigger_mode === 'monitor' ? (locale === 'zh' ? '监控关键词：' : 'Keywords: ') : (locale === 'zh' ? '目标会话：' : 'Targets: ') }}
+            <span>{{ formatTargetBotTooltip(aiResult.draft) || formatTargetBotBadge(aiResult.draft) }}</span>
+          </div>
+
+          <!-- Step Flow Preview -->
+          <div class="flex flex-wrap items-center gap-1 pt-0.5">
+            <template v-for="(s, idx) in aiResult.draft.steps" :key="s.id || idx">
+              <span class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-800">
+                <component :is="stepIcons[s.type] || Send" class="w-3 h-3" />
+                <span>{{ t(`workflows.step.${s.type}`) }}</span>
+              </span>
+              <ChevronRight v-if="idx < aiResult.draft.steps.length - 1" class="w-3 h-3 text-gray-400" />
+            </template>
+          </div>
+
+          <div
+            v-if="aiResult.warnings?.length"
+            class="text-[11px] text-amber-700 dark:text-amber-400 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800/50 px-2.5 py-1.5 leading-relaxed"
+          >
+            {{ aiResult.warnings.join(' ') }}
+          </div>
+
+          <div class="flex flex-wrap items-center justify-end gap-2 pt-1 border-t border-gray-200/80 dark:border-gray-800">
+            <button
+              type="button"
+              :disabled="aiSavingDirect"
+              @click="saveAiDraftDirectly"
+              class="px-3 py-1.5 text-xs border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-200 hover:border-gray-500 disabled:opacity-50"
+            >
+              {{ aiSavingDirect ? (locale === 'zh' ? '保存中...' : 'Saving...') : (locale === 'zh' ? '直接保存任务' : 'Save Directly') }}
+            </button>
+            <button
+              type="button"
+              @click="openAiDraftInCanvas"
+              class="inline-flex items-center gap-1 px-3.5 py-1.5 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white"
+            >
+              <Edit2 class="w-3.5 h-3.5" />
+              <span>{{ locale === 'zh' ? '进入画布微调（推荐）' : 'Edit in Canvas' }}</span>
+            </button>
+          </div>
         </div>
       </div>
     </Modal>

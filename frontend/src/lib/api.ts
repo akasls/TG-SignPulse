@@ -1359,6 +1359,26 @@ export const exportSingleWorkflow = (token: string, workflowId: string) =>
     token
   );
 
+export interface AIGenerateWorkflowResult {
+  draft: WorkflowItem;
+  mode: "ai" | "local" | string;
+  summary: string;
+  warnings: string[];
+}
+
+export const aiGenerateWorkflow = (
+  token: string,
+  payload: { prompt: string; preferred_category?: WorkflowCategory }
+) =>
+  request<AIGenerateWorkflowResult>(
+    "/workflows/ai-generate",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+
 export const migrateLegacySignTask = (
   token: string,
   payload: { task_name: string; account_name?: string }
