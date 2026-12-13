@@ -65,6 +65,7 @@ SUPPORTED_STEP_TYPES = {
     "send_message",
     "click_button",
     "check_result",
+    "condition",
     "wait",
     "forward_message",
     "push_notify",
@@ -195,6 +196,10 @@ def normalize_monitor_config(
     except (TypeError, ValueError):
         cooldown = 3
 
+    quiet_hours = str(cfg.get("quiet_hours") or "").strip()
+    if quiet_hours and not re.match(r"^\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}$", quiet_hours):
+        raise ValueError("免打扰时段格式无效，请使用 HH:MM-HH:MM（如 00:00-07:00）")
+
     return {
         "listen_chats": listen_chats,
         "keywords": keywords,
@@ -204,7 +209,30 @@ def normalize_monitor_config(
         "ignore_self": bool(cfg.get("ignore_self", True)),
         "ignore_bots": bool(cfg.get("ignore_bots", False)),
         "cooldown_seconds": cooldown,
+        "quiet_hours": quiet_hours,
     }
+
+
+def is_in_quiet_hours(quiet_hours: str, now: Optional[datetime] = None) -> bool:
+    """Check if local time falls inside quiet_hours ('HH:MM-HH:MM', supports overnight like '23:00-07:00')."""
+    text = str(quiet_hours or "").strip()
+    if not text or "-" not in text:
+        return False
+    m = re.match(r"^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$", text)
+    if not m:
+        return False
+    sh, sm, eh, em = (int(g) for g in m.groups())
+    if not (0 <= sh <= 23 and 0 <= sm <= 59 and 0 <= eh <= 23 and 0 <= em <= 59):
+        return False
+    start_min = sh * 60 + sm
+    end_min = eh * 60 + em
+    if start_min == end_min:
+        return False
+    cur = now or datetime.now()
+    cur_min = cur.hour * 60 + cur.minute
+    if start_min < end_min:
+        return start_min <= cur_min < end_min
+    return cur_min >= start_min or cur_min < end_min
 
 
 def match_monitor_message(
@@ -645,6 +673,30 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
                 "optional": bool(step.get("optional", False)),
             }
         )
+    elif step_type == "condition":
+        keywords = str(step.get("keywords") or "").strip()
+        if enabled and not keywords:
+            raise ValueError("「条件判断」节点需要填写至少一个判断关键词或正则")
+        operator = str(step.get("operator") or "contains").strip().lower()
+        if operator not in ("contains", "not_contains", "regex"):
+            operator = "contains"
+        if operator == "regex" and keywords:
+            for pat in _split_lines_or_commas(keywords, split_commas=False):
+                try:
+                    re.compile(pat)
+                except re.error as exc:
+                    raise ValueError(f"「条件判断」正则语法无效「{pat}」: {exc}") from exc
+        on_match = str(step.get("on_match") or "stop_success").strip().lower()
+        if on_match not in ("continue", "stop_success"):
+            on_match = "stop_success"
+        base.update(
+            {
+                "operator": operator,
+                "keywords": keywords,
+                "on_match": on_match,
+                "target": str(step.get("target") or "").strip(),
+            }
+        )
     elif step_type == "wait":
         seconds = str(step.get("seconds") or "2").strip() or "2"
         base.update({"seconds": seconds})
@@ -699,6 +751,7 @@ class WorkflowService:
         self._ai_tools_factory = ai_tools_factory
         self._active_runs: Dict[str, Dict[str, Any]] = {}
         self._active_tasks: Dict[str, asyncio.Task] = {}
+        self._pending_retry_tasks: Dict[str, asyncio.Task] = {}
         self._history_max_entries = 30
 
     def _workflows_dir(self) -> Path:
@@ -817,6 +870,7 @@ class WorkflowService:
             "range_start": range_start,
             "range_end": range_end,
             "schedule_days": schedule_days,
+            "retry_failed_after_minutes": max(0, min(int(wf.get("retry_failed_after_minutes", 0) or 0), 120)),
             "next_run_at": next_run_at,
             "monitor_config": monitor_config,
             "monitor_active": monitor_active,
@@ -886,6 +940,7 @@ class WorkflowService:
         range_start: str = "08:00",
         range_end: str = "09:00",
         schedule_days: Optional[List[int]] = None,
+        retry_failed_after_minutes: int = 0,
         monitor_config: Optional[Dict[str, Any]] = None,
         enabled: bool = True,
     ) -> Dict[str, Any]:
@@ -931,6 +986,7 @@ class WorkflowService:
             "range_start": t_start,
             "range_end": t_end,
             "schedule_days": normalize_schedule_days(schedule_days),
+            "retry_failed_after_minutes": max(0, min(int(retry_failed_after_minutes or 0), 120)),
             "monitor_config": normalized_monitor,
             "enabled": bool(enabled),
             "steps": normalized_steps,
@@ -964,6 +1020,7 @@ class WorkflowService:
         range_start: Optional[str] = None,
         range_end: Optional[str] = None,
         schedule_days: Optional[List[int]] = None,
+        retry_failed_after_minutes: Optional[int] = None,
         monitor_config: Optional[Dict[str, Any]] = None,
         enabled: Optional[bool] = None,
     ) -> Optional[Dict[str, Any]]:
@@ -1008,6 +1065,10 @@ class WorkflowService:
                 target["range_end"] = t_end
             if schedule_days is not None:
                 target["schedule_days"] = normalize_schedule_days(schedule_days)
+            if retry_failed_after_minutes is not None:
+                target["retry_failed_after_minutes"] = max(
+                    0, min(int(retry_failed_after_minutes or 0), 120)
+                )
             if category is not None:
                 target["category"] = infer_workflow_category(category, target.get("trigger_mode", "manual"))
             elif "category" not in target:
@@ -1158,6 +1219,7 @@ class WorkflowService:
             "range_start": wf.get("range_start", "08:00"),
             "range_end": wf.get("range_end", "09:00"),
             "schedule_days": wf.get("schedule_days", []),
+            "retry_failed_after_minutes": int(wf.get("retry_failed_after_minutes", 0) or 0),
             "monitor_config": wf.get("monitor_config", {}),
             "enabled": True,
             "steps": wf.get("steps", []),
@@ -1940,6 +2002,8 @@ class WorkflowService:
         self,
         workflow_id: str,
         account_names: Optional[List[str]] = None,
+        *,
+        is_auto_retry: bool = False,
     ) -> Dict[str, Any]:
         safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
         workflow = self.get_workflow(safe_id)
@@ -1948,6 +2012,11 @@ class WorkflowService:
 
         if self.is_workflow_running(safe_id):
             return self.get_run_status(safe_id)
+
+        # Cancel any previously scheduled auto-retry for this workflow when a new run starts
+        prev_retry = self._pending_retry_tasks.pop(safe_id, None)
+        if prev_retry is not None and not prev_retry.done():
+            prev_retry.cancel()
 
         accounts = self._resolve_execution_accounts(workflow, account_names)
         if not accounts:
@@ -2084,6 +2153,51 @@ class WorkflowService:
                         )
                     except Exception as notify_exc:
                         logger.warning("Failed to dispatch workflow failure notification: %s", notify_exc)
+
+                    # Optional one-shot auto-retry for failed accounts on scheduled workflows
+                    retry_mins = int(workflow.get("retry_failed_after_minutes") or 0)
+                    if (
+                        not is_auto_retry
+                        and retry_mins > 0
+                        and workflow.get("trigger_mode") in ("daily", "range")
+                    ):
+                        failed_acc_names = [
+                            str(r.get("account_name") or "").strip()
+                            for r in run_state["account_results"]
+                            if r.get("status") == "failed" and r.get("account_name")
+                        ]
+                        if failed_acc_names:
+                            async def _delayed_retry(
+                                wf_id_arg: str = safe_id,
+                                accs_arg: List[str] = failed_acc_names,
+                                delay_mins: int = retry_mins,
+                            ) -> None:
+                                try:
+                                    await asyncio.sleep(delay_mins * 60)
+                                    fresh_wf = self.get_workflow(wf_id_arg)
+                                    if fresh_wf and fresh_wf.get("enabled", True):
+                                        await self.start_workflow_run(
+                                            wf_id_arg,
+                                            account_names=accs_arg,
+                                            is_auto_retry=True,
+                                        )
+                                except asyncio.CancelledError:
+                                    pass
+                                except Exception as retry_exc:
+                                    logger.warning(
+                                        "Auto-retry for workflow %s failed: %s",
+                                        wf_id_arg,
+                                        retry_exc,
+                                    )
+                                finally:
+                                    self._pending_retry_tasks.pop(wf_id_arg, None)
+
+                            retry_task = create_logged_task(
+                                _delayed_retry(),
+                                logger=logger,
+                                description=f"workflow auto-retry {safe_id} (+{retry_mins}m)",
+                            )
+                            self._pending_retry_tasks[safe_id] = retry_task
                 trim_memory()
 
         task = create_logged_task(
@@ -2193,6 +2307,8 @@ class WorkflowService:
                                 else:
                                     raise last_step_exc or RuntimeError("节点执行失败")
                             completed += 1
+                            if ctx.get("stop_early"):
+                                break
                             after_delay = parse_delay_seconds(step.get("delay_after"), default=0.0)
                             if after_delay > 0:
                                 log_fn(f"节点后等待 {after_delay:.1f} 秒...")
@@ -2224,6 +2340,8 @@ class WorkflowService:
             return f"点击按钮「{step.get('button_text', '')}」"
         if t == "check_result":
             return "验证结果"
+        if t == "condition":
+            return f"条件判断（{step.get('keywords', '')[:20]}）"
         if t == "forward_message":
             return f"转发消息 -> {step.get('target_chat', '')}"
         if t == "push_notify":
@@ -2375,6 +2493,8 @@ class WorkflowService:
                     else:
                         raise last_exc or RuntimeError("监控动作执行失败")
                 completed += 1
+                if ctx.get("stop_early"):
+                    break
                 after_delay = parse_delay_seconds(step.get("delay_after"), default=0.0)
                 if after_delay > 0:
                     await asyncio.sleep(after_delay)
@@ -3127,6 +3247,60 @@ class WorkflowService:
             if delay > 0:
                 log_fn(f"等待 {delay:.1f} 秒...")
                 await asyncio.sleep(delay)
+            return
+
+        if step_type == "condition":
+            operator = str(step.get("operator") or "contains").strip().lower()
+            raw_kws = str(step.get("keywords") or "").strip()
+            on_match = str(step.get("on_match") or "stop_success").strip().lower()
+            sample_parts: List[str] = []
+            tv = ctx.get("trigger_vars") or {}
+            if tv.get("text"):
+                sample_parts.append(str(tv["text"]))
+            if ctx.get("last_callback_answer"):
+                sample_parts.append(str(ctx["last_callback_answer"]))
+            if ctx.get("extracted_values"):
+                sample_parts.extend(str(x) for x in ctx["extracted_values"])
+            if not sample_parts:
+                explicit_target = str(step.get("target") or "").strip()
+                if explicit_target or ctx.get("current_chat_id") is not None:
+                    chat_id, _ = await self._resolve_step_chat(client, explicit_target, ctx, log_fn)
+                    recent = await self._fetch_recent_messages(client, chat_id, limit=4)
+                    for m in recent:
+                        if getattr(getattr(m, "from_user", None), "is_self", False):
+                            continue
+                        m_text = str(getattr(m, "text", None) or getattr(m, "caption", None) or "").strip()
+                        if m_text:
+                            sample_parts.append(m_text)
+                            break
+            haystack = "\n".join(sample_parts)
+            haystack_lower = haystack.lower()
+            matched = False
+            if operator == "regex":
+                for pat in _split_lines_or_commas(raw_kws, split_commas=False):
+                    try:
+                        if re.search(pat, haystack, re.IGNORECASE):
+                            matched = True
+                            break
+                    except re.error:
+                        continue
+            else:
+                kw_list = _split_lines_or_commas(raw_kws, split_commas=True)
+                has_any = any(kw.lower() in haystack_lower for kw in kw_list)
+                matched = (not has_any) if operator == "not_contains" else has_any
+
+            if on_match == "stop_success":
+                if matched:
+                    ctx["stop_early"] = True
+                    log_fn("条件命中，已按策略提前结束后续步骤 ✓")
+                else:
+                    log_fn("条件未命中，继续执行后续步骤")
+            else:
+                if matched:
+                    log_fn("条件满足，继续执行后续步骤")
+                else:
+                    ctx["stop_early"] = True
+                    log_fn("条件不满足，已跳过后续步骤并结束 ✓")
             return
 
         if step_type == "start_bot":

@@ -33,6 +33,7 @@ import {
   ListChecks,
   Eye,
   Loader2,
+  GitBranch,
 } from 'lucide-vue-next'
 import MultiSelect from '../MultiSelect.vue'
 import ChatPickerModal from './ChatPickerModal.vue'
@@ -91,6 +92,7 @@ const scheduleTime = ref('08:00')
 const rangeStart = ref('08:00')
 const rangeEnd = ref('09:30')
 const scheduleDays = ref<number[]>([])
+const retryFailedAfterMinutes = ref<number>(0)
 const scheduleEnabled = ref(true)
 const monitorConfig = ref<WorkflowMonitorConfig>({
   listen_chats: '',
@@ -101,6 +103,7 @@ const monitorConfig = ref<WorkflowMonitorConfig>({
   ignore_self: true,
   ignore_bots: false,
   cooldown_seconds: 3,
+  quiet_hours: '',
 })
 const saving = ref(false)
 const errorMsg = ref('')
@@ -596,12 +599,20 @@ const allNodeMetas: NodeMeta[] = [
     hintZh: '检查回复关键词判断任务成功还是失败，并可正则提取积分',
     hintEn: 'Verify reply keywords & extract values via regex',
   },
+  {
+    type: 'condition',
+    icon: GitBranch,
+    colorBar: 'bg-gray-900 dark:bg-gray-200',
+    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    hintZh: '按上一步回复关键词决定继续执行或跳过后续（如已签到直接结束）',
+    hintEn: 'Continue or stop early based on reply/message keywords',
+  },
 ]
 
 const nodePalette = computed<NodeMeta[]>(() => {
   const order: WorkflowStepType[] = isMonitorMode.value
-    ? ['forward_message', 'push_notify', 'reply_message', 'ai_reply', 'click_button', 'send_message', 'join_chat']
-    : ['click_button', 'send_message', 'verify_group', 'join_chat', 'check_result', 'push_notify', 'forward_message']
+    ? ['forward_message', 'push_notify', 'reply_message', 'ai_reply', 'condition', 'click_button', 'send_message', 'join_chat']
+    : ['click_button', 'send_message', 'verify_group', 'join_chat', 'check_result', 'condition', 'push_notify', 'forward_message']
   return order.map((tp) => allNodeMetas.find((m) => m.type === tp)!).filter(Boolean)
 })
 
@@ -722,6 +733,14 @@ const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140): WorkflowSt
         wait_timeout: 10,
         max_joins: 10,
         ignore_errors: true,
+      }
+    case 'condition':
+      return {
+        ...base,
+        operator: 'contains',
+        keywords: '已签到, 已经签到',
+        on_match: 'stop_success',
+        target: '',
       }
     case 'wait':
       return { ...base, seconds: '2' }
@@ -859,6 +878,7 @@ const initCanvas = async () => {
     rangeStart.value = props.workflow.range_start || '08:00'
     rangeEnd.value = props.workflow.range_end || '09:30'
     scheduleDays.value = Array.isArray(props.workflow.schedule_days) ? [...props.workflow.schedule_days] : []
+    retryFailedAfterMinutes.value = Number(props.workflow.retry_failed_after_minutes || 0)
     scheduleEnabled.value = props.workflow.enabled !== false
     monitorConfig.value = {
       listen_chats: props.workflow.monitor_config?.listen_chats || '',
@@ -869,6 +889,7 @@ const initCanvas = async () => {
       ignore_self: props.workflow.monitor_config?.ignore_self !== false,
       ignore_bots: Boolean(props.workflow.monitor_config?.ignore_bots),
       cooldown_seconds: props.workflow.monitor_config?.cooldown_seconds ?? 3,
+      quiet_hours: props.workflow.monitor_config?.quiet_hours || '',
     }
     const accs = props.workflow.account_names || ['*']
     if (accs.includes('*')) {
@@ -907,6 +928,7 @@ const initCanvas = async () => {
     rangeStart.value = '08:00'
     rangeEnd.value = '09:30'
     scheduleDays.value = []
+    retryFailedAfterMinutes.value = 0
     scheduleEnabled.value = true
     monitorConfig.value = {
       listen_chats: '',
@@ -917,6 +939,7 @@ const initCanvas = async () => {
       ignore_self: true,
       ignore_bots: false,
       cooldown_seconds: 3,
+      quiet_hours: '',
     }
     allAccountsMode.value = true
     selectedAccounts.value = [...accounts.value]
@@ -1364,6 +1387,12 @@ const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolea
       const act = node.action === 'reply' ? '回复' : node.action === 'forward' ? '转发' : '推送'
       return { text: `AI ${act} · ${prompt}`, needsConfig: false }
     }
+    case 'condition': {
+      const kws = (node.keywords || '').trim()
+      if (!kws) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
+      const act = node.on_match === 'continue' ? '命中才继续' : '命中即跳过'
+      return { text: `${act}: ${kws}`, needsConfig: false }
+    }
     case 'wait':
       return { text: `等 ${node.seconds || '2'} 秒`, needsConfig: false }
   }
@@ -1480,6 +1509,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
     range_start: rangeStart.value || '08:00',
     range_end: rangeEnd.value || '09:30',
     schedule_days: scheduleDays.value,
+    retry_failed_after_minutes: retryFailedAfterMinutes.value,
     monitor_config: monitorConfig.value,
     enabled: scheduleEnabled.value,
     steps: ordered,
@@ -2319,6 +2349,15 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   </div>
                 </div>
 
+                <div class="space-y-1">
+                  <label class="text-[11px] text-gray-500">{{ locale === 'zh' ? '免打扰时段（选填，留空全天）' : 'Quiet Hours (optional)' }}</label>
+                  <input
+                    v-model="monitorConfig.quiet_hours"
+                    placeholder="00:00-07:00"
+                    class="w-full h-8 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                  />
+                </div>
+
                 <div class="flex flex-wrap gap-x-4 gap-y-2 text-xs text-gray-700 dark:text-gray-300">
                   <label class="flex items-center gap-1.5 cursor-pointer">
                     <input type="checkbox" v-model="monitorConfig.ignore_self" class="accent-gray-900 dark:accent-gray-100" />
@@ -2481,6 +2520,19 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
                 <div v-if="nextRunPreview" class="text-[11px] font-mono text-gray-500">
                   {{ locale === 'zh' ? `下次预计执行：${nextRunPreview}` : `Next run: ${nextRunPreview}` }}
+                </div>
+
+                <div class="space-y-1 pt-1">
+                  <label class="text-[11px] text-gray-500">{{ locale === 'zh' ? '定时失败自动补跑（仅补跑失败账号 1 次）' : 'Auto-retry failed accounts once' }}</label>
+                  <select
+                    v-model.number="retryFailedAfterMinutes"
+                    class="w-full h-8 px-2 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none"
+                  >
+                    <option :value="0">{{ locale === 'zh' ? '关闭自动补跑' : 'Off' }}</option>
+                    <option :value="10">{{ locale === 'zh' ? '10 分钟后补跑 1 次' : 'Retry after 10 min' }}</option>
+                    <option :value="15">{{ locale === 'zh' ? '15 分钟后补跑 1 次' : 'Retry after 15 min' }}</option>
+                    <option :value="30">{{ locale === 'zh' ? '30 分钟后补跑 1 次' : 'Retry after 30 min' }}</option>
+                  </select>
                 </div>
               </div>
 
@@ -3141,6 +3193,43 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 <input type="checkbox" v-model="selectedNode.quote_trigger" class="accent-gray-900 dark:accent-gray-100" />
                 <span>{{ locale === 'zh' ? '引用原消息回复' : 'Quote triggered message' }}</span>
               </label>
+            </template>
+
+            <!-- 10. condition (Branch / Early Stop) -->
+            <template v-else-if="selectedNode.type === 'condition'">
+              <p class="text-[11px] text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 p-2.5 leading-relaxed">
+                {{ locale === 'zh' ? '根据触发消息或机器人最新回复的文字，决定继续执行还是直接跳过后续节点（例如检测到「今日已签到」直接成功结束）。' : 'Decide whether to continue or stop early based on message/reply keywords.' }}
+              </p>
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '判断方式' : 'Operator' }}</label>
+                <select
+                  v-model="selectedNode.operator"
+                  class="w-full h-9 px-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none"
+                >
+                  <option value="contains">{{ locale === 'zh' ? '包含以下任意关键词' : 'Contains any keyword' }}</option>
+                  <option value="not_contains">{{ locale === 'zh' ? '不包含以下关键词' : 'Does not contain' }}</option>
+                  <option value="regex">{{ locale === 'zh' ? '匹配正则表达式' : 'Matches regex' }}</option>
+                </select>
+              </div>
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '判断关键词（逗号或换行分隔）' : 'Keywords' }}</label>
+                <textarea
+                  v-model="selectedNode.keywords"
+                  rows="2"
+                  :placeholder="locale === 'zh' ? '例如：已签到, 已经签到, 明天再来' : 'e.g. already checked in'"
+                  class="w-full p-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                ></textarea>
+              </div>
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '条件满足时动作' : 'When Matched' }}</label>
+                <select
+                  v-model="selectedNode.on_match"
+                  class="w-full h-9 px-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none"
+                >
+                  <option value="stop_success">{{ locale === 'zh' ? '跳过后续节点，直接标记成功结束' : 'Skip remaining steps & finish OK' }}</option>
+                  <option value="continue">{{ locale === 'zh' ? '继续执行后续节点（不满足则跳过）' : 'Continue only when matched' }}</option>
+                </select>
+              </div>
             </template>
 
             <!-- Legacy node types support (only if editing an older saved workflow) -->

@@ -502,7 +502,11 @@ class KeywordMonitorService:
     async def _on_workflow_message(
         self, account_name: str, client: Any, message: Message
     ) -> None:
-        from backend.services.workflows import get_workflow_service, match_monitor_message
+        from backend.services.workflows import (
+            get_workflow_service,
+            is_in_quiet_hours,
+            match_monitor_message,
+        )
 
         text = _message_text(message)
         if not text:
@@ -527,6 +531,8 @@ class KeywordMonitorService:
             if not wf.get("enabled", True):
                 continue
             mon = wf.get("monitor_config") or {}
+            if is_in_quiet_hours(str(mon.get("quiet_hours") or "")):
+                continue
             if not self._chat_matches_listen_targets(chat, str(mon.get("listen_chats") or "")):
                 continue
             matched = match_monitor_message(
@@ -1948,17 +1954,24 @@ class KeywordMonitorService:
                 "关键词后台监听已停止",
                 active=False,
             )
+        import inspect
+
         for account_name, client, handler_ref in self._handler_refs:
             lock = get_account_lock(account_name)
-            async with lock:
-                try:
-                    client.remove_handler(*handler_ref)
-                except Exception:
-                    pass
-                try:
-                    await client.__aexit__(None, None, None)
-                except Exception:
-                    pass
+            try:
+                async with lock:
+                    try:
+                        rem_res = client.remove_handler(*handler_ref)
+                        if inspect.isawaitable(rem_res):
+                            await rem_res
+                    except (Exception, asyncio.CancelledError):
+                        pass
+                    try:
+                        await client.__aexit__(None, None, None)
+                    except (Exception, asyncio.CancelledError):
+                        pass
+            except (Exception, asyncio.CancelledError):
+                pass
         self._handler_refs = []
         self._rules = []
         self._workflow_rules = []

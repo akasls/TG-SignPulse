@@ -32,6 +32,7 @@ import {
   Download,
   ArrowRightLeft,
   CalendarClock,
+  GitBranch,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -101,6 +102,100 @@ const showImportModal = ref(false)
 const importJsonText = ref('')
 const importingSingle = ref(false)
 
+// Multi-select batch operations
+const selectedWfIds = ref<string[]>([])
+const batchBusy = ref(false)
+
+const toggleSelectWf = (id: string) => {
+  if (selectedWfIds.value.includes(id)) {
+    selectedWfIds.value = selectedWfIds.value.filter((x) => x !== id)
+  } else {
+    selectedWfIds.value = [...selectedWfIds.value, id]
+  }
+}
+
+const toggleSelectAllVisible = () => {
+  const visIds = visibleWorkflows.value.map((w) => w.id)
+  if (visIds.length > 0 && visIds.every((id) => selectedWfIds.value.includes(id))) {
+    selectedWfIds.value = selectedWfIds.value.filter((id) => !visIds.includes(id))
+  } else {
+    selectedWfIds.value = Array.from(new Set([...selectedWfIds.value, ...visIds]))
+  }
+}
+
+const handleBatchEnable = async (enabled: boolean) => {
+  if (!selectedWfIds.value.length || batchBusy.value) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  batchBusy.value = true
+  try {
+    for (const id of selectedWfIds.value) {
+      await updateWorkflow(token, id, { enabled }).catch(() => null)
+    }
+    toast.success(
+      locale.value === 'zh'
+        ? `已批量${enabled ? '启用' : '暂停'} ${selectedWfIds.value.length} 条任务`
+        : `${enabled ? 'Enabled' : 'Paused'} ${selectedWfIds.value.length} tasks`
+    )
+    selectedWfIds.value = []
+    await loadAll()
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+const handleBatchRun = async () => {
+  const runnable = workflows.value.filter(
+    (w) => selectedWfIds.value.includes(w.id) && w.trigger_mode !== 'monitor'
+  )
+  if (!runnable.length || batchBusy.value) {
+    toast.info(locale.value === 'zh' ? '所选任务均为实时监控，无需手动触发' : 'No runnable non-monitor tasks selected')
+    return
+  }
+  const token = localStorage.getItem('tg-signer-token') || ''
+  batchBusy.value = true
+  try {
+    let started = 0
+    for (const wf of runnable) {
+      try {
+        await startWorkflowRun(token, wf.id)
+        started++
+      } catch {}
+    }
+    toast.success(locale.value === 'zh' ? `已批量启动 ${started} 条任务` : `Started ${started} tasks`)
+    selectedWfIds.value = []
+    await loadAll()
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+const handleBatchDelete = async () => {
+  if (!selectedWfIds.value.length || batchBusy.value) return
+  if (
+    !(await ask({
+      message:
+        locale.value === 'zh'
+          ? `确定要批量删除已选中的 ${selectedWfIds.value.length} 条任务吗？此操作不可恢复。`
+          : `Delete ${selectedWfIds.value.length} selected workflows?`,
+      danger: true,
+    }))
+  ) {
+    return
+  }
+  const token = localStorage.getItem('tg-signer-token') || ''
+  batchBusy.value = true
+  try {
+    for (const id of selectedWfIds.value) {
+      await deleteWorkflow(token, id).catch(() => null)
+    }
+    toast.success(locale.value === 'zh' ? `已删除 ${selectedWfIds.value.length} 条任务` : `Deleted ${selectedWfIds.value.length} tasks`)
+    selectedWfIds.value = []
+    await loadAll()
+  } finally {
+    batchBusy.value = false
+  }
+}
+
 const stepIcons: Record<WorkflowStepType, any> = {
   start_bot: Bot,
   auto_join_required: Sparkles,
@@ -109,6 +204,7 @@ const stepIcons: Record<WorkflowStepType, any> = {
   click_button: MousePointerClick,
   send_message: Send,
   check_result: CheckCircle2,
+  condition: GitBranch,
   forward_message: Forward,
   push_notify: Bell,
   reply_message: Reply,
@@ -699,6 +795,60 @@ const deleteLegacyTaskItem = async (task: any) => {
         </div>
       </div>
 
+      <!-- Batch Operations Bar (shown when 1+ workflows selected) -->
+      <div
+        v-if="!pageLoading && selectedWfIds.length > 0"
+        class="mb-3 px-3 py-2 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 flex flex-wrap items-center justify-between gap-2 text-xs"
+      >
+        <div class="flex items-center gap-2">
+          <span class="font-medium">{{ locale === 'zh' ? `已选 ${selectedWfIds.length} 项` : `${selectedWfIds.length} selected` }}</span>
+          <button type="button" @click="toggleSelectAllVisible" class="underline opacity-85 hover:opacity-100">
+            {{ locale === 'zh' ? '全选当前页' : 'Select All' }}
+          </button>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            :disabled="batchBusy"
+            @click="handleBatchEnable(true)"
+            class="px-2 py-1 border border-white/30 dark:border-gray-900/30 hover:bg-white/10 dark:hover:bg-black/10 disabled:opacity-50"
+          >
+            {{ locale === 'zh' ? '批量启用' : 'Enable' }}
+          </button>
+          <button
+            type="button"
+            :disabled="batchBusy"
+            @click="handleBatchEnable(false)"
+            class="px-2 py-1 border border-white/30 dark:border-gray-900/30 hover:bg-white/10 dark:hover:bg-black/10 disabled:opacity-50"
+          >
+            {{ locale === 'zh' ? '批量暂停' : 'Pause' }}
+          </button>
+          <button
+            type="button"
+            :disabled="batchBusy"
+            @click="handleBatchRun"
+            class="px-2 py-1 border border-white/30 dark:border-gray-900/30 hover:bg-white/10 dark:hover:bg-black/10 disabled:opacity-50"
+          >
+            {{ locale === 'zh' ? '批量运行' : 'Run' }}
+          </button>
+          <button
+            type="button"
+            :disabled="batchBusy"
+            @click="handleBatchDelete"
+            class="px-2 py-1 border border-rose-400/60 text-rose-200 dark:text-rose-700 hover:bg-rose-500/20 disabled:opacity-50"
+          >
+            {{ locale === 'zh' ? '批量删除' : 'Delete' }}
+          </button>
+          <button
+            type="button"
+            @click="selectedWfIds = []"
+            class="px-2 py-1 opacity-75 hover:opacity-100"
+          >
+            {{ locale === 'zh' ? '取消' : 'Cancel' }}
+          </button>
+        </div>
+      </div>
+
       <div v-if="pageLoading" class="flex items-center justify-center py-20">
         <svg class="animate-spin w-6 h-6 text-gray-400" viewBox="0 0 24 24" fill="none">
           <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
@@ -747,6 +897,14 @@ const deleteLegacyTaskItem = async (task: any) => {
             :class="wf.enabled === false && formatScheduleBadge(wf).canToggleEnabled ? 'opacity-65' : ''"
           >
             <div class="flex-1 flex gap-3 min-w-0">
+              <div @click.stop class="flex items-start sm:items-center pt-1 sm:pt-0">
+                <input
+                  type="checkbox"
+                  :checked="selectedWfIds.includes(wf.id)"
+                  @change="toggleSelectWf(wf.id)"
+                  class="w-3.5 h-3.5 accent-gray-900 dark:accent-gray-100 cursor-pointer"
+                />
+              </div>
               <div class="w-9 h-9 sm:w-10 sm:h-10 shrink-0 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center text-gray-600 dark:text-gray-300 self-start sm:self-center">
                 <component :is="formatScheduleBadge(wf).icon" class="w-4 h-4" stroke-width="1.6" />
               </div>

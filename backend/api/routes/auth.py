@@ -4,6 +4,7 @@ import logging
 import os
 import secrets
 from datetime import timedelta
+from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from pydantic import BaseModel

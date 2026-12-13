@@ -1034,3 +1034,113 @@ async def test_runtime_proxy_digest_health_and_workflow_log_delete(tmp_path, mon
     assert hc["alert_sent"] is True
     assert "账号失效告警" in pushes[-1]["title"]
     assert "dead_acc" in pushes[-1]["body"]
+
+
+@pytest.mark.asyncio
+async def test_security_headers_condition_node_quiet_hours_and_auto_retry(tmp_path, monkeypatch):
+    from backend.services import workflows as wf_mod
+    from backend.services.workflows import is_in_quiet_hours
+
+    # 1. Security headers + ResetTOTPRequest (Optional import check)
+    client, headers = _FakeAuthFixture.build_client()
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert health.headers.get("x-content-type-options") == "nosniff"
+    assert health.headers.get("x-frame-options") == "DENY"
+    assert health.headers.get("referrer-policy") == "same-origin"
+
+    totp_res = client.post(
+        "/api/auth/reset-totp",
+        json={"username": "admin", "password": "wrong"},
+    )
+    assert totp_res.status_code in (401, 403)  # must not 500 NameError on Optional
+
+    # 2. Quiet hours helper (normal & overnight)
+    assert is_in_quiet_hours("01:00-06:00", now=datetime(2026, 12, 13, 3, 30)) is True
+    assert is_in_quiet_hours("01:00-06:00", now=datetime(2026, 12, 13, 8, 0)) is False
+    assert is_in_quiet_hours("23:00-07:00", now=datetime(2026, 12, 13, 23, 30)) is True
+    assert is_in_quiet_hours("23:00-07:00", now=datetime(2026, 12, 13, 6, 59)) is True
+    assert is_in_quiet_hours("23:00-07:00", now=datetime(2026, 12, 13, 12, 0)) is False
+
+    # 3. WorkflowService with condition node + quiet_hours + retry_failed_after_minutes
+    from backend.api.routes import workflows as wf_route_mod
+
+    wf_service = WorkflowService()
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: (tmp_path / "workflows"))
+    (tmp_path / "workflows").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    async def _noop_sync():
+        return None
+
+    monkeypatch.setattr(wf_route_mod, "_sync_all_runtime", _noop_sync)
+
+    created = client.post(
+        "/api/workflows",
+        json={
+            "name": "带条件与补跑的任务",
+            "category": "monitor",
+            "trigger_mode": "monitor",
+            "retry_failed_after_minutes": 15,
+            "monitor_config": {
+                "keywords": "福利",
+                "quiet_hours": "00:00-07:00",
+            },
+            "steps": [
+                {
+                    "type": "condition",
+                    "operator": "contains",
+                    "keywords": "已结束, 已过期",
+                    "on_match": "stop_success",
+                },
+                {"type": "reply_message", "text": "参与", "quote_trigger": True},
+            ],
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201
+    wf_obj = created.json()
+    assert wf_obj["retry_failed_after_minutes"] == 15
+    assert wf_obj["monitor_config"]["quiet_hours"] == "00:00-07:00"
+
+    # Execute monitor trigger where message contains "已结束" -> condition stops early, reply_message NOT sent
+    fake_client = _FakeMonitorActionClient()
+    fake_msg = SimpleNamespace(
+        id=55,
+        text="本次福利活动已结束",
+        caption=None,
+        link="",
+        chat=SimpleNamespace(id=-100123456, title="福利群", username="promo_group"),
+        from_user=SimpleNamespace(id=1001, first_name="Bob", last_name="", username="bob", is_self=False, is_bot=False),
+    )
+    exec_res = await wf_service.execute_monitor_trigger(
+        wf_obj["id"],
+        account_name="acc_1",
+        client=fake_client,
+        message=fake_msg,
+        match_info={"keyword": "福利", "match": "福利", "group1": "福利"},
+    )
+    assert exec_res["ok"] is True
+    assert exec_res["completed"] == 1  # stopped after condition node
+    assert fake_client.sent == []  # reply_message skipped!
+
+    # Execute monitor trigger where message does NOT contain "已结束" -> reply_message IS sent
+    fake_msg_ok = SimpleNamespace(
+        id=56,
+        text="福利活动进行中",
+        caption=None,
+        link="",
+        chat=SimpleNamespace(id=-100123456, title="福利群", username="promo_group"),
+        from_user=SimpleNamespace(id=1001, first_name="Bob", last_name="", username="bob", is_self=False, is_bot=False),
+    )
+    exec_res2 = await wf_service.execute_monitor_trigger(
+        wf_obj["id"],
+        account_name="acc_1",
+        client=fake_client,
+        message=fake_msg_ok,
+        match_info={"keyword": "福利", "match": "福利", "group1": "福利"},
+    )
+    assert exec_res2["ok"] is True
+    assert exec_res2["completed"] == 2
+    assert len(fake_client.sent) == 1
+    assert fake_client.sent[0][1] == "参与"

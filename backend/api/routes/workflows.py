@@ -54,6 +54,7 @@ class WorkflowCreate(BaseModel):
     range_start: str = Field("08:00", description="HH:MM for range mode start")
     range_end: str = Field("09:00", description="HH:MM for range mode end")
     schedule_days: List[int] = Field(default_factory=list, description="0=Mon..6=Sun; empty=every day")
+    retry_failed_after_minutes: int = Field(0, ge=0, le=120, description="Auto-retry failed accounts once after N minutes (0=off)")
     monitor_config: Optional[Dict[str, Any]] = Field(default=None, description="Monitor trigger rules")
     enabled: bool = Field(True, description="Whether scheduled/monitor execution is enabled")
     steps: List[Dict[str, Any]] = Field(..., description="Ordered workflow steps")
@@ -73,6 +74,7 @@ class WorkflowUpdate(BaseModel):
     range_start: Optional[str] = None
     range_end: Optional[str] = None
     schedule_days: Optional[List[int]] = None
+    retry_failed_after_minutes: Optional[int] = Field(default=None, ge=0, le=120)
     monitor_config: Optional[Dict[str, Any]] = None
     enabled: Optional[bool] = None
     steps: Optional[List[Dict[str, Any]]] = None
@@ -203,6 +205,7 @@ async def create_workflow(
             range_start=payload.range_start,
             range_end=payload.range_end,
             schedule_days=payload.schedule_days,
+            retry_failed_after_minutes=payload.retry_failed_after_minutes,
             monitor_config=payload.monitor_config,
             enabled=payload.enabled,
         )
@@ -254,6 +257,7 @@ async def update_workflow(
             range_start=payload.range_start,
             range_end=payload.range_end,
             schedule_days=payload.schedule_days,
+            retry_failed_after_minutes=payload.retry_failed_after_minutes,
             monitor_config=payload.monitor_config,
             enabled=payload.enabled,
         )

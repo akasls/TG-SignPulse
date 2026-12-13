@@ -148,6 +148,39 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+class _SecurityHeadersMiddleware:
+    """Zero-overhead pure ASGI middleware to attach security response headers."""
+
+    _EXTRA_HEADERS = (
+        (b"x-content-type-options", b"nosniff"),
+        (b"x-frame-options", b"DENY"),
+        (b"referrer-policy", b"same-origin"),
+    )
+
+    def __init__(self, asgi_app):
+        self.app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def _send_with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers") or [])
+                existing_keys = {k.lower() for k, _ in headers}
+                for key, val in self._EXTRA_HEADERS:
+                    if key not in existing_keys:
+                        headers.append((key, val))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, _send_with_headers)
+
+
+app.add_middleware(_SecurityHeadersMiddleware)
+
 # API 路由必须在静态文件挂载之前注册，并使用 /api 前缀
 app.include_router(api_router, prefix="/api")
 
@@ -200,14 +233,16 @@ async def serve_spa(full_path: str):
         try:
             resolved_web = web_dir.resolve()
             file_path = (web_dir / full_path).resolve()
-            if str(file_path).startswith(str(resolved_web)) and file_path.is_file():
+            if file_path.is_relative_to(resolved_web) and file_path.is_file():
                 resp = FileResponse(file_path)
                 if file_path.name in ("sw.js", "registerSW.js", "index.html"):
                     resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+                elif "assets" in file_path.relative_to(resolved_web).parts:
+                    resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
                 return resp
 
             html_path = (web_dir / f"{full_path}.html").resolve()
-            if str(html_path).startswith(str(resolved_web)) and html_path.is_file():
+            if html_path.is_relative_to(resolved_web) and html_path.is_file():
                 return FileResponse(html_path)
 
             index_path = resolved_web / "index.html"

@@ -1012,6 +1012,7 @@ export type WorkflowStepType =
   | "send_message"
   | "click_button"
   | "check_result"
+  | "condition"
   | "wait"
   | "forward_message"
   | "push_notify"
@@ -1029,6 +1030,7 @@ export interface WorkflowMonitorConfig {
   ignore_self: boolean;
   ignore_bots: boolean;
   cooldown_seconds: number;
+  quiet_hours?: string;
 }
 
 export interface WorkflowEdge {
@@ -1091,6 +1093,10 @@ export interface WorkflowStep {
   // ai_reply
   prompt?: string;
   action?: "reply" | "forward" | "push";
+  // condition
+  operator?: "contains" | "not_contains" | "regex";
+  keywords?: string;
+  on_match?: "continue" | "stop_success";
   // wait (legacy)
   seconds?: string;
 }
@@ -1122,6 +1128,7 @@ export interface WorkflowItem {
   range_start?: string;
   range_end?: string;
   schedule_days?: number[];
+  retry_failed_after_minutes?: number;
   next_run_at?: string | null;
   monitor_config?: WorkflowMonitorConfig;
   monitor_active?: boolean;
@@ -1199,6 +1206,7 @@ export interface SaveWorkflowPayload {
   range_start?: string;
   range_end?: string;
   schedule_days?: number[];
+  retry_failed_after_minutes?: number;
   next_run_at?: string | null;
   monitor_config?: WorkflowMonitorConfig;
   enabled?: boolean;

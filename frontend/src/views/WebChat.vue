@@ -119,6 +119,9 @@ const sending = ref(false)
 const clickingBtnKey = ref<string | null>(null)
 
 const draftText = ref('')
+const draftsByChat = ref<Record<string, string>>({})
+const unreadOnly = ref(false)
+const isDraggingFile = ref(false)
 const replyToMsg = ref<WebChatMessage | null>(null)
 const editingMsg = ref<WebChatMessage | null>(null)
 const autoPollEnabled = ref(true)
@@ -159,13 +162,15 @@ const currentDialogs = computed(() => dialogsByTab.value[activeTab.value] || [])
 
 const filteredDialogs = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
-  if (!q) return currentDialogs.value
-  return currentDialogs.value.filter(
-    (d) =>
+  return currentDialogs.value.filter((d) => {
+    if (unreadOnly.value && !(d.unread_count > 0)) return false
+    if (!q) return true
+    return (
       d.title.toLowerCase().includes(q) ||
       (d.username && d.username.toLowerCase().includes(q)) ||
       String(d.chat_id).includes(q)
-  )
+    )
+  })
 })
 
 const canLoadMoreDialogs = computed(
@@ -532,8 +537,15 @@ const exitForumTopics = () => {
   messages.value = []
 }
 
+const draftKeyFor = (chatId?: number | null) =>
+  chatId != null ? `${selectedAccount.value}:${chatId}` : ''
+
 const selectDialog = async (dialog: WebChatDialog) => {
   closeMenus()
+  if (activeDialog.value && !editingMsg.value) {
+    const prevKey = draftKeyFor(activeDialog.value.chat_id)
+    if (prevKey) draftsByChat.value[prevKey] = draftText.value
+  }
   activeDialog.value = dialog
   activeTopic.value = null
   messages.value = []
@@ -541,6 +553,7 @@ const selectDialog = async (dialog: WebChatDialog) => {
   replyToMsg.value = null
   editingMsg.value = null
   archivedHistoryLoaded.value = false
+  draftText.value = draftsByChat.value[draftKeyFor(dialog.chat_id)] || ''
 
   // Archived chats NEVER auto-load chat history or topics
   if (dialog.is_archived || activeTab.value === 'archived') {
@@ -736,6 +749,7 @@ const handleSendOrEdit = async (overrideText?: string) => {
     })
     if (!overrideText) {
       draftText.value = ''
+      delete draftsByChat.value[draftKeyFor(activeDialog.value.chat_id)]
     }
     replyToMsg.value = null
     if (isCurrentArchivedChat.value) {
@@ -915,11 +929,8 @@ const triggerMediaUpload = () => {
   mediaFileInput.value?.click()
 }
 
-const handleMediaFileSelected = async (e: Event) => {
-  const input = e.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file || !activeDialog.value || !selectedAccount.value) return
+const uploadMediaFile = async (file: File) => {
+  if (!activeDialog.value || !selectedAccount.value || uploadingMedia.value) return
   if (file.size > 10 * 1024 * 1024) {
     toast.error(locale.value === 'zh' ? '文件不能超过 10MB（低占用限制）' : 'File exceeds 10MB limit')
     return
@@ -937,6 +948,7 @@ const handleMediaFileSelected = async (e: Event) => {
     })
     messages.value.push(sent)
     draftText.value = ''
+    delete draftsByChat.value[draftKeyFor(activeDialog.value.chat_id)]
     replyToMsg.value = null
     scrollToBottom(true)
     toast.success(locale.value === 'zh' ? '附件已发送' : 'File sent')
@@ -944,6 +956,55 @@ const handleMediaFileSelected = async (e: Event) => {
     toast.error(err.message || '发送附件失败')
   } finally {
     uploadingMedia.value = false
+  }
+}
+
+const handleMediaFileSelected = async (e: Event) => {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  await uploadMediaFile(file)
+}
+
+const handleComposerPaste = async (e: ClipboardEvent) => {
+  if (editingMsg.value || !activeDialog.value) return
+  const items = e.clipboardData?.items
+  if (!items) return
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    if (item.kind === 'file') {
+      const file = item.getAsFile()
+      if (file) {
+        e.preventDefault()
+        await uploadMediaFile(file)
+        return
+      }
+    }
+  }
+}
+
+const handleChatDragOver = (e: DragEvent) => {
+  if (!activeDialog.value || editingMsg.value) return
+  if (e.dataTransfer?.types?.includes('Files')) {
+    e.preventDefault()
+    isDraggingFile.value = true
+  }
+}
+
+const handleChatDragLeave = (e: DragEvent) => {
+  const current = e.currentTarget as HTMLElement | null
+  if (current && e.relatedTarget && current.contains(e.relatedTarget as Node)) return
+  isDraggingFile.value = false
+}
+
+const handleChatDrop = async (e: DragEvent) => {
+  e.preventDefault()
+  isDraggingFile.value = false
+  if (!activeDialog.value || editingMsg.value) return
+  const file = e.dataTransfer?.files?.[0]
+  if (file) {
+    await uploadMediaFile(file)
   }
 }
 
@@ -1350,6 +1411,19 @@ onUnmounted(() => {
             >
               {{ locale === 'zh' ? '搜消息' : 'Search' }}
             </button>
+            <button
+              type="button"
+              @click="unreadOnly = !unreadOnly"
+              class="h-8 px-2 text-[11px] border transition-colors shrink-0"
+              :class="
+                unreadOnly
+                  ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100'
+                  : 'bg-white dark:bg-gray-900 text-gray-500 border-gray-200 dark:border-gray-800 hover:border-gray-400'
+              "
+              :title="locale === 'zh' ? '仅显示未读会话' : 'Unread only'"
+            >
+              {{ locale === 'zh' ? '未读' : 'Unread' }}
+            </button>
           </div>
 
           <!-- Dialog Rows -->
@@ -1440,9 +1514,21 @@ onUnmounted(() => {
 
       <!-- Right Pane: Active Conversation or Topic -->
       <section
-        class="flex-1 flex flex-col min-w-0 min-h-0 bg-white dark:bg-gray-900"
+        @dragover="handleChatDragOver"
+        @dragleave="handleChatDragLeave"
+        @drop="handleChatDrop"
+        class="relative flex-1 flex flex-col min-w-0 min-h-0 bg-white dark:bg-gray-900"
         :class="showMobileChatPane ? 'flex' : 'hidden md:flex'"
       >
+        <!-- Drag & Drop Upload Overlay -->
+        <div
+          v-if="isDraggingFile"
+          class="absolute inset-2 z-50 border-2 border-dashed border-gray-900 dark:border-gray-100 bg-white/90 dark:bg-gray-950/90 flex items-center justify-center pointer-events-none"
+        >
+          <span class="text-xs font-medium text-gray-900 dark:text-gray-100">
+            {{ locale === 'zh' ? '松开鼠标即可发送图片或文件（≤10MB）' : 'Drop photo or file to send (<=10MB)' }}
+          </span>
+        </div>
         <!-- Empty Selection Placeholder -->
         <div v-if="!activeDialog" class="flex-1 flex flex-col items-center justify-center p-6 text-center">
           <MessageSquare class="w-10 h-10 text-gray-300 dark:text-gray-700 mb-3" stroke-width="1.3" />
@@ -1796,6 +1882,7 @@ onUnmounted(() => {
               v-model="draftText"
               rows="1"
               @keydown="handleInputKeydown"
+              @paste="handleComposerPaste"
               :placeholder="t('chat.inputPlaceholder')"
               class="flex-1 min-h-[38px] max-h-28 px-3 py-2 text-xs bg-gray-50/70 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400 resize-none"
             ></textarea>
