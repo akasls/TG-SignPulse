@@ -246,28 +246,28 @@ onMounted(() => {
 <template>
   <div class="flex flex-col h-full">
     <!-- Tabs + Actions -->
-    <div class="flex flex-wrap items-center justify-between gap-2 mb-4 border-b border-gray-200 dark:border-gray-800">
-      <div class="flex gap-6">
-        <button 
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-4 pb-2 border-b border-[var(--tg-border)]">
+      <div class="flex gap-1.5">
+        <button
           @click="activeTab = 'tasks'"
-          class="pb-2 text-sm font-medium transition-colors border-b-2"
-          :class="activeTab === 'tasks' ? 'border-gray-900 dark:border-gray-100 text-gray-900 dark:text-gray-100' : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'"
+          class="px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors"
+          :class="activeTab === 'tasks' ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
         >
           {{ t('logs.taskLogs') }}
         </button>
-        <button 
+        <button
           @click="activeTab = 'login'"
-          class="pb-2 text-sm font-medium transition-colors border-b-2"
-          :class="activeTab === 'login' ? 'border-gray-900 dark:border-gray-100 text-gray-900 dark:text-gray-100' : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'"
+          class="px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors"
+          :class="activeTab === 'login' ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
         >
           {{ t('logs.auditLogs') }}
         </button>
       </div>
-      <div class="flex items-center gap-1.5 mb-1.5">
+      <div class="flex items-center gap-1.5">
         <button
           type="button"
           @click="loadLogs"
-          class="inline-flex items-center gap-1 px-2.5 py-1 text-xs text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-800 hover:border-gray-400 bg-white dark:bg-gray-900"
+          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs text-[var(--tg-text)] border border-[var(--tg-border)] hover:border-[#0088cc] bg-[var(--tg-surface)] transition-colors"
         >
           <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': pageLoading }" />
           <span>{{ locale === 'zh' ? '刷新' : 'Refresh' }}</span>
@@ -275,7 +275,7 @@ onMounted(() => {
         <button
           type="button"
           @click="handleClearLogs"
-          class="inline-flex items-center gap-1 px-2.5 py-1 text-xs text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-800 hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-400 bg-white dark:bg-gray-900"
+          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs text-[var(--tg-muted)] border border-[var(--tg-border)] hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-400 bg-[var(--tg-surface)] transition-colors"
         >
           <Trash2 class="w-3.5 h-3.5" />
           <span>{{ locale === 'zh' ? '清空日志' : 'Clear' }}</span>
@@ -284,12 +284,12 @@ onMounted(() => {
     </div>
 
     <!-- Filters -->
-    <div v-if="activeTab === 'tasks'" class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
-      <input 
+    <div v-if="activeTab === 'tasks'" class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+      <input
         v-model="filterTask"
-        type="text" 
+        type="text"
         :placeholder="t('logs.taskName')"
-        class="bg-white dark:bg-gray-900 text-sm text-gray-900 dark:text-gray-200 px-3 py-2 outline-none border border-gray-200 dark:border-gray-800/60 focus:border-gray-400 dark:focus:border-gray-600 transition-colors w-full placeholder:text-gray-400 dark:placeholder:text-gray-600"
+        class="rounded-xl bg-[var(--tg-surface)] text-xs text-[var(--tg-text)] px-3 py-2 outline-none border border-[var(--tg-border)] focus:border-[#0088cc] transition-colors w-full placeholder:text-[var(--tg-muted)]"
       >
       <CustomSelect v-model="filterAccount" :options="accountOptions" />
       <CustomSelect v-model="filterStatus" :options="statusOptions" />
@@ -297,7 +297,7 @@ onMounted(() => {
     </div>
 
     <!-- Logs List -->
-    <div class="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 p-3 sm:p-5 flex-1 min-h-[500px] overflow-y-auto">
+    <div class="rounded-2xl tg-panel p-3 sm:p-5 flex-1 min-h-[500px] overflow-y-auto">
       <!-- Page Loading -->
       <div v-if="pageLoading" class="flex items-center justify-center py-20">
         <svg class="animate-spin w-6 h-6 text-gray-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>

@@ -120,6 +120,11 @@ class AIGenerateWorkflowRequest(BaseModel):
     preferred_category: Optional[str] = Field(default=None, description="scheduled | monitor | workflow")
 
 
+class NLEditWorkflowRequest(BaseModel):
+    prompt: str = Field(..., min_length=2, max_length=1200)
+    apply: bool = Field(True, description="Persist changes immediately")
+
+
 @router.get("")
 def list_workflows(current_user=Depends(get_current_user)):
     return get_workflow_service().list_workflows()
@@ -304,6 +309,30 @@ async def update_workflow(
             status_code=422,
             detail=str(exc),
         ) from exc
+
+
+@router.post("/{workflow_id}/nl-edit")
+async def nl_edit_workflow(
+    workflow_id: str,
+    payload: NLEditWorkflowRequest,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    try:
+        res = await get_workflow_service().edit_workflow_from_prompt(
+            workflow_id,
+            payload.prompt,
+            apply=payload.apply,
+        )
+        if not res:
+            raise HTTPException(status_code=404, detail="工作流不存在")
+        if payload.apply:
+            await _sync_all_runtime()
+        return res
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/{workflow_id}/export")

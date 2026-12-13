@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import {
   ArrowLeft,
   ArrowUp,
@@ -1201,6 +1201,7 @@ const initCanvas = async () => {
   undoStack.value = []
   inspectResult.value = null
   monitorTestResult.value = null
+  await nextTick()
   hydrating.value = false
   isDirty.value = Boolean(props.workflow && !props.workflow.id)
   requestAnimationFrame(fitView)
@@ -1813,25 +1814,25 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 </script>
 
 <template>
-  <div class="flex flex-col min-h-[calc(100vh-8rem)] md:h-[calc(100vh-7.5rem)] md:min-h-[560px] bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 overflow-hidden">
-    <!-- Top Slim Responsive Toolbar (No Templates) -->
-    <div class="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-gray-200 dark:border-gray-800/60 bg-gray-50/80 dark:bg-gray-950/60 shrink-0">
+  <div class="flex flex-col min-h-[calc(100vh-6rem)] md:h-[calc(100vh-5.5rem)] md:min-h-[560px] rounded-2xl tg-panel overflow-hidden">
+    <!-- Top Slim Responsive Toolbar -->
+    <div class="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-[var(--tg-border)] bg-[var(--tg-surface)] shrink-0">
       <div class="flex items-center gap-2 min-w-0 flex-1 basis-[200px]">
         <button
           type="button"
           @click="handleBack"
-          class="inline-flex items-center gap-1 px-2 py-1.5 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-200/70 dark:hover:bg-gray-800 transition-colors shrink-0"
+          class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors shrink-0"
         >
           <ArrowLeft class="w-3.5 h-3.5" />
           <span class="hidden sm:inline">{{ t('workflows.canvas.back') }}</span>
         </button>
 
-        <div class="h-4 w-px bg-gray-200 dark:bg-gray-800 shrink-0"></div>
+        <div class="h-4 w-px bg-[var(--tg-border)] shrink-0"></div>
 
         <input
           v-model="name"
           :placeholder="t('workflows.namePlaceholder')"
-          class="w-full min-w-[100px] sm:max-w-[260px] flex-1 h-8 px-2 text-sm font-medium bg-transparent border border-transparent hover:border-gray-200 dark:hover:border-gray-800 focus:border-gray-400 dark:focus:border-gray-600 focus:bg-white dark:focus:bg-gray-900 text-gray-900 dark:text-gray-100 outline-none transition-colors"
+          class="w-full min-w-[100px] sm:max-w-[260px] flex-1 h-8 px-2.5 rounded-xl text-sm font-semibold bg-transparent border border-transparent hover:border-[var(--tg-border)] focus:border-[#0088cc] dark:focus:border-[#5eb5f7] focus:bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none transition-colors"
         />
       </div>
 
@@ -1840,7 +1841,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           v-if="undoStack.length > 0"
           type="button"
           @click="handleUndo"
-          class="inline-flex items-center gap-1 h-8 sm:h-9 px-2 text-xs border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-300 hover:border-gray-400 transition-colors"
+          class="inline-flex items-center gap-1 h-8 sm:h-9 px-2.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
           :title="locale === 'zh' ? '撤销 (Ctrl+Z)' : 'Undo (Ctrl+Z)'"
         >
           <Undo2 class="w-3.5 h-3.5" />
@@ -1850,7 +1851,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         <button
           type="button"
           @click="autoLayout"
-          class="hidden md:inline-flex items-center gap-1 h-9 px-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-300 hover:border-gray-400 transition-colors"
+          class="hidden md:inline-flex items-center gap-1 h-9 px-2.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
           :title="t('workflows.canvas.autoLayout')"
         >
           <LayoutGrid class="w-3.5 h-3.5" />
@@ -1861,7 +1862,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           type="button"
           @click="submit(false)"
           :disabled="saving"
-          class="inline-flex items-center gap-1 h-8 sm:h-9 px-2.5 sm:px-3 text-xs font-medium border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors disabled:opacity-50"
+          class="inline-flex items-center gap-1 h-8 sm:h-9 px-3 rounded-xl text-xs font-medium border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors disabled:opacity-50"
         >
           <Save class="w-3.5 h-3.5" />
           <span>{{ saving ? t('workflows.saving') : t('common.save') }}</span>
@@ -1873,7 +1874,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             type="button"
             @click.stop="showTestRunMenu = !showTestRunMenu"
             :disabled="saving"
-            class="inline-flex items-center gap-1 h-8 sm:h-9 px-2.5 text-xs font-medium border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors disabled:opacity-50"
+            class="inline-flex items-center gap-1 h-8 sm:h-9 px-2.5 rounded-xl text-xs font-medium border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors disabled:opacity-50"
             :title="locale === 'zh' ? '只用 1 个测试账号保存并试跑，不影响其他账号' : 'Save & test with a single account'"
           >
             <Play class="w-3 h-3" />
@@ -1881,9 +1882,9 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           </button>
           <div
             v-if="showTestRunMenu"
-            class="absolute right-0 top-full mt-1 z-50 min-w-[168px] bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-lg py-1"
+            class="absolute right-0 top-full mt-1.5 z-50 min-w-[168px] rounded-xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl py-1"
           >
-            <div class="px-3 py-1 text-[10px] text-gray-400 border-b border-gray-100 dark:border-gray-800">
+            <div class="px-3 py-1 text-[10px] text-[var(--tg-muted)] border-b border-[var(--tg-border)]">
               {{ locale === 'zh' ? '选 1 个账号试跑' : 'Pick 1 account to test' }}
             </div>
             <div class="max-h-48 overflow-y-auto">
@@ -1892,7 +1893,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 :key="acc"
                 type="button"
                 @click="submit(true, [acc])"
-                class="w-full text-left px-3 py-1.5 text-xs font-mono text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 truncate"
+                class="w-full text-left px-3 py-1.5 text-xs font-mono text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] truncate"
               >
                 {{ acc }}
               </button>
@@ -1904,7 +1905,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           type="button"
           @click="submit(triggerMode !== 'monitor')"
           :disabled="saving"
-          class="inline-flex items-center gap-1 sm:gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3.5 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors disabled:opacity-50"
+          class="inline-flex items-center gap-1 sm:gap-1.5 h-8 sm:h-9 px-3 sm:px-4 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50"
         >
           <Radio v-if="triggerMode === 'monitor'" class="w-3.5 h-3.5" />
           <Play v-else class="w-3.5 h-3.5" />
@@ -2208,11 +2209,11 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             </button>
           </div>
 
-          <!-- Trigger Start Node (Target Bot + Schedule + Accounts) -->
+          <!-- Trigger Start Node (Telegram Native Azure Card) -->
           <div
             @pointerdown="startNodeDrag('trigger', $event)"
-            class="absolute bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border border-gray-800 dark:border-gray-200 shadow-sm hover:shadow-md transition-shadow cursor-pointer flex items-center px-3.5 gap-3 z-20"
-            :class="selectedNodeId === 'trigger' ? 'ring-2 ring-emerald-500 ring-offset-2 ring-offset-gray-50 dark:ring-offset-gray-950' : ''"
+            class="absolute rounded-2xl bg-[#0088cc] dark:bg-[#2b5278] text-white border border-[#0077b5] dark:border-[#3c6d9c] shadow-md hover:shadow-lg transition-shadow cursor-pointer flex items-center px-3.5 gap-3 z-20"
+            :class="selectedNodeId === 'trigger' ? 'ring-2 ring-[#5eb5f7] ring-offset-2 ring-offset-[var(--tg-bg)]' : ''"
             :style="{
               left: `${triggerPos.x}px`,
               top: `${triggerPos.y}px`,
@@ -2220,19 +2221,19 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               height: `${TRIGGER_H}px`,
             }"
           >
-            <div class="w-9 h-9 bg-emerald-500/20 text-emerald-400 dark:text-emerald-600 flex items-center justify-center shrink-0">
+            <div class="w-9 h-9 rounded-xl bg-white/15 text-white flex items-center justify-center shrink-0">
               <component :is="triggerIcon" class="w-4 h-4" />
             </div>
             <div class="min-w-0 flex-1">
               <div class="text-xs font-semibold tracking-wide truncate">{{ triggerTargetDisplay }}</div>
-              <div class="text-[10px] opacity-80 font-mono truncate mt-0.5">
+              <div class="text-[10px] opacity-85 font-mono truncate mt-0.5">
                 {{ triggerScheduleLabel }} · {{ triggerAccountSummary }}
               </div>
             </div>
             <button
               type="button"
               @pointerdown="startConnect('trigger', $event)"
-              class="absolute -right-2 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-emerald-500 border-2 border-white dark:border-gray-950 hover:scale-125 transition-transform cursor-crosshair"
+              class="absolute -right-2 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-white border-2 border-[#0088cc] dark:border-[#5eb5f7] hover:scale-125 transition-transform cursor-crosshair"
               title="拖拽连线"
             />
           </div>
@@ -2244,9 +2245,9 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             @pointerdown="startNodeDrag(node.id, $event)"
             @pointerenter="connectingFrom && (hoveredTargetId = node.id)"
             @pointerleave="hoveredTargetId === node.id && (hoveredTargetId = null)"
-            class="group absolute bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 shadow-xs hover:shadow-md transition-all cursor-pointer flex items-center pl-3.5 pr-3 gap-2.5 z-20"
+            class="group absolute rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-sm hover:shadow-md transition-all cursor-pointer flex items-center pl-3.5 pr-3 gap-2.5 z-20"
             :class="[
-              selectedNodeId === node.id ? 'ring-2 ring-gray-900 dark:ring-gray-100 border-transparent' : '',
+              selectedNodeId === node.id ? 'ring-2 ring-[#0088cc] dark:ring-[#5eb5f7] border-transparent' : '',
               hoveredTargetId === node.id ? 'ring-2 ring-emerald-500' : '',
               !node.enabled ? 'opacity-50' : '',
             ]"
@@ -2257,16 +2258,16 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               height: `${NODE_H}px`,
             }"
           >
-            <div class="absolute left-0 top-0 bottom-0 w-1" :class="getMeta(node.type).colorBar"></div>
+            <div class="absolute left-0 top-2.5 bottom-2.5 w-1 rounded-r-full bg-[#0088cc] dark:bg-[#5eb5f7]"></div>
 
             <!-- Step Number Badge + Optional Switched Target Badge -->
-            <div class="absolute -top-2 left-2.5 flex items-center gap-1">
-              <span class="px-1.5 py-0 text-[10px] font-mono font-semibold bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 border border-gray-200 dark:border-gray-700">
+            <div class="absolute -top-2.5 left-3 flex items-center gap-1">
+              <span class="px-1.5 py-0 rounded-md text-[10px] font-mono font-semibold bg-[var(--tg-subtle)] text-[var(--tg-muted)] border border-[var(--tg-border)]">
                 {{ nodeStepIndex[node.id] || '' }}
               </span>
               <span
                 v-if="nodeTargetBadge(node)"
-                class="px-1.5 py-0 text-[9px] font-mono bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-300 border border-gray-300 dark:border-gray-700 truncate max-w-[110px]"
+                class="px-1.5 py-0 rounded-md text-[9px] font-mono bg-[var(--tg-surface)] text-[#0088cc] dark:text-[#5eb5f7] border border-[var(--tg-border)] truncate max-w-[110px]"
                 :title="effectiveTargetByNodeId[node.id]"
               >
                 {{ nodeTargetBadge(node) }}
@@ -2275,11 +2276,11 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- Left Input Port -->
             <div
-              class="absolute -left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-white dark:bg-gray-900 border-2 border-gray-400 dark:border-gray-600 transition-transform"
+              class="absolute -left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-[var(--tg-surface)] border-2 border-[var(--tg-border-strong)] transition-transform"
               :class="hoveredTargetId === node.id ? 'border-emerald-500 scale-125 bg-emerald-500/20' : ''"
             />
 
-            <div class="w-9 h-9 flex items-center justify-center shrink-0" :class="getMeta(node.type).iconClass">
+            <div class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[var(--tg-subtle)] text-[#0088cc] dark:text-[#5eb5f7] border border-[var(--tg-border)]">
               <component :is="getMeta(node.type).icon" class="w-4 h-4" />
             </div>
 
@@ -2397,53 +2398,53 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           </div>
         </div>
 
-        <!-- Bottom 5-Node Quick-Add Bar + Zoom -->
+        <!-- Bottom Quick-Add Dock + Zoom -->
         <div
           @pointerdown.stop
           class="absolute bottom-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none"
         >
-          <div class="pointer-events-auto flex flex-wrap items-center gap-1.5 bg-white/95 dark:bg-gray-900/95 border border-gray-200 dark:border-gray-800 px-2.5 py-1.5 shadow-sm">
-            <span class="text-[11px] text-gray-400 mr-1">{{ t('workflows.addStep') }}:</span>
+          <div class="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-2xl bg-[var(--tg-surface)]/95 backdrop-blur-md border border-[var(--tg-border)] px-3 py-2 shadow-md">
+            <span class="text-[11px] text-[var(--tg-muted)] mr-1">{{ t('workflows.addStep') }}:</span>
             <button
               v-for="item in nodePalette"
               :key="`dock_${item.type}`"
               type="button"
               @click="quickAppendStep(item.type)"
-              class="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] text-gray-700 dark:text-gray-300 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 hover:border-gray-500 dark:hover:border-gray-500 hover:text-gray-900 dark:hover:text-white transition-colors"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[#0088cc] dark:hover:border-[#5eb5f7] transition-colors"
               :title="locale === 'zh' ? item.hintZh : item.hintEn"
             >
-              <component :is="item.icon" class="w-3 h-3 text-gray-500" />
+              <component :is="item.icon" class="w-3 h-3 text-[#0088cc] dark:text-[#5eb5f7]" />
               <span>{{ t(`workflows.step.${item.type}`) }}</span>
             </button>
           </div>
 
-          <div class="pointer-events-auto flex items-center bg-white/95 dark:bg-gray-900/95 border border-gray-200 dark:border-gray-800 shadow-xs text-xs">
+          <div class="pointer-events-auto flex items-center rounded-xl bg-[var(--tg-surface)]/95 backdrop-blur-md border border-[var(--tg-border)] shadow-sm text-xs">
             <button
               type="button"
               @click="zoom = Math.max(0.5, Number((zoom - 0.1).toFixed(2)))"
-              class="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"
+              class="p-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
               :aria-label="locale === 'zh' ? '缩小画布' : 'Zoom out'"
               :title="locale === 'zh' ? '缩小画布' : 'Zoom out'"
             >
               <ZoomOut class="w-3.5 h-3.5" />
             </button>
-            <span class="px-1.5 font-mono text-[11px] text-gray-600 dark:text-gray-400">
+            <span class="px-1.5 font-mono text-[11px] text-[var(--tg-muted)]">
               {{ Math.round(zoom * 100) }}%
             </span>
             <button
               type="button"
               @click="zoom = Math.min(1.5, Number((zoom + 0.1).toFixed(2)))"
-              class="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"
+              class="p-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
               :aria-label="locale === 'zh' ? '放大画布' : 'Zoom in'"
               :title="locale === 'zh' ? '放大画布' : 'Zoom in'"
             >
               <ZoomIn class="w-3.5 h-3.5" />
             </button>
-            <div class="w-px h-4 bg-gray-200 dark:bg-gray-800"></div>
+            <div class="w-px h-4 bg-[var(--tg-border)]"></div>
             <button
               type="button"
               @click="fitView"
-              class="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"
+              class="p-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
               :aria-label="locale === 'zh' ? '自适应视图' : 'Reset view'"
               :title="locale === 'zh' ? '自适应视图' : 'Reset view'"
             >
@@ -2452,38 +2453,38 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           </div>
         </div>
 
-        <!-- Desktop Empty-Canvas Starter Scenarios Overlay (positioned cleanly clear of Trigger node) -->
+        <!-- Desktop Empty-Canvas Starter Scenarios Overlay -->
         <div
           v-if="nodes.length === 0"
           @pointerdown.stop
-          class="absolute left-[308px] right-4 top-6 xl:top-1/2 xl:-translate-y-1/2 z-20 max-w-2xl bg-white/95 dark:bg-gray-900/95 border border-gray-200 dark:border-gray-800 shadow-sm p-4 space-y-3"
+          class="absolute left-[308px] right-4 top-6 xl:top-1/2 xl:-translate-y-1/2 z-20 max-w-2xl rounded-2xl bg-[var(--tg-surface)]/95 backdrop-blur-md border border-[var(--tg-border)] shadow-md p-4 space-y-3"
         >
           <div class="flex items-center justify-between">
             <div>
-              <div class="text-xs font-medium text-gray-900 dark:text-gray-100">
-                {{ locale === 'zh' ? 'AI 一句话生成 / 新手快捷起手式' : 'AI Prompt / Quick Starter Flows' }}
+              <div class="text-xs font-semibold text-[var(--tg-text)]">
+                {{ locale === 'zh' ? '一句话生成 / 常用场景起手式' : 'Plain-Text Builder / Quick Starters' }}
               </div>
-              <div class="text-[11px] text-gray-500 mt-0.5">
-                {{ locale === 'zh' ? '直接用大白话描述需求一键生成流程，或点选下方常用场景' : 'Describe your task in plain language or pick a starter flow' }}
+              <div class="text-[11px] text-[var(--tg-muted)] mt-0.5">
+                {{ locale === 'zh' ? '用日常口语描述需求自动搭好节点，或点选下方常用流程' : 'Describe your task in plain language or pick a starter flow' }}
               </div>
             </div>
           </div>
-          <div class="flex gap-1.5">
+          <div class="flex gap-2">
             <input
               v-model="canvasAiPrompt"
               @keydown.enter.prevent="runCanvasAiGenerate"
               :placeholder="locale === 'zh' ? '如：每天8点给 @bot1 和 @bot2 点签到并检查包含签到成功' : 'e.g. Daily 08:00 click check-in on @bot1 and @bot2'"
-              class="flex-1 h-9 px-2.5 text-xs bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-500"
+              class="flex-1 h-9 px-3 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
             />
             <button
               type="button"
               @click="runCanvasAiGenerate"
               :disabled="canvasAiLoading || !canvasAiPrompt.trim()"
-              class="inline-flex items-center gap-1 h-9 px-3 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white disabled:opacity-40 shrink-0"
+              class="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-40 shrink-0"
             >
               <Loader2 v-if="canvasAiLoading" class="w-3.5 h-3.5 animate-spin" />
               <Sparkles v-else class="w-3.5 h-3.5" />
-              <span>{{ canvasAiLoading ? (locale === 'zh' ? '生成中...' : 'Generating...') : (locale === 'zh' ? 'AI 生成' : 'Generate') }}</span>
+              <span>{{ canvasAiLoading ? (locale === 'zh' ? '生成中...' : 'Generating...') : (locale === 'zh' ? '一键生成' : 'Generate') }}</span>
             </button>
           </div>
           <div
@@ -2495,10 +2496,10 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               :key="`d_sc_${sc.id}`"
               type="button"
               @click="applyStarterScenario(sc)"
-              class="text-left p-3 bg-gray-50/80 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 hover:border-gray-500 dark:hover:border-gray-500 transition-colors"
+              class="text-left p-3 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[#0088cc] dark:hover:border-[#5eb5f7] transition-colors"
             >
-              <div class="text-xs font-medium text-gray-900 dark:text-gray-100">{{ locale === 'zh' ? sc.titleZh : sc.titleEn }}</div>
-              <div class="text-[11px] text-gray-500 mt-1 leading-relaxed">{{ locale === 'zh' ? sc.descZh : sc.descEn }}</div>
+              <div class="text-xs font-medium text-[var(--tg-text)]">{{ locale === 'zh' ? sc.titleZh : sc.titleEn }}</div>
+              <div class="text-[11px] text-[var(--tg-muted)] mt-1 leading-relaxed">{{ locale === 'zh' ? sc.descZh : sc.descEn }}</div>
             </button>
           </div>
         </div>
@@ -2508,13 +2509,13 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
       <div
         v-if="selectedNodeId"
         @click="selectedNodeId = null"
-        class="fixed inset-0 bg-black/40 backdrop-blur-[1px] z-40 lg:hidden"
+        class="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px] z-40 lg:hidden"
       ></div>
 
       <!-- Adaptive Inspector: Bottom Sheet on < lg, Right Side Panel on lg+ -->
       <aside
         v-if="selectedNodeId"
-        class="fixed inset-x-0 bottom-0 z-50 max-h-[82vh] rounded-t-xl border-t shadow-2xl lg:static lg:inset-auto lg:z-30 lg:w-80 lg:max-h-none lg:rounded-none lg:border-t-0 lg:border-l lg:shadow-none shrink-0 border-gray-200 dark:border-gray-800/60 bg-white dark:bg-gray-900 flex flex-col overflow-hidden"
+        class="fixed inset-x-0 bottom-0 z-50 max-h-[82vh] rounded-t-2xl border-t shadow-2xl lg:static lg:inset-auto lg:z-30 lg:w-80 lg:max-h-none lg:rounded-none lg:border-t-0 lg:border-l lg:shadow-none shrink-0 border-[var(--tg-border)] bg-[var(--tg-surface)] flex flex-col overflow-hidden"
       >
         <!-- Mobile Drag Handle Indicator -->
         <div class="flex justify-center pt-2 pb-0.5 lg:hidden bg-gray-50/70 dark:bg-gray-950/50">
@@ -2546,11 +2547,11 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 <button
                   type="button"
                   @click="selectTriggerMode('daily')"
-                  class="text-left p-2 border transition-colors flex items-center gap-2"
+                  class="text-left p-2 rounded-xl border transition-colors flex items-center gap-2"
                   :class="
                     triggerMode === 'daily'
-                      ? 'border-gray-900 dark:border-gray-100 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950'
-                      : 'border-gray-200 dark:border-gray-800 text-gray-700 dark:text-gray-300 hover:border-gray-400'
+                      ? 'border-[#0088cc]/50 dark:border-[#5eb5f7]/50 bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff]'
+                      : 'border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-[#0088cc]/40'
                   "
                 >
                   <Clock class="w-3.5 h-3.5 shrink-0" />
@@ -2559,11 +2560,11 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 <button
                   type="button"
                   @click="selectTriggerMode('range')"
-                  class="text-left p-2 border transition-colors flex items-center gap-2"
+                  class="text-left p-2 rounded-xl border transition-colors flex items-center gap-2"
                   :class="
                     triggerMode === 'range'
-                      ? 'border-gray-900 dark:border-gray-100 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950'
-                      : 'border-gray-200 dark:border-gray-800 text-gray-700 dark:text-gray-300 hover:border-gray-400'
+                      ? 'border-[#0088cc]/50 dark:border-[#5eb5f7]/50 bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff]'
+                      : 'border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-[#0088cc]/40'
                   "
                 >
                   <Shuffle class="w-3.5 h-3.5 shrink-0" />
@@ -2572,11 +2573,11 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 <button
                   type="button"
                   @click="selectTriggerMode('monitor')"
-                  class="text-left p-2 border transition-colors flex items-center gap-2"
+                  class="text-left p-2 rounded-xl border transition-colors flex items-center gap-2"
                   :class="
                     triggerMode === 'monitor'
-                      ? 'border-gray-900 dark:border-gray-100 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950'
-                      : 'border-gray-200 dark:border-gray-800 text-gray-700 dark:text-gray-300 hover:border-gray-400'
+                      ? 'border-[#0088cc]/50 dark:border-[#5eb5f7]/50 bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff]'
+                      : 'border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-[#0088cc]/40'
                   "
                 >
                   <Radio class="w-3.5 h-3.5 shrink-0" />
@@ -2585,11 +2586,11 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 <button
                   type="button"
                   @click="selectTriggerMode('manual')"
-                  class="text-left p-2 border transition-colors flex items-center gap-2"
+                  class="text-left p-2 rounded-xl border transition-colors flex items-center gap-2"
                   :class="
                     triggerMode === 'manual'
-                      ? 'border-gray-900 dark:border-gray-100 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950'
-                      : 'border-gray-200 dark:border-gray-800 text-gray-700 dark:text-gray-300 hover:border-gray-400'
+                      ? 'border-[#0088cc]/50 dark:border-[#5eb5f7]/50 bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff]'
+                      : 'border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-[#0088cc]/40'
                   "
                 >
                   <Hand class="w-3.5 h-3.5 shrink-0" />
@@ -2848,8 +2849,8 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                       :class="
                         (tp.mode === 'daily' && triggerMode === 'daily' && scheduleTime === tp.time) ||
                         (tp.mode === 'range' && triggerMode === 'range' && rangeStart === tp.start && rangeEnd === tp.end)
-                          ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100'
-                          : 'border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 hover:border-gray-500'
+                          ? 'rounded-lg bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] border-[#0088cc]/50'
+                          : 'rounded-lg border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-[#0088cc]/40'
                       "
                     >
                       {{ tp.label }}
@@ -2910,10 +2911,10 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                       class="h-7 text-[11px] border transition-colors"
                       :class="
                         scheduleDays.includes(wd.id)
-                          ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100 font-medium'
+                          ? 'rounded-lg bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] border-[#0088cc]/50 font-medium'
                           : scheduleDays.length === 0
-                            ? 'bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-300 border-gray-300 dark:border-gray-700 hover:border-gray-500'
-                            : 'bg-gray-50 dark:bg-gray-950 text-gray-400 border-gray-200 dark:border-gray-800 hover:border-gray-400'
+                            ? 'rounded-lg bg-[var(--tg-surface)] text-[var(--tg-text)] border-[var(--tg-border)] hover:border-[#0088cc]/40'
+                            : 'rounded-lg bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:border-[#0088cc]/40'
                       "
                     >
                       {{ locale === 'zh' ? wd.zh : wd.en }}
@@ -3779,8 +3780,8 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     class="px-2 py-0.5 text-[11px] font-mono border transition-colors"
                     :class="
                       (selectedNode.delay_after || '') === preset.value
-                        ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100'
-                        : 'bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 border-gray-200 dark:border-gray-800 hover:border-gray-400'
+                        ? 'rounded-lg bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] border-[#0088cc]/50'
+                        : 'rounded-lg bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:border-[#0088cc]/40'
                     "
                   >
                     {{ preset.label }}
@@ -3806,17 +3807,3 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
     />
   </div>
 </template>
-
-<style scoped>
-.canvas-grid {
-  background-color: #f9fafb;
-  background-image: radial-gradient(#d1d5db 1px, transparent 1px);
-  background-size: 20px 20px;
-}
-
-:global(.dark) .canvas-grid {
-  background-color: #030712;
-  background-image: radial-gradient(#1f2937 1px, transparent 1px);
-  background-size: 20px 20px;
-}
-</style>

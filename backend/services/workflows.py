@@ -4713,6 +4713,330 @@ class WorkflowService:
         }
         return draft, summary, warnings
 
+    async def edit_workflow_from_prompt(
+        self,
+        workflow_id: str,
+        prompt: str,
+        *,
+        apply: bool = True,
+    ) -> Optional[Dict[str, Any]]:
+        """Modify an existing workflow via plain-language instruction (LLM + local fallback)."""
+        existing = self.get_workflow(workflow_id)
+        if not existing:
+            return None
+        clean_prompt = str(prompt or "").strip()
+        if not clean_prompt:
+            raise ValueError("请输入修改指令，例如：改成每天 09:30 执行，或再加一个目标 @cloud_bot")
+        if len(clean_prompt) > 1200:
+            clean_prompt = clean_prompt[:1200]
+
+        warnings: List[str] = []
+        mode = "local"
+        updated_raw: Optional[Dict[str, Any]] = None
+        change_summary = ""
+
+        ai_tools = self._get_ai_tools()
+        if ai_tools is not None:
+            compact_existing = {
+                "name": existing.get("name"),
+                "description": existing.get("description"),
+                "category": existing.get("category"),
+                "trigger_mode": existing.get("trigger_mode"),
+                "target_bots": existing.get("target_bots") or ([existing["target_bot"]] if existing.get("target_bot") else []),
+                "auto_start_target": existing.get("auto_start_target", False),
+                "target_interval": existing.get("target_interval", "2-5"),
+                "continue_on_target_error": existing.get("continue_on_target_error", True),
+                "schedule_time": existing.get("schedule_time", "08:00"),
+                "range_start": existing.get("range_start", "08:00"),
+                "range_end": existing.get("range_end", "09:30"),
+                "schedule_days": existing.get("schedule_days", []),
+                "retry_failed_after_minutes": existing.get("retry_failed_after_minutes", 0),
+                "monitor_config": existing.get("monitor_config"),
+                "enabled": existing.get("enabled", True),
+                "steps": existing.get("steps", []),
+            }
+            system_prompt = (
+                "你是 TG-SignPulse 的工作流编辑助手。请严格根据用户的修改指令更新现有的工作流 JSON，"
+                "保留未要求改动的所有字段和步骤，只返回修改后的完整 JSON 对象（不要输出 Markdown 代码块），"
+                '并在 JSON 中包含字段 "change_summary"（一句简洁中文说明做了什么修改）。'
+            )
+            user_prompt = (
+                f"当前工作流配置：\n{json.dumps(compact_existing, ensure_ascii=False)}\n\n"
+                f"用户修改指令：{clean_prompt}"
+            )
+            try:
+                import inspect
+                import json_repair
+
+                sig = inspect.signature(ai_tools.get_reply)
+                params = [
+                    p
+                    for p in sig.parameters.values()
+                    if p.name != "self"
+                    and p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                ]
+                if len(params) >= 2:
+                    raw_reply = await ai_tools.get_reply(system_prompt, user_prompt)
+                else:
+                    raw_reply = await ai_tools.get_reply(f"{system_prompt}\n\n{user_prompt}")
+
+                text_reply = str(raw_reply or "").strip()
+                if text_reply.startswith("```"):
+                    text_reply = re.sub(r"^```(?:json)?\s*|\s*```$", "", text_reply, flags=re.IGNORECASE | re.DOTALL).strip()
+                parsed = json_repair.loads(text_reply)
+                if isinstance(parsed, dict) and isinstance(parsed.get("steps"), list):
+                    updated_raw = parsed
+                    change_summary = str(parsed.get("change_summary") or "").strip()
+                    mode = "ai"
+                else:
+                    warnings.append("模型返回结构异常，已自动使用本地规则执行修改。")
+            except Exception as exc:
+                warnings.append(f"AI 模型调用失败（{str(exc)[:100]}），已自动使用本地规则执行修改。")
+
+        if updated_raw is None:
+            updated_raw, change_summary = self._heuristic_edit_workflow(existing, clean_prompt)
+            mode = "local"
+
+        draft, _, san_warnings = self._sanitize_generated_draft(
+            updated_raw,
+            original_prompt=clean_prompt,
+            preferred_category=existing.get("category"),
+        )
+        warnings.extend(san_warnings)
+        # Preserve original account binding, interval, and enabled state unless explicitly modified
+        draft["account_names"] = existing.get("account_names") or ["*"]
+        draft["account_interval"] = existing.get("account_interval") or "2-5"
+        if "enabled" in updated_raw:
+            draft["enabled"] = bool(updated_raw["enabled"])
+        else:
+            draft["enabled"] = bool(existing.get("enabled", True))
+
+        final_wf: Dict[str, Any] = {**existing, **draft, "id": existing["id"]}
+        if apply:
+            saved = self.update_workflow(
+                existing["id"],
+                name=draft["name"],
+                description=draft["description"],
+                category=draft["category"],
+                account_names=draft["account_names"],
+                account_interval=draft["account_interval"],
+                target_bot=draft["target_bot"],
+                target_bots=draft["target_bots"],
+                target_interval=draft["target_interval"],
+                continue_on_target_error=draft["continue_on_target_error"],
+                auto_start_target=draft["auto_start_target"],
+                trigger_mode=draft["trigger_mode"],
+                schedule_time=draft["schedule_time"],
+                range_start=draft["range_start"],
+                range_end=draft["range_end"],
+                schedule_days=draft["schedule_days"],
+                retry_failed_after_minutes=draft["retry_failed_after_minutes"],
+                monitor_config=draft["monitor_config"],
+                enabled=draft["enabled"],
+                steps=draft["steps"],
+                edges=draft["edges"],
+            )
+            if saved:
+                final_wf = saved
+
+        return {
+            "workflow": final_wf,
+            "change_summary": change_summary or f"已按指令更新「{final_wf['name']}」",
+            "mode": mode,
+            "applied": bool(apply),
+            "warnings": warnings,
+        }
+
+    @staticmethod
+    def _heuristic_edit_workflow(
+        existing: Dict[str, Any],
+        prompt: str,
+    ) -> tuple[Dict[str, Any], str]:
+        """Deterministic local natural-language editor for modifying an existing workflow."""
+        import copy
+
+        wf = copy.deepcopy(existing)
+        text = prompt.strip()
+        lower = text.lower()
+        changes: List[str] = []
+
+        # 1. Rename
+        rename_m = re.search(r"(?:改名|重命名|名字改)(?:为|成)?\s*[「\"“]?([^，。；\n」\"”]{1,40})[」\"”]?", text)
+        if rename_m:
+            new_name = rename_m.group(1).strip()
+            if new_name:
+                wf["name"] = new_name
+                changes.append(f"重命名为「{new_name}」")
+
+        # 2. Enable / Pause
+        if any(w in text for w in ("暂停", "禁用", "关闭定时", "停用", "停止监控")):
+            wf["enabled"] = False
+            changes.append("已暂停任务")
+        elif any(w in text for w in ("启用", "开启", "恢复执行", "打开定时")):
+            wf["enabled"] = True
+            changes.append("已启用任务")
+
+        # 3. Retry failed after N minutes
+        retry_m = re.search(r"(\d{1,3})\s*分钟.*(?:补跑|重试)", text)
+        if retry_m:
+            mins = max(0, min(int(retry_m.group(1)), 120))
+            wf["retry_failed_after_minutes"] = mins
+            changes.append(f"失败后 {mins} 分钟自动补跑")
+        elif "关闭补跑" in text or "不补跑" in text:
+            wf["retry_failed_after_minutes"] = 0
+            changes.append("关闭失败补跑")
+
+        # 4. Schedule time / random range / weekdays / manual
+        def _fmt_hhmm(h_str: str, m_str: Optional[str], pm_hint: bool = False) -> str:
+            h = int(h_str)
+            m = 30 if m_str == "半" else (int(m_str) if m_str else 0)
+            if pm_hint and 1 <= h <= 11:
+                h += 12
+            return f"{max(0, min(23, h)):02d}:{max(0, min(59, m)):02d}"
+
+        if "手动" in text and ("改" in text or "切" in text):
+            wf["trigger_mode"] = "manual"
+            wf["category"] = "workflow"
+            changes.append("切换为手动触发")
+        elif wf.get("trigger_mode") != "monitor":
+            is_pm = any(w in text for w in ("下午", "晚上", "傍晚", "晚间"))
+            rng_m = re.search(
+                r"(\d{1,2})(?:[:：](\d{1,2})|[点时](半|\d{1,2})?)?\s*(?:到|至|-|~|—)\s*(\d{1,2})(?:[:：](\d{1,2})|[点时](半|\d{1,2})?)?",
+                text,
+            )
+            if rng_m:
+                rs = _fmt_hhmm(rng_m.group(1), rng_m.group(2) or rng_m.group(3), is_pm)
+                re_ = _fmt_hhmm(rng_m.group(4), rng_m.group(5) or rng_m.group(6), is_pm)
+                wf["trigger_mode"] = "range"
+                wf["category"] = "scheduled"
+                wf["range_start"] = rs
+                wf["range_end"] = re_
+                changes.append(f"改为随机时段 {rs}-{re_}")
+            else:
+                t_m = re.search(r"(\d{1,2})(?:[:：](\d{1,2})|[点时](半|\d{1,2})?)", text)
+                if t_m:
+                    st = _fmt_hhmm(t_m.group(1), t_m.group(2) or t_m.group(3), is_pm)
+                    wf["trigger_mode"] = "daily"
+                    wf["category"] = "scheduled"
+                    wf["schedule_time"] = st
+                    changes.append(f"定时改为 {st}")
+
+            day_map = {"一": 0, "二": 1, "三": 2, "四": 3, "五": 4, "六": 5, "日": 6, "天": 6}
+            if "工作日" in text:
+                wf["schedule_days"] = [0, 1, 2, 3, 4]
+                changes.append("周期改为工作日")
+            elif "周末" in text:
+                wf["schedule_days"] = [5, 6]
+                changes.append("周期改为周末")
+            elif "每天都" in text or "恢复每天" in text:
+                wf["schedule_days"] = []
+                changes.append("周期恢复为每天")
+            else:
+                wk_m = re.search(r"(?:每周|星期|周)([一二三四五六日天、,，和与]+)", text)
+                if wk_m:
+                    days = sorted({day_map[ch] for ch in wk_m.group(1) if ch in day_map})
+                    if days:
+                        wf["schedule_days"] = days
+                        changes.append(f"周期改为指定星期({len(days)}天)")
+
+        # 5. Add or remove target_bots
+        found_targets = [
+            m.group(0).strip().rstrip(".,;，。；、)）")
+            for m in re.finditer(
+                r"(?:https?://(?:t\.me|telegram\.me)/[A-Za-z0-9_+/?=&-]+|@[A-Za-z][A-Za-z0-9_]{2,}|-100\d{5,})",
+                text,
+            )
+        ]
+        cur_targets = normalize_target_bots(wf.get("target_bots"), wf.get("target_bot"), validate=False)
+        steps: List[Dict[str, Any]] = list(wf.get("steps") or [])
+
+        if found_targets:
+            if any(w in text for w in ("切到", "切换目标", "切换到", "再切")):
+                for ft in found_targets:
+                    steps.append({"type": "switch_target", "target": ft, "auto_start": True, "wait_reply_seconds": 2})
+                    changes.append(f"追加切换目标 {ft}")
+            elif any(w in text for w in ("移除", "删除", "去掉", "删掉")):
+                rm_set = {x.lower() for x in found_targets}
+                kept = [x for x in cur_targets if x.lower() not in rm_set]
+                if len(kept) != len(cur_targets):
+                    cur_targets = kept
+                    changes.append(f"移除目标 {', '.join(found_targets)}")
+            elif not any(w in text for w in ("转发到", "转发给", "转发至")):
+                seen = {x.lower() for x in cur_targets}
+                added = []
+                for ft in found_targets:
+                    if ft.lower() not in seen:
+                        seen.add(ft.lower())
+                        cur_targets.append(ft)
+                        added.append(ft)
+                if added:
+                    changes.append(f"新增目标 {', '.join(added)}")
+        wf["target_bots"] = cur_targets
+        wf["target_bot"] = cur_targets[0] if cur_targets else ""
+
+        # 6. Monitor keywords append
+        if wf.get("trigger_mode") == "monitor":
+            kw_add = re.search(r"(?:加|增加|添加|补充)\s*(?:关键词|关键字)\s*[：:「\"“]?([^，。；\n」\"”]{1,50})[」\"”]?", text)
+            if kw_add:
+                mon = dict(wf.get("monitor_config") or {})
+                cur_kw = str(mon.get("keywords") or "").strip()
+                new_kw = kw_add.group(1).strip()
+                mon["keywords"] = f"{cur_kw}, {new_kw}" if cur_kw else new_kw
+                wf["monitor_config"] = mon
+                changes.append(f"新增监控关键词「{new_kw}」")
+
+        # 7. Step removal or additions
+        rm_step_m = re.search(r"(?:删除|去掉|删掉)第\s*(\d+)\s*步", text)
+        if rm_step_m and steps:
+            idx = int(rm_step_m.group(1)) - 1
+            if 0 <= idx < len(steps) and len(steps) > 1:
+                removed = steps.pop(idx)
+                changes.append(f"删除第 {idx + 1} 步（{removed.get('type')}）")
+        elif any(w in text for w in ("删除最后一步", "去掉最后一步", "删掉最后一步")) and len(steps) > 1:
+            removed = steps.pop()
+            changes.append(f"删除最后一步（{removed.get('type')}）")
+
+        if any(w in text for w in ("加", "增加", "追加", "最后", "补充")):
+            if any(w in text for w in ("推送", "通知")):
+                ch = "bark" if "bark" in lower else ("webhook" if "webhook" in lower else "default")
+                steps.append(
+                    {
+                        "type": "push_notify",
+                        "channel": ch,
+                        "title": f"{wf.get('name', '任务')} 通知",
+                        "body": "执行结果：{text}",
+                        "include_url": False,
+                    }
+                )
+                changes.append("末尾添加「推送通知」节点")
+            if any(w in text for w in ("过验证", "验证码", "人机")):
+                steps.append({"type": "verify_group", "use_ai": True, "wait_timeout": 12, "optional": True})
+                changes.append("添加「智能过验证」节点")
+            btn_m = re.search(r"(?:点击|点)\s*[「\"“]([^」\"”]{1,30})[」\"”]", text)
+            if btn_m:
+                steps.append({"type": "click_button", "button_text": btn_m.group(1).strip(), "wait_timeout": 15})
+                changes.append(f"添加点击按钮「{btn_m.group(1).strip()}」")
+            cmd_m = re.search(r"(?:发送|发)\s*(/[A-Za-z][A-Za-z0-9_]{1,24}|[「\"“][^」\"”]{1,50}[」\"”])", text)
+            if cmd_m:
+                msg_txt = cmd_m.group(1).strip("「\"”」")
+                steps.append({"type": "send_message", "text": msg_txt, "wait_reply_seconds": 2})
+                changes.append(f"添加发送消息「{msg_txt}」")
+            if any(w in text for w in ("转发到", "转发给", "转发至", "转发收藏夹")):
+                fwd_m = re.search(r"(?:转发)(?:到|给|至)?\s*(me|收藏夹|@[A-Za-z][A-Za-z0-9_]{2,}|-100\d{5,})", text, re.IGNORECASE)
+                tgt = "me"
+                if fwd_m:
+                    v = fwd_m.group(1).strip()
+                    tgt = "me" if v in ("收藏夹", "me", "ME") else v
+                steps.append({"type": "forward_message", "target_chat": tgt, "mode": "forward"})
+                changes.append(f"添加转发至 {tgt}")
+
+        wf["steps"] = steps
+        if not changes:
+            raise ValueError(
+                "未识别到明确的修改项；试试说「改成每天 09:30」「再加一个目标 @cloud_bot」「最后加一步推送通知」或「暂停任务」。"
+            )
+        return wf, "；".join(changes)
+
 
 _workflow_service: Optional[WorkflowService] = None
 

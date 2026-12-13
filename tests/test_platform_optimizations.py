@@ -1582,3 +1582,97 @@ async def test_ai_generate_workflow_llm_and_local_fallback(tmp_path, monkeypatch
     assert d4["draft"]["target_bots"] == ["@alpha_bot", "@beta_bot"]
     assert d4["draft"]["auto_start_target"] is True
     assert len(d4["draft"]["edges"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_conversational_nl_edit_workflow_local_and_llm(tmp_path, monkeypatch):
+    from backend.services import workflows as wf_mod
+
+    wf_service = WorkflowService(ai_tools_factory=lambda: None)
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: (tmp_path / "wf_nl_edit"))
+    (tmp_path / "wf_nl_edit").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    client, headers = _FakeAuthFixture.build_client()
+    created = client.post(
+        "/api/workflows",
+        json={
+            "name": "主力签到",
+            "category": "scheduled",
+            "trigger_mode": "daily",
+            "schedule_time": "08:00",
+            "target_bots": ["@bot_a"],
+            "steps": [{"type": "click_button", "button_text": "签到"}],
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201
+    wf_id = created.json()["id"]
+
+    # 1. Change time + add target bot + append push notification in one natural sentence
+    e1 = client.post(
+        f"/api/workflows/{wf_id}/nl-edit",
+        json={"prompt": "改成每天 09:30 执行，再加一个目标 @cloud_bot，最后加一步推送通知"},
+        headers=headers,
+    )
+    assert e1.status_code == 200
+    body1 = e1.json()
+    assert body1["mode"] == "local"
+    assert body1["applied"] is True
+    assert body1["workflow"]["schedule_time"] == "09:30"
+    assert body1["workflow"]["target_bots"] == ["@bot_a", "@cloud_bot"]
+    assert [s["type"] for s in body1["workflow"]["steps"]] == ["click_button", "push_notify"]
+
+    # 2. Pause + delete last step
+    e2 = client.post(
+        f"/api/workflows/{wf_id}/nl-edit",
+        json={"prompt": "暂停任务并删除最后一步"},
+        headers=headers,
+    )
+    assert e2.status_code == 200
+    body2 = e2.json()
+    assert body2["workflow"]["enabled"] is False
+    assert [s["type"] for s in body2["workflow"]["steps"]] == ["click_button"]
+
+    # 3. Unrecognized instruction returns clean 422 guidance
+    e_bad = client.post(
+        f"/api/workflows/{wf_id}/nl-edit",
+        json={"prompt": "随便聊聊天气"},
+        headers=headers,
+    )
+    assert e_bad.status_code == 422
+
+    # 4. LLM-powered edit preserves workflow ID and applies structured changes
+    class _FakeLLMEditor:
+        async def get_reply(self, system_prompt: str, user_prompt: str) -> str:
+            return json.dumps(
+                {
+                    "name": "主力智能签到",
+                    "category": "scheduled",
+                    "trigger_mode": "range",
+                    "range_start": "08:15",
+                    "range_end": "09:45",
+                    "target_bots": ["@bot_a", "@cloud_bot"],
+                    "enabled": True,
+                    "steps": [
+                        {"type": "click_button", "button_text": "签到"},
+                        {"type": "verify_group", "use_ai": True},
+                    ],
+                    "change_summary": "已改为 08:15-09:45 随机时段并补充智能过验证",
+                },
+                ensure_ascii=False,
+            )
+
+    wf_service._ai_tools_factory = lambda: _FakeLLMEditor()
+    e3 = client.post(
+        f"/api/workflows/{wf_id}/nl-edit",
+        json={"prompt": "帮我改成早上八点一刻到九点四十五随机并加上过验证"},
+        headers=headers,
+    )
+    assert e3.status_code == 200
+    body3 = e3.json()
+    assert body3["mode"] == "ai"
+    assert body3["workflow"]["id"] == wf_id
+    assert body3["workflow"]["trigger_mode"] == "range"
+    assert body3["workflow"]["range_start"] == "08:15"
+    assert [s["type"] for s in body3["workflow"]["steps"]] == ["click_button", "verify_group"]

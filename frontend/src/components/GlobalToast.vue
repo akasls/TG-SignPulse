@@ -6,7 +6,7 @@ const { toasts } = useToast()
 
 <template>
   <Teleport to="body">
-    <div class="fixed bottom-6 right-6 z-[200] flex flex-col gap-2 pointer-events-none max-w-sm">
+    <div class="fixed top-16 right-5 z-[200] flex flex-col gap-2 pointer-events-none max-w-sm">
       <TransitionGroup
         enter-active-class="transition duration-200 ease-out"
         enter-from-class="opacity-0 translate-y-2 scale-95"
@@ -18,11 +18,11 @@ const { toasts } = useToast()
         <div
           v-for="toast in toasts"
           :key="toast.id"
-          class="pointer-events-auto px-4 py-2.5 text-sm shadow-lg border"
+          class="pointer-events-auto px-4 py-2.5 rounded-xl text-xs font-medium shadow-lg border backdrop-blur-md"
           :class="{
-            'bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-800/60 text-gray-900 dark:text-gray-100': toast.type === 'info',
-            'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-800/50 text-emerald-700 dark:text-emerald-400': toast.type === 'success',
-            'bg-rose-50 dark:bg-rose-500/10 border-rose-200 dark:border-rose-800/50 text-rose-700 dark:text-rose-400': toast.type === 'error',
+            'bg-[var(--tg-surface)]/95 border-[var(--tg-border)] text-[var(--tg-text)]': toast.type === 'info',
+            'bg-emerald-50/95 dark:bg-[#132a24]/95 border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300': toast.type === 'success',
+            'bg-rose-50/95 dark:bg-[#2d1720]/95 border-rose-200 dark:border-rose-800/60 text-rose-700 dark:text-rose-300': toast.type === 'error',
           }"
         >
           {{ toast.message }}

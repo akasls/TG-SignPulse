@@ -9,9 +9,9 @@ withDefaults(
 )
 
 const sizeClasses: Record<'sm' | 'md' | 'lg', string> = {
-  sm: 'w-7 h-7',
-  md: 'w-10 h-10',
-  lg: 'w-12 h-12',
+  sm: 'w-8 h-8 rounded-xl',
+  md: 'w-10 h-10 rounded-xl',
+  lg: 'w-12 h-12 rounded-2xl',
 }
 </script>
 
@@ -19,11 +19,11 @@ const sizeClasses: Record<'sm' | 'md' | 'lg', string> = {
   <div
     :class="[
       sizeClasses[size],
-      'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 flex items-center justify-center shrink-0 select-none',
+      'bg-[#0088cc] dark:bg-[#2b5278] text-white flex items-center justify-center shrink-0 select-none shadow-xs',
     ]"
     aria-label="TG-SignPulse Logo"
   >
-    <svg viewBox="0 0 64 64" fill="none" class="w-full h-full" xmlns="http://www.w3.org/2000/svg">
+    <svg viewBox="0 0 64 64" fill="none" class="w-4/5 h-4/5" xmlns="http://www.w3.org/2000/svg">
       <path
         d="M11 34H19.5L26.5 18L34 46L40 29H44.5"
         stroke="currentColor"
@@ -31,7 +31,7 @@ const sizeClasses: Record<'sm' | 'md' | 'lg', string> = {
         stroke-linecap="round"
         stroke-linejoin="round"
       />
-      <circle cx="52" cy="29" r="4" fill="#10B981" />
+      <circle cx="52" cy="29" r="4.5" fill="#7dd3fc" />
     </svg>
   </div>
 </template>

@@ -323,11 +323,11 @@ const goTasks = (name: string) => {
     <div v-if="!pageLoading" class="flex flex-wrap items-center justify-between gap-2 mb-4">
       <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
         <div v-if="accounts.length > 0" class="relative flex-1 min-w-[160px] max-w-xs">
-          <Search class="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             v-model="searchQuery"
             :placeholder="locale === 'zh' ? '搜索账号名或备注...' : 'Search account or remark...'"
-            class="w-full h-8 pl-8 pr-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+            class="w-full h-9 pl-8 pr-3 rounded-full text-xs border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
           />
         </div>
         <div v-if="accounts.length > 0" class="flex items-center gap-1">
@@ -340,17 +340,17 @@ const goTasks = (name: string) => {
             :key="sf.id"
             type="button"
             @click="statusFilter = sf.id as any"
-            class="px-2 py-1 text-[11px] border transition-colors"
+            class="px-3 py-1 rounded-full text-xs transition-colors"
             :class="
               statusFilter === sf.id
-                ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100'
-                : 'bg-white dark:bg-gray-900 text-gray-500 border-gray-200 dark:border-gray-800 hover:border-gray-400'
+                ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] font-medium'
+                : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border border-[var(--tg-border)] hover:text-[var(--tg-text)]'
             "
           >
             {{ locale === 'zh' ? sf.zh : sf.en }}
           </button>
         </div>
-        <div class="text-xs font-mono text-gray-500">
+        <div class="text-xs font-mono text-[var(--tg-muted)]">
           {{ locale === 'zh' ? `${filteredAccounts.length}/${accounts.length}` : `${filteredAccounts.length}/${accounts.length}` }}
         </div>
       </div>
@@ -360,15 +360,15 @@ const goTasks = (name: string) => {
           type="button"
           @click="handleBatchCheckAll"
           :disabled="batchChecking"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 hover:border-gray-400 transition-colors disabled:opacity-50"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors disabled:opacity-50"
         >
-          <CheckCheck class="w-3.5 h-3.5" :class="{ 'animate-pulse': batchChecking }" />
+          <CheckCheck class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7]" :class="{ 'animate-pulse': batchChecking }" />
           <span>{{ batchChecking ? (locale === 'zh' ? '检测中...' : 'Checking...') : (locale === 'zh' ? '一键检测全部' : 'Check All') }}</span>
         </button>
         <button
           type="button"
           @click="openImportSessionModal"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 hover:border-gray-400 transition-colors"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
         >
           <Upload class="w-3.5 h-3.5" />
           <span>{{ locale === 'zh' ? '导入 Session' : 'Import Session' }}</span>
@@ -391,13 +391,13 @@ const goTasks = (name: string) => {
     </div>
 
     <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4 pb-20">
-      <div 
+      <div
         v-for="acc in filteredAccounts" :key="acc.id"
-        class="group relative flex flex-col p-5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 hover:border-gray-300 dark:hover:border-gray-700 transition-colors"
+        class="group relative flex flex-col p-5 rounded-2xl tg-panel hover:border-[#0088cc]/50 dark:hover:border-[#5eb5f7]/50 transition-colors"
       >
         <div class="flex justify-between items-start mb-4">
           <div class="flex items-center gap-3 truncate max-w-[70%]">
-            <div class="w-9 h-9 shrink-0 bg-gray-50 dark:bg-gray-950 flex items-center justify-center text-xs text-gray-500 font-mono border border-gray-200 dark:border-gray-800/40 overflow-hidden rounded-sm">
+            <div class="w-10 h-10 shrink-0 rounded-full bg-[#e5f3fb] dark:bg-[#233245] flex items-center justify-center text-xs text-[#0077b5] dark:text-[#7dd3fc] font-semibold font-mono border border-[var(--tg-border)] overflow-hidden">
               <img 
                 v-if="acc.avatarUrl" 
                 :src="acc.avatarUrl" 
@@ -476,23 +476,23 @@ const goTasks = (name: string) => {
     <div class="fixed bottom-6 right-6 lg:bottom-8 lg:right-8 z-40 flex flex-col items-end gap-2">
       <transition enter-active-class="transition duration-200 ease-out" enter-from-class="opacity-0 translate-y-2" enter-to-class="opacity-100 translate-y-0" leave-active-class="transition duration-150 ease-in" leave-from-class="opacity-100 translate-y-0" leave-to-class="opacity-0 translate-y-2">
         <div v-if="showAddMenu" class="flex flex-col gap-1.5 mb-2">
-          <button @click="openAddModal('qr')" class="flex items-center gap-2.5 px-4 py-2.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 shadow-lg text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800 hover:border-gray-300 dark:hover:border-gray-700 transition-all">
-            <QrCode class="w-4 h-4 text-gray-500" /> {{ t('accounts.qrLogin') }}
+          <button @click="openAddModal('qr')" class="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-lg text-xs font-medium text-[var(--tg-text)] hover:border-[#0088cc] transition-all">
+            <QrCode class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" /> {{ t('accounts.qrLogin') }}
           </button>
-          <button @click="openAddModal('code')" class="flex items-center gap-2.5 px-4 py-2.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 shadow-lg text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800 hover:border-gray-300 dark:hover:border-gray-700 transition-all">
-            <Phone class="w-4 h-4 text-gray-500" /> {{ t('accounts.codeLogin') }}
+          <button @click="openAddModal('code')" class="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-lg text-xs font-medium text-[var(--tg-text)] hover:border-[#0088cc] transition-all">
+            <Phone class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" /> {{ t('accounts.codeLogin') }}
           </button>
-          <button @click="openImportSessionModal" class="flex items-center gap-2.5 px-4 py-2.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 shadow-lg text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800 hover:border-gray-300 dark:hover:border-gray-700 transition-all">
-            <Upload class="w-4 h-4 text-gray-500" /> {{ locale === 'zh' ? 'Session String 导入' : 'Import Session String' }}
+          <button @click="openImportSessionModal" class="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-lg text-xs font-medium text-[var(--tg-text)] hover:border-[#0088cc] transition-all">
+            <Upload class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" /> {{ locale === 'zh' ? 'Session String 导入' : 'Import Session String' }}
           </button>
         </div>
       </transition>
-      
-      <button 
+
+      <button
         @click="showAddMenu = !showAddMenu"
         :title="locale === 'zh' ? '添加 Telegram 账号' : 'Add Telegram account'"
         :aria-label="locale === 'zh' ? '添加 Telegram 账号' : 'Add Telegram account'"
-        class="w-11 h-11 flex items-center justify-center bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border border-gray-800 dark:border-gray-200 shadow-md hover:shadow-lg hover:-translate-y-0.5 active:scale-95 transition-all duration-200"
+        class="w-12 h-12 rounded-full flex items-center justify-center tg-accent-btn shadow-lg hover:shadow-xl hover:-translate-y-0.5 active:scale-95 transition-all duration-200"
       >
         <Plus class="w-5 h-5 transition-transform duration-200" :class="{ 'rotate-45': showAddMenu }" />
       </button>

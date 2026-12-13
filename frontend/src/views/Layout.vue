@@ -1,9 +1,24 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { LayoutDashboard, Users, Workflow, MessageSquare, Terminal, Settings, UserCircle, Github, Globe, Moon, Sun, Menu } from 'lucide-vue-next'
+import {
+  LayoutDashboard,
+  Users,
+  Workflow,
+  MessageSquare,
+  Terminal,
+  Settings,
+  UserCircle,
+  Github,
+  Globe,
+  Moon,
+  Sun,
+  Menu,
+  Cpu,
+} from 'lucide-vue-next'
 import { useTheme } from '../composables/useTheme'
 import { useI18n } from '../composables/useI18n'
+import { getRuntimeStatus } from '../lib/api'
 import BrandLogo from '../components/BrandLogo.vue'
 import UserProfileModal from '../components/settings/UserProfileModal.vue'
 
@@ -12,21 +27,24 @@ const { isDark, toggleTheme } = useTheme()
 const { toggleLanguage, t, locale } = useI18n()
 const isMobileMenuOpen = ref(false)
 const showProfileModal = ref(false)
+const rssMb = ref<number | null>(null)
 
 const navigation = [
   { id: 'dashboard', name: 'dashboard', icon: LayoutDashboard, labelKey: 'nav.dashboard' },
-  { id: 'accounts', name: 'accounts', icon: Users, labelKey: 'nav.accounts' },
   { id: 'tasks', name: 'tasks', icon: Workflow, labelKey: 'nav.tasks' },
   { id: 'chat', name: 'chat', icon: MessageSquare, labelKey: 'nav.chat' },
+  { id: 'accounts', name: 'accounts', icon: Users, labelKey: 'nav.accounts' },
   { id: 'logs', name: 'logs', icon: Terminal, labelKey: 'nav.logs' },
   { id: 'settings', name: 'settings', icon: Settings, labelKey: 'nav.settings' },
 ]
 
 const currentTitle = computed(() => {
-  const current = navigation.find(n => n.name === route.name)
+  const current = navigation.find((n) => n.name === route.name)
   if (!current) return 'TG-SignPulse'
   return t(current.labelKey)
 })
+
+const isFullBleedWorkspace = computed(() => route.name === 'tasks' || route.name === 'chat')
 
 const openGithub = () => {
   window.open('https://github.com/akasls/TG-SignPulse', '_blank')
@@ -35,82 +53,129 @@ const openGithub = () => {
 const handleNavClick = () => {
   isMobileMenuOpen.value = false
 }
+
+onMounted(async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  try {
+    const rt = await getRuntimeStatus(token)
+    if (typeof rt?.rss_mb === 'number') rssMb.value = rt.rss_mb
+  } catch {}
+})
 </script>
 
 <template>
-  <div class="flex min-h-screen w-full overflow-x-hidden bg-gray-50 dark:bg-gray-950 text-gray-700 dark:text-gray-300 font-sans">
-    
+  <div class="flex min-h-screen w-full overflow-x-hidden bg-[var(--tg-bg)] text-[var(--tg-text)]">
     <!-- Mobile Menu Overlay -->
-    <div v-if="isMobileMenuOpen" class="fixed inset-0 bg-gray-900/40 dark:bg-black/60 backdrop-blur-sm z-40 lg:hidden" @click="isMobileMenuOpen = false"></div>
+    <div
+      v-if="isMobileMenuOpen"
+      class="fixed inset-0 bg-slate-900/40 dark:bg-black/65 backdrop-blur-[2px] z-40 lg:hidden"
+      @click="isMobileMenuOpen = false"
+    ></div>
 
-    <!-- Sidebar -->
-    <!-- PC端固定 w-64，移动端抽屉式滑动 -->
-    <aside 
-      class="fixed inset-y-0 left-0 z-50 flex flex-col bg-white dark:bg-gray-950 border-r border-gray-200 dark:border-gray-800/60 transition-transform duration-300 ease-in-out w-64"
+    <!-- Telegram Desktop-Inspired Navigation Rail / Sidebar -->
+    <aside
+      class="fixed inset-y-0 left-0 z-50 flex flex-col bg-[var(--tg-surface)] border-r border-[var(--tg-border)] transition-transform duration-200 ease-out w-60"
       :class="isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'"
     >
-      <div class="flex items-center h-16 px-5 border-b border-gray-200 dark:border-gray-800/60">
+      <!-- Brand Header -->
+      <div class="flex items-center gap-3 h-15 px-4 border-b border-[var(--tg-border)] shrink-0">
         <BrandLogo size="sm" />
-        <span class="ml-3.5 font-mono font-medium tracking-widest text-gray-900 dark:text-gray-100 whitespace-nowrap">SIGNPULSE</span>
+        <div class="min-w-0">
+          <div class="text-sm font-semibold tracking-tight text-[var(--tg-text)] truncate">TG-SignPulse</div>
+          <div class="text-[11px] text-[var(--tg-muted)] truncate">
+            {{ locale === 'zh' ? 'Telegram 自动化工作台' : 'Telegram Automation' }}
+          </div>
+        </div>
       </div>
 
-      <nav class="flex-1 py-6 flex flex-col gap-2 px-3 overflow-y-auto custom-scrollbar">
-        <router-link 
-          v-for="nav in navigation" 
+      <!-- Navigation List -->
+      <nav class="flex-1 py-3.5 px-2.5 flex flex-col gap-1 overflow-y-auto custom-scrollbar">
+        <router-link
+          v-for="nav in navigation"
           :key="nav.id"
           :to="{ name: nav.name }"
           @click="handleNavClick"
-          class="flex items-center h-10 px-2.5 transition-colors whitespace-nowrap"
-          :class="route.name === nav.name ? 'bg-gray-100 dark:bg-gray-900 text-gray-900 dark:text-gray-100' : 'text-gray-500 hover:text-gray-900 dark:hover:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-900/50'"
+          class="flex items-center gap-3 h-10 px-3 rounded-xl text-[13px] font-medium transition-all whitespace-nowrap"
+          :class="
+            route.name === nav.name
+              ? 'bg-[#e5f3fb] dark:bg-[#2b5278]/70 text-[#0077b5] dark:text-[#e8f4ff]'
+              : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]'
+          "
         >
-          <component :is="nav.icon" class="w-5 h-5 shrink-0" stroke-width="1.5" />
-          <span class="ml-4 text-sm font-medium">{{ t(nav.labelKey) }}</span>
+          <component
+            :is="nav.icon"
+            class="w-[18px] h-[18px] shrink-0"
+            :stroke-width="route.name === nav.name ? 2 : 1.7"
+          />
+          <span>{{ t(nav.labelKey) }}</span>
         </router-link>
       </nav>
 
-      <!-- User Center (Bottom) -->
-      <div class="border-t border-gray-200 dark:border-gray-800/60 p-3">
-        <button @click="showProfileModal = true; isMobileMenuOpen = false" class="flex items-center w-full h-10 px-2.5 transition-colors whitespace-nowrap text-gray-500 hover:text-gray-900 dark:hover:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-900/50">
-          <UserCircle class="w-5 h-5 shrink-0" stroke-width="1.5" />
-          <span class="ml-4 text-sm font-medium">{{ t('nav.profile') }}</span>
+      <!-- Bottom Compact Status + Account Center -->
+      <div class="p-2.5 border-t border-[var(--tg-border)] space-y-1.5">
+        <div
+          v-if="rssMb !== null"
+          class="flex items-center justify-between px-3 py-1.5 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[11px] font-mono text-[var(--tg-muted)]"
+        >
+          <span class="inline-flex items-center gap-1.5">
+            <Cpu class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7]" />
+            <span>RAM</span>
+          </span>
+          <span class="text-[var(--tg-text)] font-medium">{{ rssMb }} MB</span>
+        </div>
+        <button
+          type="button"
+          @click="showProfileModal = true; isMobileMenuOpen = false"
+          class="flex items-center gap-3 w-full h-10 px-3 rounded-xl text-[13px] font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors whitespace-nowrap"
+        >
+          <UserCircle class="w-[18px] h-[18px] shrink-0" stroke-width="1.7" />
+          <span>{{ t('nav.profile') }}</span>
         </button>
       </div>
     </aside>
 
-    <!-- Main Content -->
-    <!-- PC端左侧留白 pl-64, 移动端 pl-0 -->
-    <main class="flex-1 w-full pl-0 lg:pl-64 flex flex-col min-h-screen transition-all duration-300 max-w-[100vw]">
-      <header class="h-16 flex items-center justify-between px-4 lg:px-8 shrink-0 border-b border-transparent">
-        <div class="flex items-center gap-3">
+    <!-- Main Workspace Column -->
+    <main class="flex-1 w-full pl-0 lg:pl-60 flex flex-col min-h-screen max-w-[100vw]">
+      <header class="h-14 flex items-center justify-between px-4 lg:px-6 shrink-0 border-b border-[var(--tg-border)] bg-[var(--tg-surface)]/85 backdrop-blur-md sticky top-0 z-30">
+        <div class="flex items-center gap-2.5 min-w-0">
           <button
+            type="button"
             @click="isMobileMenuOpen = true"
-            class="lg:hidden w-8 h-8 flex items-center justify-center text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 transition-colors"
+            class="lg:hidden w-8 h-8 rounded-xl flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
             :aria-label="locale === 'zh' ? '打开导航菜单' : 'Open navigation menu'"
           >
             <Menu class="w-5 h-5" />
           </button>
-          <h1 class="text-lg font-medium text-gray-900 dark:text-gray-100 tracking-wide truncate max-w-[150px] sm:max-w-none">{{ currentTitle }}</h1>
+          <h1 class="text-[15px] font-semibold text-[var(--tg-text)] tracking-tight truncate">
+            {{ currentTitle }}
+          </h1>
         </div>
-        <div class="flex items-center gap-2 sm:gap-3">
+
+        <div class="flex items-center gap-1.5">
           <button
+            type="button"
             @click="openGithub"
-            class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-200 dark:hover:bg-gray-900 transition-colors rounded"
+            class="w-8 h-8 rounded-xl flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
             title="GitHub"
             aria-label="GitHub"
           >
             <Github class="w-4 h-4" />
           </button>
           <button
+            type="button"
             @click="toggleLanguage"
-            class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-200 dark:hover:bg-gray-900 transition-colors rounded"
+            class="h-8 px-2.5 rounded-xl flex items-center gap-1 text-xs font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
             :title="locale === 'zh' ? '切换语言' : 'Change Language'"
             :aria-label="locale === 'zh' ? '切换语言' : 'Change Language'"
           >
-            <Globe class="w-4 h-4" />
+            <Globe class="w-3.5 h-3.5" />
+            <span class="hidden sm:inline font-mono uppercase">{{ locale }}</span>
           </button>
           <button
+            type="button"
             @click="toggleTheme"
-            class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-200 dark:hover:bg-gray-900 transition-colors rounded"
+            class="w-8 h-8 rounded-xl flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
             :title="locale === 'zh' ? '切换明暗主题' : 'Toggle Theme'"
             :aria-label="locale === 'zh' ? '切换明暗主题' : 'Toggle Theme'"
           >
@@ -120,7 +185,10 @@ const handleNavClick = () => {
         </div>
       </header>
 
-      <div class="flex-1 px-4 lg:px-8 pb-12 overflow-x-hidden">
+      <div
+        class="flex-1 overflow-x-hidden"
+        :class="isFullBleedWorkspace ? 'p-3 lg:p-4' : 'px-4 lg:px-6 py-5 pb-12'"
+      >
         <router-view v-slot="{ Component }">
           <transition name="fade" mode="out-in">
             <component :is="Component" />
@@ -128,7 +196,6 @@ const handleNavClick = () => {
         </router-view>
       </div>
 
-      <!-- Global Modals -->
       <UserProfileModal :isOpen="showProfileModal" @close="showProfileModal = false" />
     </main>
   </div>
@@ -144,7 +211,7 @@ const handleNavClick = () => {
 <style scoped>
 .fade-enter-active,
 .fade-leave-active {
-  transition: opacity 0.2s ease;
+  transition: opacity 0.16s ease;
 }
 .fade-enter-from,
 .fade-leave-to {

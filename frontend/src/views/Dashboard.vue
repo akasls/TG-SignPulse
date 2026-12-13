@@ -156,7 +156,7 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
       <!-- Expired Account Alert -->
       <div
         v-if="expiredAccounts.length > 0"
-        class="p-3.5 bg-white dark:bg-gray-900 border border-rose-200 dark:border-rose-800/60 flex flex-wrap items-center justify-between gap-3"
+        class="p-3.5 rounded-2xl bg-[var(--tg-surface)] border border-rose-500/30 flex flex-wrap items-center justify-between gap-3"
       >
         <div class="flex items-center gap-2 text-xs text-rose-600 dark:text-rose-400">
           <AlertTriangle class="w-4 h-4 shrink-0" />
@@ -171,21 +171,32 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
         <button
           type="button"
           @click="router.push('/accounts')"
-          class="px-2.5 py-1 text-xs font-medium border border-gray-300 dark:border-gray-700 text-gray-900 dark:text-gray-100 hover:border-gray-500"
+          class="px-3 py-1.5 rounded-xl text-xs font-medium bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition-colors"
         >
           {{ locale === 'zh' ? '前往重新登录' : 'Fix in Accounts' }}
         </button>
       </div>
 
       <!-- Core Stats -->
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3.5">
         <div
-          v-for="stat in stats"
+          v-for="(stat, sIdx) in stats"
           :key="stat.key"
-          class="p-5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 flex flex-col justify-between"
+          class="p-4 sm:p-5 rounded-2xl tg-panel flex flex-col justify-between"
         >
-          <span class="text-xs text-gray-500 font-medium tracking-wide">{{ t(stat.key) }}</span>
-          <span class="text-2xl font-mono text-gray-900 dark:text-gray-100 mt-2">{{ stat.value }}</span>
+          <span class="text-xs text-[var(--tg-muted)] font-medium">{{ t(stat.key) }}</span>
+          <span
+            class="text-2xl font-semibold font-mono tabular-nums mt-2"
+            :class="
+              sIdx === 2
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : sIdx === 3 && stat.value !== '0' && stat.value !== '...'
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-[var(--tg-text)]'
+            "
+          >
+            {{ stat.value }}
+          </span>
         </div>
       </div>
 
@@ -194,42 +205,42 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
         <!-- VPS Runtime Resource Strip -->
         <div
           v-if="runtimeStatus"
-          class="p-4 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 flex flex-col justify-between gap-3"
+          class="p-4 sm:p-5 rounded-2xl tg-panel flex flex-col justify-between gap-3.5"
         >
           <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-1.5 text-xs font-medium text-gray-600 dark:text-gray-300">
-              <Cpu class="w-3.5 h-3.5 text-gray-500" />
+            <div class="flex items-center gap-2 text-xs font-semibold text-[var(--tg-text)]">
+              <Cpu class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
               <span>{{ locale === 'zh' ? 'VPS 轻量运行状态' : 'VPS Runtime Status' }}</span>
             </div>
             <button
               type="button"
               @click="handleReleaseMemory"
               :disabled="releasingMemory"
-              class="inline-flex items-center gap-1 px-2 py-1 text-[11px] border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-gray-500 disabled:opacity-50"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] disabled:opacity-50 transition-colors"
             >
               <Trash2 class="w-3 h-3" />
               <span>{{ releasingMemory ? (locale === 'zh' ? '释放中...' : 'Releasing...') : (locale === 'zh' ? '释放空闲内存' : 'Release RAM') }}</span>
             </button>
           </div>
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono">
-            <div class="p-2.5 bg-gray-50 dark:bg-gray-950 border border-gray-200/70 dark:border-gray-800">
-              <div class="text-[10px] text-gray-400 font-sans">{{ locale === 'zh' ? '进程内存' : 'RSS RAM' }}</div>
-              <div class="text-sm font-medium text-gray-900 dark:text-gray-100 mt-0.5">{{ runtimeStatus.rss_mb }} MB</div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 font-mono">
+            <div class="p-3 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)]">
+              <div class="text-[11px] text-[var(--tg-muted)] font-sans">{{ locale === 'zh' ? '进程内存' : 'RSS RAM' }}</div>
+              <div class="text-sm font-semibold text-[var(--tg-text)] mt-0.5">{{ runtimeStatus.rss_mb }} MB</div>
             </div>
-            <div class="p-2.5 bg-gray-50 dark:bg-gray-950 border border-gray-200/70 dark:border-gray-800">
-              <div class="text-[10px] text-gray-400 font-sans">{{ locale === 'zh' ? '实时监控' : 'Monitors' }}</div>
-              <div class="text-sm font-medium text-gray-900 dark:text-gray-100 mt-0.5 flex items-center gap-1">
-                <Radio class="w-3.5 h-3.5 text-gray-400" />
+            <div class="p-3 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)]">
+              <div class="text-[11px] text-[var(--tg-muted)] font-sans">{{ locale === 'zh' ? '实时监控' : 'Monitors' }}</div>
+              <div class="text-sm font-semibold text-[var(--tg-text)] mt-0.5 flex items-center gap-1">
+                <Radio class="w-3.5 h-3.5 text-emerald-500" />
                 <span>{{ runtimeStatus.active_monitor_workflows }}</span>
               </div>
             </div>
-            <div class="p-2.5 bg-gray-50 dark:bg-gray-950 border border-gray-200/70 dark:border-gray-800">
-              <div class="text-[10px] text-gray-400 font-sans">{{ locale === 'zh' ? '定时排程' : 'Jobs' }}</div>
-              <div class="text-sm font-medium text-gray-900 dark:text-gray-100 mt-0.5">{{ runtimeStatus.scheduled_jobs }}</div>
+            <div class="p-3 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)]">
+              <div class="text-[11px] text-[var(--tg-muted)] font-sans">{{ locale === 'zh' ? '定时排程' : 'Jobs' }}</div>
+              <div class="text-sm font-semibold text-[var(--tg-text)] mt-0.5">{{ runtimeStatus.scheduled_jobs }}</div>
             </div>
-            <div class="p-2.5 bg-gray-50 dark:bg-gray-950 border border-gray-200/70 dark:border-gray-800">
-              <div class="text-[10px] text-gray-400 font-sans">WebChat</div>
-              <div class="text-sm font-medium text-gray-900 dark:text-gray-100 mt-0.5 truncate">
+            <div class="p-3 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)]">
+              <div class="text-[11px] text-[var(--tg-muted)] font-sans">WebChat</div>
+              <div class="text-sm font-semibold text-[var(--tg-text)] mt-0.5 truncate">
                 {{ runtimeStatus.web_chat_connected ? runtimeStatus.web_chat_active_account : (locale === 'zh' ? '已休眠' : 'Idle') }}
               </div>
             </div>
@@ -237,21 +248,21 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
         </div>
 
         <!-- Upcoming Scheduled Tasks -->
-        <div class="p-4 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 space-y-2.5">
+        <div class="p-4 sm:p-5 rounded-2xl tg-panel space-y-3">
           <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-1.5 text-xs font-medium text-gray-600 dark:text-gray-300">
-              <CalendarClock class="w-3.5 h-3.5 text-gray-500" />
+            <div class="flex items-center gap-2 text-xs font-semibold text-[var(--tg-text)]">
+              <CalendarClock class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
               <span>{{ locale === 'zh' ? '即将执行的定时任务' : 'Upcoming Scheduled Runs' }}</span>
             </div>
             <button
               type="button"
               @click="router.push('/tasks')"
-              class="text-[11px] text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 underline"
+              class="text-xs font-medium text-[#0088cc] dark:text-[#5eb5f7] hover:underline"
             >
-              {{ locale === 'zh' ? '全部任务' : 'All Tasks' }}
+              {{ locale === 'zh' ? '全部任务 →' : 'All Tasks →' }}
             </button>
           </div>
-          <div v-if="upcomingWorkflows.length === 0" class="text-xs text-gray-400 py-3">
+          <div v-if="upcomingWorkflows.length === 0" class="text-xs text-[var(--tg-muted)] py-4">
             {{ locale === 'zh' ? '暂无已启用的定时排程' : 'No enabled scheduled tasks' }}
           </div>
           <div v-else class="space-y-1.5">
@@ -259,50 +270,50 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
               v-for="wf in upcomingWorkflows"
               :key="wf.id"
               @click="router.push('/tasks')"
-              class="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs bg-gray-50 dark:bg-gray-950 border border-gray-200/70 dark:border-gray-800 hover:border-gray-400 cursor-pointer transition-colors"
+              class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[#0088cc] dark:hover:border-[#5eb5f7] cursor-pointer transition-colors"
             >
-              <span class="text-gray-800 dark:text-gray-200 truncate">{{ wf.name }}</span>
-              <span class="font-mono text-[11px] text-gray-500 shrink-0">{{ wf.next_run_at }}</span>
+              <span class="text-[var(--tg-text)] font-medium truncate">{{ wf.name }}</span>
+              <span class="font-mono text-[11px] text-[var(--tg-muted)] shrink-0">{{ wf.next_run_at }}</span>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- Terminal Logs -->
-      <div class="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 p-5 min-h-[360px]">
-        <div class="flex items-center justify-between gap-2 mb-4">
-          <div class="text-xs text-gray-500 font-medium tracking-wide">{{ t('dashboard.recentLogs') }}</div>
+      <!-- Recent Execution Logs -->
+      <div class="rounded-2xl tg-panel p-4 sm:p-5 min-h-[340px]">
+        <div class="flex items-center justify-between gap-2 mb-3.5">
+          <div class="text-xs font-semibold text-[var(--tg-text)]">{{ t('dashboard.recentLogs') }}</div>
           <button
             type="button"
             @click="loadDashboardData"
-            class="inline-flex items-center gap-1 text-[11px] text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"
+            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
           >
-            <RefreshCw class="w-3 h-3" />
+            <RefreshCw class="w-3.5 h-3.5" />
             <span>{{ locale === 'zh' ? '刷新' : 'Refresh' }}</span>
           </button>
         </div>
-        <div v-if="logs.length === 0" class="py-12 text-center text-xs text-gray-400">
+        <div v-if="logs.length === 0" class="py-12 text-center text-xs text-[var(--tg-muted)]">
           {{ t('logs.empty') }}
         </div>
-        <div v-else class="font-mono text-xs overflow-x-auto">
+        <div v-else class="font-mono text-xs overflow-x-auto divide-y divide-[var(--tg-border)]/50">
           <div
             v-for="(log, idx) in logs"
             :key="idx"
             @click="selectedLog = log"
-            class="flex items-center gap-4 hover:bg-gray-50 dark:hover:bg-gray-800/30 px-2 py-1.5 transition-colors cursor-pointer whitespace-nowrap min-w-max"
+            class="flex items-center gap-4 hover:bg-[var(--tg-subtle)] px-2.5 py-2 rounded-lg transition-colors cursor-pointer whitespace-nowrap min-w-max"
           >
-            <span class="text-gray-500 dark:text-gray-600 shrink-0">{{ log.time }}</span>
-            <span class="text-gray-700 dark:text-gray-400 shrink-0 w-24 truncate">{{ log.account }}</span>
-            <span class="text-gray-600 dark:text-gray-500 shrink-0 w-28 truncate">{{ log.task }}</span>
+            <span class="text-[var(--tg-muted)] shrink-0">{{ log.time }}</span>
+            <span class="text-[var(--tg-text)] shrink-0 w-24 truncate">{{ log.account }}</span>
+            <span class="text-[var(--tg-muted)] shrink-0 w-28 truncate">{{ log.task }}</span>
             <div class="shrink-0 w-4 flex items-center justify-center">
-              <div v-if="log.status === 'success'" class="w-1.5 h-1.5 rounded-full bg-emerald-500"></div>
-              <div v-else-if="log.status === 'error'" class="w-1.5 h-1.5 rounded-full bg-rose-500"></div>
+              <div v-if="log.status === 'success'" class="w-2 h-2 rounded-full bg-emerald-500"></div>
+              <div v-else-if="log.status === 'error'" class="w-2 h-2 rounded-full bg-rose-500"></div>
             </div>
             <span
               class="truncate max-w-[360px]"
               :class="{
-                'text-gray-800 dark:text-gray-300': log.status === 'success',
-                'text-rose-600 dark:text-rose-400/90': log.status === 'error',
+                'text-[var(--tg-text)]': log.status === 'success',
+                'text-rose-600 dark:text-rose-400': log.status === 'error',
               }"
             >
               {{ log.text }}

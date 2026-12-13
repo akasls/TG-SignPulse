@@ -40,6 +40,9 @@ import {
   Pin,
   BellOff,
   Bell,
+  Workflow,
+  Circle,
+  Square,
 } from 'lucide-vue-next'
 import {
   listAccounts,
@@ -68,10 +71,13 @@ import {
   type WebChatTopic,
   type WebChatMessage,
   type WebChatInlineButton,
+  type WorkflowItem,
+  type WorkflowStep,
 } from '../lib/api'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
+import { useAutomationHandoffStore } from '../stores/automationHandoff'
 import Modal from '../components/Modal.vue'
 
 const router = useRouter()
@@ -79,6 +85,7 @@ const route = useRoute()
 const { t, locale } = useI18n()
 const toast = useToast()
 const { ask } = useConfirm()
+const handoffStore = useAutomationHandoffStore()
 
 const accounts = ref<string[]>([])
 const selectedAccount = ref('')
@@ -147,6 +154,287 @@ const searchingRemote = ref(false)
 const remoteSearchResults = ref<WebChatMessage[]>([])
 
 const mutedChatIds = ref<Record<number, boolean>>({})
+
+// ===== WebChat <-> Task Orchestration Recorder & Handoff =====
+const isRecordingWorkflow = ref(false)
+const recordedTarget = ref('')
+const recordedLastTarget = ref('')
+const recordedSteps = ref<WorkflowStep[]>([])
+
+const getDialogTargetToken = (dialog: WebChatDialog): string =>
+  dialog.username ? `@${dialog.username.replace(/^@/, '')}` : String(dialog.chat_id)
+
+const buildWorkflowDraft = (opts: {
+  name: string
+  category: 'scheduled' | 'monitor' | 'workflow'
+  trigger_mode: 'daily' | 'range' | 'monitor' | 'manual'
+  target_bot?: string
+  target_bots?: string[]
+  auto_start_target?: boolean
+  monitor_config?: any
+  steps: WorkflowStep[]
+}): WorkflowItem => {
+  const positioned = opts.steps.map((s, idx) => ({
+    ...s,
+    id: s.id || `rec_${idx + 1}_${Date.now().toString(36)}`,
+    enabled: true,
+    x: 40 + (idx + 1) * 256,
+    y: 140,
+  }))
+  const edges = positioned.map((s, idx) => ({
+    id: `e_${idx === 0 ? 'trigger' : positioned[idx - 1].id}_${s.id}`,
+    source: idx === 0 ? 'trigger' : positioned[idx - 1].id,
+    target: s.id,
+  }))
+  const tbots = opts.target_bots?.length ? opts.target_bots : opts.target_bot ? [opts.target_bot] : []
+  return {
+    id: '',
+    name: opts.name,
+    description: '',
+    category: opts.category,
+    target_bot: tbots[0] || '',
+    target_bots: tbots,
+    target_interval: '2-5',
+    continue_on_target_error: true,
+    auto_start_target: Boolean(opts.auto_start_target),
+    account_names: selectedAccount.value ? [selectedAccount.value] : ['*'],
+    account_interval: '2-5',
+    trigger_mode: opts.trigger_mode,
+    schedule_time: '08:00',
+    range_start: '08:00',
+    range_end: '09:30',
+    schedule_days: [],
+    retry_failed_after_minutes: 0,
+    monitor_config: opts.monitor_config || {
+      listen_chats: '',
+      keywords: '',
+      exclude_keywords: '',
+      match_mode: 'contains',
+      case_sensitive: false,
+      ignore_self: true,
+      ignore_bots: false,
+      cooldown_seconds: 3,
+      quiet_hours: '',
+    },
+    enabled: true,
+    steps: positioned,
+    edges,
+    created_at: '',
+    updated_at: '',
+    is_running: false,
+  }
+}
+
+const recordActionStep = (step: WorkflowStep) => {
+  if (!isRecordingWorkflow.value || !activeDialog.value) return
+  const curTarget = getDialogTargetToken(activeDialog.value)
+  if (!recordedTarget.value) {
+    recordedTarget.value = curTarget
+    recordedLastTarget.value = curTarget
+  } else if (recordedLastTarget.value.toLowerCase() !== curTarget.toLowerCase()) {
+    recordedSteps.value.push({
+      id: `rec_sw_${Date.now().toString(36)}`,
+      type: 'switch_target',
+      enabled: true,
+      target: curTarget,
+      auto_start: false,
+      wait_reply_seconds: 2,
+    })
+    recordedLastTarget.value = curTarget
+  }
+  recordedSteps.value.push(step)
+}
+
+const toggleWorkflowRecorder = () => {
+  if (isRecordingWorkflow.value) {
+    if (recordedSteps.value.length > 0) {
+      finishRecordingToWorkflow()
+    } else {
+      isRecordingWorkflow.value = false
+      toast.info(locale.value === 'zh' ? '已停止录制' : 'Recording stopped')
+    }
+    return
+  }
+  recordedTarget.value = activeDialog.value ? getDialogTargetToken(activeDialog.value) : ''
+  recordedLastTarget.value = recordedTarget.value
+  recordedSteps.value = []
+  isRecordingWorkflow.value = true
+  toast.info(
+    locale.value === 'zh'
+      ? '开始录制：正常发消息或点按钮，完成后点「生成任务」即可自动搭好画布'
+      : 'Recording started: send messages or click buttons, then finish to create a workflow'
+  )
+}
+
+const clearRecording = () => {
+  recordedSteps.value = []
+  recordedTarget.value = activeDialog.value ? getDialogTargetToken(activeDialog.value) : ''
+  recordedLastTarget.value = recordedTarget.value
+}
+
+const finishRecordingToWorkflow = () => {
+  if (recordedSteps.value.length === 0) {
+    toast.info(locale.value === 'zh' ? '还没有录到任何步骤，请先发消息或点一次机器人按钮' : 'No steps recorded yet')
+    return
+  }
+  const primary = recordedTarget.value || (activeDialog.value ? getDialogTargetToken(activeDialog.value) : '')
+  const cleanName = primary.replace(/^@/, '') || activeDialog.value?.title || '录制任务'
+  const draft = buildWorkflowDraft({
+    name: `${cleanName} 自动流程`,
+    category: 'scheduled',
+    trigger_mode: 'daily',
+    target_bot: primary,
+    target_bots: primary ? [primary] : [],
+    steps: recordedSteps.value,
+  })
+  const count = recordedSteps.value.length
+  isRecordingWorkflow.value = false
+  recordedSteps.value = []
+  handoffStore.sendDraftToTasks(
+    draft,
+    locale.value === 'zh'
+      ? `已载入网页聊天录制的 ${count} 个步骤，核对定时时间即可保存`
+      : `Loaded ${count} recorded steps into canvas`
+  )
+  router.push('/tasks')
+}
+
+const createAutomationFromCurrentDialog = () => {
+  if (!activeDialog.value) return
+  const dlg = activeDialog.value
+  const targetToken = getDialogTargetToken(dlg)
+  const isGroupLike = dlg.type === 'group' || dlg.type === 'supergroup' || dlg.type === 'channel'
+  if (isGroupLike) {
+    const draft = buildWorkflowDraft({
+      name: `监控_${dlg.title.slice(0, 14)}`,
+      category: 'monitor',
+      trigger_mode: 'monitor',
+      monitor_config: {
+        listen_chats: targetToken,
+        keywords: '抽奖, 红包, 兑换码',
+        exclude_keywords: '广告',
+        match_mode: 'contains',
+        case_sensitive: false,
+        ignore_self: true,
+        ignore_bots: false,
+        cooldown_seconds: 3,
+        quiet_hours: '',
+      },
+      steps: [
+        { id: '', type: 'forward_message', enabled: true, target_chat: 'me', mode: 'forward' },
+        {
+          id: '',
+          type: 'push_notify',
+          enabled: true,
+          channel: 'default',
+          title: `${dlg.title} 监控命中`,
+          body: '命中关键词「{keyword}」\n来源：{chat_title}\n内容：{text}',
+          include_url: true,
+        },
+      ],
+    })
+    handoffStore.sendDraftToTasks(
+      draft,
+      locale.value === 'zh' ? `已为「${dlg.title}」创建关键词监控草稿` : `Created monitor draft for ${dlg.title}`
+    )
+    router.push('/tasks')
+    return
+  }
+
+  // Bot / private chat -> pre-fill scheduled check-in using latest visible button if available
+  let firstBtn = ''
+  for (let i = messages.value.length - 1; i >= 0; i--) {
+    const rows = messages.value[i].inline_buttons
+    if (rows && rows.length && rows[0].length) {
+      firstBtn = rows[0][0].text
+      break
+    }
+  }
+  const steps: WorkflowStep[] = firstBtn
+    ? [
+        { id: '', type: 'click_button', enabled: true, button_text: firstBtn, wait_timeout: 15, optional: false },
+        { id: '', type: 'check_result', enabled: true, success_keywords: '签到成功, 已签到, 积分', failure_keywords: '失败, 错误', wait_timeout: 8 },
+      ]
+    : [
+        { id: '', type: 'send_message', enabled: true, text: '/checkin', wait_reply_seconds: 2 },
+        { id: '', type: 'check_result', enabled: true, success_keywords: '签到成功, 已签到, 积分', failure_keywords: '失败, 错误', wait_timeout: 8 },
+      ]
+  const draft = buildWorkflowDraft({
+    name: `${dlg.title.slice(0, 14)} 定时签到`,
+    category: 'scheduled',
+    trigger_mode: 'daily',
+    target_bot: targetToken,
+    target_bots: [targetToken],
+    auto_start_target: Boolean(firstBtn),
+    steps,
+  })
+  handoffStore.sendDraftToTasks(
+    draft,
+    locale.value === 'zh' ? `已为「${dlg.title}」生成定时任务草稿` : `Created scheduled draft for ${dlg.title}`
+  )
+  router.push('/tasks')
+}
+
+const createTaskFromMessage = (msg: WebChatMessage) => {
+  closeMenus()
+  if (!activeDialog.value) return
+  const dlg = activeDialog.value
+  const targetToken = getDialogTargetToken(dlg)
+  const txt = (msg.text || '').trim()
+
+  if (msg.is_outgoing && txt) {
+    const draft = buildWorkflowDraft({
+      name: `${dlg.title.slice(0, 14)} 定时发送`,
+      category: 'scheduled',
+      trigger_mode: 'daily',
+      target_bot: targetToken,
+      target_bots: [targetToken],
+      steps: [
+        { id: '', type: 'send_message', enabled: true, text: txt, wait_reply_seconds: 2 },
+        { id: '', type: 'check_result', enabled: true, success_keywords: '成功, 已签到', failure_keywords: '失败, 错误', wait_timeout: 8 },
+      ],
+    })
+    handoffStore.sendDraftToTasks(draft, locale.value === 'zh' ? `已根据消息「${txt.slice(0, 16)}」生成定时任务草稿` : 'Created draft from message')
+    router.push('/tasks')
+    return
+  }
+
+  const firstBtn = msg.inline_buttons?.[0]?.[0]?.text || ''
+  if (firstBtn) {
+    const draft = buildWorkflowDraft({
+      name: `${dlg.title.slice(0, 14)} 按钮签到`,
+      category: 'scheduled',
+      trigger_mode: 'daily',
+      target_bot: targetToken,
+      target_bots: [targetToken],
+      auto_start_target: true,
+      steps: [
+        { id: '', type: 'click_button', enabled: true, button_text: firstBtn, wait_timeout: 15, optional: false },
+        { id: '', type: 'check_result', enabled: true, success_keywords: '签到成功, 已签到, 积分', failure_keywords: '失败, 错误', wait_timeout: 8 },
+      ],
+    })
+    handoffStore.sendDraftToTasks(draft, locale.value === 'zh' ? `已根据按钮「${firstBtn}」生成签到任务草稿` : 'Created draft from button')
+    router.push('/tasks')
+    return
+  }
+
+  // Incoming reply text -> extract keyword / regex as check_result
+  const snippet = txt.split(/[\n，。！？!?,]/).map((s) => s.trim()).find((s) => s.length >= 2)?.slice(0, 14) || '签到成功'
+  const extractRegex = txt.includes('积分') ? '积分[:：\\s]*(\\d+)' : txt.includes('余额') ? '余额[:：\\s]*([\\d.]+)' : ''
+  const draft = buildWorkflowDraft({
+    name: `${dlg.title.slice(0, 14)} 签到验证`,
+    category: 'scheduled',
+    trigger_mode: 'daily',
+    target_bot: targetToken,
+    target_bots: [targetToken],
+    steps: [
+      { id: '', type: 'send_message', enabled: true, text: '/checkin', wait_reply_seconds: 2 },
+      { id: '', type: 'check_result', enabled: true, success_keywords: snippet, failure_keywords: '失败, 错误', extract_regex: extractRegex, wait_timeout: 8 },
+    ],
+  })
+  handoffStore.sendDraftToTasks(draft, locale.value === 'zh' ? `已提取回复关键词「${snippet}」生成验证任务` : 'Created verification draft from reply')
+  router.push('/tasks')
+}
 
 const revokeAllMediaPreviewUrls = () => {
   for (const url of Object.values(mediaPreviewUrls.value)) {
@@ -764,6 +1052,15 @@ const handleSendOrEdit = async (overrideText?: string) => {
     }
     activeDialog.value.last_message = sent.text
     activeDialog.value.last_message_date = sent.date
+    if (isRecordingWorkflow.value) {
+      recordActionStep({
+        id: `rec_msg_${Date.now().toString(36)}`,
+        type: 'send_message',
+        enabled: true,
+        text,
+        wait_reply_seconds: 2,
+      })
+    }
     scrollToBottom(true)
     setTimeout(() => pollNewMessages(true), 1200)
   } catch (e: any) {
@@ -852,6 +1149,16 @@ const handleInlineButtonClick = async (msg: WebChatMessage, btn: WebChatInlineBu
       toast.info(res.message)
     } else {
       toast.success(`已点击「${btn.text}」`)
+    }
+    if (isRecordingWorkflow.value) {
+      recordActionStep({
+        id: `rec_btn_${Date.now().toString(36)}`,
+        type: 'click_button',
+        enabled: true,
+        button_text: btn.text,
+        wait_timeout: 15,
+        optional: false,
+      })
     }
     if (res.url) {
       openSafeExternalUrl(res.url)
@@ -1163,8 +1470,16 @@ watch(selectedAccount, async (nextAcc, prevAcc) => {
   }
 })
 
-onMounted(() => {
-  loadInitialData()
+onMounted(async () => {
+  await loadInitialData()
+  const incomingTarget = handoffStore.consumeChatTarget()
+  if (incomingTarget?.target && accounts.value.length > 0) {
+    if (incomingTarget.account && accounts.value.includes(incomingTarget.account)) {
+      selectedAccount.value = incomingTarget.account
+    }
+    searchQuery.value = incomingTarget.target
+    await openTargetLink()
+  }
   window.addEventListener('click', closeMenus)
   pollTimer = setInterval(() => {
     pollNewMessages(false)
@@ -1189,28 +1504,45 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="flex flex-col h-[calc(100vh-7.5rem)] min-h-[520px] bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 overflow-hidden">
+  <div class="flex flex-col h-[calc(100vh-5.5rem)] min-h-[520px] rounded-2xl tg-panel overflow-hidden">
     <!-- Top Slim Status & Account Bar -->
-    <div class="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-gray-200 dark:border-gray-800/60 bg-gray-50/80 dark:bg-gray-950/60 shrink-0">
+    <div class="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-[var(--tg-border)] bg-[var(--tg-surface)] shrink-0">
       <div class="flex items-center gap-2 min-w-0">
-        <span class="text-xs text-gray-500 hidden sm:inline">{{ t('chat.selectAccount') }}:</span>
+        <span class="text-xs text-[var(--tg-muted)] hidden sm:inline">{{ t('chat.selectAccount') }}:</span>
         <select
           v-model="selectedAccount"
           :disabled="loadingAccounts || accounts.length === 0"
           :aria-label="t('chat.selectAccount')"
-          class="h-8 px-2.5 py-0 leading-none text-xs font-mono bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400 max-w-[180px]"
+          class="py-1.5 px-2.5 rounded-xl text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc] max-w-[180px]"
         >
           <option v-if="accounts.length === 0" value="">{{ t('chat.noAccounts') }}</option>
           <option v-for="acc in accounts" :key="acc" :value="acc">{{ acc }}</option>
         </select>
 
-        <span class="hidden md:inline-flex items-center gap-1.5 text-[11px] text-gray-500 font-mono">
-          <span class="w-1.5 h-1.5 rounded-full" :class="connected ? 'bg-emerald-500' : 'bg-gray-400'"></span>
+        <span class="hidden md:inline-flex items-center gap-1.5 text-[11px] text-[var(--tg-muted)] font-mono">
+          <span class="w-1.5 h-1.5 rounded-full" :class="connected ? 'bg-emerald-500' : 'bg-slate-400'"></span>
           <span>{{ configuredMessageLimit }} 条 · {{ configuredIdleTtl }}s 释放</span>
         </span>
       </div>
 
       <div class="flex items-center gap-1.5 shrink-0">
+        <!-- WebChat Workflow Recorder Toggle -->
+        <button
+          v-if="connected"
+          type="button"
+          @click="toggleWorkflowRecorder"
+          class="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium border transition-colors"
+          :class="
+            isRecordingWorkflow
+              ? 'border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400'
+              : 'border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc]'
+          "
+          :title="locale === 'zh' ? '录制发消息与点击按钮，一键生成自动化工作流' : 'Record chat actions as workflow steps'"
+        >
+          <Square v-if="isRecordingWorkflow" class="w-3 h-3 fill-current" />
+          <Circle v-else class="w-3 h-3 text-rose-500 fill-rose-500" />
+          <span>{{ isRecordingWorkflow ? (locale === 'zh' ? `录制中 (${recordedSteps.length})` : `Rec (${recordedSteps.length})`) : (locale === 'zh' ? '录制步骤' : 'Record') }}</span>
+        </button>
         <button
           type="button"
           @click="router.push('/settings')"
@@ -1254,18 +1586,53 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- Eco Standby Screen (Minimalist Monochrome) -->
-    <div v-if="!connected && !loadingDialogs" class="flex-1 flex flex-col items-center justify-center p-6 text-center">
-      <div class="w-14 h-14 bg-gray-100 dark:bg-gray-800/80 border border-gray-200 dark:border-gray-700 flex items-center justify-center mb-4">
-        <MessageSquare class="w-6 h-6 text-gray-500" stroke-width="1.5" />
+    <!-- Live Workflow Action Recorder Bar -->
+    <div
+      v-if="isRecordingWorkflow"
+      class="px-3 sm:px-4 py-2 border-b border-rose-500/25 bg-rose-500/8 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
+    >
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0"></span>
+        <span class="font-medium text-rose-700 dark:text-rose-300 shrink-0">
+          {{ locale === 'zh' ? `步骤录制中（已录 ${recordedSteps.length} 步）` : `Recording (${recordedSteps.length} steps)` }}
+        </span>
+        <span class="text-[11px] text-[var(--tg-muted)] truncate hidden sm:inline">
+          {{ recordedSteps.length === 0 ? (locale === 'zh' ? '请像平时一样发送消息或点击机器人按钮，切换会话将自动插入切换目标节点' : 'Send messages or click buttons; switching chats inserts switch_target') : recordedSteps.map(s => s.type === 'send_message' ? `发:${s.text}` : s.type === 'click_button' ? `点:${s.button_text}` : `切:${s.target}`).join(' → ') }}
+        </span>
       </div>
-      <p class="text-sm font-medium text-gray-900 dark:text-gray-100 mb-1.5">{{ t('chat.standbyTitle') }}</p>
-      <p class="text-xs text-gray-500 max-w-md leading-relaxed mb-5">{{ t('chat.standbyHint') }}</p>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button
+          v-if="recordedSteps.length > 0"
+          type="button"
+          @click="clearRecording"
+          class="px-2.5 py-1 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
+        >
+          {{ locale === 'zh' ? '清空' : 'Clear' }}
+        </button>
+        <button
+          type="button"
+          @click="finishRecordingToWorkflow"
+          :disabled="recordedSteps.length === 0"
+          class="inline-flex items-center gap-1 px-3 py-1 rounded-lg text-[11px] font-medium tg-accent-btn disabled:opacity-40"
+        >
+          <Workflow class="w-3 h-3" />
+          <span>{{ locale === 'zh' ? '完成并生成任务' : 'Finish & Build Task' }}</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Eco Standby Screen -->
+    <div v-if="!connected && !loadingDialogs" class="flex-1 flex flex-col items-center justify-center p-6 text-center bg-[var(--tg-bg)]">
+      <div class="w-14 h-14 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] flex items-center justify-center mb-4 text-[#0088cc] dark:text-[#5eb5f7] shadow-xs">
+        <MessageSquare class="w-6 h-6" stroke-width="1.6" />
+      </div>
+      <p class="text-sm font-semibold text-[var(--tg-text)] mb-1.5">{{ t('chat.standbyTitle') }}</p>
+      <p class="text-xs text-[var(--tg-muted)] max-w-md leading-relaxed mb-5">{{ t('chat.standbyHint') }}</p>
       <button
         type="button"
         @click="connectAndRefresh"
         :disabled="!selectedAccount"
-        class="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors disabled:opacity-40"
+        class="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-medium tg-accent-btn disabled:opacity-40"
       >
         <span>{{ t('chat.connectNow') }}</span>
       </button>
@@ -1452,8 +1819,8 @@ onUnmounted(() => {
               class="group w-full text-left px-3 py-2.5 flex items-center gap-2.5 hover:bg-gray-100/80 dark:hover:bg-gray-800/60 transition-colors cursor-pointer"
               :class="activeDialog?.chat_id === d.chat_id ? 'bg-gray-100 dark:bg-gray-800/80' : ''"
             >
-              <!-- Lazy Chat Avatar (Clean rounded-sm matching original TG-SignPulse) -->
-              <div class="w-9 h-9 shrink-0 rounded-sm overflow-hidden bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center text-gray-600 dark:text-gray-300 font-medium text-xs">
+              <!-- Lazy Chat Avatar (Telegram Native Circle) -->
+              <div class="w-10 h-10 shrink-0 rounded-full overflow-hidden bg-[#e5f3fb] dark:bg-[#233245] border border-[var(--tg-border)] flex items-center justify-center text-[#0077b5] dark:text-[#7dd3fc] font-semibold text-xs">
                 <img
                   v-if="d.photo_file_id && avatarUrls[d.photo_file_id]"
                   :src="avatarUrls[d.photo_file_id]"
@@ -1600,8 +1967,18 @@ onUnmounted(() => {
             <div class="flex items-center gap-1 shrink-0">
               <button
                 type="button"
+                @click="createAutomationFromCurrentDialog"
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[#e5f3fb] dark:bg-[#2b5278]/80 text-[#0077b5] dark:text-[#e8f4ff] hover:opacity-90 transition-opacity"
+                :title="locale === 'zh' ? '以此会话一键创建定时签到或关键词监控任务' : 'Turn this chat into an automation task'"
+              >
+                <Workflow class="w-3.5 h-3.5" />
+                <span class="hidden sm:inline">{{ (activeDialog.type === 'group' || activeDialog.type === 'supergroup' || activeDialog.type === 'channel') ? (locale === 'zh' ? '监控此群' : 'Monitor') : (locale === 'zh' ? '转为任务' : 'Automate') }}</span>
+              </button>
+
+              <button
+                type="button"
                 @click="handleMarkDialogRead(activeDialog, true)"
-                class="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-gray-600 dark:text-gray-300 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                class="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-[11px] text-[var(--tg-muted)] hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-[var(--tg-subtle)] transition-colors"
                 :title="t('chat.markRead')"
               >
                 <CheckCheck class="w-3.5 h-3.5" />
@@ -1694,14 +2071,14 @@ onUnmounted(() => {
               :class="msg.is_outgoing ? 'items-end' : 'items-start'"
             >
               <div class="max-w-[88%] sm:max-w-[75%] space-y-1">
-                <!-- Bubble -->
+                <!-- Bubble (Telegram Native Rounded Bubble) -->
                 <div
                   @contextmenu="openMsgContextMenu(msg, $event)"
-                  class="relative px-3 py-2 border text-xs leading-relaxed break-words whitespace-pre-wrap transition-colors"
+                  class="relative px-3.5 py-2 rounded-2xl border text-xs leading-relaxed break-words whitespace-pre-wrap transition-colors shadow-2xs"
                   :class="[
                     msg.is_outgoing
-                      ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-800 dark:border-gray-200 tg-bubble-out'
-                      : 'bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 border-gray-200 dark:border-gray-800 tg-bubble-in',
+                      ? 'bg-[#0088cc] dark:bg-[#2b5278] text-white border-[#0077b5] dark:border-[#366491] rounded-br-md tg-bubble-out'
+                      : 'bg-[var(--tg-surface)] text-[var(--tg-text)] border-[var(--tg-border)] rounded-bl-md tg-bubble-in',
                     editingMsg?.id === msg.id ? 'ring-2 ring-amber-500' : '',
                   ]"
                 >
@@ -1898,13 +2275,13 @@ onUnmounted(() => {
               @keydown="handleInputKeydown"
               @paste="handleComposerPaste"
               :placeholder="t('chat.inputPlaceholder')"
-              class="flex-1 min-h-[38px] max-h-28 px-3 py-2 text-xs bg-gray-50/70 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400 resize-none"
+              class="flex-1 min-h-[38px] max-h-28 px-3.5 py-2 rounded-2xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc] resize-none"
             ></textarea>
             <button
               type="button"
               @click="handleSendOrEdit()"
               :disabled="sending || !draftText.trim()"
-              class="h-[38px] px-3.5 inline-flex items-center gap-1.5 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors disabled:opacity-40 shrink-0"
+              class="h-[38px] px-4 rounded-full inline-flex items-center gap-1.5 text-xs font-medium tg-accent-btn disabled:opacity-40 shrink-0"
             >
               <Loader2 v-if="sending" class="w-3.5 h-3.5 animate-spin" />
               <Check v-else-if="editingMsg" class="w-3.5 h-3.5" />
@@ -1956,6 +2333,14 @@ onUnmounted(() => {
       >
         <Forward class="w-3.5 h-3.5 text-gray-400" />
         <span>{{ locale === 'zh' ? '转发' : 'Forward' }}</span>
+      </button>
+      <button
+        type="button"
+        @click="createTaskFromMessage(msgMenu.msg)"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-[#0077b5] dark:text-[#7dd3fc] hover:bg-[#e5f3fb]/60 dark:hover:bg-[#2b5278]/50"
+      >
+        <Workflow class="w-3.5 h-3.5" />
+        <span>{{ locale === 'zh' ? '以此消息建任务' : 'Create Task' }}</span>
       </button>
       <div class="my-1 border-t border-gray-100 dark:border-gray-800"></div>
       <button

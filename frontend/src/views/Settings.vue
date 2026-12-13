@@ -336,13 +336,13 @@ const handleImport = async (e: Event) => {
       <!-- 通用设置 + Telegram API（左列） -->
       <div class="flex flex-col gap-6">
         <!-- 通用设置 -->
-        <section class="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 p-6">
-          <div class="mb-6 border-b border-gray-200 dark:border-gray-800/60 pb-3 flex items-center justify-between">
+        <section class="rounded-2xl tg-panel p-5 sm:p-6">
+          <div class="mb-5 border-b border-[var(--tg-border)] pb-3 flex items-center justify-between">
             <div>
-              <h2 class="text-base font-medium text-gray-900 dark:text-gray-100">{{ t('settings.general') }}</h2>
-              <p class="text-[10px] text-gray-500 mt-1">{{ t('settings.generalDesc') }}</p>
+              <h2 class="text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.general') }}</h2>
+              <p class="text-[11px] text-[var(--tg-muted)] mt-0.5">{{ t('settings.generalDesc') }}</p>
             </div>
-            <span v-if="loading" class="text-xs text-gray-500">{{ t('settings.saving') }}</span>
+            <span v-if="loading" class="text-xs text-[var(--tg-muted)]">{{ t('settings.saving') }}</span>
           </div>
           <div class="space-y-5">
             <div class="space-y-1.5">
@@ -386,19 +386,19 @@ const handleImport = async (e: Event) => {
               </div>
             </div>
             <div class="pt-2">
-              <button @click="saveSettings" :disabled="loading" class="w-full py-2 text-sm bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors disabled:opacity-50">{{ loading ? t('settings.saving') : t('settings.saveGeneral') }}</button>
+              <button @click="saveSettings" :disabled="loading" class="w-full py-2.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">{{ loading ? t('settings.saving') : t('settings.saveGeneral') }}</button>
             </div>
           </div>
         </section>
 
         <!-- Telegram API -->
-        <section class="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 p-6 flex-1">
-          <div class="mb-6 border-b border-gray-200 dark:border-gray-800/60 pb-3 flex items-center justify-between">
+        <section class="rounded-2xl tg-panel p-5 sm:p-6 flex-1">
+          <div class="mb-5 border-b border-[var(--tg-border)] pb-3 flex items-center justify-between">
             <div>
-              <h2 class="text-base font-medium text-gray-900 dark:text-gray-100">{{ t('settings.tgApi') }}</h2>
-              <p class="text-[10px] text-gray-500 mt-1">{{ t('settings.tgApiDesc') }}</p>
+              <h2 class="text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.tgApi') }}</h2>
+              <p class="text-[11px] text-[var(--tg-muted)] mt-0.5">{{ t('settings.tgApiDesc') }}</p>
             </div>
-            <button @click="resetTgConfig" :disabled="tgLoading" class="px-3 py-1 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800/60 transition-colors disabled:opacity-50">{{ t('settings.resetDefault') }}</button>
+            <button @click="resetTgConfig" :disabled="tgLoading" class="px-3 py-1 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] transition-colors disabled:opacity-50">{{ t('settings.resetDefault') }}</button>
           </div>
           <div class="space-y-5">
             <div class="space-y-1.5">
@@ -413,7 +413,7 @@ const handleImport = async (e: Event) => {
               <p>由于默认 API 可能存在大量自动化操作，如果该 API 的请求账号出现多个被封可能影响整个 API 权重！为了你的账号安全，我强烈建议你申请一个自己的开发者 API，申请地址：<a href="https://my.telegram.org/auth" target="_blank" rel="noopener" class="underline hover:text-amber-900 dark:hover:text-amber-300 font-medium">https://my.telegram.org/auth</a></p>
             </div>
             <div class="pt-2">
-              <button @click="saveTgConfig" :disabled="tgLoading || !tgConfig.api_id || !tgConfig.api_hash" class="w-full py-2 text-sm bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors disabled:opacity-50">{{ tgLoading ? t('settings.saving') : t('settings.saveTgConfig') }}</button>
+              <button @click="saveTgConfig" :disabled="tgLoading || !tgConfig.api_id || !tgConfig.api_hash" class="w-full py-2.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">{{ tgLoading ? t('settings.saving') : t('settings.saveTgConfig') }}</button>
             </div>
           </div>
         </section>
@@ -422,13 +422,13 @@ const handleImport = async (e: Event) => {
       <!-- AI 配置 + Bot 通知（右列） -->
       <div class="flex flex-col gap-6">
         <!-- AI 模型配置 -->
-        <section class="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 p-6">
-          <div class="mb-6 border-b border-gray-200 dark:border-gray-800/60 pb-3 flex items-center justify-between">
+        <section class="rounded-2xl tg-panel p-5 sm:p-6">
+          <div class="mb-5 border-b border-[var(--tg-border)] pb-3 flex items-center justify-between">
             <div>
-              <h2 class="text-base font-medium text-gray-900 dark:text-gray-100">{{ t('settings.aiConfig') }}</h2>
-              <p class="text-[10px] text-gray-500 mt-1">{{ t('settings.aiDesc') }}</p>
+              <h2 class="text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.aiConfig') }}</h2>
+              <p class="text-[11px] text-[var(--tg-muted)] mt-0.5">{{ t('settings.aiDesc') }}</p>
             </div>
-            <button @click="testAi" :disabled="aiLoading" class="px-3 py-1 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800/60 transition-colors disabled:opacity-50">{{ t('settings.testConnection') }}</button>
+            <button @click="testAi" :disabled="aiLoading" class="px-3 py-1 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] transition-colors disabled:opacity-50">{{ t('settings.testConnection') }}</button>
           </div>
           <div class="space-y-5">
             <div class="space-y-1.5">
@@ -444,35 +444,35 @@ const handleImport = async (e: Event) => {
               <input v-model="aiConfig.api_key" type="password" placeholder="sk-..." class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
             </div>
             <div class="pt-2">
-              <button @click="saveAiConfig" :disabled="aiLoading" class="w-full py-2 text-sm bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors disabled:opacity-50">{{ aiLoading ? t('settings.saving') : t('settings.saveAiConfig') }}</button>
+              <button @click="saveAiConfig" :disabled="aiLoading" class="w-full py-2.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">{{ aiLoading ? t('settings.saving') : t('settings.saveAiConfig') }}</button>
             </div>
           </div>
         </section>
 
         <!-- 系统推送通知（Telegram Bot / Bark / Webhook） -->
-        <section class="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 p-6 flex-1">
-          <div class="mb-6 border-b border-gray-200 dark:border-gray-800/60 pb-3 flex items-center justify-between gap-2">
+        <section class="rounded-2xl tg-panel p-5 sm:p-6 flex-1">
+          <div class="mb-5 border-b border-[var(--tg-border)] pb-3 flex items-center justify-between gap-2">
             <div>
-              <h2 class="text-base font-medium text-gray-900 dark:text-gray-100">{{ locale === 'zh' ? '通知推送中心' : 'Push Notification Center' }}</h2>
-              <p class="text-[10px] text-gray-500 mt-1">{{ locale === 'zh' ? '统一配置 Telegram Bot / Bark / Webhook 推送渠道与定时报告' : 'Configure Telegram Bot, Bark, or Webhook alerts and daily digests' }}</p>
+              <h2 class="text-sm font-semibold text-[var(--tg-text)]">{{ locale === 'zh' ? '通知推送中心' : 'Push Notification Center' }}</h2>
+              <p class="text-[11px] text-[var(--tg-muted)] mt-0.5">{{ locale === 'zh' ? '统一配置 Telegram Bot / Bark / Webhook 推送渠道与定时报告' : 'Configure Telegram Bot, Bark, or Webhook alerts and daily digests' }}</p>
             </div>
             <div class="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 @click="handleTestPush"
                 :disabled="pushTesting"
-                class="px-3 py-1 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800/60 transition-colors disabled:opacity-50"
+                class="px-3 py-1 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] transition-colors disabled:opacity-50"
               >
                 {{ pushTesting ? (locale === 'zh' ? '发送中...' : 'Sending...') : (locale === 'zh' ? '测试推送' : 'Test Push') }}
               </button>
-              <button 
+              <button
                 type="button"
                 @click="settings.botEnabled = !settings.botEnabled"
                 :aria-label="locale === 'zh' ? '启用或关闭通知推送' : 'Toggle push notifications'"
                 class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none"
-                :class="settings.botEnabled ? 'bg-gray-900 dark:bg-gray-100' : 'bg-gray-300 dark:bg-gray-700'"
+                :class="settings.botEnabled ? 'bg-[#0088cc] dark:bg-[#5eb5f7]' : 'bg-slate-300 dark:bg-slate-700'"
               >
-                <span class="inline-block h-3.5 w-3.5 transform rounded-full bg-white dark:bg-gray-900 transition-transform" :class="settings.botEnabled ? 'translate-x-4' : 'translate-x-1'" />
+                <span class="inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform" :class="settings.botEnabled ? 'translate-x-4' : 'translate-x-1'" />
               </button>
             </div>
           </div>
@@ -490,11 +490,11 @@ const handleImport = async (e: Event) => {
                   :key="ch.id"
                   type="button"
                   @click="settings.notifyChannel = ch.id"
-                  class="py-1.5 text-xs border transition-colors"
+                  class="py-1.5 rounded-xl text-xs border transition-colors"
                   :class="
                     settings.notifyChannel === ch.id
-                      ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100 font-medium'
-                      : 'bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 border-gray-200 dark:border-gray-800 hover:border-gray-400'
+                      ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] border-[#0088cc]/40 font-medium'
+                      : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:text-[var(--tg-text)]'
                   "
                 >
                   {{ ch.label }}
@@ -530,21 +530,21 @@ const handleImport = async (e: Event) => {
 
             <div class="flex flex-wrap gap-x-6 gap-y-3 pt-2">
               <label class="flex items-center gap-2 cursor-pointer group">
-                <input v-model="settings.botLoginNotify" type="checkbox" class="w-4 h-4 text-gray-900 dark:text-gray-100 bg-gray-100 border-gray-300 rounded focus:ring-0 dark:bg-gray-800 dark:border-gray-600">
-                <span class="text-sm text-gray-700 dark:text-gray-300 group-hover:text-gray-900 dark:group-hover:text-gray-100 transition-colors">{{ t('settings.loginFailNotify') }}</span>
+                <input v-model="settings.botLoginNotify" type="checkbox" class="w-4 h-4 accent-[#0088cc] dark:accent-[#5eb5f7] rounded">
+                <span class="text-sm text-[var(--tg-text)]">{{ t('settings.loginFailNotify') }}</span>
               </label>
               <label class="flex items-center gap-2 cursor-pointer group">
-                <input v-model="settings.botTaskFailure" type="checkbox" class="w-4 h-4 text-gray-900 dark:text-gray-100 bg-gray-100 border-gray-300 rounded focus:ring-0 dark:bg-gray-800 dark:border-gray-600">
-                <span class="text-sm text-gray-700 dark:text-gray-300 group-hover:text-gray-900 dark:group-hover:text-gray-100 transition-colors">{{ t('settings.taskFailNotify') }}</span>
+                <input v-model="settings.botTaskFailure" type="checkbox" class="w-4 h-4 accent-[#0088cc] dark:accent-[#5eb5f7] rounded">
+                <span class="text-sm text-[var(--tg-text)]">{{ t('settings.taskFailNotify') }}</span>
               </label>
             </div>
 
             <!-- Scheduled Daily Digest & Account Health Check (aligned time inputs) -->
-            <div class="pt-3 border-t border-gray-100 dark:border-gray-800/60 space-y-3">
+            <div class="pt-3 border-t border-[var(--tg-border)] space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <label class="flex items-center gap-2 cursor-pointer">
-                  <input v-model="settings.dailyDigestEnabled" type="checkbox" class="w-4 h-4 accent-gray-900 dark:accent-gray-100">
-                  <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
+                  <input v-model="settings.dailyDigestEnabled" type="checkbox" class="w-4 h-4 accent-[#0088cc] dark:accent-[#5eb5f7] rounded">
+                  <span class="text-xs font-medium text-[var(--tg-text)]">
                     {{ locale === 'zh' ? '每日签到汇总日报（不刷屏总结当日成功/失败与积分）' : 'Daily Digest Summary' }}
                   </span>
                 </label>
@@ -553,7 +553,7 @@ const handleImport = async (e: Event) => {
                     type="button"
                     @click="handleTriggerDigest"
                     :disabled="digestSending"
-                    class="h-7 px-2 text-[11px] border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-gray-500 disabled:opacity-50"
+                    class="h-7 px-2.5 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] disabled:opacity-50"
                   >
                     {{ digestSending ? (locale === 'zh' ? '发送中...' : 'Sending...') : (locale === 'zh' ? '立即发一次' : 'Send Now') }}
                   </button>
@@ -561,15 +561,15 @@ const handleImport = async (e: Event) => {
                     v-model="settings.dailyDigestTime"
                     type="time"
                     :aria-label="locale === 'zh' ? '每日汇总发送时间' : 'Daily digest time'"
-                    class="h-7 w-[92px] px-2 text-xs font-mono border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none"
+                    class="h-7 w-[92px] px-2 rounded-lg text-xs font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none"
                   />
                 </div>
               </div>
 
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <label class="flex items-center gap-2 cursor-pointer">
-                  <input v-model="settings.accountHealthCheckEnabled" type="checkbox" class="w-4 h-4 accent-gray-900 dark:accent-gray-100">
-                  <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
+                  <input v-model="settings.accountHealthCheckEnabled" type="checkbox" class="w-4 h-4 accent-[#0088cc] dark:accent-[#5eb5f7] rounded">
+                  <span class="text-xs font-medium text-[var(--tg-text)]">
                     {{ locale === 'zh' ? '账号 Session 每日轻巡检（检测到掉线立即推送告警）' : 'Daily Account Session Health Check' }}
                   </span>
                 </label>
@@ -577,36 +577,36 @@ const handleImport = async (e: Event) => {
                   v-model="settings.accountHealthCheckTime"
                   type="time"
                   :aria-label="locale === 'zh' ? '账号轻巡检时间' : 'Health check time'"
-                  class="h-7 w-[92px] px-2 text-xs font-mono border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none"
+                  class="h-7 w-[92px] px-2 rounded-lg text-xs font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none"
                 />
               </div>
             </div>
             <div class="pt-2">
-              <button @click="saveBotSettings" :disabled="botLoading" class="w-full py-2 text-sm bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors disabled:opacity-50">{{ botLoading ? t('settings.saving') : t('settings.saveChanges') }}</button>
+              <button @click="saveBotSettings" :disabled="botLoading" class="w-full py-2.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">{{ botLoading ? t('settings.saving') : t('settings.saveChanges') }}</button>
             </div>
           </div>
         </section>
       </div>
 
       <!-- 数据管理（全宽） -->
-      <section class="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 p-6 lg:col-span-2">
-        <div class="mb-6 border-b border-gray-200 dark:border-gray-800/60 pb-3 flex items-center justify-between">
+      <section class="rounded-2xl tg-panel p-5 sm:p-6 lg:col-span-2">
+        <div class="mb-5 border-b border-[var(--tg-border)] pb-3 flex items-center justify-between">
           <div>
-            <h2 class="text-base font-medium text-gray-900 dark:text-gray-100">{{ t('settings.dataManagement') }}</h2>
-            <p class="text-xs text-gray-500 mt-1">{{ t('settings.dataManagementDesc') }}</p>
+            <h2 class="text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.dataManagement') }}</h2>
+            <p class="text-xs text-[var(--tg-muted)] mt-0.5">{{ t('settings.dataManagementDesc') }}</p>
           </div>
         </div>
-        <div class="flex flex-col sm:flex-row gap-4 max-w-lg">
-          <button 
+        <div class="flex flex-col sm:flex-row gap-3 max-w-lg">
+          <button
             @click="handleExport"
             :disabled="dataLoading"
-            class="flex-1 px-4 py-2 text-sm bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors disabled:opacity-50"
+            class="flex-1 px-4 py-2.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50"
           >
             {{ dataLoading ? t('settings.processing') : t('settings.exportJson') }}
           </button>
 
           <label
-            class="flex-1 flex items-center justify-center px-4 py-2 text-sm text-gray-700 dark:text-gray-200 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800/60 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors cursor-pointer"
+            class="flex-1 flex items-center justify-center px-4 py-2.5 rounded-xl text-xs font-medium text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[#0088cc] transition-colors cursor-pointer"
             :class="dataLoading ? 'opacity-50 pointer-events-none' : ''"
           >
             <span>{{ t('settings.importJson') }}</span>

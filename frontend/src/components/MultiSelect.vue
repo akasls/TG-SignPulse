@@ -70,12 +70,12 @@ const selectedLabel = computed(() => {
 <template>
   <div class="relative" ref="selectRef" :class="className || 'w-full'">
     <button type="button" @click="toggle" :disabled="disabled"
-      class="w-full flex items-center justify-between h-10 px-3 text-sm border border-gray-200 dark:border-gray-800/60 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400 disabled:opacity-50 disabled:cursor-not-allowed">
-      <span class="truncate" :class="allMode ? 'text-blue-600 dark:text-blue-400 font-medium' : ''">{{ selectedLabel }}</span>
-      <ChevronDown class="w-4 h-4 text-gray-400 transition-transform" :class="isOpen ? 'rotate-180' : ''" />
+      class="w-full flex items-center justify-between h-9 px-3 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc] dark:focus:border-[#5eb5f7] disabled:opacity-50 disabled:cursor-not-allowed">
+      <span class="truncate" :class="allMode ? 'text-[#0088cc] dark:text-[#5eb5f7] font-medium' : ''">{{ selectedLabel }}</span>
+      <ChevronDown class="w-4 h-4 text-[var(--tg-muted)] transition-transform" :class="isOpen ? 'rotate-180' : ''" />
     </button>
 
-    <div v-if="isOpen" class="absolute z-[60] w-full mt-1 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 shadow-lg py-1 max-h-60 overflow-y-auto">
+    <div v-if="isOpen" class="absolute z-[60] w-full mt-1 rounded-xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl py-1 max-h-60 overflow-y-auto">
       <!-- All Accounts option (first, independent) -->
       <button type="button" @click.stop="toggleAllMode"
         class="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 dark:hover:bg-gray-800/50 flex items-center justify-between border-b border-gray-100 dark:border-gray-800/40 mb-1"

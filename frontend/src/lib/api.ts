@@ -1379,6 +1379,28 @@ export const aiGenerateWorkflow = (
     token
   );
 
+export interface NLEditWorkflowResult {
+  workflow: WorkflowItem;
+  change_summary: string;
+  mode: "ai" | "local" | string;
+  applied: boolean;
+  warnings: string[];
+}
+
+export const nlEditWorkflow = (
+  token: string,
+  workflowId: string,
+  payload: { prompt: string; apply?: boolean }
+) =>
+  request<NLEditWorkflowResult>(
+    `/workflows/${encodeURIComponent(workflowId)}/nl-edit`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+
 export const migrateLegacySignTask = (
   token: string,
   payload: { task_name: string; account_name?: string }
