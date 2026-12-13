@@ -145,6 +145,11 @@ class InstantiateTemplateRequest(BaseModel):
     enabled: bool = True
 
 
+class WorkflowBatchActionRequest(BaseModel):
+    workflow_ids: List[str] = Field(..., min_length=1, max_length=200)
+    action: str = Field(..., description="enable | disable | delete | export")
+
+
 @router.get("")
 def list_workflows(current_user=Depends(get_current_user)):
     return get_workflow_service().list_workflows()
@@ -256,6 +261,21 @@ async def ai_generate_workflow(
             payload.prompt,
             preferred_category=payload.preferred_category,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/batch-action")
+async def batch_workflow_action(
+    payload: WorkflowBatchActionRequest,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    try:
+        res = get_workflow_service().batch_action(payload.workflow_ids, payload.action)
+        if res["action"] in ("enable", "disable", "delete") and res["affected"] > 0:
+            await _sync_all_runtime()
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

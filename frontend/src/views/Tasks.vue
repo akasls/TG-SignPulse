@@ -65,6 +65,7 @@ import {
   validateWorkflowHealth,
   retryFailedWorkflowAccounts,
   exportSingleWorkflow,
+  batchWorkflowAction,
   migrateLegacySignTask,
   aiGenerateWorkflow,
   nlEditWorkflow,
@@ -84,6 +85,12 @@ import {
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
+import {
+  resolveWorkflowCategory,
+  cleanTargetDisplay,
+  collectWorkflowTargets,
+  formatRelativeCountdown,
+} from '../composables/useWorkflowMeta'
 import { useAutomationHandoffStore } from '../stores/automationHandoff'
 import Modal from '../components/Modal.vue'
 import WorkflowCanvasEditor from '../components/workflows/WorkflowCanvasEditor.vue'
@@ -224,15 +231,6 @@ const aiExamplePrompts = [
   },
 ]
 
-const resolveWorkflowCategory = (wf: WorkflowItem): WorkflowCategory => {
-  if (wf.category === 'scheduled' || wf.category === 'monitor' || wf.category === 'workflow') {
-    return wf.category
-  }
-  if (wf.trigger_mode === 'monitor') return 'monitor'
-  if (wf.trigger_mode === 'daily' || wf.trigger_mode === 'range') return 'scheduled'
-  return 'workflow'
-}
-
 const categoryCounts = computed(() => {
   let scheduled = 0
   let monitor = 0
@@ -245,38 +243,6 @@ const categoryCounts = computed(() => {
   }
   return { all: workflows.value.length, scheduled, monitor, workflow }
 })
-
-const cleanTargetDisplay = (raw: string): string => {
-  const s = (raw || '').trim()
-  if (!s) return ''
-  if (s.toLowerCase() === 'me') return 'me'
-  if (/^-?\d+$/.test(s)) return s
-  return s.replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '@').replace(/^@@+/, '@').split('?')[0]
-}
-
-const collectWorkflowTargets = (wf: WorkflowItem): string[] => {
-  const list: string[] = []
-  const seen = new Set<string>()
-  const push = (v?: string) => {
-    const c = cleanTargetDisplay(v || '')
-    if (!c) return
-    const key = c.toLowerCase()
-    if (seen.has(key)) return
-    seen.add(key)
-    list.push(c)
-  }
-  if (Array.isArray(wf.target_bots) && wf.target_bots.length > 0) {
-    wf.target_bots.forEach((b) => push(b))
-  } else if (wf.target_bot) {
-    push(wf.target_bot)
-  }
-  for (const s of wf.steps || []) {
-    if (s.enabled !== false && s.type === 'switch_target' && s.target) {
-      push(s.target)
-    }
-  }
-  return list
-}
 
 const visibleWorkflows = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
@@ -522,17 +488,51 @@ const handleBatchEnable = async (enabled: boolean) => {
   const token = localStorage.getItem('tg-signer-token') || ''
   batchBusy.value = true
   try {
-    for (const id of selectedWfIds.value) {
-      await updateWorkflow(token, id, { enabled }).catch(() => null)
-    }
+    const res = await batchWorkflowAction(token, {
+      workflow_ids: selectedWfIds.value,
+      action: enabled ? 'enable' : 'disable',
+    })
     toast.success(
       locale.value === 'zh'
-        ? `已批量${enabled ? '启用' : '暂停'} ${selectedWfIds.value.length} 条任务`
-        : `${enabled ? 'Enabled' : 'Paused'} ${selectedWfIds.value.length} tasks`
+        ? `已批量${enabled ? '启用' : '暂停'} ${res.affected} 条任务`
+        : `${enabled ? 'Enabled' : 'Paused'} ${res.affected} tasks`
     )
     selectedWfIds.value = []
     batchSelectMode.value = false
     await loadAll()
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '批量操作失败' : 'Batch update failed'))
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+const handleBatchExport = async () => {
+  if (!selectedWfIds.value.length || batchBusy.value) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  batchBusy.value = true
+  try {
+    const res = await batchWorkflowAction(token, {
+      workflow_ids: selectedWfIds.value,
+      action: 'export',
+    })
+    const payload = JSON.stringify({ workflows: res.items }, null, 2)
+    const blob = new Blob([payload], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `tg-signpulse-workflows-${new Date().toISOString().slice(0, 10)}.json`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+    toast.success(
+      locale.value === 'zh'
+        ? `已脱敏导出 ${res.affected} 条任务 JSON`
+        : `Exported ${res.affected} workflows`
+    )
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '批量导出失败' : 'Batch export failed'))
   } finally {
     batchBusy.value = false
   }
@@ -581,13 +581,16 @@ const handleBatchDelete = async () => {
   const token = localStorage.getItem('tg-signer-token') || ''
   batchBusy.value = true
   try {
-    for (const id of selectedWfIds.value) {
-      await deleteWorkflow(token, id).catch(() => null)
-    }
-    toast.success(locale.value === 'zh' ? `已删除 ${selectedWfIds.value.length} 条任务` : `Deleted ${selectedWfIds.value.length} tasks`)
+    const res = await batchWorkflowAction(token, {
+      workflow_ids: selectedWfIds.value,
+      action: 'delete',
+    })
+    toast.success(locale.value === 'zh' ? `已原子删除 ${res.affected} 条任务` : `Deleted ${res.affected} tasks`)
     selectedWfIds.value = []
     batchSelectMode.value = false
     await loadAll()
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '批量删除失败' : 'Batch delete failed'))
   } finally {
     batchBusy.value = false
   }
@@ -1350,9 +1353,10 @@ const deleteLegacyTaskItem = async (task: any) => {
               {{ locale === 'zh' ? `全选 (${selectedWfIds.length})` : `All (${selectedWfIds.length})` }}
             </button>
             <div class="flex items-center gap-1">
-              <button type="button" :disabled="!selectedWfIds.length || batchBusy" @click="handleBatchEnable(true)" class="px-2 py-0.5 rounded-md bg-[var(--tg-surface)] border border-[var(--tg-border)] disabled:opacity-40">{{ locale === 'zh' ? '启用' : 'On' }}</button>
-              <button type="button" :disabled="!selectedWfIds.length || batchBusy" @click="handleBatchEnable(false)" class="px-2 py-0.5 rounded-md bg-[var(--tg-surface)] border border-[var(--tg-border)] disabled:opacity-40">{{ locale === 'zh' ? '暂停' : 'Off' }}</button>
-              <button type="button" :disabled="!selectedWfIds.length || batchBusy" @click="handleBatchRun" class="px-2 py-0.5 rounded-md bg-[var(--tg-surface)] border border-[var(--tg-border)] disabled:opacity-40">{{ locale === 'zh' ? '运行' : 'Run' }}</button>
+              <button type="button" :disabled="!selectedWfIds.length || batchBusy" @click="handleBatchEnable(true)" class="px-2 py-0.5 rounded-md bg-[var(--tg-surface)] border border-[var(--tg-border)] hover:border-[#0088cc] disabled:opacity-40">{{ locale === 'zh' ? '启用' : 'On' }}</button>
+              <button type="button" :disabled="!selectedWfIds.length || batchBusy" @click="handleBatchEnable(false)" class="px-2 py-0.5 rounded-md bg-[var(--tg-surface)] border border-[var(--tg-border)] hover:border-[#0088cc] disabled:opacity-40">{{ locale === 'zh' ? '暂停' : 'Off' }}</button>
+              <button type="button" :disabled="!selectedWfIds.length || batchBusy" @click="handleBatchRun" class="px-2 py-0.5 rounded-md bg-[var(--tg-surface)] border border-[var(--tg-border)] hover:border-[#0088cc] disabled:opacity-40">{{ locale === 'zh' ? '运行' : 'Run' }}</button>
+              <button type="button" :disabled="!selectedWfIds.length || batchBusy" @click="handleBatchExport" class="px-2 py-0.5 rounded-md bg-[var(--tg-surface)] border border-[var(--tg-border)] hover:border-[#0088cc] disabled:opacity-40">{{ locale === 'zh' ? '导出' : 'JSON' }}</button>
               <button type="button" :disabled="!selectedWfIds.length || batchBusy" @click="handleBatchDelete" class="px-2 py-0.5 rounded-md text-rose-600 dark:text-rose-400 bg-[var(--tg-surface)] border border-rose-200 dark:border-rose-900/60 disabled:opacity-40">{{ locale === 'zh' ? '删除' : 'Del' }}</button>
             </div>
           </div>
@@ -1590,10 +1594,18 @@ const deleteLegacyTaskItem = async (task: any) => {
                     {{ formatLastRun(selectedWorkflow).text }}
                   </span>
                 </div>
-                <div class="text-[11px] font-mono text-[var(--tg-muted)] truncate mt-0.5">
-                  {{ formatScheduleBadge(selectedWorkflow).text }}
-                  <span v-if="formatWeekdaysBadge(selectedWorkflow.schedule_days)"> · {{ formatWeekdaysBadge(selectedWorkflow.schedule_days) }}</span>
-                  <span v-if="selectedWorkflow.next_run_at && selectedWorkflow.enabled !== false"> · {{ locale === 'zh' ? '下次' : 'Next' }} {{ selectedWorkflow.next_run_at }}</span>
+                <div class="text-[11px] font-mono text-[var(--tg-muted)] truncate mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <span>{{ formatScheduleBadge(selectedWorkflow).text }}</span>
+                  <span v-if="formatWeekdaysBadge(selectedWorkflow.schedule_days)">· {{ formatWeekdaysBadge(selectedWorkflow.schedule_days) }}</span>
+                  <span v-if="selectedWorkflow.next_run_at && selectedWorkflow.enabled !== false">
+                    · {{ locale === 'zh' ? '下次' : 'Next' }} {{ selectedWorkflow.next_run_at }}
+                  </span>
+                  <span
+                    v-if="selectedWorkflow.next_run_at && selectedWorkflow.enabled !== false && formatRelativeCountdown(selectedWorkflow.next_run_at, locale)"
+                    class="px-1.5 py-0 rounded-full text-[10px] font-sans bg-[#e5f3fb] dark:bg-[#2b5278]/70 text-[#0077b5] dark:text-[#7dd3fc]"
+                  >
+                    {{ formatRelativeCountdown(selectedWorkflow.next_run_at, locale) }}
+                  </span>
                 </div>
               </div>
             </div>

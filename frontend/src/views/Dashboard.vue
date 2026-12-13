@@ -17,6 +17,7 @@ import {
 } from '../lib/api'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
+import { formatRelativeCountdown } from '../composables/useWorkflowMeta'
 import Modal from '../components/Modal.vue'
 
 const router = useRouter()
@@ -324,11 +325,19 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
             <div
               v-for="wf in upcomingWorkflows"
               :key="wf.id"
-              @click="router.push('/tasks')"
+              @click="router.push({ path: '/tasks', query: { wf: wf.id } })"
               class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[#0088cc] dark:hover:border-[#5eb5f7] cursor-pointer transition-colors"
             >
               <span class="text-[var(--tg-text)] font-medium truncate">{{ wf.name }}</span>
-              <span class="font-mono text-[11px] text-[var(--tg-muted)] shrink-0">{{ wf.next_run_at }}</span>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span
+                  v-if="formatRelativeCountdown(wf.next_run_at, locale)"
+                  class="px-1.5 py-0.5 rounded-full text-[10px] bg-[#e5f3fb] dark:bg-[#2b5278]/70 text-[#0077b5] dark:text-[#7dd3fc]"
+                >
+                  {{ formatRelativeCountdown(wf.next_run_at, locale) }}
+                </span>
+                <span class="font-mono text-[11px] text-[var(--tg-muted)]">{{ wf.next_run_at }}</span>
+              </div>
             </div>
           </div>
         </div>

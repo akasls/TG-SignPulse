@@ -1544,6 +1544,106 @@ class WorkflowService:
             "edges": wf.get("edges", []),
         }
 
+    def batch_action(
+        self,
+        workflow_ids: List[str],
+        action: str,
+    ) -> Dict[str, Any]:
+        """Atomically enable, disable, delete, or export multiple workflows in a single store lock."""
+        clean_action = str(action or "").strip().lower()
+        if clean_action not in ("enable", "disable", "delete", "export"):
+            raise ValueError("不支持的批量操作类型，仅支持 enable / disable / delete / export")
+
+        unique_ids: List[str] = []
+        seen: set[str] = set()
+        for raw_id in workflow_ids or []:
+            sid = validate_storage_name(str(raw_id or "").strip(), field_name="workflow_id")
+            if sid not in seen:
+                seen.add(sid)
+                unique_ids.append(sid)
+
+        if not unique_ids:
+            raise ValueError("请至少选择一条任务")
+        if len(unique_ids) > 200:
+            raise ValueError("单次批量操作最多支持 200 条任务")
+
+        if clean_action == "export":
+            exported: List[Dict[str, Any]] = []
+            missing: List[str] = []
+            for wid in unique_ids:
+                item = self.export_single_workflow(wid)
+                if item is not None:
+                    exported.append(item)
+                else:
+                    missing.append(wid)
+            return {
+                "action": clean_action,
+                "affected": len(exported),
+                "missing": missing,
+                "items": exported,
+            }
+
+        target_set = set(unique_ids)
+        now = utc_now_iso()
+        affected_ids: List[str] = []
+
+        if clean_action == "delete":
+            for wid in unique_ids:
+                active_task = self._active_tasks.get(wid)
+                if active_task and not active_task.done():
+                    active_task.cancel()
+                retry_task = self._pending_retry_tasks.pop(wid, None)
+                if retry_task and not retry_task.done():
+                    retry_task.cancel()
+
+        with _WORKFLOW_STORE_LOCK:
+            data = self._load_store_unlocked()
+            workflows = list(data.get("workflows", []))
+            if clean_action == "delete":
+                next_list: List[Dict[str, Any]] = []
+                for w in workflows:
+                    wid = str(w.get("id") or "")
+                    if wid in target_set:
+                        affected_ids.append(wid)
+                    else:
+                        next_list.append(w)
+                if affected_ids:
+                    data["workflows"] = next_list
+                    self._save_store_unlocked(data)
+            else:
+                new_enabled = clean_action == "enable"
+                changed = False
+                for w in workflows:
+                    wid = str(w.get("id") or "")
+                    if wid in target_set:
+                        w["enabled"] = new_enabled
+                        w["updated_at"] = now
+                        affected_ids.append(wid)
+                        changed = True
+                if changed:
+                    data["workflows"] = workflows
+                    self._save_store_unlocked(data)
+
+        if clean_action == "delete":
+            for wid in affected_ids:
+                self._active_runs.pop(wid, None)
+                self._active_tasks.pop(wid, None)
+                try:
+                    hist = self._history_file(wid)
+                    if hist.exists():
+                        hist.unlink()
+                except Exception:
+                    pass
+
+        affected_set = set(affected_ids)
+        missing = [wid for wid in unique_ids if wid not in affected_set]
+        return {
+            "action": clean_action,
+            "affected": len(affected_ids),
+            "missing": missing,
+            "items": [],
+        }
+
     async def inspect_target_messages(
         self,
         *,

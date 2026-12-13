@@ -2414,3 +2414,94 @@ async def test_config_snapshots_rollback_security_and_task_logs_csv_export(tmp_p
     assert "'=HYPERLINK" in body
     assert "'+SUM(1,2)" in body
     assert "'@bot_reply" in body
+
+
+@pytest.mark.asyncio
+async def test_workflow_atomic_batch_action_enable_disable_export_delete(tmp_path, monkeypatch):
+    from backend import scheduler as sched_mod
+    from backend.services import keyword_monitor as km_mod
+    from backend.services import workflows as wf_mod
+
+    wf_service = WorkflowService(ai_tools_factory=lambda: None)
+    wf_dir = tmp_path / "wf_batch"
+    wf_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: wf_dir)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    sync_calls = 0
+
+    async def _count_sync(*_a, **_kw):
+        nonlocal sync_calls
+        sync_calls += 1
+
+    monkeypatch.setattr(sched_mod, "sync_jobs", _count_sync)
+    monkeypatch.setattr(km_mod.get_keyword_monitor_service(), "restart_from_tasks", _count_sync)
+
+    client, headers = _FakeAuthFixture.build_client()
+
+    w1 = wf_service.create_workflow(
+        name="批量任务1",
+        target_bots=["@bot_one"],
+        account_names=["secret_a"],
+        steps=[{"type": "send_message", "text": "/sign"}],
+    )
+    w2 = wf_service.create_workflow(
+        name="批量任务2",
+        target_bots=["@bot_two"],
+        account_names=["secret_b"],
+        steps=[{"type": "click_button", "button_text": "签到"}],
+    )
+
+    # 1. Atomic disable (only 1 runtime sync cycle, not N)
+    sync_calls = 0
+    r_off = client.post(
+        "/api/workflows/batch-action",
+        json={"workflow_ids": [w1["id"], w2["id"], "wf_missing"], "action": "disable"},
+        headers=headers,
+    )
+    assert r_off.status_code == 200
+    d_off = r_off.json()
+    assert d_off["affected"] == 2
+    assert d_off["missing"] == ["wf_missing"]
+    assert wf_service.get_workflow(w1["id"])["enabled"] is False
+    assert wf_service.get_workflow(w2["id"])["enabled"] is False
+    assert sync_calls == 2  # 1x sync_jobs + 1x restart_from_tasks total
+
+    # 2. Atomic enable
+    r_on = client.post(
+        "/api/workflows/batch-action",
+        json={"workflow_ids": [w1["id"], w2["id"]], "action": "enable"},
+        headers=headers,
+    )
+    assert r_on.status_code == 200
+    assert wf_service.get_workflow(w1["id"])["enabled"] is True
+
+    # 3. Sanitized batch export (strips account bindings)
+    r_exp = client.post(
+        "/api/workflows/batch-action",
+        json={"workflow_ids": [w1["id"], w2["id"]], "action": "export"},
+        headers=headers,
+    )
+    assert r_exp.status_code == 200
+    exp = r_exp.json()
+    assert exp["affected"] == 2
+    assert len(exp["items"]) == 2
+    assert all(item["account_names"] == ["*"] for item in exp["items"])
+
+    # 4. Invalid action rejected with 422
+    r_bad = client.post(
+        "/api/workflows/batch-action",
+        json={"workflow_ids": [w1["id"]], "action": "nuke"},
+        headers=headers,
+    )
+    assert r_bad.status_code == 422
+
+    # 5. Atomic delete
+    r_del = client.post(
+        "/api/workflows/batch-action",
+        json={"workflow_ids": [w1["id"], w2["id"]], "action": "delete"},
+        headers=headers,
+    )
+    assert r_del.status_code == 200
+    assert r_del.json()["affected"] == 2
+    assert wf_service.list_workflows() == []

@@ -1489,6 +1489,26 @@ export const exportSingleWorkflow = (token: string, workflowId: string) =>
     token
   );
 
+export interface WorkflowBatchActionResult {
+  action: "enable" | "disable" | "delete" | "export" | string;
+  affected: number;
+  missing: string[];
+  items: Record<string, any>[];
+}
+
+export const batchWorkflowAction = (
+  token: string,
+  payload: { workflow_ids: string[]; action: "enable" | "disable" | "delete" | "export" }
+) =>
+  request<WorkflowBatchActionResult>(
+    "/workflows/batch-action",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+
 export interface AIGenerateWorkflowResult {
   draft: WorkflowItem;
   mode: "ai" | "local" | string;
