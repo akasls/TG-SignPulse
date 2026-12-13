@@ -14,7 +14,13 @@ import {
   testAIConnection,
   exportAllConfigs,
   importAllConfigs,
+  listConfigSnapshots,
+  createConfigSnapshot,
+  restoreConfigSnapshot,
+  deleteConfigSnapshot,
+  type ConfigSnapshotItem,
 } from '../lib/api'
+import { History, RotateCcw, Trash2, Archive } from 'lucide-vue-next'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
@@ -66,12 +72,105 @@ const pushTesting = ref(false)
 const proxyTesting = ref(false)
 const digestSending = ref(false)
 
+const snapshots = ref<ConfigSnapshotItem[]>([])
+const snapshotsLoading = ref(false)
+const snapshotCreating = ref(false)
+const snapshotRestoringId = ref<string | null>(null)
+const snapshotLabel = ref('')
+
+const loadSnapshots = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  snapshotsLoading.value = true
+  try {
+    const rows = await listConfigSnapshots(token)
+    snapshots.value = Array.isArray(rows) ? rows : []
+  } catch (e) {
+    console.error('Failed to load config snapshots', e)
+  } finally {
+    snapshotsLoading.value = false
+  }
+}
+
+const formatSnapshotTime = (iso: string) => {
+  if (!iso) return '-'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleString(locale.value === 'zh' ? 'zh-CN' : 'en-US', { hour12: false })
+}
+
+const formatBytes = (bytes: number) => {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`
+  return `${(bytes / 1024).toFixed(1)} KB`
+}
+
+const handleCreateSnapshot = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token || snapshotCreating.value) return
+  snapshotCreating.value = true
+  try {
+    await createConfigSnapshot(token, snapshotLabel.value.trim())
+    snapshotLabel.value = ''
+    showToast(locale.value === 'zh' ? '已创建配置快照' : 'Configuration snapshot created')
+    await loadSnapshots()
+  } catch (e: any) {
+    showToast(e.message || (locale.value === 'zh' ? '创建快照失败' : 'Failed to create snapshot'), true)
+  } finally {
+    snapshotCreating.value = false
+  }
+}
+
+const handleRestoreSnapshot = async (snap: ConfigSnapshotItem) => {
+  const ok = await ask({
+    title: locale.value === 'zh' ? '回滚配置快照' : 'Restore Snapshot',
+    message:
+      locale.value === 'zh'
+        ? `确定要回滚到「${snap.label || snap.id}」（${formatSnapshotTime(snap.created_at)}）吗？当前同名工作流与全局设置将被覆盖。`
+        : `Restore snapshot "${snap.label || snap.id}"? Matching workflows and global settings will be overwritten.`,
+    danger: true,
+  })
+  if (!ok) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  snapshotRestoringId.value = snap.id
+  try {
+    const res = await restoreConfigSnapshot(token, snap.id)
+    showToast(res.message || (locale.value === 'zh' ? '快照已回滚' : 'Snapshot restored'))
+    await loadAllSettings()
+  } catch (e: any) {
+    showToast(e.message || (locale.value === 'zh' ? '回滚失败' : 'Restore failed'), true)
+  } finally {
+    snapshotRestoringId.value = null
+  }
+}
+
+const handleDeleteSnapshot = async (snap: ConfigSnapshotItem) => {
+  const ok = await ask({
+    title: locale.value === 'zh' ? '删除配置快照' : 'Delete Snapshot',
+    message:
+      locale.value === 'zh'
+        ? `确定删除快照「${snap.label || snap.id}」吗？`
+        : `Delete snapshot "${snap.label || snap.id}"?`,
+    danger: true,
+  })
+  if (!ok) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  try {
+    await deleteConfigSnapshot(token, snap.id)
+    showToast(locale.value === 'zh' ? '已删除快照' : 'Snapshot deleted')
+    await loadSnapshots()
+  } catch (e: any) {
+    showToast(e.message || (locale.value === 'zh' ? '删除快照失败' : 'Failed to delete snapshot'), true)
+  }
+}
+
 const showToast = (msg: string, isError = false) => {
   if (isError) toast.error(msg)
   else toast.success(msg)
 }
 
-onMounted(async () => {
+const loadAllSettings = async () => {
   const token = localStorage.getItem('tg-signer-token') || ''
   if (!token) return
 
@@ -116,6 +215,10 @@ onMounted(async () => {
   } catch (e) {
     console.error('Failed to load settings', e)
   }
+}
+
+onMounted(async () => {
+  await Promise.all([loadAllSettings(), loadSnapshots()])
 })
 
 const saveSettings = async () => {
@@ -588,36 +691,128 @@ const handleImport = async (e: Event) => {
         </section>
       </div>
 
-      <!-- 数据管理（全宽） -->
-      <section class="rounded-2xl tg-panel p-5 sm:p-6 lg:col-span-2">
-        <div class="mb-5 border-b border-[var(--tg-border)] pb-3 flex items-center justify-between">
+      <!-- 数据管理与本地配置快照（全宽） -->
+      <section class="rounded-2xl tg-panel p-5 sm:p-6 lg:col-span-2 space-y-6">
+        <div class="border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 class="text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.dataManagement') }}</h2>
             <p class="text-xs text-[var(--tg-muted)] mt-0.5">{{ t('settings.dataManagementDesc') }}</p>
           </div>
-        </div>
-        <div class="flex flex-col sm:flex-row gap-3 max-w-lg">
-          <button
-            @click="handleExport"
-            :disabled="dataLoading"
-            class="flex-1 px-4 py-2.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50"
-          >
-            {{ dataLoading ? t('settings.processing') : t('settings.exportJson') }}
-          </button>
-
-          <label
-            class="flex-1 flex items-center justify-center px-4 py-2.5 rounded-xl text-xs font-medium text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[#0088cc] transition-colors cursor-pointer"
-            :class="dataLoading ? 'opacity-50 pointer-events-none' : ''"
-          >
-            <span>{{ t('settings.importJson') }}</span>
-            <input
-              type="file"
-              accept="application/json"
-              @change="handleImport"
-              class="hidden"
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              @click="handleExport"
               :disabled="dataLoading"
-            />
-          </label>
+              class="px-4 py-2 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50"
+            >
+              {{ dataLoading ? t('settings.processing') : t('settings.exportJson') }}
+            </button>
+
+            <label
+              class="inline-flex items-center justify-center px-4 py-2 rounded-xl text-xs font-medium text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[#0088cc] transition-colors cursor-pointer"
+              :class="dataLoading ? 'opacity-50 pointer-events-none' : ''"
+            >
+              <span>{{ t('settings.importJson') }}</span>
+              <input
+                type="file"
+                accept="application/json"
+                @change="handleImport"
+                class="hidden"
+                :disabled="dataLoading"
+              />
+            </label>
+          </div>
+        </div>
+
+        <!-- 本地配置快照与一键回滚 -->
+        <div class="space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <History class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
+              <div>
+                <h3 class="text-xs font-semibold text-[var(--tg-text)]">
+                  {{ locale === 'zh' ? '配置快照与一键回滚（最多保留 10 份）' : 'Configuration Snapshots & Rollback (Last 10)' }}
+                </h3>
+                <p class="text-[11px] text-[var(--tg-muted)]">
+                  {{ locale === 'zh' ? '批量修改任务前留存一份快照，出问题可秒级恢复全部工作流与设置。' : 'Save a point-in-time snapshot before bulk edits for instant rollback.' }}
+                </p>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 w-full sm:w-auto">
+              <input
+                v-model="snapshotLabel"
+                type="text"
+                maxlength="80"
+                :placeholder="locale === 'zh' ? '快照备注（可选，如：批量修改前）' : 'Optional note (e.g. before edits)'"
+                @keydown.enter.prevent="handleCreateSnapshot"
+                class="flex-1 sm:w-64 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-1.5 text-xs outline-none focus:border-[#0088cc]"
+              />
+              <button
+                type="button"
+                @click="handleCreateSnapshot"
+                :disabled="snapshotCreating"
+                class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium tg-accent-btn shrink-0 disabled:opacity-50"
+              >
+                <Archive class="w-3.5 h-3.5" />
+                <span>{{ snapshotCreating ? (locale === 'zh' ? '创建中...' : 'Saving...') : (locale === 'zh' ? '创建快照' : 'Create Snapshot') }}</span>
+              </button>
+            </div>
+          </div>
+
+          <div v-if="snapshotsLoading" class="py-6 text-center text-xs text-[var(--tg-muted)]">
+            {{ locale === 'zh' ? '正在加载本地快照...' : 'Loading snapshots...' }}
+          </div>
+
+          <div
+            v-else-if="snapshots.length === 0"
+            class="rounded-xl border border-dashed border-[var(--tg-border)] bg-[var(--tg-subtle)]/60 px-4 py-5 text-center text-xs text-[var(--tg-muted)]"
+          >
+            {{ locale === 'zh' ? '暂无本地配置快照，点击右上角「创建快照」即可备份当前全部工作流与系统设置。' : 'No snapshots yet. Click "Create Snapshot" to save a recovery point.' }}
+          </div>
+
+          <div v-else class="divide-y divide-[var(--tg-border)] rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)]/40 overflow-hidden">
+            <div
+              v-for="snap in snapshots"
+              :key="snap.id"
+              class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-[var(--tg-subtle)] transition-colors"
+            >
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="text-xs font-medium text-[var(--tg-text)] truncate">
+                    {{ snap.label || (locale === 'zh' ? '手动配置快照' : 'Manual Snapshot') }}
+                  </span>
+                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)]">
+                    {{ snap.id }}
+                  </span>
+                </div>
+                <div class="flex flex-wrap items-center gap-2.5 mt-1 text-[11px] text-[var(--tg-muted)]">
+                  <span class="font-mono">{{ formatSnapshotTime(snap.created_at) }}</span>
+                  <span>·</span>
+                  <span>{{ locale === 'zh' ? `工作流 ${snap.workflows_count}` : `${snap.workflows_count} workflows` }}</span>
+                  <span v-if="snap.sign_tasks_count > 0">· {{ locale === 'zh' ? `旧签到 ${snap.sign_tasks_count}` : `${snap.sign_tasks_count} legacy` }}</span>
+                  <span>· {{ formatBytes(snap.size_bytes) }}</span>
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  @click="handleRestoreSnapshot(snap)"
+                  :disabled="snapshotRestoringId === snap.id"
+                  class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] transition-colors disabled:opacity-50"
+                >
+                  <RotateCcw class="w-3 h-3" />
+                  <span>{{ snapshotRestoringId === snap.id ? (locale === 'zh' ? '回滚中...' : 'Restoring...') : (locale === 'zh' ? '一键回滚' : 'Restore') }}</span>
+                </button>
+                <button
+                  type="button"
+                  @click="handleDeleteSnapshot(snap)"
+                  :aria-label="locale === 'zh' ? '删除快照' : 'Delete snapshot'"
+                  class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
+                >
+                  <Trash2 class="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 

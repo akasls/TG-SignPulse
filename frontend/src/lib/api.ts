@@ -870,6 +870,32 @@ export const exportPointsLedgerCsv = async (token: string, accountName?: string)
   return res.blob();
 };
 
+export const exportTaskLogsCsv = async (
+  token: string,
+  options?: {
+    account_name?: string;
+    date?: string;
+    task_name?: string;
+    status_filter?: string;
+    limit?: number;
+  }
+): Promise<Blob> => {
+  const params = new URLSearchParams();
+  if (options?.limit) params.append("limit", String(options.limit));
+  if (options?.account_name) params.append("account_name", options.account_name);
+  if (options?.date) params.append("date", options.date);
+  if (options?.task_name) params.append("task_name", options.task_name);
+  if (options?.status_filter) params.append("status_filter", options.status_filter);
+  const q = params.toString();
+  const res = await fetch(`${API_BASE}/logs/tasks/export${q ? `?${q}` : ""}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  return res.blob();
+};
+
 // ============ 签到任务管理 ============
 
 export interface SignTaskChat {
@@ -2010,5 +2036,50 @@ export const muteWebChatDialog = (
       method: "POST",
       body: JSON.stringify(payload),
     },
+    token
+  );
+
+// ============ 配置快照与一键回滚 ============
+
+export interface ConfigSnapshotItem {
+  id: string;
+  label: string;
+  created_at: string;
+  size_bytes: number;
+  workflows_count: number;
+  sign_tasks_count: number;
+  monitor_tasks_count: number;
+}
+
+export const listConfigSnapshots = (token: string) =>
+  request<ConfigSnapshotItem[]>("/config/backups", {}, token);
+
+export const createConfigSnapshot = (token: string, label?: string) =>
+  request<ConfigSnapshotItem>(
+    "/config/backups",
+    {
+      method: "POST",
+      body: JSON.stringify({ label: label || "" }),
+    },
+    token
+  );
+
+export const restoreConfigSnapshot = (token: string, snapshotId: string) =>
+  request<{
+    signs_imported: number;
+    workflows_imported: number;
+    settings_imported: number;
+    errors: string[];
+    message: string;
+  }>(
+    `/config/backups/${encodeURIComponent(snapshotId)}/restore`,
+    { method: "POST" },
+    token
+  );
+
+export const deleteConfigSnapshot = (token: string, snapshotId: string) =>
+  request<{ success: boolean; message: string }>(
+    `/config/backups/${encodeURIComponent(snapshotId)}`,
+    { method: "DELETE" },
     token
   );

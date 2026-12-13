@@ -12,6 +12,7 @@ import {
   deleteLoginAuditLog,
   getPointsLedger,
   exportPointsLedgerCsv,
+  exportTaskLogsCsv,
   listAccounts,
   type PointsLedgerItem,
 } from '../lib/api'
@@ -174,6 +175,34 @@ const handleExportLedgerCsv = async () => {
   }
 }
 
+const handleExportTaskLogsCsv = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token || exportingCsv.value) return
+  exportingCsv.value = true
+  try {
+    const blob = await exportTaskLogsCsv(token, {
+      account_name: filterAccount.value || undefined,
+      date: filterDate.value || undefined,
+      task_name: filterTask.value.trim() || undefined,
+      status_filter: filterStatus.value || undefined,
+      limit: 500,
+    })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `tg-signpulse-task-logs-${new Date().toISOString().slice(0, 10)}.csv`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+    toast.success(locale.value === 'zh' ? '已导出任务执行日志 CSV' : 'Exported task logs CSV')
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '导出失败' : 'Export failed'))
+  } finally {
+    exportingCsv.value = false
+  }
+}
+
 const ledgerSummary = computed(() => {
   let totalSuccess = 0
   let maxStreak = 0
@@ -324,6 +353,16 @@ onMounted(() => {
         </button>
       </div>
       <div class="flex items-center gap-1.5">
+        <button
+          v-if="activeTab === 'tasks'"
+          type="button"
+          @click="handleExportTaskLogsCsv"
+          :disabled="exportingCsv"
+          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50"
+        >
+          <Download class="w-3.5 h-3.5" />
+          <span>{{ locale === 'zh' ? '导出 CSV' : 'Export CSV' }}</span>
+        </button>
         <button
           v-if="activeTab === 'ledger'"
           type="button"

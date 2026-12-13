@@ -6,6 +6,9 @@
 from __future__ import annotations
 
 import json
+import re
+import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -803,6 +806,133 @@ class ConfigService:
             return True
         except OSError:
             return False
+
+    # ============ 配置快照与一键回滚 ============
+
+    MAX_SNAPSHOTS = 10
+    _SNAPSHOT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,80}$")
+
+    def _get_backups_dir(self) -> Path:
+        backups_dir = self.workdir / "backups"
+        backups_dir.mkdir(parents=True, exist_ok=True)
+        return backups_dir
+
+    def _validate_snapshot_id(self, snapshot_id: str) -> str:
+        sid = str(snapshot_id or "").strip()
+        if not self._SNAPSHOT_ID_RE.match(sid):
+            raise ValueError("INVALID_SNAPSHOT_ID")
+        return sid
+
+    def _snapshot_file(self, snapshot_id: str) -> Path:
+        sid = self._validate_snapshot_id(snapshot_id)
+        backups_dir = self._get_backups_dir().resolve()
+        target = (backups_dir / f"{sid}.json").resolve()
+        if target.parent != backups_dir:
+            raise ValueError("INVALID_SNAPSHOT_ID")
+        return target
+
+    def list_config_snapshots(self) -> List[Dict[str, Any]]:
+        """列出本地配置快照（按时间倒序）"""
+        backups_dir = self._get_backups_dir()
+        items: List[Dict[str, Any]] = []
+        for path in backups_dir.glob("*.json"):
+            if not path.is_file():
+                continue
+            try:
+                stat = path.stat()
+                with open(path, "r", encoding="utf-8") as f:
+                    envelope = json.load(f)
+                if not isinstance(envelope, dict):
+                    continue
+                sid = str(envelope.get("id") or path.stem)
+                if not self._SNAPSHOT_ID_RE.match(sid):
+                    continue
+                items.append(
+                    {
+                        "id": sid,
+                        "label": str(envelope.get("label") or "").strip(),
+                        "created_at": str(
+                            envelope.get("created_at")
+                            or datetime.fromtimestamp(stat.st_mtime).isoformat()
+                        ),
+                        "size_bytes": int(stat.st_size),
+                        "workflows_count": int(envelope.get("workflows_count") or 0),
+                        "sign_tasks_count": int(envelope.get("sign_tasks_count") or 0),
+                        "monitor_tasks_count": int(envelope.get("monitor_tasks_count") or 0),
+                    }
+                )
+            except (OSError, json.JSONDecodeError, ValueError):
+                continue
+
+        items.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+        return items
+
+    def create_config_snapshot(self, label: str = "") -> Dict[str, Any]:
+        """创建配置快照并自动滚动清理超出上限的旧快照"""
+        now = datetime.now()
+        snapshot_id = f"snap_{now.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+        clean_label = str(label or "").strip()[:80]
+
+        raw_export = self.export_all_configs()
+        payload = json.loads(raw_export)
+        workflows_count = len(payload.get("workflows") or []) if isinstance(payload.get("workflows"), list) else 0
+        sign_tasks_count = len(payload.get("signs") or {}) if isinstance(payload.get("signs"), dict) else 0
+        monitor_tasks_count = len(payload.get("monitors") or {}) if isinstance(payload.get("monitors"), dict) else 0
+
+        envelope = {
+            "id": snapshot_id,
+            "label": clean_label,
+            "created_at": now.isoformat(),
+            "workflows_count": workflows_count,
+            "sign_tasks_count": sign_tasks_count,
+            "monitor_tasks_count": monitor_tasks_count,
+            "payload": payload,
+        }
+        target = self._snapshot_file(snapshot_id)
+        atomic_write_json(target, envelope, indent=2)
+        size_bytes = target.stat().st_size if target.exists() else 0
+
+        # Prune oldest snapshots beyond MAX_SNAPSHOTS
+        all_snaps = self.list_config_snapshots()
+        if len(all_snaps) > self.MAX_SNAPSHOTS:
+            for old in all_snaps[self.MAX_SNAPSHOTS :]:
+                try:
+                    old_path = self._snapshot_file(old["id"])
+                    if old_path.exists():
+                        old_path.unlink()
+                except Exception:
+                    pass
+
+        return {
+            "id": snapshot_id,
+            "label": clean_label,
+            "created_at": envelope["created_at"],
+            "size_bytes": int(size_bytes),
+            "workflows_count": workflows_count,
+            "sign_tasks_count": sign_tasks_count,
+            "monitor_tasks_count": monitor_tasks_count,
+        }
+
+    def restore_config_snapshot(self, snapshot_id: str) -> Dict[str, Any]:
+        """从指定快照恢复全部配置（覆写模式）"""
+        target = self._snapshot_file(snapshot_id)
+        if not target.exists():
+            raise FileNotFoundError("SNAPSHOT_NOT_FOUND")
+        with open(target, "r", encoding="utf-8") as f:
+            envelope = json.load(f)
+        payload = envelope.get("payload") if isinstance(envelope, dict) else None
+        if not isinstance(payload, dict):
+            raise ValueError("INVALID_SNAPSHOT_PAYLOAD")
+        raw_json = json.dumps(payload, ensure_ascii=False)
+        return self.import_all_configs(raw_json, overwrite=True)
+
+    def delete_config_snapshot(self, snapshot_id: str) -> bool:
+        """删除指定配置快照"""
+        target = self._snapshot_file(snapshot_id)
+        if not target.exists():
+            return False
+        target.unlink()
+        return True
 
 
 # 创建全局实例

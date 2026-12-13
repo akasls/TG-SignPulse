@@ -2301,3 +2301,116 @@ async def test_web_chat_quick_snippets_crud(tmp_path, monkeypatch):
     r_del = client.delete(f"/api/web-chat/snippets/{created['id']}", headers=headers)
     assert r_del.status_code == 200
     assert all(s["id"] != created["id"] for s in client.get("/api/web-chat/snippets", headers=headers).json())
+
+
+@pytest.mark.asyncio
+async def test_config_snapshots_rollback_security_and_task_logs_csv_export(tmp_path, monkeypatch):
+    from backend import scheduler as sched_mod
+    from backend.api.routes import logs as logs_route_mod
+    from backend.services import config as cfg_mod
+    from backend.services import keyword_monitor as km_mod
+    from backend.services import sign_tasks as st_mod
+    from backend.services import workflows as wf_mod
+
+    # 1. Isolate ConfigService & WorkflowService & SignTaskService
+    cfg_service = cfg_mod.ConfigService()
+    cfg_dir = tmp_path / "cfg_snap"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    cfg_service.workdir = cfg_dir
+    cfg_service.signs_dir = cfg_dir / "signs"
+    cfg_service.monitors_dir = cfg_dir / "monitors"
+    cfg_service.signs_dir.mkdir(parents=True, exist_ok=True)
+    cfg_service.monitors_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(cfg_mod, "_config_service", cfg_service)
+
+    wf_service = WorkflowService(ai_tools_factory=lambda: None)
+    wf_dir = tmp_path / "wf_snap"
+    wf_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: wf_dir)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    async def _noop_async(*_a, **_kw):
+        return None
+
+    monkeypatch.setattr(sched_mod, "sync_jobs", _noop_async)
+    monkeypatch.setattr(km_mod.get_keyword_monitor_service(), "restart_from_tasks", _noop_async)
+
+    class _FakeSignService:
+        _tasks_cache = None
+
+        def get_filtered_history_logs(self, **_kw):
+            return [
+                {
+                    "account_name": "acc_csv",
+                    "task_name": "=HYPERLINK(\"http://evil\",\"bad\")",
+                    "message": "+SUM(1,2)",
+                    "last_target_message": "@bot_reply",
+                    "success": True,
+                    "time": "2026-12-13T10:00:00",
+                    "flow_line_count": 2,
+                }
+            ]
+
+    fake_sign = _FakeSignService()
+    monkeypatch.setattr(st_mod, "get_sign_task_service", lambda: fake_sign)
+    monkeypatch.setattr(logs_route_mod, "get_sign_task_service", lambda: fake_sign)
+
+    client, headers = _FakeAuthFixture.build_client()
+
+    # 2. Seed workflow & global setting, then take a snapshot
+    wf = wf_service.create_workflow(
+        name="快照测试任务",
+        description="原始版本描述",
+        target_bots=["@snap_bot"],
+        steps=[{"type": "send_message", "text": "/checkin"}],
+    )
+    cfg_service.save_global_settings({"log_retention_days": 14})
+
+    r_create = client.post(
+        "/api/config/backups",
+        json={"label": "大改前备份"},
+        headers=headers,
+    )
+    assert r_create.status_code == 200
+    snap = r_create.json()
+    assert snap["label"] == "大改前备份"
+    assert snap["workflows_count"] == 1
+    assert snap["size_bytes"] > 0
+
+    # List snapshots
+    r_list = client.get("/api/config/backups", headers=headers)
+    assert r_list.status_code == 200
+    assert any(item["id"] == snap["id"] for item in r_list.json())
+
+    # 3. Mutate workflow & setting, then rollback
+    wf_service.update_workflow(wf["id"], description="改坏了的描述")
+    cfg_service.save_global_settings({"log_retention_days": 99})
+    assert wf_service.get_workflow(wf["id"])["description"] == "改坏了的描述"
+
+    r_restore = client.post(f"/api/config/backups/{snap['id']}/restore", headers=headers)
+    assert r_restore.status_code == 200
+    assert r_restore.json()["workflows_imported"] >= 1
+    assert wf_service.get_workflow(wf["id"])["description"] == "原始版本描述"
+    assert cfg_service.get_global_settings()["log_retention_days"] == 14
+
+    # 4. Path traversal & invalid snapshot ID rejection
+    r_bad = client.post("/api/config/backups/bad.id.evil/restore", headers=headers)
+    assert r_bad.status_code == 400
+    r_bad_del = client.delete("/api/config/backups/..evil..", headers=headers)
+    assert r_bad_del.status_code == 400
+
+    # 5. Delete snapshot & verify 404 afterwards
+    r_del = client.delete(f"/api/config/backups/{snap['id']}", headers=headers)
+    assert r_del.status_code == 200
+    r_del_again = client.delete(f"/api/config/backups/{snap['id']}", headers=headers)
+    assert r_del_again.status_code == 404
+
+    # 6. Task logs CSV export with UTF-8 BOM & formula-injection neutralization
+    r_csv = client.get("/api/logs/tasks/export?status_filter=success", headers=headers)
+    assert r_csv.status_code == 200
+    assert "text/csv" in r_csv.headers.get("content-type", "")
+    body = r_csv.content.decode("utf-8-sig")
+    assert "时间,账号,任务名称,结果,执行摘要,目标回复" in body
+    assert "'=HYPERLINK" in body
+    assert "'+SUM(1,2)" in body
+    assert "'@bot_reply" in body

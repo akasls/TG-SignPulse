@@ -231,6 +231,54 @@ def get_task_logs(
     ]
 
 
+@router.get("/tasks/export")
+def export_task_logs_csv(
+    limit: int = 500,
+    account_name: Optional[str] = None,
+    date: Optional[str] = None,
+    task_name: Optional[str] = None,
+    status_filter: Optional[str] = None,
+    current_user: User = Depends(get_current_user),
+):
+    """Export filtered task execution logs as Excel-compatible UTF-8 BOM CSV."""
+    items = get_task_logs(
+        limit=limit,
+        account_name=account_name,
+        date=date,
+        current_user=current_user,
+    )
+    if task_name:
+        needle = task_name.strip().lower()
+        items = [it for it in items if needle in it.task_name.lower()]
+    if status_filter == "success":
+        items = [it for it in items if it.success]
+    elif status_filter == "error":
+        items = [it for it in items if not it.success]
+
+    buf = io.StringIO()
+    buf.write("\ufeff")
+    writer = csv.writer(buf)
+    writer.writerow(["时间", "账号", "任务名称", "结果", "执行摘要", "目标回复"])
+    for it in items:
+        writer.writerow(
+            [
+                _csv_safe_cell(it.created_at),
+                _csv_safe_cell(it.account_name),
+                _csv_safe_cell(it.task_name),
+                "成功" if it.success else "失败",
+                _csv_safe_cell(it.message or it.summary or ""),
+                _csv_safe_cell(it.bot_message or ""),
+            ]
+        )
+
+    filename = f"tg-signpulse-task-logs-{datetime.now().strftime('%Y%m%d')}.csv"
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @router.get("/tasks/item", response_model=TaskHistoryLogDetailItem)
 def get_task_log_detail(
     account_name: str,

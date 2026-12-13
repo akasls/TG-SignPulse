@@ -887,3 +887,118 @@ def reset_telegram_config(current_user: User = Depends(get_current_user)):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to reset Telegram config: {str(e)}",
         )
+
+
+# ============ 配置快照与一键回滚 ============
+
+
+class ConfigSnapshotItem(BaseModel):
+    id: str
+    label: str = ""
+    created_at: str
+    size_bytes: int = 0
+    workflows_count: int = 0
+    sign_tasks_count: int = 0
+    monitor_tasks_count: int = 0
+
+
+class CreateSnapshotRequest(BaseModel):
+    label: Optional[str] = ""
+
+
+class DeleteSnapshotResponse(BaseModel):
+    success: bool
+    message: str
+
+
+@router.get("/backups", response_model=list[ConfigSnapshotItem])
+def list_config_backups(current_user: User = Depends(get_current_user)):
+    del current_user
+    try:
+        rows = get_config_service().list_config_snapshots()
+        return [ConfigSnapshotItem(**row) for row in rows]
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to list snapshots: {str(exc)}",
+        )
+
+
+@router.post("/backups", response_model=ConfigSnapshotItem)
+def create_config_backup(
+    request: Optional[CreateSnapshotRequest] = None,
+    current_user: User = Depends(get_current_user),
+):
+    del current_user
+    try:
+        label = request.label if request and request.label else ""
+        item = get_config_service().create_config_snapshot(label=label)
+        return ConfigSnapshotItem(**item)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to create snapshot: {str(exc)}",
+        )
+
+
+@router.post("/backups/{snapshot_id}/restore", response_model=ImportAllResponse)
+async def restore_config_backup(
+    snapshot_id: str,
+    current_user: User = Depends(get_current_user),
+):
+    del current_user
+    try:
+        result = get_config_service().restore_config_snapshot(snapshot_id)
+        from backend.scheduler import sync_jobs
+
+        _clear_sign_task_cache()
+        await sync_jobs()
+        try:
+            from backend.services.keyword_monitor import get_keyword_monitor_service
+
+            await get_keyword_monitor_service().restart_from_tasks()
+        except Exception:
+            pass
+
+        return ImportAllResponse(
+            signs_imported=int(result.get("signs_imported", 0)),
+            signs_skipped=int(result.get("signs_skipped", 0)),
+            monitors_imported=int(result.get("monitors_imported", 0)),
+            monitors_skipped=int(result.get("monitors_skipped", 0)),
+            workflows_imported=int(result.get("workflows_imported", 0)),
+            workflows_skipped=int(result.get("workflows_skipped", 0)),
+            settings_imported=int(result.get("settings_imported", 0)),
+            errors=[str(item) for item in result.get("errors", [])],
+            message=f"已回滚至快照 {snapshot_id}",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    except FileNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="SNAPSHOT_NOT_FOUND")
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to restore snapshot: {str(exc)}",
+        )
+
+
+@router.delete("/backups/{snapshot_id}", response_model=DeleteSnapshotResponse)
+def delete_config_backup(
+    snapshot_id: str,
+    current_user: User = Depends(get_current_user),
+):
+    del current_user
+    try:
+        ok = get_config_service().delete_config_snapshot(snapshot_id)
+        if not ok:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="SNAPSHOT_NOT_FOUND")
+        return DeleteSnapshotResponse(success=True, message=f"已删除快照 {snapshot_id}")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to delete snapshot: {str(exc)}",
+        )
