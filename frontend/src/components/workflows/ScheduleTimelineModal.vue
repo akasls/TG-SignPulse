@@ -2,6 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { CalendarClock, AlertTriangle, Shuffle, Clock, Sparkles, Loader2, RefreshCw } from 'lucide-vue-next'
 import Modal from '../Modal.vue'
+import CustomSelect from '../CustomSelect.vue'
 import {
   getWorkflowScheduleOverview,
   staggerWorkflowSchedules,
@@ -203,16 +204,18 @@ const selectItem = (id: string) => {
           </div>
         </div>
         <div class="flex items-center gap-2 shrink-0">
-          <select
-            v-model.number="gapMinutes"
-            :aria-label="locale === 'zh' ? '错峰间隔分钟' : 'Stagger interval'"
-            class="h-8 px-2.5 py-1 leading-normal rounded-xl text-xs bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none"
-          >
-            <option :value="5">{{ locale === 'zh' ? '间隔 5 分钟' : '5m gap' }}</option>
-            <option :value="10">{{ locale === 'zh' ? '间隔 10 分钟' : '10m gap' }}</option>
-            <option :value="15">{{ locale === 'zh' ? '间隔 15 分钟' : '15m gap' }}</option>
-            <option :value="30">{{ locale === 'zh' ? '间隔 30 分钟' : '30m gap' }}</option>
-          </select>
+          <CustomSelect
+            v-model="gapMinutes"
+            size="xs"
+            className="w-[116px]"
+            triggerClass="bg-[var(--tg-surface)]"
+            :options="[
+              { value: 5, label: locale === 'zh' ? '间隔 5 分钟' : '5m gap' },
+              { value: 10, label: locale === 'zh' ? '间隔 10 分钟' : '10m gap' },
+              { value: 15, label: locale === 'zh' ? '间隔 15 分钟' : '15m gap' },
+              { value: 30, label: locale === 'zh' ? '间隔 30 分钟' : '30m gap' },
+            ]"
+          />
           <button
             type="button"
             @click="handleStagger"

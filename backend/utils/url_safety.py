@@ -1,10 +1,11 @@
-"""Shared outbound URL SSRF validation and lightweight JSON path extractor."""
+"""Shared outbound URL SSRF validation, regex ReDoS guard, and lightweight JSON path extractor."""
 
 from __future__ import annotations
 
 import ipaddress
+import os
 import re
-from typing import Any
+from typing import Any, Optional
 from urllib.parse import urlparse
 
 _BLOCKED_METADATA_HOSTS = frozenset(
@@ -15,29 +16,119 @@ _BLOCKED_METADATA_HOSTS = frozenset(
         "100.100.100.200",
         "metadata.google.internal",
         "metadata.goog",
+        "metadata.azure.com",
     }
 )
 
 _SAFE_VAR_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,31}$")
 
+# Detects classic nested-quantifier ReDoS patterns like (a+)+, (.*)*, (\w+)+, (a|aa)+
+_REDOS_NESTED_QUANTIFIER_RE = re.compile(
+    r"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\s*\d+\s*,)"
+)
 
-def is_safe_outbound_url(url: str) -> bool:
-    """Validate that an outbound HTTP(S) URL does not target cloud metadata or link-local ranges."""
+
+def _parse_obfuscated_ip(host: str) -> Optional[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    """Parse standard IPv4/IPv6 as well as integer/hex/octal single-token IPv4 encodings."""
+    cleaned = host.strip("[]")
+    try:
+        ip = ipaddress.ip_address(cleaned)
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            return ip.ipv4_mapped
+        return ip
+    except ValueError:
+        pass
+
+    # Single-integer IPv4 bypasses e.g. http://2852039166/ or http://0xa9fea9fe/
+    try:
+        if cleaned.startswith("0x") or cleaned.startswith("0X"):
+            val = int(cleaned, 16)
+        elif cleaned.isdigit():
+            val = int(cleaned, 10)
+        elif cleaned.startswith("0") and all(c in "01234567" for c in cleaned):
+            val = int(cleaned, 8)
+        else:
+            val = -1
+        if 0 <= val <= 0xFFFFFFFF:
+            return ipaddress.IPv4Address(val)
+    except ValueError:
+        pass
+
+    # Dotted hex/octal IPv4 e.g. 0xa9.0xfe.0xa9.0xfe or 0251.0376.0251.0376
+    parts = cleaned.split(".")
+    if len(parts) == 4:
+        octets = []
+        for p in parts:
+            try:
+                if p.startswith(("0x", "0X")):
+                    num = int(p, 16)
+                elif len(p) > 1 and p.startswith("0") and all(c in "01234567" for c in p):
+                    num = int(p, 8)
+                elif p.isdigit():
+                    num = int(p, 10)
+                else:
+                    return None
+                if not (0 <= num <= 255):
+                    return None
+                octets.append(num)
+            except ValueError:
+                return None
+        return ipaddress.IPv4Address(bytes(octets))
+
+    return None
+
+
+def is_safe_outbound_url(url: str, *, block_private: Optional[bool] = None) -> bool:
+    """Validate that an outbound HTTP(S) URL does not target cloud metadata, link-local, or disallowed hosts."""
     url_str = str(url or "").strip()
+    if not url_str or len(url_str) > 2048:
+        return False
+    # Reject control chars / header injection payloads
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in url_str):
+        return False
+
     low = url_str.lower()
     if not (low.startswith("http://") or low.startswith("https://")):
         return False
+
     parsed = urlparse(url_str)
-    host = (parsed.hostname or "").strip().lower()
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
     if not host or host in _BLOCKED_METADATA_HOSTS:
         return False
-    try:
-        ip = ipaddress.ip_address(host)
-        if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+
+    strict_private = (
+        block_private
+        if block_private is not None
+        else os.getenv("APP_BLOCK_PRIVATE_WEBHOOKS", "").strip().lower() in ("1", "true", "yes")
+    )
+
+    if strict_private and (host == "localhost" or host.endswith(".localhost") or host.endswith(".internal")):
+        return False
+
+    ip = _parse_obfuscated_ip(host)
+    if ip is not None:
+        if str(ip) in _BLOCKED_METADATA_HOSTS:
             return False
-    except ValueError:
-        pass
+        if ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
+            return False
+        if strict_private and (ip.is_private or ip.is_loopback):
+            return False
+
     return True
+
+
+def validate_safe_regex(pattern: str, *, max_len: int = 300) -> str:
+    """Compile-check a user-supplied regex and reject obvious catastrophic-backtracking ReDoS patterns."""
+    text = str(pattern or "")
+    if len(text) > max_len:
+        raise ValueError(f"正则表达式长度不能超过 {max_len} 字符")
+    if _REDOS_NESTED_QUANTIFIER_RE.search(text):
+        raise ValueError("正则表达式包含可能导致性能卡死的嵌套量词（如 (a+)+），请简化写法")
+    try:
+        re.compile(text)
+    except re.error as exc:
+        raise ValueError(f"正则表达式语法有误: {exc}") from exc
+    return text
 
 
 def sanitize_var_name(name: Any, default: str = "") -> str:

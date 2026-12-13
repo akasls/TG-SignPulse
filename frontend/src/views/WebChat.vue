@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
+import CustomSelect from '../components/CustomSelect.vue'
 import {
   MessageSquare,
   Send,
@@ -1814,15 +1815,15 @@ onUnmounted(() => {
     <div class="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-[var(--tg-border)] bg-[var(--tg-surface)] shrink-0">
       <div class="flex items-center gap-2 min-w-0">
         <span class="text-xs text-[var(--tg-muted)] hidden sm:inline">{{ t('chat.selectAccount') }}:</span>
-        <select
+        <CustomSelect
           v-model="selectedAccount"
+          size="xs"
+          className="w-[156px] max-w-[180px]"
+          triggerClass="font-mono"
           :disabled="loadingAccounts || accounts.length === 0"
-          :aria-label="t('chat.selectAccount')"
-          class="py-1.5 px-2.5 rounded-xl text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc] max-w-[180px]"
-        >
-          <option v-if="accounts.length === 0" value="">{{ t('chat.noAccounts') }}</option>
-          <option v-for="acc in accounts" :key="acc" :value="acc">{{ acc }}</option>
-        </select>
+          :placeholder="t('chat.noAccounts')"
+          :options="accounts.map((acc) => ({ value: acc, label: acc }))"
+        />
 
         <span class="hidden md:inline-flex items-center gap-1.5 text-[11px] text-[var(--tg-muted)] font-mono">
           <span class="w-1.5 h-1.5 rounded-full" :class="connected ? 'bg-emerald-500' : 'bg-slate-400'"></span>

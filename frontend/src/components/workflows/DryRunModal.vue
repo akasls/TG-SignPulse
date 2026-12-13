@@ -10,6 +10,7 @@ import {
   Loader2,
 } from 'lucide-vue-next'
 import Modal from '../Modal.vue'
+import CustomSelect from '../CustomSelect.vue'
 import {
   dryRunWorkflow,
   type WorkflowDryRunResult,
@@ -117,13 +118,16 @@ watch(
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <span class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '模拟账号' : 'Account' }}</span>
-            <select
+            <CustomSelect
               v-model="selectedAccount"
-              class="py-1 px-2.5 rounded-xl text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
-            >
-              <option value="">{{ locale === 'zh' ? '自动选择' : 'Auto' }}</option>
-              <option v-for="acc in accounts" :key="acc" :value="acc">{{ acc }}</option>
-            </select>
+              size="xs"
+              className="w-[148px]"
+              triggerClass="font-mono"
+              :options="[
+                { value: '', label: locale === 'zh' ? '自动选择' : 'Auto' },
+                ...accounts.map((acc) => ({ value: acc, label: acc })),
+              ]"
+            />
           </div>
 
           <button

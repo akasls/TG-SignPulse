@@ -24,6 +24,7 @@ import {
   type StorageStatsResponse,
 } from '../lib/api'
 import { History, RotateCcw, Trash2, Archive, HardDrive, Sparkles } from 'lucide-vue-next'
+import CustomSelect from '../components/CustomSelect.vue'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
@@ -704,18 +705,19 @@ const handleImport = async (e: Event) => {
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 items-end">
                 <div class="space-y-1">
                   <label class="text-[11px] text-[var(--tg-muted)] block">{{ locale === 'zh' ? '平台报文预设' : 'Webhook Preset' }}</label>
-                  <select
+                  <CustomSelect
                     v-model="settings.notifyWebhookPreset"
-                    class="w-full h-9 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-2.5 text-xs outline-none focus:border-[#0088cc]"
-                  >
-                    <option value="custom">{{ locale === 'zh' ? '自定义 JSON ({title, body, url})' : 'Custom JSON' }}</option>
-                    <option value="serverchan">{{ locale === 'zh' ? 'Server酱 (title / desp)' : 'ServerChan' }}</option>
-                    <option value="pushplus">PushPlus (title / content)</option>
-                    <option value="ntfy">ntfy (HTTP Header + Text)</option>
-                    <option value="wecom">{{ locale === 'zh' ? '企业微信机器人 (Markdown)' : 'WeCom Bot' }}</option>
-                    <option value="feishu">{{ locale === 'zh' ? '飞书群机器人 (Text)' : 'Feishu Bot' }}</option>
-                    <option value="dingtalk">{{ locale === 'zh' ? '钉钉群机器人 (Text)' : 'DingTalk Bot' }}</option>
-                  </select>
+                    size="sm"
+                    :options="[
+                      { value: 'custom', label: locale === 'zh' ? '自定义 JSON ({title, body, url})' : 'Custom JSON' },
+                      { value: 'serverchan', label: locale === 'zh' ? 'Server酱 (title / desp)' : 'ServerChan' },
+                      { value: 'pushplus', label: 'PushPlus (title / content)' },
+                      { value: 'ntfy', label: 'ntfy (HTTP Header + Text)' },
+                      { value: 'wecom', label: locale === 'zh' ? '企业微信机器人 (Markdown)' : 'WeCom Bot' },
+                      { value: 'feishu', label: locale === 'zh' ? '飞书群机器人 (Text)' : 'Feishu Bot' },
+                      { value: 'dingtalk', label: locale === 'zh' ? '钉钉群机器人 (Text)' : 'DingTalk Bot' },
+                    ]"
+                  />
                 </div>
                 <p class="text-[10px] text-[var(--tg-muted)] pb-1">{{ locale === 'zh' ? '含 {title}/{body} 时发 GET，否则按所选平台格式发 POST。' : 'Uses GET for URL placeholders, otherwise formatted POST.' }}</p>
               </div>

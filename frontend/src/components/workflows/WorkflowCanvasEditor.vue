@@ -43,6 +43,7 @@ import {
 } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
 import MultiSelect from '../MultiSelect.vue'
+import CustomSelect from '../CustomSelect.vue'
 import ChatPickerModal from './ChatPickerModal.vue'
 import TargetChatDrawer from './TargetChatDrawer.vue'
 import MacrosLibraryModal from './MacrosLibraryModal.vue'
@@ -206,6 +207,16 @@ const drawerTarget = computed(() => {
   }
   return (targetBots.value[0] || targetBotInput.value || targetBot.value || '').trim()
 })
+
+const conditionBranchTargetOptions = computed(() => [
+  { value: '', label: locale.value === 'zh' ? '不跳转（结束或线性）' : 'None / Linear' },
+  ...orderedNodes.value
+    .filter((x) => x.id !== selectedNode.value?.id)
+    .map((nOpt, nIdx) => ({
+      value: nOpt.id,
+      label: `#${nIdx + 1} · ${t(`workflows.step.${nOpt.type}`)} (${nOpt.id})`,
+    })),
+])
 
 const handleAppendStepFromDrawer = (step: WorkflowStep) => {
   pushUndoSnapshot()
@@ -3073,14 +3084,15 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 <div class="grid grid-cols-2 gap-2">
                   <div class="space-y-1">
                     <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '匹配模式' : 'Match Mode' }}</label>
-                    <select
+                    <CustomSelect
                       v-model="monitorConfig.match_mode"
-                      class="w-full h-8 px-2 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
-                    >
-                      <option value="contains">{{ locale === 'zh' ? '包含匹配' : 'Contains' }}</option>
-                      <option value="exact">{{ locale === 'zh' ? '精确匹配' : 'Exact' }}</option>
-                      <option value="regex">{{ locale === 'zh' ? '正则匹配' : 'Regex' }}</option>
-                    </select>
+                      size="xs"
+                      :options="[
+                        { value: 'contains', label: locale === 'zh' ? '包含匹配' : 'Contains' },
+                        { value: 'exact', label: locale === 'zh' ? '精确匹配' : 'Exact' },
+                        { value: 'regex', label: locale === 'zh' ? '正则匹配' : 'Regex' },
+                      ]"
+                    />
                   </div>
                   <div class="space-y-1">
                     <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '冷却时间 (秒)' : 'Cooldown (s)' }}</label>
@@ -3395,28 +3407,30 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
                 <div class="space-y-1 pt-1">
                   <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '定时失败自动补跑（仅补跑失败账号 1 次）' : 'Auto-retry failed accounts once' }}</label>
-                  <select
-                    v-model.number="retryFailedAfterMinutes"
-                    class="w-full h-8 px-2 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
-                  >
-                    <option :value="0">{{ locale === 'zh' ? '关闭自动补跑' : 'Off' }}</option>
-                    <option :value="10">{{ locale === 'zh' ? '10 分钟后补跑 1 次' : 'Retry after 10 min' }}</option>
-                    <option :value="15">{{ locale === 'zh' ? '15 分钟后补跑 1 次' : 'Retry after 15 min' }}</option>
-                    <option :value="30">{{ locale === 'zh' ? '30 分钟后补跑 1 次' : 'Retry after 30 min' }}</option>
-                  </select>
+                  <CustomSelect
+                    v-model="retryFailedAfterMinutes"
+                    size="xs"
+                    :options="[
+                      { value: 0, label: locale === 'zh' ? '关闭自动补跑' : 'Off' },
+                      { value: 10, label: locale === 'zh' ? '10 分钟后补跑 1 次' : 'Retry after 10 min' },
+                      { value: 15, label: locale === 'zh' ? '15 分钟后补跑 1 次' : 'Retry after 15 min' },
+                      { value: 30, label: locale === 'zh' ? '30 分钟后补跑 1 次' : 'Retry after 30 min' },
+                    ]"
+                  />
                 </div>
 
                 <div class="space-y-1 pt-1">
                   <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '连续失败自动熔断暂停（防风控）' : 'Circuit Breaker (Auto-Pause)' }}</label>
-                  <select
-                    v-model.number="maxConsecutiveFailures"
-                    class="w-full h-8 px-2 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
-                  >
-                    <option :value="0">{{ locale === 'zh' ? '关闭熔断' : 'Off' }}</option>
-                    <option :value="2">{{ locale === 'zh' ? '连续失败 2 次自动暂停' : 'Auto-pause after 2 fails' }}</option>
-                    <option :value="3">{{ locale === 'zh' ? '连续失败 3 次自动暂停' : 'Auto-pause after 3 fails' }}</option>
-                    <option :value="5">{{ locale === 'zh' ? '连续失败 5 次自动暂停' : 'Auto-pause after 5 fails' }}</option>
-                  </select>
+                  <CustomSelect
+                    v-model="maxConsecutiveFailures"
+                    size="xs"
+                    :options="[
+                      { value: 0, label: locale === 'zh' ? '关闭熔断' : 'Off' },
+                      { value: 2, label: locale === 'zh' ? '连续失败 2 次自动暂停' : 'Auto-pause after 2 fails' },
+                      { value: 3, label: locale === 'zh' ? '连续失败 3 次自动暂停' : 'Auto-pause after 3 fails' },
+                      { value: 5, label: locale === 'zh' ? '连续失败 5 次自动暂停' : 'Auto-pause after 5 fails' },
+                    ]"
+                  />
                 </div>
               </div>
 
@@ -3547,14 +3561,14 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 <div class="flex flex-wrap items-center justify-between gap-1.5">
                   <label class="text-xs font-medium text-[var(--tg-muted)]">{{ t('workflows.field.buttonText') }}</label>
                   <div class="flex items-center gap-1 ml-auto">
-                    <select
+                    <CustomSelect
                       v-if="showInspectTargetSelector"
                       v-model="inspectTargetChoice"
-                      class="h-6 max-w-[108px] px-1.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
-                      :title="locale === 'zh' ? '选择要读取哪个目标的按钮' : 'Target to inspect'"
-                    >
-                      <option v-for="tb in targetBots" :key="`icb_${tb}`" :value="tb">{{ formatTargetChip(tb) }}</option>
-                    </select>
+                      size="xs"
+                      className="w-[108px]"
+                      triggerClass="!h-6 !px-1.5 !rounded-lg !text-[10px] font-mono"
+                      :options="targetBots.map((tb) => ({ value: tb, label: formatTargetChip(tb) }))"
+                    />
                     <button
                       type="button"
                       @click="handleInspectTarget"
@@ -3833,14 +3847,14 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               <div class="flex items-center justify-between gap-2">
                 <span class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '不确定机器人回复文案？可读取参考' : 'Preview recent bot replies' }}</span>
                 <div class="flex items-center gap-1 shrink-0">
-                  <select
+                  <CustomSelect
                     v-if="showInspectTargetSelector"
                     v-model="inspectTargetChoice"
-                    class="h-6 max-w-[96px] px-1.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
-                    :title="locale === 'zh' ? '选择要读取哪个目标的回复' : 'Target to inspect'"
-                  >
-                    <option v-for="tb in targetBots" :key="`icr_${tb}`" :value="tb">{{ formatTargetChip(tb) }}</option>
-                  </select>
+                    size="xs"
+                    className="w-[96px]"
+                    triggerClass="!h-6 !px-1.5 !rounded-lg !text-[10px] font-mono"
+                    :options="targetBots.map((tb) => ({ value: tb, label: formatTargetChip(tb) }))"
+                  />
                   <button
                     type="button"
                     @click="handleInspectTarget"
@@ -4009,16 +4023,18 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               <div class="grid grid-cols-[92px_1fr] gap-2 items-end">
                 <div class="space-y-1">
                   <label class="text-xs font-medium text-[var(--tg-muted)] block">{{ locale === 'zh' ? '方法' : 'Method' }}</label>
-                  <select
+                  <CustomSelect
                     v-model="selectedNode.method"
-                    class="w-full h-9 px-2 py-1 text-xs font-mono leading-normal rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
-                  >
-                    <option value="POST">POST</option>
-                    <option value="GET">GET</option>
-                    <option value="PUT">PUT</option>
-                    <option value="PATCH">PATCH</option>
-                    <option value="DELETE">DELETE</option>
-                  </select>
+                    size="sm"
+                    triggerClass="font-mono"
+                    :options="[
+                      { value: 'POST', label: 'POST' },
+                      { value: 'GET', label: 'GET' },
+                      { value: 'PUT', label: 'PUT' },
+                      { value: 'PATCH', label: 'PATCH' },
+                      { value: 'DELETE', label: 'DELETE' },
+                    ]"
+                  />
                 </div>
                 <div class="space-y-1">
                   <label class="text-xs font-medium text-[var(--tg-muted)] block">URL</label>
@@ -4131,13 +4147,14 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               </div>
               <div class="space-y-1.5">
                 <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '转发方式' : 'Forward Mode' }}</label>
-                <select
+                <CustomSelect
                   v-model="selectedNode.mode"
-                  class="w-full h-9 px-2.5 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
-                >
-                  <option value="forward">{{ locale === 'zh' ? '原样转发（保留原来源）' : 'Forward (keep source)' }}</option>
-                  <option value="copy">{{ locale === 'zh' ? '无来源复制发送（支持自定义前缀）' : 'Copy without forward header' }}</option>
-                </select>
+                  size="sm"
+                  :options="[
+                    { value: 'forward', label: locale === 'zh' ? '原样转发（保留原来源）' : 'Forward (keep source)' },
+                    { value: 'copy', label: locale === 'zh' ? '无来源复制发送（支持自定义前缀）' : 'Copy without forward header' },
+                  ]"
+                />
               </div>
               <div v-if="selectedNode.mode === 'copy'" class="space-y-1.5">
                 <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '自定义前缀（选填）' : 'Prefix (Optional)' }}</label>
@@ -4167,15 +4184,16 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               </p>
               <div class="space-y-1.5">
                 <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '推送渠道' : 'Channel' }}</label>
-                <select
+                <CustomSelect
                   v-model="selectedNode.channel"
-                  class="w-full h-9 px-2.5 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
-                >
-                  <option value="default">{{ locale === 'zh' ? '跟随系统默认渠道' : 'System Default' }}</option>
-                  <option value="telegram">Telegram Bot</option>
-                  <option value="bark">Bark</option>
-                  <option value="webhook">Webhook</option>
-                </select>
+                  size="sm"
+                  :options="[
+                    { value: 'default', label: locale === 'zh' ? '跟随系统默认渠道' : 'System Default' },
+                    { value: 'telegram', label: 'Telegram Bot' },
+                    { value: 'bark', label: 'Bark' },
+                    { value: 'webhook', label: 'Webhook' },
+                  ]"
+                />
               </div>
               <div class="space-y-1.5">
                 <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '通知标题' : 'Title' }}</label>
@@ -4266,14 +4284,15 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               </div>
               <div class="space-y-1.5">
                 <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? 'AI 结果输出方式' : 'Output Action' }}</label>
-                <select
+                <CustomSelect
                   v-model="selectedNode.action"
-                  class="w-full h-9 px-2.5 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
-                >
-                  <option value="push">{{ locale === 'zh' ? '推送到通知中心' : 'Push Notification' }}</option>
-                  <option value="forward">{{ locale === 'zh' ? '发送到指定会话/收藏夹' : 'Send to Target Chat' }}</option>
-                  <option value="reply">{{ locale === 'zh' ? '直接回复到当前会话' : 'Reply in Current Chat' }}</option>
-                </select>
+                  size="sm"
+                  :options="[
+                    { value: 'push', label: locale === 'zh' ? '推送到通知中心' : 'Push Notification' },
+                    { value: 'forward', label: locale === 'zh' ? '发送到指定会话/收藏夹' : 'Send to Target Chat' },
+                    { value: 'reply', label: locale === 'zh' ? '直接回复到当前会话' : 'Reply in Current Chat' },
+                  ]"
+                />
               </div>
               <div v-if="selectedNode.action === 'forward'" class="space-y-1.5">
                 <div class="flex items-center justify-between gap-2">
@@ -4306,14 +4325,15 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               </p>
               <div class="space-y-1.5">
                 <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '判断方式' : 'Operator' }}</label>
-                <select
+                <CustomSelect
                   v-model="selectedNode.operator"
-                  class="w-full h-9 px-2.5 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
-                >
-                  <option value="contains">{{ locale === 'zh' ? '包含以下任意关键词' : 'Contains any keyword' }}</option>
-                  <option value="not_contains">{{ locale === 'zh' ? '不包含以下关键词' : 'Does not contain' }}</option>
-                  <option value="regex">{{ locale === 'zh' ? '匹配正则表达式' : 'Matches regex' }}</option>
-                </select>
+                  size="sm"
+                  :options="[
+                    { value: 'contains', label: locale === 'zh' ? '包含以下任意关键词' : 'Contains any keyword' },
+                    { value: 'not_contains', label: locale === 'zh' ? '不包含以下关键词' : 'Does not contain' },
+                    { value: 'regex', label: locale === 'zh' ? '匹配正则表达式' : 'Matches regex' },
+                  ]"
+                />
               </div>
               <div class="space-y-1.5">
                 <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '判断关键词（逗号或换行分隔）' : 'Keywords' }}</label>
@@ -4326,13 +4346,14 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               </div>
               <div class="space-y-1.5">
                 <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '条件满足时动作（默认线性模式）' : 'When Matched (Linear)' }}</label>
-                <select
+                <CustomSelect
                   v-model="selectedNode.on_match"
-                  class="w-full h-9 px-2.5 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
-                >
-                  <option value="stop_success">{{ locale === 'zh' ? '跳过后续节点，直接标记成功结束' : 'Skip remaining steps & finish OK' }}</option>
-                  <option value="continue">{{ locale === 'zh' ? '继续执行后续节点（不满足则跳过）' : 'Continue only when matched' }}</option>
-                </select>
+                  size="sm"
+                  :options="[
+                    { value: 'stop_success', label: locale === 'zh' ? '跳过后续节点，直接标记成功结束' : 'Skip remaining steps & finish OK' },
+                    { value: 'continue', label: locale === 'zh' ? '继续执行后续节点（不满足则跳过）' : 'Continue only when matched' },
+                  ]"
+                />
               </div>
               <div class="p-3 rounded-xl bg-[var(--tg-subtle)]/75 border border-[var(--tg-border)] space-y-2.5">
                 <div class="text-[11px] font-semibold text-[var(--tg-text)]">
@@ -4342,39 +4363,25 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   <label class="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium block">
                     ✓ {{ locale === 'zh' ? '条件满足 (True) 跳转至节点' : 'If True → Jump to Step' }}
                   </label>
-                  <select
-                    :value="selectedNode.true_step_id || ''"
-                    @change="selectedNode.true_step_id = ($event.target as HTMLSelectElement).value"
-                    class="w-full h-8 px-2 text-xs rounded-xl border border-emerald-500/30 bg-[var(--tg-surface)] text-[var(--tg-text)] outline-none focus:border-emerald-500"
-                  >
-                    <option value="">{{ locale === 'zh' ? '不跳转（结束或线性）' : 'None / Linear' }}</option>
-                    <option
-                      v-for="(nOpt, nIdx) in orderedNodes.filter((x) => x.id !== selectedNode?.id)"
-                      :key="`bt_${nOpt.id}`"
-                      :value="nOpt.id"
-                    >
-                      #{{ nIdx + 1 }} · {{ t(`workflows.step.${nOpt.type}`) }} ({{ nOpt.id }})
-                    </option>
-                  </select>
+                  <CustomSelect
+                    :modelValue="selectedNode.true_step_id || ''"
+                    @update:modelValue="selectedNode.true_step_id = String($event)"
+                    size="xs"
+                    triggerClass="!border-emerald-500/35 !bg-[var(--tg-surface)] focus:!border-emerald-500"
+                    :options="conditionBranchTargetOptions"
+                  />
                 </div>
                 <div class="space-y-1">
                   <label class="text-[11px] text-rose-600 dark:text-rose-400 font-medium block">
                     × {{ locale === 'zh' ? '条件不满足 (False) 跳转至节点' : 'If False → Jump to Step' }}
                   </label>
-                  <select
-                    :value="selectedNode.false_step_id || ''"
-                    @change="selectedNode.false_step_id = ($event.target as HTMLSelectElement).value"
-                    class="w-full h-8 px-2 text-xs rounded-xl border border-rose-500/30 bg-[var(--tg-surface)] text-[var(--tg-text)] outline-none focus:border-rose-500"
-                  >
-                    <option value="">{{ locale === 'zh' ? '不跳转（结束或线性）' : 'None / Linear' }}</option>
-                    <option
-                      v-for="(nOpt, nIdx) in orderedNodes.filter((x) => x.id !== selectedNode?.id)"
-                      :key="`bf_${nOpt.id}`"
-                      :value="nOpt.id"
-                    >
-                      #{{ nIdx + 1 }} · {{ t(`workflows.step.${nOpt.type}`) }} ({{ nOpt.id }})
-                    </option>
-                  </select>
+                  <CustomSelect
+                    :modelValue="selectedNode.false_step_id || ''"
+                    @update:modelValue="selectedNode.false_step_id = String($event)"
+                    size="xs"
+                    triggerClass="!border-rose-500/35 !bg-[var(--tg-surface)] focus:!border-rose-500"
+                    :options="conditionBranchTargetOptions"
+                  />
                 </div>
               </div>
             </template>
@@ -4457,25 +4464,30 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               <div class="grid grid-cols-2 gap-2">
                 <div class="space-y-1">
                   <label class="text-[11px] text-[var(--tg-muted)] block">{{ locale === 'zh' ? '失败重试次数' : 'Retries' }}</label>
-                  <select
-                    v-model.number="selectedNode.retry_count"
-                    class="w-full h-8 px-2 text-xs font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
-                  >
-                    <option :value="0">0</option>
-                    <option :value="1">1</option>
-                    <option :value="2">2</option>
-                    <option :value="3">3</option>
-                  </select>
+                  <CustomSelect
+                    :modelValue="selectedNode.retry_count ?? 0"
+                    @update:modelValue="selectedNode.retry_count = Number($event)"
+                    size="xs"
+                    triggerClass="font-mono"
+                    :options="[
+                      { value: 0, label: '0' },
+                      { value: 1, label: '1' },
+                      { value: 2, label: '2' },
+                      { value: 3, label: '3' },
+                    ]"
+                  />
                 </div>
                 <div class="space-y-1">
                   <label class="text-[11px] text-[var(--tg-muted)] block">{{ locale === 'zh' ? '失败处理' : 'On Error' }}</label>
-                  <select
-                    v-model="selectedNode.on_error"
-                    class="w-full h-8 px-2 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
-                  >
-                    <option value="stop">{{ locale === 'zh' ? '中止任务' : 'Stop' }}</option>
-                    <option value="continue">{{ locale === 'zh' ? '忽略并继续' : 'Continue' }}</option>
-                  </select>
+                  <CustomSelect
+                    :modelValue="selectedNode.on_error || 'stop'"
+                    @update:modelValue="selectedNode.on_error = ($event as 'stop' | 'continue')"
+                    size="xs"
+                    :options="[
+                      { value: 'stop', label: locale === 'zh' ? '中止任务' : 'Stop' },
+                      { value: 'continue', label: locale === 'zh' ? '忽略并继续' : 'Continue' },
+                    ]"
+                  />
                 </div>
               </div>
 

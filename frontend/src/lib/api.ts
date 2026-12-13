@@ -2,6 +2,10 @@ import type { Task, TaskLog, TokenResponse } from "./types";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "/api";
 
+// Coalesce concurrent identical GET requests (e.g. multiple components mounting at once)
+// while keeping every sequential call fresh (entry is removed immediately on settle).
+const inFlightGetRequests = new Map<string, Promise<any>>();
+
 const toRecord = (headers?: HeadersInit): Record<string, string> => {
   if (!headers) return {};
   if (headers instanceof Headers) {
@@ -13,7 +17,7 @@ const toRecord = (headers?: HeadersInit): Record<string, string> => {
   return headers as Record<string, string>;
 };
 
-async function request<T>(
+async function executeRequest<T>(
   path: string,
   options: RequestInit = {},
   token?: string | null
@@ -84,6 +88,28 @@ async function request<T>(
     return {} as T;
   }
   return res.json();
+}
+
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+  token?: string | null
+): Promise<T> {
+  const method = (options.method || "GET").toUpperCase();
+  const canDedupe = method === "GET" && !options.signal && !options.body;
+  if (!canDedupe) {
+    return executeRequest<T>(path, options, token);
+  }
+  const key = `${path}::${token || ""}`;
+  const existing = inFlightGetRequests.get(key);
+  if (existing) {
+    return existing as Promise<T>;
+  }
+  const promise = executeRequest<T>(path, options, token).finally(() => {
+    inFlightGetRequests.delete(key);
+  });
+  inFlightGetRequests.set(key, promise);
+  return promise;
 }
 
 // ============ 认证 ============

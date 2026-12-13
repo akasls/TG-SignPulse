@@ -139,3 +139,27 @@ def prune_indexed_workflow_history(retention_days: int = 7) -> int:
     except Exception as exc:
         logger.debug("SQLite workflow history prune skipped: %s", exc)
         return 0
+
+
+def delete_indexed_workflow_history(workflow_id: str) -> int:
+    """Delete all indexed workflow_run_history rows belonging to a deleted workflow."""
+    try:
+        from backend.core.database import get_session_local
+        from backend.models.workflow_history import WorkflowRunHistory
+
+        session_factory = get_session_local()
+    except Exception:
+        return 0
+
+    try:
+        with session_factory() as db:
+            deleted = (
+                db.query(WorkflowRunHistory)
+                .filter(WorkflowRunHistory.workflow_id == str(workflow_id or "")[:64])
+                .delete(synchronize_session=False)
+            )
+            db.commit()
+            return int(deleted or 0)
+    except Exception as exc:
+        logger.debug("SQLite workflow history delete skipped: %s", exc)
+        return 0

@@ -3674,6 +3674,171 @@ async def test_multichannel_push_presets_cooldown_control_bot_and_sqlite_history
     eng.dispose()
 
 
+def test_security_performance_and_workflow_logic_hardening(tmp_path, monkeypatch):
+    """Verify SSRF bypass defense, ReDoS guard, webhook rate-limit/409/413, duplicate remap, mtime cache & headers."""
+    from types import SimpleNamespace
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from backend.api.routes import auth as auth_route
+    from backend.api.routes import workflows as wf_route
+    from backend.core import database as db_mod
+    from backend.core.database import Base
+    from backend.core.rate_limit import get_rate_limiter
+    from backend.services.workflow_modules.history_index import (
+        index_workflow_run_entry,
+        query_indexed_workflow_history,
+    )
+    from backend.services.workflows import WorkflowService
+    from backend.utils.url_safety import is_safe_outbound_url, validate_safe_regex
+
+    # 1. SSRF obfuscated metadata IP & strict private-network block
+    assert is_safe_outbound_url("http://[::ffff:169.254.169.254]/latest/") is False
+    assert is_safe_outbound_url("http://2852039166/latest/") is False
+    assert is_safe_outbound_url("http://0xa9fea9fe/latest/") is False
+    assert is_safe_outbound_url("http://0251.0376.0251.0376/") is False
+    assert is_safe_outbound_url("https://example.com/ok\r\nX-Inject: 1") is False
+    assert is_safe_outbound_url("http://127.0.0.1:8080/hook", block_private=True) is False
+    assert is_safe_outbound_url("http://10.0.0.5/hook", block_private=True) is False
+    assert is_safe_outbound_url("http://localhost:8080/hook", block_private=True) is False
+    assert is_safe_outbound_url("https://api.example.com/hook", block_private=True) is True
+
+    # 2. ReDoS guard rejects catastrophic nested quantifiers while allowing normal regexes
+    assert validate_safe_regex(r"积分\s*[:：]\s*(\d+)") == r"积分\s*[:：]\s*(\d+)"
+    with pytest.raises(ValueError, match="嵌套量词"):
+        validate_safe_regex(r"(a+)+$")
+    with pytest.raises(ValueError, match="长度不能超过"):
+        validate_safe_regex("a" * 301)
+
+    # 3. Audit IP resolver ignores spoofed X-Forwarded-For from untrusted public peer
+    fake_public_req = SimpleNamespace(
+        client=SimpleNamespace(host="203.0.113.9"),
+        headers={"x-forwarded-for": "1.2.3.4", "x-real-ip": "5.6.7.8"},
+    )
+    assert auth_route._resolve_request_ip(fake_public_req) == "203.0.113.9"
+
+    # 4. Workflow duplicate_workflow remaps dual-branch IDs, keeps new fields, strips webhook secret
+    wf_service = WorkflowService()
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: tmp_path / "workflows")
+    monkeypatch.setattr(wf_route, "get_workflow_service", lambda: wf_service)
+    (tmp_path / "workflows").mkdir(parents=True, exist_ok=True)
+
+    eng = create_engine(f"sqlite:///{tmp_path / 'hardening.db'}")
+    Base.metadata.create_all(bind=eng)
+    sess_local = sessionmaker(bind=eng)
+    monkeypatch.setattr(db_mod, "get_session_local", lambda: sess_local)
+
+    src = wf_service.create_workflow(
+        name="双分支定时任务",
+        target_bot="@demo_bot",
+        trigger_mode="interval",
+        interval_minutes=45,
+        quiet_hours="23:00-07:00",
+        daily_times=["08:00", "20:00"],
+        max_consecutive_failures=3,
+        webhook_enabled=True,
+        steps=[
+            {"id": "s_cond", "type": "condition", "operator": "contains", "keywords": "已签到", "true_step_id": "s_ok", "false_step_id": "s_go"},
+            {"id": "s_ok", "type": "send_message", "text": "/status"},
+            {"id": "s_go", "type": "send_message", "text": "/checkin"},
+        ],
+    )
+    dup = wf_service.duplicate_workflow(src["id"])
+    assert dup is not None
+    assert dup["interval_minutes"] == 45
+    assert dup["quiet_hours"] == "23:00-07:00"
+    assert dup["max_consecutive_failures"] == 3
+    assert dup["webhook_enabled"] is False
+    assert dup["webhook_secret"] == ""
+    dup_steps = {s["id"]: s for s in dup["steps"]}
+    dup_cond = next(s for s in dup["steps"] if s["type"] == "condition")
+    assert dup_cond["id"] != "s_cond"
+    assert dup_cond["true_step_id"] in dup_steps and dup_cond["true_step_id"] != "s_ok"
+    assert dup_cond["false_step_id"] in dup_steps and dup_cond["false_step_id"] != "s_go"
+
+    # export_workflows never leaks webhook_secret
+    exported = wf_service.export_workflows()
+    assert all("webhook_secret" not in item for item in exported)
+
+    # 5. validate_workflow_health detects self-loop & missing branch targets
+    bad_wf = wf_service.create_workflow(
+        name="异常分支检查",
+        target_bot="@demo_bot",
+        steps=[
+            {"id": "c1", "type": "condition", "operator": "contains", "keywords": "ok", "true_step_id": "c1", "false_step_id": "missing_node"},
+        ],
+    )
+    health = wf_service.validate_workflow_health(bad_wf["id"])
+    assert health is not None
+    assert health["ok"] is False
+    titles = [c["title"] for c in health["checks"]]
+    assert any("指向自身" in t for t in titles)
+    assert any("目标不存在或已禁用" in t for t in titles)
+
+    # 6. mtime+size store cache & history summary cache + delete_workflow cleans SQLite index
+    first_list = wf_service.list_workflows()
+    assert wf_service._store_cache_sig is not None
+    sig_before = wf_service._store_cache_sig
+    second_list = wf_service.list_workflows()
+    assert len(second_list) == len(first_list)
+    assert wf_service._store_cache_sig == sig_before
+
+    wf_service._save_history_entry(
+        src["id"],
+        {
+            "run_id": "r_del_1",
+            "state": "finished",
+            "success": True,
+            "total_accounts": 1,
+            "success_count": 1,
+            "failed_count": 0,
+            "account_results": [{"account_name": "a1", "status": "success", "extracted": "ok", "error": ""}],
+        },
+    )
+    assert wf_service._get_latest_history_summary(src["id"])["run_id"] == "r_del_1"
+    assert src["id"] in wf_service._latest_history_cache
+    assert len(query_indexed_workflow_history(workflow_id=src["id"])) == 1
+
+    # 7. Webhook security: disabled -> 409, oversized -> 413, brute force -> 429, security headers present
+    client, _headers = _FakeAuthFixture.build_client()
+    get_rate_limiter().reset_all()
+
+    r_health = client.get("/health")
+    assert r_health.status_code == 200
+    assert r_health.headers.get("x-content-type-options") == "nosniff"
+    assert r_health.headers.get("x-frame-options") == "DENY"
+    assert "camera=()" in (r_health.headers.get("permissions-policy") or "")
+    assert r_health.headers.get("cross-origin-opener-policy") == "same-origin"
+
+    # Disable src -> valid webhook must return 409 Conflict
+    wf_service.update_workflow(src["id"], enabled=False)
+    r_disabled = client.post(f"/api/workflows/webhook/{src['id']}/{src['webhook_secret']}", json={"k": "v"})
+    assert r_disabled.status_code == 409
+
+    # Oversized payload (> 64KB) -> 413
+    wf_service.update_workflow(src["id"], enabled=True)
+    r_big = client.post(
+        f"/api/workflows/webhook/{src['id']}/{src['webhook_secret']}",
+        json={"blob": "x" * 70000},
+    )
+    assert r_big.status_code == 413
+
+    # Brute-forcing wrong secret > 10 times triggers 429
+    statuses = [
+        client.post(f"/api/workflows/webhook/{src['id']}/bad_secret_{i}").status_code
+        for i in range(11)
+    ]
+    assert statuses[:10] == [403] * 10
+    assert statuses[10] == 429
+
+    # Deleting workflow removes both JSON cache and SQLite indexed history rows
+    assert wf_service.delete_workflow(src["id"]) is True
+    assert src["id"] not in wf_service._latest_history_cache
+    assert query_indexed_workflow_history(workflow_id=src["id"]) == []
+    eng.dispose()
+
+
+
 
 
 

@@ -13,6 +13,7 @@ Telegram 自动化工作流服务层
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import os
@@ -54,6 +55,7 @@ from backend.utils.tg_session import (
     set_account_status,
 )
 from backend.services.workflow_modules.history_index import (
+    delete_indexed_workflow_history,
     index_workflow_run_entry,
     prune_indexed_workflow_history,
 )
@@ -74,6 +76,7 @@ from backend.utils.url_safety import (
     extract_json_path,
     is_safe_outbound_url,
     sanitize_var_name,
+    validate_safe_regex,
 )
 from tg_signer.async_utils import create_logged_task
 from tg_signer.core import get_client
@@ -240,9 +243,9 @@ def normalize_monitor_config(
     if match_mode == "regex" and keywords:
         for pattern in _split_lines_or_commas(keywords, split_commas=False):
             try:
-                re.compile(pattern)
-            except re.error as exc:
-                raise ValueError(f"监控关键词正则语法无效「{pattern}」: {exc}") from exc
+                validate_safe_regex(pattern)
+            except ValueError as exc:
+                raise ValueError(f"监控关键词正则无效「{pattern}」: {exc}") from exc
 
     try:
         cooldown = max(0, min(int(cfg.get("cooldown_seconds", 3) or 0), 3600))
@@ -825,9 +828,9 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
         extract_regex = str(step.get("extract_regex") or "").strip()
         if extract_regex:
             try:
-                re.compile(extract_regex)
-            except re.error as exc:
-                raise ValueError(f"「验证结果」提取正则语法无效: {exc}") from exc
+                validate_safe_regex(extract_regex)
+            except ValueError as exc:
+                raise ValueError(f"「验证结果」提取正则无效: {exc}") from exc
         base.update(
             {
                 "target": target,
@@ -958,9 +961,9 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
         if operator == "regex" and keywords:
             for pat in _split_lines_or_commas(keywords, split_commas=False):
                 try:
-                    re.compile(pat)
-                except re.error as exc:
-                    raise ValueError(f"「条件判断」正则语法无效「{pat}」: {exc}") from exc
+                    validate_safe_regex(pat)
+                except ValueError as exc:
+                    raise ValueError(f"「条件判断」正则无效「{pat}」: {exc}") from exc
         on_match = str(step.get("on_match") or "stop_success").strip().lower()
         if on_match not in ("continue", "stop_success"):
             on_match = "stop_success"
@@ -1043,6 +1046,10 @@ class WorkflowService:
         self._active_tasks: Dict[str, asyncio.Task] = {}
         self._pending_retry_tasks: Dict[str, asyncio.Task] = {}
         self._history_max_entries = 30
+        # Lightweight mtime+size caches to eliminate redundant JSON disk I/O on list/poll hot paths
+        self._store_cache_sig: Optional[tuple[str, int, int]] = None
+        self._store_cache_data: Optional[Dict[str, Any]] = None
+        self._latest_history_cache: Dict[str, tuple[str, int, int, Optional[Dict[str, Any]]]] = {}
 
     def _workflows_dir(self) -> Path:
         settings = get_settings()
@@ -1065,17 +1072,65 @@ class WorkflowService:
     def _load_store_unlocked(self) -> Dict[str, Any]:
         path = self._store_path()
         if not path.exists():
+            self._store_cache_sig = None
+            self._store_cache_data = None
             return {"workflows": []}
         try:
+            st = path.stat()
+            sig = (str(path), st.st_mtime_ns, st.st_size)
+            if self._store_cache_sig == sig and self._store_cache_data is not None:
+                return copy.deepcopy(self._store_cache_data)
             data = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
             return {"workflows": []}
         if not isinstance(data, dict) or not isinstance(data.get("workflows"), list):
             return {"workflows": []}
+        self._store_cache_sig = sig
+        self._store_cache_data = copy.deepcopy(data)
         return data
 
     def _save_store_unlocked(self, data: Dict[str, Any]) -> None:
-        atomic_write_json(self._store_path(), data, indent=2)
+        path = self._store_path()
+        atomic_write_json(path, data, indent=2)
+        try:
+            st = path.stat()
+            self._store_cache_sig = (str(path), st.st_mtime_ns, st.st_size)
+            self._store_cache_data = copy.deepcopy(data)
+        except OSError:
+            self._store_cache_sig = None
+            self._store_cache_data = None
+
+    def _get_latest_history_summary(self, workflow_id: str) -> Optional[Dict[str, Any]]:
+        """Read latest run summary using file mtime+size cache to avoid N+1 disk JSON parses."""
+        path = self._history_file(workflow_id)
+        if not path.exists():
+            self._latest_history_cache.pop(workflow_id, None)
+            return None
+        try:
+            st = path.stat()
+            cached = self._latest_history_cache.get(workflow_id)
+            if cached and cached[0] == str(path) and cached[1] == st.st_mtime_ns and cached[2] == st.st_size:
+                return dict(cached[3]) if cached[3] else None
+            items = json.loads(path.read_text(encoding="utf-8"))
+            latest = items[0] if isinstance(items, list) and items and isinstance(items[0], dict) else None
+            summary = (
+                {
+                    "run_id": latest.get("run_id"),
+                    "state": latest.get("state", "finished"),
+                    "success": latest.get("success"),
+                    "total_accounts": latest.get("total_accounts", 0),
+                    "success_count": latest.get("success_count", 0),
+                    "failed_count": latest.get("failed_count", 0),
+                    "started_at": latest.get("started_at"),
+                    "finished_at": latest.get("finished_at"),
+                }
+                if latest
+                else None
+            )
+            self._latest_history_cache[workflow_id] = (str(path), st.st_mtime_ns, st.st_size, summary)
+            return dict(summary) if summary else None
+        except Exception:
+            return None
 
     def _normalize_account_names(self, account_names: Optional[Iterable[str]]) -> List[str]:
         ordered: List[str] = []
@@ -1121,19 +1176,7 @@ class WorkflowService:
                 "finished_at": active.get("finished_at"),
             }
         else:
-            history = self.get_history(wf_id, limit=1)
-            if history:
-                latest = history[0]
-                last_run = {
-                    "run_id": latest.get("run_id"),
-                    "state": latest.get("state", "finished"),
-                    "success": latest.get("success"),
-                    "total_accounts": latest.get("total_accounts", 0),
-                    "success_count": latest.get("success_count", 0),
-                    "failed_count": latest.get("failed_count", 0),
-                    "started_at": latest.get("started_at"),
-                    "finished_at": latest.get("finished_at"),
-                }
+            last_run = self._get_latest_history_summary(wf_id)
         trigger_mode = str(wf.get("trigger_mode") or "manual")
         category = infer_workflow_category(wf.get("category"), trigger_mode)
         schedule_time = str(wf.get("schedule_time") or "08:00")
@@ -1553,12 +1596,14 @@ class WorkflowService:
 
         self._active_runs.pop(safe_id, None)
         self._active_tasks.pop(safe_id, None)
+        self._latest_history_cache.pop(safe_id, None)
         try:
             hist = self._history_file(safe_id)
             if hist.exists():
                 hist.unlink()
         except Exception:
             pass
+        delete_indexed_workflow_history(safe_id)
         return True
 
     def duplicate_workflow(self, workflow_id: str) -> Optional[Dict[str, Any]]:
@@ -1566,11 +1611,22 @@ class WorkflowService:
         if not existing:
             return None
         id_map: Dict[str, str] = {"trigger": "trigger"}
+        raw_steps = list(existing.get("steps", []))
+        for step in raw_steps:
+            id_map[str(step.get("id"))] = uuid.uuid4().hex[:10]
         cloned_steps: List[Dict[str, Any]] = []
-        for step in existing.get("steps", []):
-            new_id = uuid.uuid4().hex[:10]
-            id_map[str(step.get("id"))] = new_id
-            cloned_steps.append({**step, "id": new_id})
+        for step in raw_steps:
+            old_id = str(step.get("id"))
+            cloned_step = {**step, "id": id_map[old_id]}
+            # Remap dual-branch condition targets to the newly minted step IDs
+            if cloned_step.get("type") == "condition":
+                t_ref = str(cloned_step.get("true_step_id") or "").strip()
+                f_ref = str(cloned_step.get("false_step_id") or "").strip()
+                if t_ref:
+                    cloned_step["true_step_id"] = id_map.get(t_ref, "")
+                if f_ref:
+                    cloned_step["false_step_id"] = id_map.get(f_ref, "")
+            cloned_steps.append(cloned_step)
         cloned_edges = [
             {
                 "id": f"e_{id_map.get(e['source'], e['source'])}_{id_map.get(e['target'], e['target'])}",
@@ -1595,10 +1651,15 @@ class WorkflowService:
             edges=cloned_edges or None,
             trigger_mode=existing.get("trigger_mode", "manual"),
             schedule_time=existing.get("schedule_time", "08:00"),
+            daily_times=existing.get("daily_times"),
             range_start=existing.get("range_start", "08:00"),
             range_end=existing.get("range_end", "09:00"),
+            interval_minutes=int(existing.get("interval_minutes", 60) or 60),
+            quiet_hours=existing.get("quiet_hours", ""),
             schedule_days=existing.get("schedule_days"),
             retry_failed_after_minutes=int(existing.get("retry_failed_after_minutes", 0) or 0),
+            max_consecutive_failures=int(existing.get("max_consecutive_failures", 0) or 0),
+            webhook_enabled=False,
             monitor_config=existing.get("monitor_config"),
             enabled=existing.get("enabled", True),
         )
@@ -1622,6 +1683,7 @@ class WorkflowService:
         existing = existing[: self._history_max_entries]
         try:
             atomic_write_json(path, existing, indent=2)
+            self._latest_history_cache.pop(workflow_id, None)
         except Exception as exc:
             logger.warning("Failed to save workflow history for %s: %s", workflow_id, exc)
         try:
@@ -1645,6 +1707,7 @@ class WorkflowService:
             item.pop("last_run", None)
             item.pop("monitor_active", None)
             item.pop("next_run_at", None)
+            item.pop("webhook_secret", None)
             exported.append(item)
         return exported
 
@@ -1754,6 +1817,8 @@ class WorkflowService:
                     wid = str(w.get("id") or "")
                     if wid in target_set:
                         w["enabled"] = new_enabled
+                        if new_enabled:
+                            w["consecutive_failures"] = 0
                         w["updated_at"] = now
                         affected_ids.append(wid)
                         changed = True
@@ -1765,12 +1830,14 @@ class WorkflowService:
             for wid in affected_ids:
                 self._active_runs.pop(wid, None)
                 self._active_tasks.pop(wid, None)
+                self._latest_history_cache.pop(wid, None)
                 try:
                     hist = self._history_file(wid)
                     if hist.exists():
                         hist.unlink()
                 except Exception:
                     pass
+                delete_indexed_workflow_history(wid)
 
         affected_set = set(affected_ids)
         missing = [wid for wid in unique_ids if wid not in affected_set]
@@ -3230,7 +3297,7 @@ class WorkflowService:
             raise ValueError(f"工作流 {safe_id} 不存在")
 
         if self.is_workflow_running(safe_id):
-            return self.get_run_status(safe_id)
+            return {**self.get_run_status(safe_id), "already_running": True}
 
         # Cancel any previously scheduled auto-retry for this workflow when a new run starts
         prev_retry = self._pending_retry_tasks.pop(safe_id, None)
@@ -6429,10 +6496,10 @@ class WorkflowService:
             else:
                 if mon.get("match_mode") == "regex":
                     try:
-                        re.compile(kws)
+                        validate_safe_regex(kws)
                         checks.append({"level": "ok", "title": "监控正则语法正常", "detail": kws[:50]})
-                    except re.error as exc:
-                        checks.append({"level": "error", "title": "监控正则表达式有误", "detail": str(exc)})
+                    except ValueError as exc:
+                        checks.append({"level": "error", "title": "监控正则表达式有误或存在风险", "detail": str(exc)})
                 else:
                     checks.append({"level": "ok", "title": "监控关键词已配置", "detail": kws[:50]})
         else:
@@ -6462,6 +6529,7 @@ class WorkflowService:
             })
         needs_ai = False
         needs_push = False
+        enabled_step_ids = {str(s.get("id") or "") for s in steps}
         for idx, s in enumerate(steps, start=1):
             st = s.get("type")
             if st == "ai_reply":
@@ -6472,22 +6540,40 @@ class WorkflowService:
                 needs_push = True
             elif st == "check_result" and str(s.get("extract_regex") or "").strip():
                 try:
-                    re.compile(str(s["extract_regex"]))
-                except re.error as exc:
+                    validate_safe_regex(str(s["extract_regex"]))
+                except ValueError as exc:
                     checks.append({
                         "level": "error",
-                        "title": f"第 {idx} 步提取正则无效",
+                        "title": f"第 {idx} 步提取正则无效或存在风险",
                         "detail": str(exc),
                     })
-            elif st == "condition" and s.get("operator") == "regex":
-                try:
-                    re.compile(str(s.get("keywords") or ""))
-                except re.error as exc:
-                    checks.append({
-                        "level": "error",
-                        "title": f"第 {idx} 步条件正则无效",
-                        "detail": str(exc),
-                    })
+            elif st == "condition":
+                if s.get("operator") == "regex":
+                    try:
+                        validate_safe_regex(str(s.get("keywords") or ""))
+                    except ValueError as exc:
+                        checks.append({
+                            "level": "error",
+                            "title": f"第 {idx} 步条件正则无效或存在风险",
+                            "detail": str(exc),
+                        })
+                cur_sid = str(s.get("id") or "")
+                for branch_label, ref_key in (("True", "true_step_id"), ("False", "false_step_id")):
+                    ref_id = str(s.get(ref_key) or "").strip()
+                    if not ref_id:
+                        continue
+                    if ref_id == cur_sid:
+                        checks.append({
+                            "level": "error",
+                            "title": f"第 {idx} 步 {branch_label} 分支指向自身",
+                            "detail": "条件分支不能跳转到当前节点本身，请重新选择目标节点。",
+                        })
+                    elif ref_id not in enabled_step_ids:
+                        checks.append({
+                            "level": "warning",
+                            "title": f"第 {idx} 步 {branch_label} 分支目标不存在或已禁用",
+                            "detail": f"目标节点 ID ({ref_id}) 未在启用步骤列表中，运行时将自动跳过。",
+                        })
             elif st == "http_request":
                 raw_url = str(s.get("url") or "").strip()
                 if not raw_url:

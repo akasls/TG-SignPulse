@@ -26,6 +26,7 @@ import {
   type WorkflowStep,
 } from '../../lib/api'
 import { useToast } from '../../composables/useToast'
+import CustomSelect from '../CustomSelect.vue'
 
 const props = defineProps<{
   isOpen: boolean
@@ -391,13 +392,13 @@ watch(
           <!-- Target & Account Bar -->
           <div class="px-4 py-2.5 border-b border-[var(--tg-border)] bg-[var(--tg-subtle)]/60 flex flex-col gap-2 shrink-0">
             <div class="grid grid-cols-[128px_1fr_auto] gap-2 items-center">
-              <select
+              <CustomSelect
                 v-model="selectedAccount"
-                class="px-2.5 py-1.5 text-xs rounded-xl bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
-              >
-                <option v-if="accounts.length === 0" value="">无已登录账号</option>
-                <option v-for="acc in accounts" :key="acc" :value="acc">{{ acc }}</option>
-              </select>
+                size="xs"
+                triggerClass="bg-[var(--tg-surface)] font-mono"
+                placeholder="无已登录账号"
+                :options="accounts.map((acc) => ({ value: acc, label: acc }))"
+              />
               <input
                 v-model="targetInput"
                 type="text"

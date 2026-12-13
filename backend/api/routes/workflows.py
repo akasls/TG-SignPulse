@@ -11,6 +11,7 @@ from fastapi import (
     Depends,
     HTTPException,
     Query,
+    Request,
     WebSocket,
     WebSocketDisconnect,
     status,
@@ -20,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from backend.core.auth import get_current_user, verify_token
 from backend.core.database import get_db
+from backend.core.rate_limit import compose_rate_limit_key, get_rate_limiter
 from backend.services.workflows import (
     get_builtin_templates,
     get_workflow_service,
@@ -721,10 +723,22 @@ def rotate_workflow_webhook_secret(
 async def trigger_workflow_by_webhook(
     workflow_id: str,
     webhook_secret: str,
+    request: Request,
     payload: Optional[Dict[str, Any]] = Body(default=None),
 ):
-    """Signed inbound webhook trigger (authenticated strictly via per-workflow high-entropy secret)."""
+    """Signed inbound webhook trigger (rate-limited & authenticated via per-workflow high-entropy secret)."""
     import json
+
+    # Guard against oversized inbound webhook payloads (max 64 KB)
+    raw_len = request.headers.get("content-length", "").strip()
+    if raw_len.isdigit() and int(raw_len) > 65536:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Webhook 请求体超过 64KB 上限",
+        )
+
+    limiter = get_rate_limiter()
+    fail_key = compose_rate_limit_key(request, workflow_id)
 
     svc = get_workflow_service()
     try:
@@ -732,11 +746,41 @@ async def trigger_workflow_by_webhook(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not wf:
+        limiter.hit(
+            scope="workflow.webhook.auth_fail",
+            key=fail_key,
+            max_attempts=10,
+            window_seconds=300,
+            block_seconds=900,
+            detail="Webhook 鉴权失败次数过多，请稍后重试",
+        )
         raise HTTPException(status_code=403, detail="Webhook 密钥无效或未开启")
+
+    limiter.reset("workflow.webhook.auth_fail", fail_key)
+    limiter.hit(
+        scope="workflow.webhook.trigger",
+        key=str(wf.get("id") or workflow_id),
+        max_attempts=30,
+        window_seconds=60,
+        block_seconds=60,
+        detail="Webhook 触发过于频繁，请 1 分钟后再试",
+    )
+
+    if not wf.get("enabled", True):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="工作流已暂停或处于熔断状态，请先启用后再触发",
+        )
 
     extra_vars: Dict[str, str] = {}
     if isinstance(payload, dict):
-        extra_vars["webhook_payload"] = json.dumps(payload, ensure_ascii=False)[:2000]
+        serialized = json.dumps(payload, ensure_ascii=False)
+        if len(serialized.encode("utf-8")) > 65536:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="Webhook 请求体超过 64KB 上限",
+            )
+        extra_vars["webhook_payload"] = serialized[:2000]
         for k, v in list(payload.items())[:25]:
             key = str(k or "").strip()
             if key and len(key) <= 32:

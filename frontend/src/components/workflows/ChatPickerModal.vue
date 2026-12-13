@@ -2,6 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { Search, Bot, Users, Radio, User, Bookmark, Loader2, RefreshCw, Check } from 'lucide-vue-next'
 import Modal from '../Modal.vue'
+import CustomSelect from '../CustomSelect.vue'
 import { listWebChatDialogs, getAccountChats, type WebChatDialog } from '../../lib/api'
 import { useI18n } from '../../composables/useI18n'
 
@@ -146,14 +147,15 @@ const iconForType = (type: string) => {
     <div class="space-y-3">
       <!-- Account + Search Row -->
       <div class="flex flex-wrap items-center gap-2">
-        <select
+        <CustomSelect
           v-model="selectedAccount"
+          size="xs"
+          className="w-[140px]"
+          triggerClass="font-mono"
           :disabled="accounts.length === 0 || loading"
-          class="py-1.5 px-2.5 rounded-xl text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc] max-w-[140px]"
-        >
-          <option v-if="accounts.length === 0" value="">{{ locale === 'zh' ? '暂无账号' : 'No accounts' }}</option>
-          <option v-for="acc in accounts" :key="acc" :value="acc">{{ acc }}</option>
-        </select>
+          :placeholder="locale === 'zh' ? '暂无账号' : 'No accounts'"
+          :options="accounts.map((acc) => ({ value: acc, label: acc }))"
+        />
 
         <div class="relative flex-1 min-w-[140px]">
           <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
