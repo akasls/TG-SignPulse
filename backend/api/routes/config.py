@@ -386,10 +386,14 @@ class GlobalSettingsRequest(BaseModel):
     telegram_bot_chat_id: Optional[str] = None
     telegram_bot_message_thread_id: Optional[int] = None
     notify_channel: Optional[str] = None
+    notify_channels: Optional[list[str]] = None
     notify_bark_url: Optional[str] = None
     notify_webhook_url: Optional[str] = None
+    notify_webhook_preset: Optional[str] = None
+    notify_cooldown_minutes: Optional[int] = Field(default=None, ge=0, le=1440)
     notify_quiet_hours: Optional[str] = None
     notify_title_prefix: Optional[str] = None
+    control_bot_enabled: Optional[bool] = None
     daily_digest_enabled: bool = False
     daily_digest_time: Optional[str] = None
     account_health_check_enabled: bool = False
@@ -412,10 +416,14 @@ class GlobalSettingsResponse(BaseModel):
     telegram_bot_chat_id: Optional[str] = None
     telegram_bot_message_thread_id: Optional[int] = None
     notify_channel: str = "telegram"
+    notify_channels: list[str] = []
     notify_bark_url: Optional[str] = None
     notify_webhook_url: Optional[str] = None
+    notify_webhook_preset: str = "custom"
+    notify_cooldown_minutes: int = 0
     notify_quiet_hours: str = ""
     notify_title_prefix: str = ""
+    control_bot_enabled: bool = False
     daily_digest_enabled: bool = False
     daily_digest_time: str = "22:00"
     account_health_check_enabled: bool = False
@@ -530,6 +538,7 @@ async def save_global_settings(
             "telegram_bot_message_thread_id",
             "notify_bark_url",
             "notify_webhook_url",
+            "control_bot_enabled",
             "daily_digest_enabled",
             "daily_digest_time",
             "account_health_check_enabled",
@@ -547,6 +556,23 @@ async def save_global_settings(
             if ch not in ("telegram", "bark", "webhook"):
                 raise ValueError("不支持的推送渠道")
             settings["notify_channel"] = ch
+        if "notify_channels" in fields_set:
+            raw_chs = request.notify_channels or []
+            clean_chs: list[str] = []
+            for item in raw_chs:
+                c = str(item or "").strip().lower()
+                if c in ("telegram", "bark", "webhook") and c not in clean_chs:
+                    clean_chs.append(c)
+            settings["notify_channels"] = clean_chs
+        if "notify_webhook_preset" in fields_set and request.notify_webhook_preset is not None:
+            from backend.services.push_notifications import SUPPORTED_WEBHOOK_PRESETS
+
+            preset = str(request.notify_webhook_preset).strip().lower()
+            if preset not in SUPPORTED_WEBHOOK_PRESETS:
+                raise ValueError("不支持的 Webhook 预设平台")
+            settings["notify_webhook_preset"] = preset
+        if "notify_cooldown_minutes" in fields_set and request.notify_cooldown_minutes is not None:
+            settings["notify_cooldown_minutes"] = max(0, min(int(request.notify_cooldown_minutes), 1440))
         if "notify_quiet_hours" in fields_set:
             from backend.services.push_notifications import normalize_quiet_hours
 
@@ -561,6 +587,17 @@ async def save_global_settings(
             settings["web_chat_idle_ttl_seconds"] = max(15, min(int(request.web_chat_idle_ttl_seconds), 1800))
 
         get_config_service().save_global_settings(settings)
+        if fields_set & {
+            "control_bot_enabled",
+            "telegram_bot_token",
+            "telegram_bot_chat_id",
+        }:
+            try:
+                from backend.services.telegram_control_bot import get_control_bot_service
+
+                await get_control_bot_service().sync_from_settings()
+            except Exception:
+                pass
         if fields_set & {
             "daily_digest_enabled",
             "daily_digest_time",

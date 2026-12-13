@@ -82,6 +82,9 @@ async def lifespan(app_instance: FastAPI):
             from backend.services.keyword_monitor import get_keyword_monitor_service
 
             await get_keyword_monitor_service().restart_from_tasks()
+            from backend.services.telegram_control_bot import get_control_bot_service
+
+            await get_control_bot_service().sync_from_settings()
         except Exception as exc:
             logging.getLogger("backend.startup").error(
                 f"Delayed scheduler sync failed: {exc}"
@@ -113,6 +116,12 @@ async def lifespan(app_instance: FastAPI):
             from backend.services.keyword_monitor import get_keyword_monitor_service
 
             await get_keyword_monitor_service().stop()
+        except Exception:
+            pass
+        try:
+            from backend.services.telegram_control_bot import get_control_bot_service
+
+            await get_control_bot_service().stop()
         except Exception:
             pass
         try:

@@ -164,6 +164,7 @@ class TelegramService:
                             "remark": profile.get("remark"),
                             "proxy": profile.get("proxy"),
                             "tags": profile.get("tags", []),
+                            "vars": profile.get("vars", {}),
                             **self._account_status_payload(account_name),
                         }
                     )
@@ -186,6 +187,7 @@ class TelegramService:
                             "remark": profile.get("remark"),
                             "proxy": profile.get("proxy"),
                             "tags": profile.get("tags", []),
+                            "vars": profile.get("vars", {}),
                             **self._account_status_payload(account_name),
                         }
                     )
@@ -210,6 +212,7 @@ class TelegramService:
                             "remark": profile.get("remark"),
                             "proxy": profile.get("proxy"),
                             "tags": profile.get("tags", []),
+                            "vars": profile.get("vars", {}),
                             **self._account_status_payload(account_name),
                         }
                     )
@@ -230,6 +233,7 @@ class TelegramService:
                             "remark": profile.get("remark"),
                             "proxy": profile.get("proxy"),
                             "tags": profile.get("tags", []),
+                            "vars": profile.get("vars", {}),
                             **self._account_status_payload(account_name),
                         }
                     )

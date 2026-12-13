@@ -20,6 +20,7 @@ import {
   Tag,
   Globe,
   AlertTriangle,
+  SlidersHorizontal,
 } from 'lucide-vue-next'
 import {
   listAccounts,
@@ -30,6 +31,7 @@ import {
   batchUpdateAccountTags,
   batchUpdateAccountProxy,
   getAccountsDiagnostics,
+  updateAccountVars,
   type AccountDiagnosticItem,
 } from '../lib/api'
 import { useI18n } from '../composables/useI18n'
@@ -48,6 +50,54 @@ const accounts = ref<any[]>([])
 const pageLoading = ref(true)
 const showAddModal = ref(false)
 const showEditModal = ref(false)
+const showVarsModal = ref(false)
+const varsTargetAccount = ref('')
+const varsRows = ref<Array<{ key: string; value: string }>>([])
+const varsSaving = ref(false)
+
+const openVarsModal = (acc: any) => {
+  varsTargetAccount.value = acc.name
+  const raw = (acc.raw?.vars || acc.vars || {}) as Record<string, string>
+  const entries = Object.entries(raw).map(([key, value]) => ({ key, value: String(value ?? '') }))
+  varsRows.value = entries.length ? entries : [{ key: '', value: '' }]
+  showVarsModal.value = true
+}
+
+const addVarRow = () => {
+  if (varsRows.value.length >= 30) return
+  varsRows.value.push({ key: '', value: '' })
+}
+
+const removeVarRow = (idx: number) => {
+  varsRows.value.splice(idx, 1)
+  if (!varsRows.value.length) varsRows.value.push({ key: '', value: '' })
+}
+
+const handleSaveAccountVars = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token || !varsTargetAccount.value || varsSaving.value) return
+  const payload: Record<string, string> = {}
+  for (const row of varsRows.value) {
+    const k = row.key.trim()
+    if (!k) continue
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,31}$/.test(k)) {
+      toast.error(locale.value === 'zh' ? `变量名「${k}」仅支持字母、数字与下划线` : `Invalid variable key: ${k}`)
+      return
+    }
+    payload[k] = row.value.trim()
+  }
+  varsSaving.value = true
+  try {
+    await updateAccountVars(token, varsTargetAccount.value, payload)
+    toast.success(locale.value === 'zh' ? '账号自定义变量已保存' : 'Account variables saved')
+    showVarsModal.value = false
+    await loadAccounts()
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '保存失败' : 'Save failed'))
+  } finally {
+    varsSaving.value = false
+  }
+}
 const showAddMenu = ref(false)
 const initialMethod = ref<'code' | 'qr'>('code')
 const initialAccountName = ref('')
@@ -705,7 +755,7 @@ const goTasks = (name: string) => {
         </div>
 
         <!-- Actions -->
-        <div class="mt-auto pt-3 border-t border-[var(--tg-border)] grid grid-cols-6 gap-1">
+        <div class="mt-auto pt-3 border-t border-[var(--tg-border)] grid grid-cols-7 gap-1">
           <button @click="goChat(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="locale === 'zh' ? '进入网页聊天' : 'Open Web Chat'">
             <MessageSquare class="w-3.5 h-3.5" />
             <span class="text-[10px]">{{ locale === 'zh' ? '聊天' : 'Chat' }}</span>
@@ -722,6 +772,10 @@ const goTasks = (name: string) => {
           <button @click="goLogs(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="t('accounts.viewLogs')">
             <FileText class="w-3.5 h-3.5" />
             <span class="text-[10px]">{{ t('accounts.logs') }}</span>
+          </button>
+          <button @click="openVarsModal(acc)" class="flex flex-col items-center gap-0.5 py-1.5 text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="locale === 'zh' ? '配置账号自定义变量 ({var.键名})' : 'Account Custom Variables'">
+            <SlidersHorizontal class="w-3.5 h-3.5" />
+            <span class="text-[10px]">{{ locale === 'zh' ? '变量' : 'Vars' }}{{ Object.keys(acc.raw?.vars || {}).length > 0 ? `(${Object.keys(acc.raw?.vars || {}).length})` : '' }}</span>
           </button>
           <button @click="handleExportSession(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="locale === 'zh' ? '导出 Session String' : 'Export Session'">
             <KeyRound class="w-3.5 h-3.5" />
@@ -880,6 +934,56 @@ const goTasks = (name: string) => {
         <button @click="showBatchProxyModal = false" class="px-3 py-2 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)]">{{ t('common.cancel') }}</button>
         <button @click="handleApplyBatchProxy(false)" :disabled="batchProxyLoading" class="px-4 py-2 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">
           {{ batchProxyLoading ? (locale === 'zh' ? '应用中...' : 'Saving...') : (locale === 'zh' ? '应用代理' : 'Apply Proxy') }}
+        </button>
+      </template>
+    </Modal>
+
+    <!-- Per-Account Custom Variables Modal -->
+    <Modal
+      :isOpen="showVarsModal"
+      @close="showVarsModal = false"
+      :title="locale === 'zh' ? `账号自定义变量 · ${varsTargetAccount}` : `Account Variables · ${varsTargetAccount}`"
+    >
+      <div class="space-y-3">
+        <p class="text-[11px] text-[var(--tg-muted)] leading-relaxed">
+          {{ locale === 'zh' ? '配置当前账号专属参数（如 uid、invite_code、wallet）。在工作流任意消息/Webhook/通知模板中填写 {var.键名} 即可自动替换，实现一套流程多号复用。' : 'Set account-specific key/value pairs (e.g. uid, code). Reference them in any workflow template via {var.key}.' }}
+        </p>
+        <div class="space-y-2 max-h-64 overflow-y-auto custom-scrollbar pr-1">
+          <div v-for="(row, idx) in varsRows" :key="idx" class="flex items-center gap-2">
+            <input
+              v-model="row.key"
+              type="text"
+              placeholder="uid"
+              class="w-32 px-2.5 py-1.5 rounded-xl text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+            />
+            <input
+              v-model="row.value"
+              type="text"
+              :placeholder="locale === 'zh' ? '对应取值' : 'Value'"
+              class="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+            />
+            <button
+              type="button"
+              @click="removeVarRow(idx)"
+              :aria-label="locale === 'zh' ? '删除变量' : 'Remove variable'"
+              class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-rose-500 hover:bg-rose-500/10"
+            >
+              <Trash2 class="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+        <button
+          type="button"
+          @click="addVarRow"
+          class="w-full py-1.5 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[#0088cc] border border-dashed border-[var(--tg-border)] hover:border-[#0088cc] transition-colors"
+        >
+          + {{ locale === 'zh' ? '添加变量' : 'Add Variable' }}
+        </button>
+      </div>
+      <template #footer>
+        <button @click="showVarsModal = false" class="px-3 py-2 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)]">{{ t('common.cancel') }}</button>
+        <button @click="handleSaveAccountVars" :disabled="varsSaving" class="px-4 py-2 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">
+          {{ varsSaving ? (locale === 'zh' ? '保存中...' : 'Saving...') : t('common.save') }}
         </button>
       </template>
     </Modal>

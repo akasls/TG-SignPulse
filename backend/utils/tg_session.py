@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any, Optional
 
@@ -203,15 +204,34 @@ def normalize_account_tags(raw: Any) -> list[str]:
     return cleaned
 
 
+_ACCOUNT_VAR_KEY_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,31}$")
+
+
+def normalize_account_vars(raw: Any) -> dict[str, str]:
+    if not isinstance(raw, dict):
+        return {}
+    cleaned: dict[str, str] = {}
+    for k, v in raw.items():
+        key = str(k or "").strip()
+        if not key or not _ACCOUNT_VAR_KEY_RE.match(key):
+            continue
+        val = str(v if v is not None else "").strip()[:500]
+        cleaned[key] = val
+        if len(cleaned) >= 30:
+            break
+    return cleaned
+
+
 def get_account_profile(account_name: str) -> dict[str, Any]:
     data = _load_account_store()
     entry = data.get("accounts", {}).get(account_name)
     if not isinstance(entry, dict):
-        return {"tags": []}
+        return {"tags": [], "vars": {}}
     return {
         "remark": entry.get("remark"),
         "proxy": entry.get("proxy"),
         "tags": normalize_account_tags(entry.get("tags")),
+        "vars": normalize_account_vars(entry.get("vars")),
         "status": entry.get("status"),
         "status_message": entry.get("status_message"),
         "status_code": entry.get("status_code"),
@@ -219,6 +239,12 @@ def get_account_profile(account_name: str) -> dict[str, Any]:
         "needs_relogin": bool(entry.get("needs_relogin", False)),
         "invalid_notified_at": entry.get("invalid_notified_at"),
     }
+
+
+def get_account_vars(account_name: str) -> dict[str, str]:
+    profile = get_account_profile(account_name)
+    raw = profile.get("vars")
+    return dict(raw) if isinstance(raw, dict) else {}
 
 
 def get_account_proxy(account_name: str) -> Optional[str]:
@@ -261,6 +287,7 @@ def set_account_profile(
     remark: Optional[str] = None,
     proxy: Optional[str] = None,
     tags: Optional[list[str]] = None,
+    vars: Optional[dict[str, Any]] = None,
 ) -> None:
     with _ACCOUNT_STORE_LOCK:
         data = _load_account_store_unlocked()
@@ -277,6 +304,8 @@ def set_account_profile(
             entry["proxy"] = proxy.strip() if isinstance(proxy, str) else proxy
         if tags is not None:
             entry["tags"] = normalize_account_tags(tags)
+        if vars is not None:
+            entry["vars"] = normalize_account_vars(vars)
         entry["updated_at"] = utc_now_iso()
         accounts[account_name] = entry
         _save_account_store_unlocked(data)

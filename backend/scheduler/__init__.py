@@ -4,6 +4,7 @@ from datetime import datetime
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 from sqlalchemy.orm import Session
 
 from backend.core.database import get_session_local
@@ -155,6 +156,21 @@ async def _job_run_workflow(workflow_id: str) -> None:
         wf = wf_service.get_workflow(workflow_id)
         if not wf or not wf.get("enabled", True):
             return
+
+        if wf.get("trigger_mode") == "interval":
+            from backend.services.workflow_modules.triggers import (
+                is_hhmm_in_quiet_hours,
+                normalize_schedule_days_list,
+            )
+
+            allowed_days = set(normalize_schedule_days_list(wf.get("schedule_days")))
+            now_dt = datetime.now()
+            if allowed_days and now_dt.weekday() not in allowed_days:
+                logger.info("Scheduler: 间隔工作流 %s 今日不在执行周期内，跳过", wf.get("name"))
+                return
+            if is_hhmm_in_quiet_hours(wf.get("quiet_hours"), now_dt):
+                logger.info("Scheduler: 间隔工作流 %s 处于免打扰时段 (%s)，跳过", wf.get("name"), wf.get("quiet_hours"))
+                return
 
         if wf.get("trigger_mode") == "range":
             start_str = wf.get("range_start")
@@ -360,44 +376,71 @@ async def sync_jobs() -> None:
                 get_workflow_service,
                 schedule_days_to_cron_dow,
             )
+            from backend.services.workflow_modules.triggers import (
+                normalize_daily_times,
+                normalize_interval_minutes,
+            )
 
             wf_list = get_workflow_service().list_workflows()
             for wf in wf_list:
                 wf_id = str(wf.get("id") or "").strip()
                 mode = str(wf.get("trigger_mode") or "manual").strip()
-                if not wf_id or mode not in ("daily", "range") or not wf.get("enabled", True):
+                if not wf_id or mode not in ("daily", "range", "interval") or not wf.get("enabled", True):
                     continue
-                job_id = f"wf-{wf_id}"
-                desired_ids.add(job_id)
                 try:
-                    clock_str = str(
-                        (wf.get("range_start") if mode == "range" else wf.get("schedule_time"))
-                        or "08:00"
-                    )
+                    if mode == "interval":
+                        job_id = f"wf-{wf_id}"
+                        desired_ids.add(job_id)
+                        mins = normalize_interval_minutes(wf.get("interval_minutes"), 60)
+                        trigger = IntervalTrigger(minutes=mins)
+                        if job_id in existing_ids:
+                            scheduler.reschedule_job(job_id, trigger=trigger)
+                        else:
+                            scheduler.add_job(
+                                _job_run_workflow,
+                                trigger=trigger,
+                                id=job_id,
+                                args=[wf_id],
+                                replace_existing=True,
+                            )
+                        continue
+
                     dow = schedule_days_to_cron_dow(wf.get("schedule_days"))
-                    if dow != "*" and ":" in clock_str:
-                        parts = clock_str.split(":")
-                        h_val = int(parts[0])
-                        m_val = int(parts[1])
-                        s_val = int(parts[2]) if len(parts) >= 3 else 0
-                        trigger = CronTrigger(
-                            second=s_val,
-                            minute=m_val,
-                            hour=h_val,
-                            day_of_week=dow,
+                    if mode == "daily":
+                        clocks = normalize_daily_times(
+                            wf.get("daily_times"),
+                            str(wf.get("schedule_time") or "08:00"),
+                            strict=False,
                         )
                     else:
-                        trigger = create_cron_trigger(clock_str)
-                    if job_id in existing_ids:
-                        scheduler.reschedule_job(job_id, trigger=trigger)
-                    else:
-                        scheduler.add_job(
-                            _job_run_workflow,
-                            trigger=trigger,
-                            id=job_id,
-                            args=[wf_id],
-                            replace_existing=True,
-                        )
+                        clocks = [str(wf.get("range_start") or "08:00")]
+
+                    for slot_idx, clock_str in enumerate(clocks):
+                        job_id = f"wf-{wf_id}" if slot_idx == 0 else f"wf-{wf_id}-{slot_idx}"
+                        desired_ids.add(job_id)
+                        if dow != "*" and ":" in clock_str:
+                            parts = clock_str.split(":")
+                            h_val = int(parts[0])
+                            m_val = int(parts[1])
+                            s_val = int(parts[2]) if len(parts) >= 3 else 0
+                            trigger = CronTrigger(
+                                second=s_val,
+                                minute=m_val,
+                                hour=h_val,
+                                day_of_week=dow,
+                            )
+                        else:
+                            trigger = create_cron_trigger(clock_str)
+                        if job_id in existing_ids:
+                            scheduler.reschedule_job(job_id, trigger=trigger)
+                        else:
+                            scheduler.add_job(
+                                _job_run_workflow,
+                                trigger=trigger,
+                                id=job_id,
+                                args=[wf_id],
+                                replace_existing=True,
+                            )
                 except Exception as exc:
                     print(f"Error scheduling workflow {wf_id}: {exc}")
         except Exception as exc:

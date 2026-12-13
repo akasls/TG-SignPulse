@@ -3353,4 +3353,327 @@ def test_runtime_status_health_badge_counters(tmp_path, monkeypatch):
     assert data["expired_accounts_count"] == 2
 
 
+@pytest.mark.asyncio
+async def test_flexible_triggers_webhook_account_vars_circuit_breaker_and_dual_branch(tmp_path, monkeypatch):
+    from backend import scheduler as sched_mod
+    from backend.services import keyword_monitor as km_mod
+    from backend.services import workflows as wf_mod
+    from backend.utils import tg_session as tg_sess_mod
+
+    wf_service = WorkflowService(ai_tools_factory=lambda: None)
+    wf_dir = tmp_path / "wf_m14"
+    wf_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: wf_dir)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    store_file = tmp_path / "account_store.json"
+    monkeypatch.setattr(tg_sess_mod, "_account_store_path", lambda: store_file)
+
+    async def _noop(*_a, **_kw):
+        return None
+
+    monkeypatch.setattr(sched_mod, "sync_jobs", _noop)
+    monkeypatch.setattr(km_mod.get_keyword_monitor_service(), "restart_from_tasks", _noop)
+
+    client, headers = _FakeAuthFixture.build_client()
+
+    # 1. Milestone 1: interval trigger + multi daily_times + signed inbound webhook
+    r_int = client.post(
+        "/api/workflows",
+        json={
+            "name": "每2小时领水龙头",
+            "trigger_mode": "interval",
+            "interval_minutes": 120,
+            "quiet_hours": "00:00-07:00",
+            "target_bots": ["@faucet_demo_bot"],
+            "webhook_enabled": True,
+            "max_consecutive_failures": 2,
+            "steps": [{"type": "send_message", "text": "/claim {var.uid} {webhook.code}"}],
+        },
+        headers=headers,
+    )
+    assert r_int.status_code == 201
+    wf_int = r_int.json()
+    assert wf_int["trigger_mode"] == "interval"
+    assert wf_int["interval_minutes"] == 120
+    assert wf_int["quiet_hours"] == "00:00-07:00"
+    assert wf_int["next_run_at"]
+    assert wf_int["webhook_enabled"] is True
+    assert len(wf_int["webhook_secret"]) >= 16
+    assert wf_int["max_consecutive_failures"] == 2
+
+    # Multi daily_times
+    r_multi = client.post(
+        "/api/workflows",
+        json={
+            "name": "早晚双签",
+            "trigger_mode": "daily",
+            "daily_times": ["21:00", "08:00", "12:30"],
+            "target_bots": ["@daily_multi_bot"],
+            "steps": [{"type": "send_message", "text": "/sign"}],
+        },
+        headers=headers,
+    )
+    assert r_multi.status_code == 201
+    wf_multi = r_multi.json()
+    assert wf_multi["daily_times"] == ["08:00", "12:30", "21:00"]
+    assert wf_multi["schedule_time"] == "08:00"
+
+    # Webhook: wrong secret -> 403; rotate -> old secret fails, new secret succeeds with payload vars
+    r_wh_bad = client.post(f"/api/workflows/webhook/{wf_int['id']}/wrong_secret", json={"code": "XYZ"})
+    assert r_wh_bad.status_code == 403
+
+    old_secret = wf_int["webhook_secret"]
+    r_rot = client.post(f"/api/workflows/{wf_int['id']}/webhook/rotate", headers=headers)
+    assert r_rot.status_code == 200
+    new_secret = r_rot.json()["webhook_secret"]
+    assert new_secret != old_secret
+    assert client.post(f"/api/workflows/webhook/{wf_int['id']}/{old_secret}").status_code == 403
+
+    captured_extra: dict[str, str] = {}
+
+    async def _fake_start_run(wf_id_arg, account_names=None, *, is_auto_retry=False, extra_vars=None):
+        if extra_vars:
+            captured_extra.update(extra_vars)
+        return {"workflow_id": wf_id_arg, "state": "running"}
+
+    monkeypatch.setattr(wf_service, "start_workflow_run", _fake_start_run)
+    r_wh_ok = client.post(
+        f"/api/workflows/webhook/{wf_int['id']}/{new_secret}",
+        json={"code": "PROMO888"},
+    )
+    assert r_wh_ok.status_code == 200
+    assert captured_extra.get("webhook.code") == "PROMO888"
+
+    # 2. Milestone 2: Per-account custom variables CRUD & dry-run injection
+    r_vars = client.put(
+        "/api/accounts/acc_alpha/vars",
+        json={"vars": {"uid": "998877", "bad key!": "ignored", "code": "VIP"}},
+        headers=headers,
+    )
+    assert r_vars.status_code == 200
+    assert r_vars.json()["vars"] == {"uid": "998877", "code": "VIP"}
+
+    r_dr_var = client.post(
+        f"/api/workflows/{wf_int['id']}/dry-run",
+        json={"account_name": "acc_alpha", "sample_reply": "ok"},
+        headers=headers,
+    )
+    assert r_dr_var.status_code == 200
+    assert "998877" in r_dr_var.json()["steps"][0]["rendered_preview"]
+
+    # 3. Milestone 3: Circuit breaker auto-pauses after max_consecutive_failures & resets on success
+    c1, p1 = wf_service._record_circuit_breaker_outcome(wf_int["id"], succeeded=False)
+    assert (c1, p1) == (1, False)
+    assert wf_service.get_workflow(wf_int["id"])["enabled"] is True
+
+    c2, p2 = wf_service._record_circuit_breaker_outcome(wf_int["id"], succeeded=False)
+    assert (c2, p2) == (2, True)
+    assert wf_service.get_workflow(wf_int["id"])["enabled"] is False
+
+    # Re-enabling resets counter
+    wf_service.update_workflow(wf_int["id"], enabled=True)
+    assert wf_service.get_workflow(wf_int["id"])["consecutive_failures"] == 0
+
+    # Fatal auth error helper & FloodWait extraction helper
+    from backend.services.workflow_modules.resilience import (
+        extract_flood_wait_seconds,
+        is_fatal_auth_error,
+    )
+    assert is_fatal_auth_error(RuntimeError("AUTH_KEY_UNREGISTERED")) is True
+    assert is_fatal_auth_error(RuntimeError("timeout")) is False
+    assert extract_flood_wait_seconds(RuntimeError("FLOOD_WAIT_17")) == 17
+
+    # 4. Milestone 4: Dual-branch True/False condition routing in dry-run
+    r_br = client.post(
+        "/api/workflows",
+        json={
+            "name": "双分支签到测试",
+            "target_bots": ["@branch_demo_bot"],
+            "steps": [
+                {
+                    "id": "cond_1",
+                    "type": "condition",
+                    "operator": "contains",
+                    "keywords": "已签到",
+                    "true_step_id": "step_true",
+                    "false_step_id": "step_false",
+                },
+                {"id": "step_false", "type": "send_message", "text": "/checkin"},
+                {"id": "step_true", "type": "send_message", "text": "/balance"},
+            ],
+        },
+        headers=headers,
+    )
+    assert r_br.status_code == 201
+    wf_br = r_br.json()
+
+    # True path -> skips step_false, executes step_true
+    dr_true = client.post(
+        f"/api/workflows/{wf_br['id']}/dry-run",
+        json={"sample_reply": "今日已签到"},
+        headers=headers,
+    ).json()
+    statuses_t = {s["id"]: s["status"] for s in dr_true["steps"]}
+    assert statuses_t["cond_1"] == "pass"
+    assert statuses_t["step_false"] == "skipped"
+    assert statuses_t["step_true"] == "pass"
+
+    # False path -> enters step_false
+    dr_false = client.post(
+        f"/api/workflows/{wf_br['id']}/dry-run",
+        json={"sample_reply": "尚未签到"},
+        headers=headers,
+    ).json()
+    statuses_f = {s["id"]: s["status"] for s in dr_false["steps"]}
+    assert statuses_f["cond_1"] == "pass"
+    assert statuses_f["step_false"] == "pass"
+
+
+@pytest.mark.asyncio
+async def test_multichannel_push_presets_cooldown_control_bot_and_sqlite_history(tmp_path, monkeypatch):
+    from backend.services import push_notifications as push_mod
+    from backend.services import telegram_control_bot as bot_mod
+    from backend.services import workflows as wf_mod
+    from backend.services.workflow_modules.history_index import (
+        index_workflow_run_entry,
+        query_indexed_workflow_history,
+    )
+
+    # 1. Milestone 6: Webhook presets (Feishu/WeCom/PushPlus/ntfy)
+    feishu_json, _, _ = push_mod.build_webhook_preset_payload("feishu", title="T", body="B")
+    assert feishu_json["msg_type"] == "text"
+    wecom_json, _, _ = push_mod.build_webhook_preset_payload("wecom", title="T", body="B")
+    assert wecom_json["msgtype"] == "markdown"
+    _, ntfy_text, ntfy_hdrs = push_mod.build_webhook_preset_payload("ntfy", title="Alert", body="Body")
+    assert "Body" in (ntfy_text or "") and ntfy_hdrs["Title"] == "Alert"
+
+    # Multi-channel fan-out + cooldown deduplication
+    push_mod.clear_alert_cooldown_cache()
+    sent_tg: list[str] = []
+    sent_http: list[tuple[str, Any]] = []
+
+    async def _fake_tg(bot_token, chat_id, text, message_thread_id=None):
+        sent_tg.append(text)
+
+    class _FakeResp:
+        def raise_for_status(self):
+            return None
+
+    class _FakeHttp:
+        async def post(self, url, json=None, content=None, headers=None):
+            sent_http.append((url, json or content))
+            return _FakeResp()
+
+    monkeypatch.setattr(push_mod, "send_telegram_bot_message", _fake_tg)
+    monkeypatch.setattr(push_mod, "_get_http_client", lambda: _FakeHttp())
+
+    multi_settings = {
+        "notify_channels": ["telegram", "webhook"],
+        "notify_webhook_url": "https://example.com/hook",
+        "notify_webhook_preset": "feishu",
+        "notify_cooldown_minutes": 15,
+        "telegram_bot_token": "123:tok",
+        "telegram_bot_chat_id": "999",
+    }
+    ok1 = await push_mod.send_system_notification(
+        multi_settings, title="失败告警", body="detail", dedupe_key="wf_fail:demo"
+    )
+    assert ok1 is True
+    assert len(sent_tg) == 1
+    assert len(sent_http) == 1
+    assert sent_http[0][1]["msg_type"] == "text"
+
+    # Second alert with same dedupe_key within cooldown window is suppressed
+    ok2 = await push_mod.send_system_notification(
+        multi_settings, title="失败告警", body="detail", dedupe_key="wf_fail:demo"
+    )
+    assert ok2 is False
+    assert len(sent_tg) == 1
+
+    # 2. Milestone 7: Telegram Control Bot whitelist + commands
+    wf_service = WorkflowService(ai_tools_factory=lambda: None)
+    wf_dir = tmp_path / "wf_ctrl_bot"
+    wf_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: wf_dir)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+    wf_demo = wf_service.create_workflow(
+        name="每日测试签到",
+        target_bots=["@ctrl_bot_demo"],
+        steps=[{"type": "send_message", "text": "/sign"}],
+    )
+
+    ctrl = bot_mod.TelegramControlBotService()
+    bot_replies: list[str] = []
+
+    async def _fake_ctrl_send(bot_token, chat_id, text, message_thread_id=None):
+        bot_replies.append(f"{chat_id}:{text}")
+
+    monkeypatch.setattr(bot_mod, "send_telegram_bot_message", _fake_ctrl_send)
+
+    # Unauthorized chat_id MUST be strictly ignored
+    ignored = await ctrl.process_update(
+        {"message": {"chat": {"id": 111111}, "text": "/status"}},
+        bot_token="123:tok",
+        allowed_chat_id="999999",
+    )
+    assert ignored is False
+    assert bot_replies == []
+
+    # Authorized /tasks, /pause, /resume
+    ok_tasks = await ctrl.process_update(
+        {"message": {"chat": {"id": 999999}, "text": "/tasks"}},
+        bot_token="123:tok",
+        allowed_chat_id="999999",
+    )
+    assert ok_tasks is True
+    assert "每日测试签到" in bot_replies[-1]
+
+    await ctrl.process_update(
+        {"message": {"chat": {"id": 999999}, "text": "/pause 每日测试签到"}},
+        bot_token="123:tok",
+        allowed_chat_id="999999",
+    )
+    assert wf_service.get_workflow(wf_demo["id"])["enabled"] is False
+
+    await ctrl.process_update(
+        {"message": {"chat": {"id": 999999}, "text": f"/resume {wf_demo['id']}"}},
+        bot_token="123:tok",
+        allowed_chat_id="999999",
+    )
+    assert wf_service.get_workflow(wf_demo["id"])["enabled"] is True
+
+    # 3. Milestone 8: SQLite WorkflowRunHistory indexing & query
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from backend.core import database as db_mod
+    from backend.core.database import Base
+
+    eng = create_engine(f"sqlite:///{tmp_path / 'hist_idx.db'}")
+    Base.metadata.create_all(bind=eng)
+    sess_local = sessionmaker(bind=eng)
+    monkeypatch.setattr(db_mod, "get_session_local", lambda: sess_local)
+
+    written = index_workflow_run_entry(
+        wf_demo["id"],
+        wf_demo["name"],
+        {
+            "run_id": "r_idx_1",
+            "state": "finished",
+            "success": True,
+            "account_results": [
+                {"account_name": "acc_1", "status": "success", "extracted": "+20 积分", "error": ""}
+            ],
+        },
+    )
+    assert written == 1
+    rows = query_indexed_workflow_history(workflow_id=wf_demo["id"], limit=10)
+    assert len(rows) == 1
+    assert rows[0]["account_name"] == "acc_1"
+    assert rows[0]["extracted"] == "+20 积分"
+    eng.dispose()
+
+
+
+
 

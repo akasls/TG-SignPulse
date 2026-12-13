@@ -45,11 +45,29 @@ from backend.utils.telegram_links import (
 from backend.utils.tg_session import (
     get_account_proxy,
     get_account_session_string,
+    get_account_vars,
     get_accounts_by_tag,
     get_global_semaphore,
     get_session_mode,
     list_account_names,
     load_session_string_file,
+    set_account_status,
+)
+from backend.services.workflow_modules.history_index import (
+    index_workflow_run_entry,
+    prune_indexed_workflow_history,
+)
+from backend.services.workflow_modules.resilience import (
+    extract_flood_wait_seconds,
+    has_explicit_branches,
+    is_fatal_auth_error,
+    resolve_condition_branch_target,
+)
+from backend.services.workflow_modules.triggers import (
+    compute_next_run_display,
+    generate_webhook_secret,
+    normalize_daily_times,
+    normalize_interval_minutes,
 )
 from backend.utils.time import utc_now_iso
 from backend.utils.url_safety import (
@@ -82,7 +100,7 @@ SUPPORTED_STEP_TYPES = {
 }
 
 SUPPORTED_CATEGORIES = {"scheduled", "monitor", "workflow"}
-_WF_TEMPLATE_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
+_WF_TEMPLATE_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_.]*)\}")
 _WEEKDAY_CRON_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
@@ -150,31 +168,23 @@ def compute_next_run_text(
     trigger_mode: str,
     schedule_time: str,
     range_start: str,
+    daily_times: Optional[List[str]] = None,
+    interval_minutes: int = 60,
+    quiet_hours: str = "",
     schedule_days: Optional[List[int]] = None,
     enabled: bool = True,
 ) -> Optional[str]:
     """Compute next scheduled run display string in local server time."""
-    if not enabled or trigger_mode not in ("daily", "range"):
-        return None
-    clock = (range_start if trigger_mode == "range" else schedule_time) or "08:00"
-    parts = clock.strip().split(":")
-    try:
-        hour = int(parts[0])
-        minute = int(parts[1])
-    except (ValueError, IndexError):
-        return None
-    allowed_days = set(normalize_schedule_days(schedule_days))
-    now = datetime.now()
-    for offset in range(0, 8):
-        candidate = (now + timedelta(days=offset)).replace(
-            hour=hour, minute=minute, second=0, microsecond=0
-        )
-        if candidate <= now:
-            continue
-        if allowed_days and candidate.weekday() not in allowed_days:
-            continue
-        return candidate.strftime("%Y-%m-%d %H:%M")
-    return None
+    return compute_next_run_display(
+        trigger_mode=trigger_mode,
+        schedule_time=schedule_time,
+        daily_times=daily_times,
+        range_start=range_start,
+        interval_minutes=interval_minutes,
+        quiet_hours=quiet_hours,
+        schedule_days=schedule_days,
+        enabled=enabled,
+    )
 
 
 def _render_wf_template(text: str, variables: Optional[Dict[str, str]]) -> str:
@@ -207,7 +217,7 @@ def infer_workflow_category(category: Optional[str], trigger_mode: str) -> str:
     mode = str(trigger_mode or "manual").strip().lower()
     if mode == "monitor":
         return "monitor"
-    if mode in ("daily", "range"):
+    if mode in ("daily", "range", "interval"):
         return "scheduled"
     return "workflow"
 
@@ -960,6 +970,8 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
                 "keywords": keywords,
                 "on_match": on_match,
                 "target": str(step.get("target") or "").strip(),
+                "true_step_id": str(step.get("true_step_id") or "").strip()[:40],
+                "false_step_id": str(step.get("false_step_id") or "").strip()[:40],
             }
         )
     elif step_type == "switch_target":
@@ -1125,10 +1137,17 @@ class WorkflowService:
         trigger_mode = str(wf.get("trigger_mode") or "manual")
         category = infer_workflow_category(wf.get("category"), trigger_mode)
         schedule_time = str(wf.get("schedule_time") or "08:00")
+        daily_times = normalize_daily_times(wf.get("daily_times"), schedule_time, strict=False)
         range_start = str(wf.get("range_start") or "08:00")
         range_end = str(wf.get("range_end") or "09:00")
+        interval_minutes = normalize_interval_minutes(wf.get("interval_minutes"), 60)
+        quiet_hours = str(wf.get("quiet_hours") or "").strip()
         schedule_days = normalize_schedule_days(wf.get("schedule_days"))
         enabled_flag = bool(wf.get("enabled", True))
+        webhook_enabled = bool(wf.get("webhook_enabled", False))
+        webhook_secret = str(wf.get("webhook_secret") or "").strip()
+        max_consecutive_failures = max(0, min(int(wf.get("max_consecutive_failures", 0) or 0), 20))
+        consecutive_failures = max(0, int(wf.get("consecutive_failures", 0) or 0))
         monitor_config = normalize_monitor_config(wf.get("monitor_config"), require_keywords=False)
         monitor_active = False
         if trigger_mode == "monitor" and enabled_flag:
@@ -1141,7 +1160,10 @@ class WorkflowService:
         next_run_at = compute_next_run_text(
             trigger_mode=trigger_mode,
             schedule_time=schedule_time,
+            daily_times=daily_times,
             range_start=range_start,
+            interval_minutes=interval_minutes,
+            quiet_hours=quiet_hours,
             schedule_days=schedule_days,
             enabled=enabled_flag,
         )
@@ -1159,11 +1181,18 @@ class WorkflowService:
             "auto_start_target": bool(wf.get("auto_start_target", False)),
             "enabled": enabled_flag,
             "trigger_mode": trigger_mode,
-            "schedule_time": schedule_time,
+            "schedule_time": daily_times[0] if daily_times else schedule_time,
+            "daily_times": daily_times,
             "range_start": range_start,
             "range_end": range_end,
+            "interval_minutes": interval_minutes,
+            "quiet_hours": quiet_hours,
             "schedule_days": schedule_days,
             "retry_failed_after_minutes": max(0, min(int(wf.get("retry_failed_after_minutes", 0) or 0), 120)),
+            "max_consecutive_failures": max_consecutive_failures,
+            "consecutive_failures": consecutive_failures,
+            "webhook_enabled": webhook_enabled,
+            "webhook_secret": webhook_secret if webhook_enabled else "",
             "next_run_at": next_run_at,
             "monitor_config": monitor_config,
             "monitor_active": monitor_active,
@@ -1196,7 +1225,7 @@ class WorkflowService:
         range_end: Optional[str],
     ) -> tuple[str, str, str, str]:
         mode = str(trigger_mode or "manual").strip().lower()
-        if mode not in {"manual", "daily", "range", "monitor"}:
+        if mode not in {"manual", "daily", "range", "interval", "monitor"}:
             raise ValueError(f"不支持的触发方式: {mode}")
 
         def _valid_hhmm(val: Optional[str], default: str) -> str:
@@ -1234,10 +1263,15 @@ class WorkflowService:
         edges: Optional[List[Dict[str, Any]]] = None,
         trigger_mode: str = "manual",
         schedule_time: str = "08:00",
+        daily_times: Optional[List[str]] = None,
         range_start: str = "08:00",
         range_end: str = "09:00",
+        interval_minutes: int = 60,
+        quiet_hours: str = "",
         schedule_days: Optional[List[int]] = None,
         retry_failed_after_minutes: int = 0,
+        max_consecutive_failures: int = 0,
+        webhook_enabled: bool = False,
         monitor_config: Optional[Dict[str, Any]] = None,
         enabled: bool = True,
         pinned: bool = False,
@@ -1260,6 +1294,10 @@ class WorkflowService:
         mode, t_sched, t_start, t_end = self._normalize_trigger(
             trigger_mode, schedule_time, range_start, range_end
         )
+        norm_daily_times = normalize_daily_times(daily_times, t_sched, strict=True)
+        t_sched = norm_daily_times[0] if norm_daily_times else t_sched
+        norm_interval = normalize_interval_minutes(interval_minutes, 60)
+        clean_quiet = str(quiet_hours or "").strip()[:15]
         resolved_category = infer_workflow_category(category, mode)
         if resolved_category == "monitor":
             mode = "monitor"
@@ -1269,6 +1307,7 @@ class WorkflowService:
         )
         normalized_edges = normalize_edges(edges, normalized_steps)
         now = utc_now_iso()
+        wh_enabled = bool(webhook_enabled)
         wf = {
             "id": f"wf_{uuid.uuid4().hex[:12]}",
             "name": clean_name,
@@ -1283,10 +1322,17 @@ class WorkflowService:
             "auto_start_target": bool(auto_start_target),
             "trigger_mode": mode,
             "schedule_time": t_sched,
+            "daily_times": norm_daily_times,
             "range_start": t_start,
             "range_end": t_end,
+            "interval_minutes": norm_interval,
+            "quiet_hours": clean_quiet,
             "schedule_days": normalize_schedule_days(schedule_days),
             "retry_failed_after_minutes": max(0, min(int(retry_failed_after_minutes or 0), 120)),
+            "max_consecutive_failures": max(0, min(int(max_consecutive_failures or 0), 20)),
+            "consecutive_failures": 0,
+            "webhook_enabled": wh_enabled,
+            "webhook_secret": generate_webhook_secret() if wh_enabled else "",
             "monitor_config": normalized_monitor,
             "enabled": bool(enabled),
             "pinned": bool(pinned),
@@ -1321,10 +1367,15 @@ class WorkflowService:
         edges: Optional[List[Dict[str, Any]]] = None,
         trigger_mode: Optional[str] = None,
         schedule_time: Optional[str] = None,
+        daily_times: Optional[List[str]] = None,
         range_start: Optional[str] = None,
         range_end: Optional[str] = None,
+        interval_minutes: Optional[int] = None,
+        quiet_hours: Optional[str] = None,
         schedule_days: Optional[List[int]] = None,
         retry_failed_after_minutes: Optional[int] = None,
+        max_consecutive_failures: Optional[int] = None,
+        webhook_enabled: Optional[bool] = None,
         monitor_config: Optional[Dict[str, Any]] = None,
         enabled: Optional[bool] = None,
         pinned: Optional[bool] = None,
@@ -1375,12 +1426,31 @@ class WorkflowService:
                 target["schedule_time"] = t_sched
                 target["range_start"] = t_start
                 target["range_end"] = t_end
+                if daily_times is None and schedule_time is not None:
+                    target["daily_times"] = [t_sched]
+            if daily_times is not None:
+                norm_dt = normalize_daily_times(daily_times, target.get("schedule_time", "08:00"), strict=True)
+                target["daily_times"] = norm_dt
+                target["schedule_time"] = norm_dt[0]
+            if interval_minutes is not None:
+                target["interval_minutes"] = normalize_interval_minutes(interval_minutes, 60)
+            if quiet_hours is not None:
+                target["quiet_hours"] = str(quiet_hours or "").strip()[:15]
             if schedule_days is not None:
                 target["schedule_days"] = normalize_schedule_days(schedule_days)
             if retry_failed_after_minutes is not None:
                 target["retry_failed_after_minutes"] = max(
                     0, min(int(retry_failed_after_minutes or 0), 120)
                 )
+            if max_consecutive_failures is not None:
+                target["max_consecutive_failures"] = max(
+                    0, min(int(max_consecutive_failures or 0), 20)
+                )
+            if webhook_enabled is not None:
+                wh_on = bool(webhook_enabled)
+                target["webhook_enabled"] = wh_on
+                if wh_on and not str(target.get("webhook_secret") or "").strip():
+                    target["webhook_secret"] = generate_webhook_secret()
             if category is not None:
                 target["category"] = infer_workflow_category(category, target.get("trigger_mode", "manual"))
             elif "category" not in target:
@@ -1393,6 +1463,8 @@ class WorkflowService:
                 )
             if enabled is not None:
                 target["enabled"] = bool(enabled)
+                if enabled:
+                    target["consecutive_failures"] = 0
             if pinned is not None:
                 target["pinned"] = bool(pinned)
             if steps is not None:
@@ -1411,6 +1483,55 @@ class WorkflowService:
             updated = dict(target)
 
         return self._enrich_workflow(updated)
+
+    def rotate_webhook_secret(self, workflow_id: str) -> Optional[Dict[str, Any]]:
+        safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
+        with _WORKFLOW_STORE_LOCK:
+            data = self._load_store_unlocked()
+            target = next((w for w in data.get("workflows", []) if w.get("id") == safe_id), None)
+            if target is None:
+                return None
+            target["webhook_enabled"] = True
+            target["webhook_secret"] = generate_webhook_secret()
+            target["updated_at"] = utc_now_iso()
+            self._save_store_unlocked(data)
+            updated = dict(target)
+        return self._enrich_workflow(updated)
+
+    def verify_webhook_secret(self, workflow_id: str, provided_secret: str) -> Optional[Dict[str, Any]]:
+        import hmac
+
+        safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
+        wf = self.get_workflow(safe_id)
+        if not wf or not wf.get("webhook_enabled"):
+            return None
+        expected = str(wf.get("webhook_secret") or "").strip()
+        provided = str(provided_secret or "").strip()
+        if not expected or not provided or not hmac.compare_digest(expected, provided):
+            return None
+        return wf
+
+    def _record_circuit_breaker_outcome(self, workflow_id: str, *, succeeded: bool) -> tuple[int, bool]:
+        """Update consecutive failure counter; returns (count, auto_paused)."""
+        auto_paused = False
+        with _WORKFLOW_STORE_LOCK:
+            data = self._load_store_unlocked()
+            target = next((w for w in data.get("workflows", []) if w.get("id") == workflow_id), None)
+            if target is None:
+                return 0, False
+            if succeeded:
+                if int(target.get("consecutive_failures") or 0) != 0:
+                    target["consecutive_failures"] = 0
+                    self._save_store_unlocked(data)
+                return 0, False
+            nxt = int(target.get("consecutive_failures") or 0) + 1
+            target["consecutive_failures"] = nxt
+            limit = max(0, min(int(target.get("max_consecutive_failures") or 0), 20))
+            if limit > 0 and nxt >= limit and target.get("enabled", True):
+                target["enabled"] = False
+                auto_paused = True
+            self._save_store_unlocked(data)
+            return nxt, auto_paused
 
     def delete_workflow(self, workflow_id: str) -> bool:
         safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
@@ -1503,6 +1624,12 @@ class WorkflowService:
             atomic_write_json(path, existing, indent=2)
         except Exception as exc:
             logger.warning("Failed to save workflow history for %s: %s", workflow_id, exc)
+        try:
+            wf_meta = self.get_workflow(workflow_id)
+            wf_name = str((wf_meta or {}).get("name") or workflow_id)
+            index_workflow_run_entry(workflow_id, wf_name, entry)
+        except Exception:
+            pass
 
     def export_workflows(self) -> List[Dict[str, Any]]:
         """Export clean workflow definitions for full-config backup."""
@@ -1540,10 +1667,14 @@ class WorkflowService:
             "account_interval": wf.get("account_interval", "2-5"),
             "trigger_mode": wf.get("trigger_mode", "manual"),
             "schedule_time": wf.get("schedule_time", "08:00"),
+            "daily_times": wf.get("daily_times", []),
             "range_start": wf.get("range_start", "08:00"),
             "range_end": wf.get("range_end", "09:00"),
+            "interval_minutes": int(wf.get("interval_minutes", 60) or 60),
+            "quiet_hours": wf.get("quiet_hours", ""),
             "schedule_days": wf.get("schedule_days", []),
             "retry_failed_after_minutes": int(wf.get("retry_failed_after_minutes", 0) or 0),
+            "max_consecutive_failures": int(wf.get("max_consecutive_failures", 0) or 0),
             "monitor_config": wf.get("monitor_config", {}),
             "enabled": True,
             "steps": wf.get("steps", []),
@@ -1780,6 +1911,12 @@ class WorkflowService:
                 old_hhmm = str(wf.get("schedule_time") or "08:00")
                 if new_hhmm != old_hhmm:
                     wf["schedule_time"] = new_hhmm
+                    existing_dts = normalize_daily_times(wf.get("daily_times"), old_hhmm, strict=False)
+                    if existing_dts:
+                        existing_dts[0] = new_hhmm
+                        wf["daily_times"] = sorted(dict.fromkeys(existing_dts))
+                    else:
+                        wf["daily_times"] = [new_hhmm]
                     wf["updated_at"] = now
                     changes.append(
                         {
@@ -2701,6 +2838,10 @@ class WorkflowService:
                     atomic_write_json(path, kept, indent=2)
             except Exception as exc:
                 logger.warning("Failed to prune workflow history %s: %s", path.name, exc)
+        try:
+            removed += prune_indexed_workflow_history(days)
+        except Exception:
+            pass
         return removed
 
     def clear_all_history_logs(self) -> int:
@@ -2717,6 +2858,10 @@ class WorkflowService:
                 path.unlink()
             except Exception:
                 pass
+        try:
+            removed += prune_indexed_workflow_history(days)
+        except Exception:
+            pass
         return removed
 
     def _workflow_name_map(self) -> Dict[str, str]:
@@ -3077,6 +3222,7 @@ class WorkflowService:
         account_names: Optional[List[str]] = None,
         *,
         is_auto_retry: bool = False,
+        extra_vars: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
         workflow = self.get_workflow(safe_id)
@@ -3150,6 +3296,7 @@ class WorkflowService:
                         workflow=workflow,
                         steps=enabled_steps,
                         log_fn=lambda msg, a=acc: _append_log(f"[{a}] {msg}"),
+                        extra_vars=extra_vars,
                     )
                     acc_result["steps_completed"] = completed
                     acc_result["extracted"] = extracted
@@ -3206,6 +3353,20 @@ class WorkflowService:
                 }
                 self._save_history_entry(safe_id, snapshot)
                 self._active_tasks.pop(safe_id, None)
+                if run_state["state"] != "cancelled":
+                    consec_count, auto_paused = self._record_circuit_breaker_outcome(
+                        safe_id, succeeded=bool(run_state["success"])
+                    )
+                    if auto_paused:
+                        _append_log(
+                            f"触发连续失败熔断（已连续失败 {consec_count} 次），工作流已自动暂停以防风控"
+                        )
+                        try:
+                            from backend.scheduler import sync_jobs
+
+                            await sync_jobs()
+                        except Exception:
+                            pass
                 if run_state["failed_count"] > 0 and run_state["state"] != "cancelled":
                     try:
                         from backend.services.config import get_config_service
@@ -3315,6 +3476,7 @@ class WorkflowService:
         workflow: Optional[Dict[str, Any]] = None,
         steps: List[Dict[str, Any]],
         log_fn: Callable[[str], None],
+        extra_vars: Optional[Dict[str, str]] = None,
     ) -> tuple[bool, str, int, str]:
         completed = 0
         try:
@@ -3384,6 +3546,14 @@ class WorkflowService:
                                 "sender": "",
                                 "url": "",
                             }
+                            try:
+                                for vk, vv in get_account_vars(account_name).items():
+                                    ctx["trigger_vars"][f"var.{vk}"] = vv
+                            except Exception:
+                                pass
+                            if isinstance(extra_vars, dict):
+                                for ek, ev in extra_vars.items():
+                                    ctx["trigger_vars"][str(ek)] = str(ev)
                             if is_multi_target:
                                 log_fn(f"── 目标 [{t_idx}/{len(target_slots)}] {target_label} ──")
                             try:
@@ -3413,7 +3583,17 @@ class WorkflowService:
                                                 ctx["last_sent_msg_id"] = getattr(sent, "id", 0) or 0
                                             await asyncio.sleep(2.0)
 
-                                for idx, step in enumerate(steps, start=1):
+                                step_index_by_id = {
+                                    str(s.get("id") or ""): i for i, s in enumerate(steps) if s.get("id")
+                                }
+                                cursor = 0
+                                exec_guard = 0
+                                max_execs = max(len(steps) * 2 + 4, 20)
+                                while 0 <= cursor < len(steps) and exec_guard < max_execs:
+                                    exec_guard += 1
+                                    step = steps[cursor]
+                                    idx = cursor + 1
+                                    ctx["next_step_id"] = None
                                     log_fn(f"节点 {idx}/{len(steps)}: {self._step_label(step)}")
                                     max_retries = max(0, min(int(step.get("retry_count", 0) or 0), 3))
                                     on_error = str(step.get("on_error") or "stop").strip().lower()
@@ -3428,6 +3608,8 @@ class WorkflowService:
                                             raise
                                         except Exception as step_exc:
                                             last_step_exc = step_exc
+                                            if is_fatal_auth_error(step_exc):
+                                                break
                                             if attempt < max_retries:
                                                 log_fn(
                                                     f"节点执行失败（{step_exc}），将在 1.5s 后进行第 {attempt + 1}/{max_retries} 次重试..."
@@ -3436,7 +3618,7 @@ class WorkflowService:
                                             else:
                                                 break
                                     if not step_succeeded:
-                                        if on_error == "continue":
+                                        if on_error == "continue" and not is_fatal_auth_error(last_step_exc):
                                             log_fn(f"节点失败已按策略忽略并继续: {last_step_exc}")
                                         else:
                                             raise last_step_exc or RuntimeError("节点执行失败")
@@ -3448,6 +3630,11 @@ class WorkflowService:
                                     if after_delay > 0:
                                         log_fn(f"节点后等待 {after_delay:.1f} 秒...")
                                         await asyncio.sleep(after_delay)
+                                    jump_id = ctx.pop("next_step_id", None)
+                                    if jump_id and jump_id in step_index_by_id:
+                                        cursor = step_index_by_id[jump_id]
+                                    else:
+                                        cursor += 1
 
                                 targets_ok += 1
                                 if is_multi_target:
@@ -3459,6 +3646,19 @@ class WorkflowService:
                             except asyncio.CancelledError:
                                 raise
                             except Exception as target_exc:
+                                if is_fatal_auth_error(target_exc):
+                                    err_str = str(target_exc) or type(target_exc).__name__
+                                    log_fn(f"检测到账号登录态失效（{err_str}），已触发熔断并跳过剩余目标以防风控")
+                                    try:
+                                        set_account_status(
+                                            account_name,
+                                            status="invalid",
+                                            message=err_str[:180],
+                                            needs_relogin=True,
+                                        )
+                                    except Exception:
+                                        pass
+                                    raise
                                 if not is_multi_target:
                                     raise
                                 err_str = str(target_exc) or type(target_exc).__name__
@@ -3711,14 +3911,15 @@ class WorkflowService:
             try:
                 return await fn()
             except Exception as exc:
-                err_name = type(exc).__name__.upper()
-                err_text = str(exc).upper()
-                if "FLOOD" in err_name or "FLOOD_WAIT" in err_text:
-                    wait_val = int(getattr(exc, "value", 5) or 5)
+                wait_val = extract_flood_wait_seconds(exc)
+                if wait_val is not None:
                     if attempt < max_retries and wait_val <= 60:
                         log_fn(f"{operation} 触发 Telegram 限流，等待 {wait_val}s 后重试...")
                         await asyncio.sleep(wait_val + 1)
                         continue
+                    raise RuntimeError(
+                        f"{operation} 触发 Telegram 限流（需等待 {wait_val}s），已自动退避中止"
+                    ) from exc
                 raise
 
     async def _resolve_step_chat(
@@ -4500,6 +4701,16 @@ class WorkflowService:
                 kw_list = _split_lines_or_commas(raw_kws, split_commas=True)
                 has_any = any(kw.lower() in haystack_lower for kw in kw_list)
                 matched = (not has_any) if operator == "not_contains" else has_any
+
+            if has_explicit_branches(step):
+                branch_target = resolve_condition_branch_target(step, matched)
+                if branch_target:
+                    ctx["next_step_id"] = branch_target
+                    log_fn(f"条件{'命中 (True)' if matched else '未命中 (False)'}，已跳转至分支节点 {branch_target}")
+                else:
+                    ctx["stop_early"] = True
+                    log_fn(f"条件{'命中 (True)' if matched else '未命中 (False)'}，该分支无后续节点，正常结束 ✓")
+                return
 
             if on_match == "stop_success":
                 if matched:
@@ -6525,6 +6736,11 @@ class WorkflowService:
             "group1": "",
             "url": "https://t.me/demo_chat/1001",
         }
+        try:
+            for vk, vv in get_account_vars(sim_account).items():
+                sim_vars[f"var.{vk}"] = vv
+        except Exception:
+            pass
 
         triggered = True
         trigger_summary = ""
@@ -6553,14 +6769,32 @@ class WorkflowService:
         extracted_vals: List[str] = []
         overall_ok = True
         halted = not triggered
+        skip_until_step_id: Optional[str] = None
 
         def _split_kw(raw_str: Any) -> List[str]:
             parts = str(raw_str or "").replace("，", ",").replace("\n", ",").split(",")
             return [p.strip() for p in parts if p.strip()]
 
-        for idx, step in enumerate(wf.get("steps") or [], start=1):
+        all_steps = wf.get("steps") or []
+        valid_step_ids = {str(s.get("id") or "") for s in all_steps if s.get("id")}
+        for idx, step in enumerate(all_steps, start=1):
             st_type = str(step.get("type") or "")
             step_id = str(step.get("id") or f"s_{idx}")
+            if skip_until_step_id:
+                if step_id == skip_until_step_id:
+                    skip_until_step_id = None
+                else:
+                    trace.append({
+                        "index": idx,
+                        "id": step_id,
+                        "type": st_type,
+                        "status": "skipped",
+                        "target": current_target,
+                        "summary": "条件分支未走此路径，已跳过",
+                        "detail": "",
+                        "rendered_preview": "",
+                    })
+                    continue
             if step.get("enabled") is False:
                 trace.append({
                     "index": idx,
@@ -6650,17 +6884,40 @@ class WorkflowService:
                             matched = True
                             hit_kw = k
                             break
-                should_stop = (on_match == "stop_success" and matched) or (on_match == "continue" and not matched)
-                if should_stop:
-                    halted = True
-                trace.append({
-                    "index": idx, "id": step_id, "type": st_type,
-                    "status": "stopped" if should_stop else "pass",
-                    "target": eff_target,
-                    "summary": f"条件判断：{'命中' if matched else '未命中'}（{hit_kw or ', '.join(kws)}）→ {'提前正常结束' if should_stop else '继续后续节点'}",
-                    "detail": f"基于示例文本：{sample_text[:80]}",
-                    "rendered_preview": "",
-                })
+                if has_explicit_branches(step):
+                    branch_target = resolve_condition_branch_target(step, matched)
+                    if branch_target and branch_target in valid_step_ids:
+                        skip_until_step_id = branch_target
+                        trace.append({
+                            "index": idx, "id": step_id, "type": st_type,
+                            "status": "pass",
+                            "target": eff_target,
+                            "summary": f"条件判断：{'命中 (True)' if matched else '未命中 (False)'}（{hit_kw or ', '.join(kws)}）→ 跳转分支节点 {branch_target}",
+                            "detail": f"基于示例文本：{sample_text[:80]}",
+                            "rendered_preview": "",
+                        })
+                    else:
+                        halted = True
+                        trace.append({
+                            "index": idx, "id": step_id, "type": st_type,
+                            "status": "stopped",
+                            "target": eff_target,
+                            "summary": f"条件判断：{'命中 (True)' if matched else '未命中 (False)'}（{hit_kw or ', '.join(kws)}）→ 该分支结束",
+                            "detail": f"基于示例文本：{sample_text[:80]}",
+                            "rendered_preview": "",
+                        })
+                else:
+                    should_stop = (on_match == "stop_success" and matched) or (on_match == "continue" and not matched)
+                    if should_stop:
+                        halted = True
+                    trace.append({
+                        "index": idx, "id": step_id, "type": st_type,
+                        "status": "stopped" if should_stop else "pass",
+                        "target": eff_target,
+                        "summary": f"条件判断：{'命中' if matched else '未命中'}（{hit_kw or ', '.join(kws)}）→ {'提前正常结束' if should_stop else '继续后续节点'}",
+                        "detail": f"基于示例文本：{sample_text[:80]}",
+                        "rendered_preview": "",
+                    })
             elif st_type == "check_result":
                 s_kws = _split_kw(step.get("success_keywords"))
                 f_kws = _split_kw(step.get("failure_keywords"))

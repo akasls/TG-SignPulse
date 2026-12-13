@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Workflow,
@@ -99,14 +99,14 @@ import {
 } from '../composables/useWorkflowMeta'
 import { useAutomationHandoffStore } from '../stores/automationHandoff'
 import Modal from '../components/Modal.vue'
-import WorkflowCanvasEditor from '../components/workflows/WorkflowCanvasEditor.vue'
-import WorkflowLogsModal from '../components/workflows/WorkflowLogsModal.vue'
-import TargetChatDrawer from '../components/workflows/TargetChatDrawer.vue'
-import TemplateGalleryModal from '../components/workflows/TemplateGalleryModal.vue'
-import DryRunModal from '../components/workflows/DryRunModal.vue'
-import ScheduleTimelineModal from '../components/workflows/ScheduleTimelineModal.vue'
-import EditTaskModal from '../components/tasks/EditTaskModal.vue'
-import TaskLogsModal from '../components/tasks/TaskLogsModal.vue'
+const WorkflowCanvasEditor = defineAsyncComponent(() => import('../components/workflows/WorkflowCanvasEditor.vue'))
+const WorkflowLogsModal = defineAsyncComponent(() => import('../components/workflows/WorkflowLogsModal.vue'))
+const TargetChatDrawer = defineAsyncComponent(() => import('../components/workflows/TargetChatDrawer.vue'))
+const TemplateGalleryModal = defineAsyncComponent(() => import('../components/workflows/TemplateGalleryModal.vue'))
+const DryRunModal = defineAsyncComponent(() => import('../components/workflows/DryRunModal.vue'))
+const ScheduleTimelineModal = defineAsyncComponent(() => import('../components/workflows/ScheduleTimelineModal.vue'))
+const EditTaskModal = defineAsyncComponent(() => import('../components/tasks/EditTaskModal.vue'))
+const TaskLogsModal = defineAsyncComponent(() => import('../components/tasks/TaskLogsModal.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -450,11 +450,27 @@ const formatScheduleBadge = (
       isMonitor: true,
     }
   }
-  if (wf.trigger_mode === 'daily') {
-    const tm = wf.schedule_time || '08:00'
+  if (wf.trigger_mode === 'interval') {
+    const mins = wf.interval_minutes || 60
+    const label = mins >= 60 && mins % 60 === 0
+      ? (locale.value === 'zh' ? `每 ${mins / 60} 小时` : `Every ${mins / 60}h`)
+      : (locale.value === 'zh' ? `每 ${mins} 分钟` : `Every ${mins}m`)
     return {
-      text: `${t('workflows.trigger.badgeDaily')} ${tm}`,
-      short: tm,
+      text: label,
+      short: mins >= 60 && mins % 60 === 0 ? `${mins / 60}h` : `${mins}m`,
+      icon: RefreshCw,
+      canToggleEnabled: true,
+      isMonitor: false,
+    }
+  }
+  if (wf.trigger_mode === 'daily') {
+    const times = wf.daily_times && wf.daily_times.length > 0 ? wf.daily_times : [wf.schedule_time || '08:00']
+    const tm = times[0] || '08:00'
+    return {
+      text: times.length > 1
+        ? `${t('workflows.trigger.badgeDaily')} ${tm} (+${times.length - 1})`
+        : `${t('workflows.trigger.badgeDaily')} ${tm}`,
+      short: times.length > 1 ? `${tm}×${times.length}` : tm,
       icon: Clock,
       canToggleEnabled: true,
       isMonitor: false,

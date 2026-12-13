@@ -189,6 +189,7 @@ export interface AccountInfo {
   remark?: string | null;
   proxy?: string | null;
   tags?: string[];
+  vars?: Record<string, string>;
   status?: "connected" | "invalid" | "checking" | "error" | string;
   status_message?: string | null;
   status_code?: string | null;
@@ -574,10 +575,14 @@ export interface GlobalSettings {
   telegram_bot_chat_id?: string | null;
   telegram_bot_message_thread_id?: number | null;
   notify_channel?: "telegram" | "bark" | "webhook" | string | null;
+  notify_channels?: string[];
   notify_bark_url?: string | null;
   notify_webhook_url?: string | null;
+  notify_webhook_preset?: "custom" | "serverchan" | "pushplus" | "ntfy" | "wecom" | "feishu" | "dingtalk" | string | null;
+  notify_cooldown_minutes?: number | null;
   notify_quiet_hours?: string | null;
   notify_title_prefix?: string | null;
+  control_bot_enabled?: boolean;
   daily_digest_enabled?: boolean;
   daily_digest_time?: string | null;
   account_health_check_enabled?: boolean;
@@ -1267,6 +1272,8 @@ export interface WorkflowStep {
   operator?: "contains" | "not_contains" | "regex";
   keywords?: string;
   on_match?: "continue" | "stop_success";
+  true_step_id?: string;
+  false_step_id?: string;
   // switch_target
   auto_start?: boolean;
   // wait (legacy)
@@ -1284,7 +1291,7 @@ export interface WorkflowLastRun {
   finished_at?: string | null;
 }
 
-export type WorkflowTriggerMode = "manual" | "daily" | "range" | "monitor";
+export type WorkflowTriggerMode = "manual" | "daily" | "range" | "interval" | "monitor";
 
 export interface WorkflowItem {
   id: string;
@@ -1300,10 +1307,17 @@ export interface WorkflowItem {
   account_interval: string;
   trigger_mode?: WorkflowTriggerMode;
   schedule_time?: string;
+  daily_times?: string[];
   range_start?: string;
   range_end?: string;
+  interval_minutes?: number;
+  quiet_hours?: string;
   schedule_days?: number[];
   retry_failed_after_minutes?: number;
+  max_consecutive_failures?: number;
+  consecutive_failures?: number;
+  webhook_enabled?: boolean;
+  webhook_secret?: string;
   next_run_at?: string | null;
   monitor_config?: WorkflowMonitorConfig;
   monitor_active?: boolean;
@@ -1388,10 +1402,15 @@ export interface SaveWorkflowPayload {
   account_interval?: string;
   trigger_mode?: WorkflowTriggerMode;
   schedule_time?: string;
+  daily_times?: string[];
   range_start?: string;
   range_end?: string;
+  interval_minutes?: number;
+  quiet_hours?: string;
   schedule_days?: number[];
   retry_failed_after_minutes?: number;
+  max_consecutive_failures?: number;
+  webhook_enabled?: boolean;
   next_run_at?: string | null;
   monitor_config?: WorkflowMonitorConfig;
   enabled?: boolean;
@@ -2334,5 +2353,33 @@ export const deleteConfigSnapshot = (token: string, snapshotId: string) =>
   request<{ success: boolean; message: string }>(
     `/config/backups/${encodeURIComponent(snapshotId)}`,
     { method: "DELETE" },
+    token
+  );
+
+export const getAccountVars = (token: string, accountName: string) =>
+  request<{ account_name: string; vars: Record<string, string> }>(
+    `/accounts/${encodeURIComponent(accountName)}/vars`,
+    {},
+    token
+  );
+
+export const updateAccountVars = (
+  token: string,
+  accountName: string,
+  vars: Record<string, string>
+) =>
+  request<{ ok: boolean; account_name: string; vars: Record<string, string> }>(
+    `/accounts/${encodeURIComponent(accountName)}/vars`,
+    {
+      method: "PUT",
+      body: JSON.stringify({ vars }),
+    },
+    token
+  );
+
+export const rotateWorkflowWebhookSecret = (token: string, workflowId: string) =>
+  request<WorkflowItem>(
+    `/workflows/${encodeURIComponent(workflowId)}/webhook/rotate`,
+    { method: "POST" },
     token
   );

@@ -39,6 +39,7 @@ import {
   MessageSquare,
   Globe,
   Blocks,
+  RefreshCw,
 } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
 import MultiSelect from '../MultiSelect.vue'
@@ -53,6 +54,7 @@ import {
   previewMonitorRule,
   inspectWorkflowTarget,
   aiGenerateWorkflow,
+  rotateWorkflowWebhookSecret,
   type WorkflowCategory,
   type WorkflowEdge,
   type WorkflowInspectTargetResult,
@@ -107,11 +109,50 @@ const allAccountsMode = ref(true)
 const accountInterval = ref('2-5')
 const triggerMode = ref<WorkflowTriggerMode>('manual')
 const scheduleTime = ref('08:00')
+const dailyTimesText = ref('')
 const rangeStart = ref('08:00')
 const rangeEnd = ref('09:30')
+const intervalMinutes = ref<number>(60)
+const scheduleQuietHours = ref('')
 const scheduleDays = ref<number[]>([])
 const retryFailedAfterMinutes = ref<number>(0)
+const maxConsecutiveFailures = ref<number>(0)
+const webhookEnabled = ref(false)
+const webhookSecret = ref('')
+const rotatingWebhook = ref(false)
 const scheduleEnabled = ref(true)
+
+const webhookTriggerUrl = computed(() => {
+  if (!props.workflow?.id || !webhookSecret.value) return ''
+  return `${window.location.origin}/api/workflows/webhook/${props.workflow.id}/${webhookSecret.value}`
+})
+
+const handleCopyWebhookUrl = async () => {
+  if (!webhookTriggerUrl.value) return
+  try {
+    await navigator.clipboard.writeText(webhookTriggerUrl.value)
+    toast.success(locale.value === 'zh' ? '已复制 Webhook 触发地址' : 'Webhook URL copied')
+  } catch {
+    toast.info(webhookTriggerUrl.value)
+  }
+}
+
+const handleRotateWebhookSecret = async () => {
+  if (!props.workflow?.id || rotatingWebhook.value) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  rotatingWebhook.value = true
+  try {
+    const updated = await rotateWorkflowWebhookSecret(token, props.workflow.id)
+    webhookEnabled.value = Boolean(updated.webhook_enabled)
+    webhookSecret.value = updated.webhook_secret || ''
+    toast.success(locale.value === 'zh' ? '已生成新的 Webhook 触发密钥' : 'Webhook secret rotated')
+  } catch (e: any) {
+    toast.error(e?.message || 'Rotate failed')
+  } finally {
+    rotatingWebhook.value = false
+  }
+}
 const monitorConfig = ref<WorkflowMonitorConfig>({
   listen_chats: '',
   keywords: '',
@@ -265,8 +306,14 @@ const applyGeneratedDraftToCanvas = (draft: WorkflowItem, summary?: string) => {
   scheduleTime.value = draft.schedule_time || '08:00'
   rangeStart.value = draft.range_start || '08:00'
   rangeEnd.value = draft.range_end || '09:30'
+  dailyTimesText.value = Array.isArray(draft.daily_times) && draft.daily_times.length > 1 ? draft.daily_times.join(', ') : ''
+  intervalMinutes.value = Number(draft.interval_minutes || 60)
+  scheduleQuietHours.value = draft.quiet_hours || ''
   scheduleDays.value = Array.isArray(draft.schedule_days) ? [...draft.schedule_days] : []
   retryFailedAfterMinutes.value = Number(draft.retry_failed_after_minutes || 0)
+  maxConsecutiveFailures.value = Number(draft.max_consecutive_failures || 0)
+  webhookEnabled.value = Boolean(draft.webhook_enabled)
+  webhookSecret.value = draft.webhook_secret || ''
   scheduleEnabled.value = draft.enabled !== false
   if (draft.monitor_config) {
     monitorConfig.value = {
@@ -430,6 +477,9 @@ const templateVarChips = computed(() => {
         base.unshift({ labelZh: `+${token}`, labelEn: `+${token}`, token })
       }
     }
+  }
+  if (!seen.has('{var.uid}')) {
+    base.push({ labelZh: '+账号变量{var.uid}', labelEn: '+{var.uid}', token: '{var.uid}' })
   }
   return base
 })
@@ -1162,6 +1212,8 @@ const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140): WorkflowSt
         keywords: '已签到, 已经签到',
         on_match: 'stop_success',
         target: '',
+        true_step_id: '',
+        false_step_id: '',
       }
     case 'switch_target':
       return {
@@ -1358,8 +1410,17 @@ const initCanvas = async () => {
     scheduleTime.value = props.workflow.schedule_time || '08:00'
     rangeStart.value = props.workflow.range_start || '08:00'
     rangeEnd.value = props.workflow.range_end || '09:30'
+    dailyTimesText.value =
+      Array.isArray(props.workflow.daily_times) && props.workflow.daily_times.length > 1
+        ? props.workflow.daily_times.join(', ')
+        : ''
+    intervalMinutes.value = Number(props.workflow.interval_minutes || 60)
+    scheduleQuietHours.value = props.workflow.quiet_hours || ''
     scheduleDays.value = Array.isArray(props.workflow.schedule_days) ? [...props.workflow.schedule_days] : []
     retryFailedAfterMinutes.value = Number(props.workflow.retry_failed_after_minutes || 0)
+    maxConsecutiveFailures.value = Number(props.workflow.max_consecutive_failures || 0)
+    webhookEnabled.value = Boolean(props.workflow.webhook_enabled)
+    webhookSecret.value = props.workflow.webhook_secret || ''
     scheduleEnabled.value = props.workflow.enabled !== false
     monitorConfig.value = {
       listen_chats: props.workflow.monitor_config?.listen_chats || '',
@@ -1415,8 +1476,14 @@ const initCanvas = async () => {
     scheduleTime.value = '08:00'
     rangeStart.value = '08:00'
     rangeEnd.value = '09:30'
+    dailyTimesText.value = ''
+    intervalMinutes.value = 60
+    scheduleQuietHours.value = ''
     scheduleDays.value = []
     retryFailedAfterMinutes.value = 0
+    maxConsecutiveFailures.value = 0
+    webhookEnabled.value = false
+    webhookSecret.value = ''
     scheduleEnabled.value = true
     monitorConfig.value = {
       listen_chats: '',
@@ -1479,7 +1546,30 @@ const handleEditorKeydown = (e: KeyboardEvent) => {
 }
 
 watch(
-  [name, description, targetBot, targetBots, targetInterval, continueOnTargetError, autoStartTarget, triggerMode, scheduleTime, rangeStart, rangeEnd, scheduleDays, scheduleEnabled, monitorConfig, nodes, edges],
+  [
+    name,
+    description,
+    targetBot,
+    targetBots,
+    targetInterval,
+    continueOnTargetError,
+    autoStartTarget,
+    triggerMode,
+    scheduleTime,
+    dailyTimesText,
+    rangeStart,
+    rangeEnd,
+    intervalMinutes,
+    scheduleQuietHours,
+    scheduleDays,
+    retryFailedAfterMinutes,
+    maxConsecutiveFailures,
+    webhookEnabled,
+    scheduleEnabled,
+    monitorConfig,
+    nodes,
+    edges,
+  ],
   () => {
     if (!hydrating.value) {
       isDirty.value = true
@@ -1936,8 +2026,17 @@ const triggerScheduleLabel = computed(() => {
   if (triggerMode.value === 'monitor') {
     return locale.value === 'zh' ? '实时监控' : 'Monitor'
   }
+  if (triggerMode.value === 'interval') {
+    const m = Math.max(5, Number(intervalMinutes.value || 60))
+    return m >= 60 && m % 60 === 0
+      ? (locale.value === 'zh' ? `每 ${m / 60} 小时` : `Every ${m / 60}h`)
+      : (locale.value === 'zh' ? `每 ${m} 分钟` : `Every ${m}m`)
+  }
   if (triggerMode.value === 'daily') {
-    return `${t('workflows.trigger.badgeDaily')} ${scheduleTime.value}`
+    const extra = dailyTimesText.value.split(/[\n,，;；\s]+/).map((s) => s.trim()).filter(Boolean)
+    return extra.length > 1
+      ? `${t('workflows.trigger.badgeDaily')} ${extra[0]} (+${extra.length - 1})`
+      : `${t('workflows.trigger.badgeDaily')} ${scheduleTime.value}`
   }
   if (triggerMode.value === 'range') {
     return `${rangeStart.value}-${rangeEnd.value} ${t('workflows.trigger.badgeRandom')}`
@@ -1962,7 +2061,7 @@ const triggerIcon = computed(() => {
 const selectTriggerMode = (mode: WorkflowTriggerMode) => {
   triggerMode.value = mode
   if (mode === 'monitor') category.value = 'monitor'
-  else if (mode === 'daily' || mode === 'range') category.value = 'scheduled'
+  else if (mode === 'daily' || mode === 'range' || mode === 'interval') category.value = 'scheduled'
   else category.value = 'workflow'
 }
 
@@ -2043,10 +2142,17 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
     account_interval: accountInterval.value.trim() || '2-5',
     trigger_mode: triggerMode.value,
     schedule_time: scheduleTime.value || '08:00',
+    daily_times: dailyTimesText.value.trim()
+      ? dailyTimesText.value.split(/[\n,，;；\s]+/).map((s) => s.trim()).filter(Boolean)
+      : [scheduleTime.value || '08:00'],
     range_start: rangeStart.value || '08:00',
     range_end: rangeEnd.value || '09:30',
+    interval_minutes: Math.max(5, Math.min(Number(intervalMinutes.value || 60), 1440)),
+    quiet_hours: scheduleQuietHours.value.trim(),
     schedule_days: scheduleDays.value,
     retry_failed_after_minutes: retryFailedAfterMinutes.value,
+    max_consecutive_failures: maxConsecutiveFailures.value,
+    webhook_enabled: webhookEnabled.value,
     monitor_config: monitorConfig.value,
     enabled: scheduleEnabled.value,
     steps: ordered,
@@ -2884,6 +2990,19 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 </button>
                 <button
                   type="button"
+                  @click="selectTriggerMode('interval')"
+                  class="text-left p-2 rounded-xl border transition-colors flex items-center gap-2"
+                  :class="
+                    triggerMode === 'interval'
+                      ? 'border-[#0088cc]/50 dark:border-[#5eb5f7]/50 bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff]'
+                      : 'border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-[#0088cc]/40'
+                  "
+                >
+                  <RefreshCw class="w-3.5 h-3.5 shrink-0" />
+                  <span class="text-xs font-medium truncate">{{ locale === 'zh' ? '间隔循环' : 'Interval' }}</span>
+                </button>
+                <button
+                  type="button"
                   @click="selectTriggerMode('manual')"
                   class="text-left p-2 rounded-xl border transition-colors flex items-center gap-2"
                   :class="
@@ -3134,7 +3253,46 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 </label>
               </div>
 
-              <!-- Quick Time Presets -->
+              <!-- Quick Time Presets & Interval Settings -->
+              <div v-if="triggerMode === 'interval'" class="space-y-2.5">
+                <div class="grid grid-cols-2 gap-2">
+                  <div class="space-y-1">
+                    <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '循环间隔 (分钟, 5-1440)' : 'Interval (min)' }}</label>
+                    <input
+                      v-model.number="intervalMinutes"
+                      type="number"
+                      min="5"
+                      max="1440"
+                      class="w-full h-9 px-2.5 text-xs font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+                    />
+                  </div>
+                  <div class="space-y-1">
+                    <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '免打扰时段 (选填)' : 'Quiet Hours' }}</label>
+                    <input
+                      v-model="scheduleQuietHours"
+                      placeholder="00:00-07:00"
+                      class="w-full h-9 px-2.5 text-xs font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+                    />
+                  </div>
+                </div>
+                <div class="flex flex-wrap gap-1">
+                  <button
+                    v-for="mPreset in [30, 60, 120, 240, 360]"
+                    :key="`iv_${mPreset}`"
+                    type="button"
+                    @click="intervalMinutes = mPreset"
+                    class="px-2 py-0.5 rounded-lg text-[10px] font-mono border transition-colors"
+                    :class="
+                      intervalMinutes === mPreset
+                        ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] border-[#0088cc]/50'
+                        : 'border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-[#0088cc]/40'
+                    "
+                  >
+                    {{ mPreset >= 60 ? `${mPreset / 60}h` : `${mPreset}m` }}
+                  </button>
+                </div>
+              </div>
+
               <div v-if="triggerMode === 'daily' || triggerMode === 'range'" class="space-y-2">
                 <div class="space-y-1">
                   <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '常用时间预设' : 'Quick Time Presets' }}</div>
@@ -3157,13 +3315,23 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   </div>
                 </div>
 
-                <div v-if="triggerMode === 'daily'" class="space-y-1">
-                  <label class="text-xs text-[var(--tg-muted)]">{{ t('workflows.trigger.time') }}</label>
-                  <input
-                    v-model="scheduleTime"
-                    type="time"
-                    class="w-full h-9 px-2.5 text-xs font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
-                  />
+                <div v-if="triggerMode === 'daily'" class="space-y-2">
+                  <div class="space-y-1">
+                    <label class="text-xs text-[var(--tg-muted)]">{{ t('workflows.trigger.time') }}</label>
+                    <input
+                      v-model="scheduleTime"
+                      type="time"
+                      class="w-full h-9 px-2.5 text-xs font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+                    />
+                  </div>
+                  <div class="space-y-1">
+                    <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '每日多时段（选填，逗号分隔，如 08:00, 12:30, 21:00）' : 'Multiple Daily Slots (optional)' }}</label>
+                    <input
+                      v-model="dailyTimesText"
+                      placeholder="08:00, 12:30, 21:00"
+                      class="w-full h-8 px-2.5 text-xs font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+                    />
+                  </div>
                 </div>
 
                 <div v-else class="grid grid-cols-2 gap-2.5">
@@ -3237,6 +3405,19 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     <option :value="30">{{ locale === 'zh' ? '30 分钟后补跑 1 次' : 'Retry after 30 min' }}</option>
                   </select>
                 </div>
+
+                <div class="space-y-1 pt-1">
+                  <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '连续失败自动熔断暂停（防风控）' : 'Circuit Breaker (Auto-Pause)' }}</label>
+                  <select
+                    v-model.number="maxConsecutiveFailures"
+                    class="w-full h-8 px-2 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+                  >
+                    <option :value="0">{{ locale === 'zh' ? '关闭熔断' : 'Off' }}</option>
+                    <option :value="2">{{ locale === 'zh' ? '连续失败 2 次自动暂停' : 'Auto-pause after 2 fails' }}</option>
+                    <option :value="3">{{ locale === 'zh' ? '连续失败 3 次自动暂停' : 'Auto-pause after 3 fails' }}</option>
+                    <option :value="5">{{ locale === 'zh' ? '连续失败 5 次自动暂停' : 'Auto-pause after 5 fails' }}</option>
+                  </select>
+                </div>
               </div>
 
               <label
@@ -3278,6 +3459,41 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     :placeholder="t('workflows.descriptionPlaceholder')"
                     class="w-full p-2 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
                   ></textarea>
+                </div>
+
+                <!-- Inbound Signed Webhook Trigger -->
+                <div class="pt-2 border-t border-[var(--tg-border)] space-y-2">
+                  <label class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none">
+                    <input type="checkbox" v-model="webhookEnabled" class="accent-[#0088cc] dark:accent-[#5eb5f7]" />
+                    <span>{{ locale === 'zh' ? '开启外部 Webhook 触发链接' : 'Enable Inbound Webhook Trigger' }}</span>
+                  </label>
+                  <div v-if="webhookEnabled && webhookTriggerUrl" class="space-y-1.5">
+                    <input
+                      :value="webhookTriggerUrl"
+                      readonly
+                      class="w-full h-8 px-2 text-[11px] font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] outline-none"
+                    />
+                    <div class="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        @click="handleCopyWebhookUrl"
+                        class="flex-1 h-7 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
+                      >
+                        {{ locale === 'zh' ? '复制 POST 地址' : 'Copy POST URL' }}
+                      </button>
+                      <button
+                        type="button"
+                        @click="handleRotateWebhookSecret"
+                        :disabled="rotatingWebhook"
+                        class="h-7 px-2.5 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-muted)] hover:text-amber-600 hover:border-amber-500/40 disabled:opacity-50 transition-colors"
+                      >
+                        {{ rotatingWebhook ? '...' : (locale === 'zh' ? '轮换密钥' : 'Rotate') }}
+                      </button>
+                    </div>
+                  </div>
+                  <p v-else-if="webhookEnabled" class="text-[10px] text-[var(--tg-muted)]">
+                    {{ locale === 'zh' ? '保存工作流后自动生成高强度签名 Webhook 地址，支持 POST JSON 传入 {webhook.键名}。' : 'Save workflow to generate signed webhook URL.' }}
+                  </p>
                 </div>
               </div>
             </details>
@@ -4109,7 +4325,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 ></textarea>
               </div>
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '条件满足时动作' : 'When Matched' }}</label>
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '条件满足时动作（默认线性模式）' : 'When Matched (Linear)' }}</label>
                 <select
                   v-model="selectedNode.on_match"
                   class="w-full h-9 px-2.5 text-xs rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
@@ -4117,6 +4333,49 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   <option value="stop_success">{{ locale === 'zh' ? '跳过后续节点，直接标记成功结束' : 'Skip remaining steps & finish OK' }}</option>
                   <option value="continue">{{ locale === 'zh' ? '继续执行后续节点（不满足则跳过）' : 'Continue only when matched' }}</option>
                 </select>
+              </div>
+              <div class="p-3 rounded-xl bg-[var(--tg-subtle)]/75 border border-[var(--tg-border)] space-y-2.5">
+                <div class="text-[11px] font-semibold text-[var(--tg-text)]">
+                  {{ locale === 'zh' ? '双分支跳转（选填，配置后按真/假分流）' : 'True / False Dual Branching (Optional)' }}
+                </div>
+                <div class="space-y-1">
+                  <label class="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium block">
+                    ✓ {{ locale === 'zh' ? '条件满足 (True) 跳转至节点' : 'If True → Jump to Step' }}
+                  </label>
+                  <select
+                    :value="selectedNode.true_step_id || ''"
+                    @change="selectedNode.true_step_id = ($event.target as HTMLSelectElement).value"
+                    class="w-full h-8 px-2 text-xs rounded-xl border border-emerald-500/30 bg-[var(--tg-surface)] text-[var(--tg-text)] outline-none focus:border-emerald-500"
+                  >
+                    <option value="">{{ locale === 'zh' ? '不跳转（结束或线性）' : 'None / Linear' }}</option>
+                    <option
+                      v-for="(nOpt, nIdx) in orderedNodes.filter((x) => x.id !== selectedNode?.id)"
+                      :key="`bt_${nOpt.id}`"
+                      :value="nOpt.id"
+                    >
+                      #{{ nIdx + 1 }} · {{ t(`workflows.step.${nOpt.type}`) }} ({{ nOpt.id }})
+                    </option>
+                  </select>
+                </div>
+                <div class="space-y-1">
+                  <label class="text-[11px] text-rose-600 dark:text-rose-400 font-medium block">
+                    × {{ locale === 'zh' ? '条件不满足 (False) 跳转至节点' : 'If False → Jump to Step' }}
+                  </label>
+                  <select
+                    :value="selectedNode.false_step_id || ''"
+                    @change="selectedNode.false_step_id = ($event.target as HTMLSelectElement).value"
+                    class="w-full h-8 px-2 text-xs rounded-xl border border-rose-500/30 bg-[var(--tg-surface)] text-[var(--tg-text)] outline-none focus:border-rose-500"
+                  >
+                    <option value="">{{ locale === 'zh' ? '不跳转（结束或线性）' : 'None / Linear' }}</option>
+                    <option
+                      v-for="(nOpt, nIdx) in orderedNodes.filter((x) => x.id !== selectedNode?.id)"
+                      :key="`bf_${nOpt.id}`"
+                      :value="nOpt.id"
+                    >
+                      #{{ nIdx + 1 }} · {{ t(`workflows.step.${nOpt.type}`) }} ({{ nOpt.id }})
+                    </option>
+                  </select>
+                </div>
               </div>
             </template>
 

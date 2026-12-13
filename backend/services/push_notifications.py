@@ -156,34 +156,53 @@ async def send_keyword_push(settings: Dict[str, Any], payload: Dict[str, Any]) -
     response.raise_for_status()
 
 
-async def send_system_notification(
-    settings: Dict[str, Any],
+_ALERT_COOLDOWN_CACHE: Dict[str, float] = {}
+SUPPORTED_WEBHOOK_PRESETS = ("custom", "serverchan", "pushplus", "ntfy", "wecom", "feishu", "dingtalk")
+
+
+def clear_alert_cooldown_cache() -> None:
+    _ALERT_COOLDOWN_CACHE.clear()
+
+
+def build_webhook_preset_payload(
+    preset: str,
     *,
     title: str,
     body: str,
     url: str = "",
-    channel_override: Optional[str] = None,
-    respect_quiet_hours: bool = False,
+) -> tuple[Dict[str, Any], Optional[str], Dict[str, str]]:
+    """Return (json_body, raw_text_body, extra_headers) formatted for the chosen platform preset."""
+    p = str(preset or "custom").strip().lower()
+    full_text = f"{title}\n\n{body}" if body else title
+    if url:
+        full_text += f"\n\n链接: {url}"
+
+    if p == "serverchan":
+        return {"title": title, "desp": body + (f"\n\n[查看详情]({url})" if url else "")}, None, {}
+    if p == "pushplus":
+        return {"title": title, "content": full_text, "template": "txt"}, None, {}
+    if p == "ntfy":
+        hdrs = {"Title": title.encode("ascii", "ignore").decode("ascii") or "TG-SignPulse"}
+        if url:
+            hdrs["Click"] = url
+        return {}, full_text, hdrs
+    if p == "wecom":
+        return {"msgtype": "markdown", "markdown": {"content": f"### {title}\n{body}" + (f"\n[查看链接]({url})" if url else "")}}, None, {}
+    if p == "feishu":
+        return {"msg_type": "text", "content": {"text": full_text}}, None, {}
+    if p == "dingtalk":
+        return {"msgtype": "text", "text": {"content": full_text}}, None, {}
+    return {"title": title, "body": body, "url": url}, None, {}
+
+
+async def _dispatch_single_channel(
+    settings: Dict[str, Any],
+    *,
+    channel: str,
+    title: str,
+    body: str,
+    url: str = "",
 ) -> bool:
-    """Unified notification sender supporting Telegram Bot, Bark, and custom Webhook."""
-    if respect_quiet_hours and is_within_quiet_hours(settings.get("notify_quiet_hours")):
-        logger.info(
-            "Notification suppressed during global quiet hours (%s): %s",
-            settings.get("notify_quiet_hours"),
-            title,
-        )
-        return False
-
-    prefix = str(settings.get("notify_title_prefix") or "").strip()[:40]
-    if prefix and not title.startswith(prefix):
-        title = f"{prefix} {title}"
-
-    channel = (
-        channel_override
-        or settings.get("notify_channel")
-        or "telegram"
-    ).strip().lower()
-
     if channel == "bark":
         bark_url = (
             settings.get("notify_bark_url")
@@ -218,10 +237,18 @@ async def send_system_notification(
             response = await client.get(final_url)
             response.raise_for_status()
             return True
-        response = await client.post(
-            webhook_url,
-            json={"title": title, "body": body, "url": url},
+        preset = str(settings.get("notify_webhook_preset") or "custom").strip().lower()
+        json_payload, raw_text, extra_headers = build_webhook_preset_payload(
+            preset, title=title, body=body, url=url
         )
+        if raw_text is not None:
+            response = await client.post(
+                webhook_url,
+                content=raw_text.encode("utf-8"),
+                headers=extra_headers,
+            )
+        else:
+            response = await client.post(webhook_url, json=json_payload, headers=extra_headers)
         response.raise_for_status()
         return True
 
@@ -242,6 +269,76 @@ async def send_system_notification(
         ),
     )
     return True
+
+
+async def send_system_notification(
+    settings: Dict[str, Any],
+    *,
+    title: str,
+    body: str,
+    url: str = "",
+    channel_override: Optional[str] = None,
+    respect_quiet_hours: bool = False,
+    dedupe_key: Optional[str] = None,
+) -> bool:
+    """Unified notification sender supporting multi-channel fan-out, presets, quiet hours & cooldown dedupe."""
+    import time
+
+    if respect_quiet_hours and is_within_quiet_hours(settings.get("notify_quiet_hours")):
+        logger.info(
+            "Notification suppressed during global quiet hours (%s): %s",
+            settings.get("notify_quiet_hours"),
+            title,
+        )
+        return False
+
+    cooldown_mins = max(0, min(int(settings.get("notify_cooldown_minutes") or 0), 1440))
+    if dedupe_key and cooldown_mins > 0:
+        now_ts = time.monotonic()
+        last_ts = _ALERT_COOLDOWN_CACHE.get(dedupe_key)
+        if last_ts is not None and (now_ts - last_ts) < cooldown_mins * 60:
+            logger.info("Notification suppressed by cooldown (%dm): %s", cooldown_mins, dedupe_key)
+            return False
+        _ALERT_COOLDOWN_CACHE[dedupe_key] = now_ts
+        if len(_ALERT_COOLDOWN_CACHE) > 500:
+            cutoff = now_ts - 86400
+            for k in [k for k, ts in _ALERT_COOLDOWN_CACHE.items() if ts < cutoff]:
+                _ALERT_COOLDOWN_CACHE.pop(k, None)
+
+    prefix = str(settings.get("notify_title_prefix") or "").strip()[:40]
+    if prefix and not title.startswith(prefix):
+        title = f"{prefix} {title}"
+
+    channels: list[str] = []
+    if channel_override:
+        channels = [channel_override.strip().lower()]
+    else:
+        raw_list = settings.get("notify_channels")
+        if isinstance(raw_list, list) and raw_list:
+            for c in raw_list:
+                cs = str(c or "").strip().lower()
+                if cs in ("telegram", "bark", "webhook") and cs not in channels:
+                    channels.append(cs)
+        if not channels:
+            channels = [(settings.get("notify_channel") or "telegram").strip().lower()]
+
+    if len(channels) == 1:
+        return await _dispatch_single_channel(
+            settings, channel=channels[0], title=title, body=body, url=url
+        )
+
+    succeeded = 0
+    last_exc: Optional[Exception] = None
+    for ch in channels:
+        try:
+            await _dispatch_single_channel(settings, channel=ch, title=title, body=body, url=url)
+            succeeded += 1
+        except Exception as exc:
+            last_exc = exc
+            logger.warning("Multi-channel push failed on %s: %s", ch, exc)
+    if succeeded == 0 and last_exc is not None:
+        raise last_exc
+    return succeeded > 0
 
 
 async def send_test_notification(settings: Dict[str, Any]) -> bool:
@@ -284,6 +381,7 @@ async def send_workflow_failure_notification(
             title="TG-SignPulse 工作流执行失败",
             body="\n".join(lines),
             respect_quiet_hours=True,
+            dedupe_key=f"wf_fail:{workflow_name}",
         )
     except Exception as exc:
         logger.warning("Workflow failure notification skipped/failed: %s", exc)

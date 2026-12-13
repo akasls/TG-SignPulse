@@ -674,6 +674,72 @@ const createTaskFromMessage = (msg: WebChatMessage) => {
   router.push('/tasks')
 }
 
+const createMonitorFromMessage = (msg: WebChatMessage) => {
+  closeMenus()
+  if (!activeDialog.value) return
+  const dlg = activeDialog.value
+  const txt = (msg.text || '').trim()
+  const targetRef = dlg.username ? `@${dlg.username}` : String(dlg.chat_id)
+  const kwCandidate =
+    txt
+      .split(/[\n，。！？!?,：:]+/)
+      .map((s) => s.trim())
+      .find((s) => s.length >= 2 && s.length <= 24) ||
+    txt.slice(0, 16) ||
+    '关键词'
+  const draft = buildWorkflowDraft({
+    name: `${dlg.title.slice(0, 14)} 监控「${kwCandidate.slice(0, 10)}」`,
+    category: 'monitor',
+    trigger_mode: 'monitor',
+    monitor_config: {
+      listen_chats: targetRef,
+      keywords: kwCandidate,
+      exclude_keywords: '',
+      match_mode: 'contains',
+      case_sensitive: false,
+      ignore_self: true,
+      ignore_bots: false,
+      cooldown_seconds: 5,
+    },
+    steps: [
+      { id: `mon_${Date.now()}_1`, type: 'forward_message', enabled: true, target_chat: 'me', mode: 'forward' },
+      {
+        id: `mon_${Date.now()}_2`,
+        type: 'push_notify',
+        enabled: true,
+        channel: 'default',
+        title: `监控命中 · ${dlg.title.slice(0, 16)}`,
+        body: '命中词：{keyword}\n来源：{chat_title} / {sender}\n内容：{text}',
+        include_url: true,
+      },
+    ],
+  })
+  handoffStore.sendDraftToTasks(
+    draft,
+    locale.value === 'zh'
+      ? `已根据消息提取「${kwCandidate}」生成关键词监控草稿`
+      : `Created keyword monitor draft for "${kwCandidate}"`
+  )
+  router.push('/tasks')
+}
+
+const copyCurrentChatId = async () => {
+  if (!activeDialog.value) return
+  const chatId = String(activeDialog.value.chat_id)
+  const threadId = activeTopic.value?.id ? ` / thread:${activeTopic.value.id}` : ''
+  const copyVal = activeTopic.value?.id ? `${chatId}` : chatId
+  try {
+    await navigator.clipboard.writeText(copyVal)
+    toast.success(
+      locale.value === 'zh'
+        ? `已复制会话 ID: ${chatId}${threadId}`
+        : `Copied Chat ID: ${chatId}${threadId}`
+    )
+  } catch {
+    toast.info(`ID: ${chatId}${threadId}`)
+  }
+}
+
 const revokeAllMediaPreviewUrls = () => {
   for (const url of Object.values(mediaPreviewUrls.value)) {
     URL.revokeObjectURL(url)
@@ -2268,6 +2334,16 @@ onUnmounted(() => {
               </button>
 
               <button
+                type="button"
+                @click="copyCurrentChatId"
+                class="p-1.5 rounded-xl text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] hover:bg-[var(--tg-subtle)] transition-colors"
+                :title="locale === 'zh' ? `复制会话 ID (${activeDialog.chat_id}${activeTopic ? ` · 话题 ${activeTopic.id}` : ''})` : `Copy Chat ID (${activeDialog.chat_id})`"
+                :aria-label="locale === 'zh' ? '复制会话 ID' : 'Copy Chat ID'"
+              >
+                <Hash class="w-3.5 h-3.5" />
+              </button>
+
+              <button
                 v-if="messages.length > 0"
                 type="button"
                 @click="exportConversationMarkdown"
@@ -2693,6 +2769,14 @@ onUnmounted(() => {
       >
         <Workflow class="w-3.5 h-3.5" />
         <span>{{ locale === 'zh' ? '以此消息建任务' : 'Create Task' }}</span>
+      </button>
+      <button
+        type="button"
+        @click="createMonitorFromMessage(msgMenu.msg)"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10"
+      >
+        <Radio class="w-3.5 h-3.5" />
+        <span>{{ locale === 'zh' ? '以此消息建监控' : 'Monitor Similar' }}</span>
       </button>
       <div class="my-1 border-t border-[var(--tg-border)]"></div>
       <button

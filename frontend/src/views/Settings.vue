@@ -45,10 +45,14 @@ const settings = ref({
   botLoginNotify: false,
   botTaskFailure: false,
   notifyChannel: 'telegram',
+  notifyChannels: [] as string[],
   notifyBarkUrl: '',
   notifyWebhookUrl: '',
+  notifyWebhookPreset: 'custom',
+  notifyCooldownMinutes: 0,
   notifyQuietHours: '',
   notifyTitlePrefix: '',
+  controlBotEnabled: false,
   botToken: '',
   botChatId: '',
   botThreadId: '',
@@ -249,10 +253,14 @@ const loadAllSettings = async () => {
     settings.value.botLoginNotify = res.telegram_bot_login_notify_enabled || false
     settings.value.botTaskFailure = res.telegram_bot_task_failure_enabled ?? true
     settings.value.notifyChannel = res.notify_channel || 'telegram'
+    settings.value.notifyChannels = Array.isArray(res.notify_channels) ? res.notify_channels : []
     settings.value.notifyBarkUrl = res.notify_bark_url || ''
     settings.value.notifyWebhookUrl = res.notify_webhook_url || ''
+    settings.value.notifyWebhookPreset = res.notify_webhook_preset || 'custom'
+    settings.value.notifyCooldownMinutes = Number(res.notify_cooldown_minutes || 0)
     settings.value.notifyQuietHours = res.notify_quiet_hours || ''
     settings.value.notifyTitlePrefix = res.notify_title_prefix || ''
+    settings.value.controlBotEnabled = Boolean(res.control_bot_enabled)
     settings.value.botToken = res.telegram_bot_token || ''
     settings.value.botChatId = res.telegram_bot_chat_id || ''
     settings.value.botThreadId = res.telegram_bot_message_thread_id ? String(res.telegram_bot_message_thread_id) : ''
@@ -317,10 +325,14 @@ const saveBotSettings = async () => {
       telegram_bot_login_notify_enabled: settings.value.botLoginNotify,
       telegram_bot_task_failure_enabled: settings.value.botTaskFailure,
       notify_channel: settings.value.notifyChannel || 'telegram',
+      notify_channels: settings.value.notifyChannels,
       notify_bark_url: settings.value.notifyBarkUrl || null,
       notify_webhook_url: settings.value.notifyWebhookUrl || null,
+      notify_webhook_preset: settings.value.notifyWebhookPreset || 'custom',
+      notify_cooldown_minutes: Math.max(0, Math.min(Number(settings.value.notifyCooldownMinutes || 0), 1440)),
       notify_quiet_hours: settings.value.notifyQuietHours.trim(),
       notify_title_prefix: settings.value.notifyTitlePrefix.trim(),
+      control_bot_enabled: settings.value.controlBotEnabled,
       telegram_bot_token: settings.value.botToken || null,
       telegram_bot_chat_id: settings.value.botChatId || null,
       telegram_bot_message_thread_id: settings.value.botThreadId ? parseInt(settings.value.botThreadId) : null,
@@ -689,7 +701,65 @@ const handleImport = async (e: Event) => {
             <div v-else class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">Webhook URL</label>
               <input v-model="settings.notifyWebhookUrl" type="text" placeholder="https://example.com/hook?title={title}&body={body}" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-[#0088cc]">
-              <p class="text-[10px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '含 {title}/{body} 时发 GET 请求，否则发 JSON POST。' : 'Sends GET if {title}/{body} placeholders exist, otherwise JSON POST.' }}</p>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 items-end">
+                <div class="space-y-1">
+                  <label class="text-[11px] text-[var(--tg-muted)] block">{{ locale === 'zh' ? '平台报文预设' : 'Webhook Preset' }}</label>
+                  <select
+                    v-model="settings.notifyWebhookPreset"
+                    class="w-full h-9 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-2.5 text-xs outline-none focus:border-[#0088cc]"
+                  >
+                    <option value="custom">{{ locale === 'zh' ? '自定义 JSON ({title, body, url})' : 'Custom JSON' }}</option>
+                    <option value="serverchan">{{ locale === 'zh' ? 'Server酱 (title / desp)' : 'ServerChan' }}</option>
+                    <option value="pushplus">PushPlus (title / content)</option>
+                    <option value="ntfy">ntfy (HTTP Header + Text)</option>
+                    <option value="wecom">{{ locale === 'zh' ? '企业微信机器人 (Markdown)' : 'WeCom Bot' }}</option>
+                    <option value="feishu">{{ locale === 'zh' ? '飞书群机器人 (Text)' : 'Feishu Bot' }}</option>
+                    <option value="dingtalk">{{ locale === 'zh' ? '钉钉群机器人 (Text)' : 'DingTalk Bot' }}</option>
+                  </select>
+                </div>
+                <p class="text-[10px] text-[var(--tg-muted)] pb-1">{{ locale === 'zh' ? '含 {title}/{body} 时发 GET，否则按所选平台格式发 POST。' : 'Uses GET for URL placeholders, otherwise formatted POST.' }}</p>
+              </div>
+            </div>
+
+            <!-- Multi-Channel Simultaneous Dispatch & Cooldown -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 items-end">
+              <div class="space-y-1.5">
+                <label class="text-xs text-[var(--tg-muted)] block">
+                  {{ locale === 'zh' ? '多渠道同时推送（选填，留空仅用主渠道）' : 'Multi-Channel Fan-out (Optional)' }}
+                </label>
+                <div class="flex flex-wrap gap-3 text-xs text-[var(--tg-text)] py-1.5">
+                  <label v-for="ch in [{ id: 'telegram', label: 'Telegram' }, { id: 'bark', label: 'Bark' }, { id: 'webhook', label: 'Webhook' }]" :key="ch.id" class="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" :value="ch.id" v-model="settings.notifyChannels" class="w-3.5 h-3.5 accent-[#0088cc] dark:accent-[#5eb5f7]" />
+                    <span>{{ ch.label }}</span>
+                  </label>
+                </div>
+              </div>
+              <div class="space-y-1.5">
+                <label class="text-xs text-[var(--tg-muted)] block">
+                  {{ locale === 'zh' ? '同任务失败告警冷却 (分钟，0=不去重)' : 'Failure Alert Cooldown (min, 0=off)' }}
+                </label>
+                <input
+                  v-model.number="settings.notifyCooldownMinutes"
+                  type="number"
+                  min="0"
+                  max="1440"
+                  placeholder="0"
+                  class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-xs font-mono outline-none focus:border-[#0088cc]"
+                />
+              </div>
+            </div>
+
+            <!-- Optional Lightweight Telegram Control Bot -->
+            <div class="p-3 rounded-xl bg-[var(--tg-subtle)]/75 border border-[var(--tg-border)] space-y-1.5">
+              <label class="flex items-center justify-between gap-2 cursor-pointer">
+                <span class="text-xs font-medium text-[var(--tg-text)]">
+                  {{ locale === 'zh' ? '启用 Telegram Bot 远程微控（仅响应上方 Chat ID 白名单）' : 'Enable Telegram Control Bot (Whitelisted Chat ID Only)' }}
+                </span>
+                <input v-model="settings.controlBotEnabled" type="checkbox" class="w-4 h-4 accent-[#0088cc] dark:accent-[#5eb5f7] rounded" />
+              </label>
+              <p class="text-[11px] text-[var(--tg-muted)] font-mono">
+                {{ locale === 'zh' ? '支持指令：/status · /tasks · /run 任务名 · /pause · /resume · /ram（关闭时零内存占用）' : 'Commands: /status · /tasks · /run · /pause · /resume · /ram (0 RAM when off)' }}
+              </p>
             </div>
 
             <div class="flex flex-wrap gap-x-6 gap-y-3 pt-2">
@@ -794,7 +864,7 @@ const handleImport = async (e: Event) => {
               <div class="flex items-center justify-between gap-2 text-[10px] text-[var(--tg-muted)]">
                 <span>{{ locale === 'zh' ? '推送样式实时预览' : 'Live Alert Preview' }}</span>
                 <span class="font-mono">
-                  {{ settings.notifyChannel.toUpperCase() }}{{ settings.notifyQuietHours ? ` · 静默 ${settings.notifyQuietHours}` : '' }}
+                  {{ (settings.notifyChannels.length ? settings.notifyChannels.join(' + ') : settings.notifyChannel).toUpperCase() }}{{ settings.notifyQuietHours ? ` · 静默 ${settings.notifyQuietHours}` : '' }}{{ settings.notifyCooldownMinutes > 0 ? ` · 冷却 ${settings.notifyCooldownMinutes}m` : '' }}
                 </span>
               </div>
               <div class="text-xs font-semibold text-[var(--tg-text)] truncate">

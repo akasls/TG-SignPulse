@@ -52,12 +52,17 @@ class WorkflowCreate(BaseModel):
     target_interval: str = Field("2-5", description="Delay between targets when multiple targets are configured")
     continue_on_target_error: bool = Field(True, description="Continue to next target if one target fails")
     auto_start_target: bool = Field(False, description="Send /start automatically to target_bot before steps")
-    trigger_mode: str = Field("manual", description="manual | daily | range | monitor")
+    trigger_mode: str = Field("manual", description="manual | daily | range | interval | monitor")
     schedule_time: str = Field("08:00", description="HH:MM for daily mode")
+    daily_times: Optional[List[str]] = Field(default=None, description="Optional multiple HH:MM slots for daily mode")
     range_start: str = Field("08:00", description="HH:MM for range mode start")
     range_end: str = Field("09:00", description="HH:MM for range mode end")
+    interval_minutes: int = Field(60, ge=5, le=1440, description="Interval minutes for interval mode")
+    quiet_hours: str = Field("", max_length=15, description="Optional quiet hours HH:MM-HH:MM")
     schedule_days: List[int] = Field(default_factory=list, description="0=Mon..6=Sun; empty=every day")
     retry_failed_after_minutes: int = Field(0, ge=0, le=120, description="Auto-retry failed accounts once after N minutes (0=off)")
+    max_consecutive_failures: int = Field(0, ge=0, le=20, description="Auto-pause workflow after N consecutive failed runs (0=off)")
+    webhook_enabled: bool = Field(False, description="Enable signed inbound webhook trigger URL")
     monitor_config: Optional[Dict[str, Any]] = Field(default=None, description="Monitor trigger rules")
     enabled: bool = Field(True, description="Whether scheduled/monitor execution is enabled")
     pinned: bool = Field(False, description="Pin workflow to top of list")
@@ -78,10 +83,15 @@ class WorkflowUpdate(BaseModel):
     auto_start_target: Optional[bool] = None
     trigger_mode: Optional[str] = None
     schedule_time: Optional[str] = None
+    daily_times: Optional[List[str]] = None
     range_start: Optional[str] = None
     range_end: Optional[str] = None
+    interval_minutes: Optional[int] = Field(default=None, ge=5, le=1440)
+    quiet_hours: Optional[str] = Field(default=None, max_length=15)
     schedule_days: Optional[List[int]] = None
     retry_failed_after_minutes: Optional[int] = Field(default=None, ge=0, le=120)
+    max_consecutive_failures: Optional[int] = Field(default=None, ge=0, le=20)
+    webhook_enabled: Optional[bool] = None
     monitor_config: Optional[Dict[str, Any]] = None
     enabled: Optional[bool] = None
     pinned: Optional[bool] = None
@@ -421,10 +431,15 @@ async def create_workflow(
             edges=payload.edges,
             trigger_mode=payload.trigger_mode,
             schedule_time=payload.schedule_time,
+            daily_times=payload.daily_times,
             range_start=payload.range_start,
             range_end=payload.range_end,
+            interval_minutes=payload.interval_minutes,
+            quiet_hours=payload.quiet_hours,
             schedule_days=payload.schedule_days,
             retry_failed_after_minutes=payload.retry_failed_after_minutes,
+            max_consecutive_failures=payload.max_consecutive_failures,
+            webhook_enabled=payload.webhook_enabled,
             monitor_config=payload.monitor_config,
             enabled=payload.enabled,
             pinned=payload.pinned,
@@ -477,10 +492,15 @@ async def update_workflow(
             edges=payload.edges,
             trigger_mode=payload.trigger_mode,
             schedule_time=payload.schedule_time,
+            daily_times=payload.daily_times,
             range_start=payload.range_start,
             range_end=payload.range_end,
+            interval_minutes=payload.interval_minutes,
+            quiet_hours=payload.quiet_hours,
             schedule_days=payload.schedule_days,
             retry_failed_after_minutes=payload.retry_failed_after_minutes,
+            max_consecutive_failures=payload.max_consecutive_failures,
+            webhook_enabled=payload.webhook_enabled,
             monitor_config=payload.monitor_config,
             enabled=payload.enabled,
             pinned=payload.pinned,
@@ -676,6 +696,57 @@ def dry_run_workflow(
         return res
     except HTTPException:
         raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/{workflow_id}/webhook/rotate")
+def rotate_workflow_webhook_secret(
+    workflow_id: str,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    try:
+        updated = get_workflow_service().rotate_webhook_secret(workflow_id)
+        if not updated:
+            raise HTTPException(status_code=404, detail="工作流不存在")
+        return updated
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/webhook/{workflow_id}/{webhook_secret}")
+async def trigger_workflow_by_webhook(
+    workflow_id: str,
+    webhook_secret: str,
+    payload: Optional[Dict[str, Any]] = Body(default=None),
+):
+    """Signed inbound webhook trigger (authenticated strictly via per-workflow high-entropy secret)."""
+    import json
+
+    svc = get_workflow_service()
+    try:
+        wf = svc.verify_webhook_secret(workflow_id, webhook_secret)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not wf:
+        raise HTTPException(status_code=403, detail="Webhook 密钥无效或未开启")
+
+    extra_vars: Dict[str, str] = {}
+    if isinstance(payload, dict):
+        extra_vars["webhook_payload"] = json.dumps(payload, ensure_ascii=False)[:2000]
+        for k, v in list(payload.items())[:25]:
+            key = str(k or "").strip()
+            if key and len(key) <= 32:
+                extra_vars[f"webhook.{key}"] = str(v if v is not None else "")[:500]
+    try:
+        status_obj = await svc.start_workflow_run(
+            workflow_id,
+            extra_vars=extra_vars,
+        )
+        return {"ok": True, "workflow_id": workflow_id, "run": status_obj}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

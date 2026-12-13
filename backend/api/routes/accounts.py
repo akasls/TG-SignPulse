@@ -112,6 +112,7 @@ class AccountInfo(BaseModel):
     remark: Optional[str] = None
     proxy: Optional[str] = None
     tags: list[str] = []
+    vars: dict[str, str] = {}
     status: str = "connected"
     status_message: Optional[str] = None
     status_code: Optional[str] = None
@@ -894,6 +895,43 @@ class ClearAccountLogsResponse(BaseModel):
     cleared: int
     message: str
     code: Optional[str] = None
+
+
+class AccountVarsRequest(BaseModel):
+    vars: dict[str, str] = Field(default_factory=dict)
+
+
+@router.get("/{account_name}/vars")
+def get_account_custom_vars(
+    account_name: str,
+    current_user: User = Depends(get_current_user),
+):
+    del current_user
+    from backend.utils.tg_session import get_account_vars
+
+    try:
+        safe_name = validate_storage_name(account_name, field_name="account_name")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return {"account_name": safe_name, "vars": get_account_vars(safe_name)}
+
+
+@router.put("/{account_name}/vars")
+def update_account_custom_vars(
+    account_name: str,
+    payload: AccountVarsRequest,
+    current_user: User = Depends(get_current_user),
+):
+    del current_user
+    from backend.utils.tg_session import get_account_vars, set_account_profile
+
+    try:
+        safe_name = validate_storage_name(account_name, field_name="account_name")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    set_account_profile(safe_name, vars=payload.vars)
+    get_telegram_service().list_accounts(force_refresh=True)
+    return {"ok": True, "account_name": safe_name, "vars": get_account_vars(safe_name)}
 
 
 @router.post("/batch-tags")
