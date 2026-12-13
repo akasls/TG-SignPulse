@@ -125,6 +125,13 @@ class NLEditWorkflowRequest(BaseModel):
     apply: bool = Field(True, description="Persist changes immediately")
 
 
+class DryRunWorkflowRequest(BaseModel):
+    sample_reply: str = Field("", max_length=4000)
+    account_name: str = Field("", max_length=128)
+    sample_is_self: bool = False
+    sample_is_bot: bool = False
+
+
 class InstantiateTemplateRequest(BaseModel):
     name: Optional[str] = None
     target_bot: Optional[str] = None
@@ -477,6 +484,31 @@ def validate_workflow_health(
     del current_user
     try:
         res = get_workflow_service().validate_workflow_health(workflow_id)
+        if not res:
+            raise HTTPException(status_code=404, detail="工作流不存在")
+        return res
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/{workflow_id}/dry-run")
+def dry_run_workflow(
+    workflow_id: str,
+    payload: Optional[DryRunWorkflowRequest] = Body(default=None),
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    req = payload or DryRunWorkflowRequest()
+    try:
+        res = get_workflow_service().simulate_workflow_dry_run(
+            workflow_id,
+            sample_reply=req.sample_reply,
+            account_name=req.account_name,
+            sample_is_self=req.sample_is_self,
+            sample_is_bot=req.sample_is_bot,
+        )
         if not res:
             raise HTTPException(status_code=404, detail="工作流不存在")
         return res

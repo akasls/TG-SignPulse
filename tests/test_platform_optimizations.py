@@ -2187,3 +2187,82 @@ async def test_account_tags_batch_update_and_workflow_tag_binding(tmp_path, monk
     )
     h_empty = wf_service.validate_workflow_health(wf_empty["id"])
     assert any(c["level"] == "warning" and "暂无匹配账号" in c["title"] for c in h_empty["checks"])
+
+
+@pytest.mark.asyncio
+async def test_workflow_dry_run_simulator_scheduled_and_monitor(tmp_path, monkeypatch):
+    from backend.services import workflows as wf_mod
+
+    wf_service = WorkflowService(ai_tools_factory=lambda: None)
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: (tmp_path / "wf_dryrun"))
+    (tmp_path / "wf_dryrun").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_service, "_discover_all_accounts", lambda: ["acc_sim"])
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    client, headers = _FakeAuthFixture.build_client()
+
+    # 1. Scheduled workflow: check_result extracts {pts} -> push_notify renders {pts} & {account}
+    wf = wf_service.create_workflow(
+        name="模拟签到",
+        category="scheduled",
+        trigger_mode="daily",
+        target_bots=["@sim_bot"],
+        steps=[
+            {"type": "click_button", "button_text": "签到"},
+            {
+                "type": "check_result",
+                "success_keywords": "签到成功",
+                "failure_keywords": "失败",
+                "extract_regex": r"(\d+)\s*积分",
+                "save_as": "pts",
+            },
+            {
+                "type": "push_notify",
+                "title": "打卡 {account}",
+                "body": "获得 {pts} 分，目标 {target}",
+            },
+        ],
+    )
+
+    r1 = client.post(
+        f"/api/workflows/{wf['id']}/dry-run",
+        json={"sample_reply": "签到成功，获得 99 积分！", "account_name": "acc_sim"},
+        headers=headers,
+    )
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["ok"] is True
+    assert d1["final_vars"]["pts"] == "99"
+    assert d1["steps"][1]["status"] == "pass"
+    assert "获得 99 分" in d1["steps"][2]["rendered_preview"]
+    assert "@sim_bot" in d1["steps"][2]["rendered_preview"]
+
+    # Failure sample halts downstream push_notify
+    r_fail = client.post(
+        f"/api/workflows/{wf['id']}/dry-run",
+        json={"sample_reply": "操作失败，今日上限"},
+        headers=headers,
+    )
+    assert r_fail.status_code == 200
+    df = r_fail.json()
+    assert df["ok"] is False
+    assert df["steps"][1]["status"] == "error"
+    assert df["steps"][2]["status"] == "skipped"
+
+    # 2. Monitor workflow: regex group1 capture flows into reply_message
+    mon_wf = wf_service.create_workflow(
+        name="监控口令",
+        category="monitor",
+        trigger_mode="monitor",
+        monitor_config={"keywords": r"口令[:：]\s*(\S+)", "match_mode": "regex"},
+        steps=[{"type": "reply_message", "text": "抢 {group1}"}],
+    )
+    rm = client.post(
+        f"/api/workflows/{mon_wf['id']}/dry-run",
+        json={"sample_reply": "发福利啦 口令：PULSE888"},
+        headers=headers,
+    )
+    assert rm.status_code == 200
+    dm = rm.json()
+    assert dm["triggered"] is True
+    assert dm["steps"][0]["rendered_preview"] == "抢 PULSE888"

@@ -5750,6 +5750,303 @@ class WorkflowService:
         )
         return rows[: max(1, min(limit, 500))]
 
+    def simulate_workflow_dry_run(
+        self,
+        workflow_id: str,
+        *,
+        sample_reply: str = "",
+        account_name: str = "",
+        sample_is_self: bool = False,
+        sample_is_bot: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        """Simulate step-by-step workflow execution without touching Telegram or external networks."""
+        safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
+        wf = self.get_workflow(safe_id)
+        if not wf:
+            return None
+
+        resolved_accounts = self._resolve_execution_accounts(wf)
+        sim_account = (account_name or "").strip() or (resolved_accounts[0] if resolved_accounts else "demo_account")
+        targets = normalize_target_bots(wf.get("target_bots"), wf.get("target_bot"), validate=False)
+        current_target = targets[0] if targets else ""
+        mode = str(wf.get("trigger_mode") or "manual")
+        sample_text = str(sample_reply or "").strip() or "签到成功，今日获得 68 积分，当前余额 520 积分"
+
+        now = datetime.now()
+        sim_vars: Dict[str, str] = {
+            "account": sim_account,
+            "workflow": str(wf.get("name") or safe_id),
+            "target": current_target or "(未指定目标)",
+            "chat_title": current_target or "示例群组/机器人",
+            "sender": "DemoUser",
+            "date": now.strftime("%Y-%m-%d"),
+            "time": now.strftime("%H:%M:%S"),
+            "text": sample_text,
+            "last_reply": sample_text,
+            "extracted": "",
+            "keyword": "",
+            "match": "",
+            "group1": "",
+            "url": "https://t.me/demo_chat/1001",
+        }
+
+        triggered = True
+        trigger_summary = ""
+        if mode == "monitor":
+            mon_cfg = wf.get("monitor_config") or {}
+            match_info = match_monitor_message(
+                mon_cfg,
+                sample_text,
+                is_self=sample_is_self,
+                is_bot=sample_is_bot,
+            )
+            if match_info is None:
+                triggered = False
+                trigger_summary = "示例消息未命中监控规则（可能未含关键词、命中了排除词，或被忽略自身/机器人过滤）"
+            else:
+                sim_vars["keyword"] = str(match_info.get("keyword") or "")
+                sim_vars["match"] = str(match_info.get("match") or "")
+                sim_vars["group1"] = str(match_info.get("group1") or "")
+                trigger_summary = f"命中监控关键词「{sim_vars['keyword']}」" + (
+                    f"，捕获分组1=「{sim_vars['group1']}」" if sim_vars["group1"] else ""
+                )
+        else:
+            trigger_summary = f"触发账号 {sim_account}（共匹配 {len(resolved_accounts)} 个账号），目标 {', '.join(targets) if targets else '未填'}"
+
+        trace: List[Dict[str, Any]] = []
+        extracted_vals: List[str] = []
+        overall_ok = True
+        halted = not triggered
+
+        def _split_kw(raw_str: Any) -> List[str]:
+            parts = str(raw_str or "").replace("，", ",").replace("\n", ",").split(",")
+            return [p.strip() for p in parts if p.strip()]
+
+        for idx, step in enumerate(wf.get("steps") or [], start=1):
+            st_type = str(step.get("type") or "")
+            step_id = str(step.get("id") or f"s_{idx}")
+            if step.get("enabled") is False:
+                trace.append({
+                    "index": idx,
+                    "id": step_id,
+                    "type": st_type,
+                    "status": "skipped",
+                    "target": current_target,
+                    "summary": "该节点已禁用，跳过执行",
+                    "detail": "",
+                    "rendered_preview": "",
+                })
+                continue
+
+            if halted:
+                trace.append({
+                    "index": idx,
+                    "id": step_id,
+                    "type": st_type,
+                    "status": "skipped",
+                    "target": current_target,
+                    "summary": "前序节点已终止流程，未执行",
+                    "detail": "",
+                    "rendered_preview": "",
+                })
+                continue
+
+            eff_target = str(step.get("target") or "").strip() or current_target
+
+            if st_type == "switch_target":
+                nxt = str(step.get("target") or "").strip()
+                if not nxt:
+                    overall_ok = False
+                    halted = True
+                    trace.append({
+                        "index": idx, "id": step_id, "type": st_type, "status": "error",
+                        "target": current_target, "summary": "缺少目标会话", "detail": "请填写要切换的目标机器人或群组。", "rendered_preview": "",
+                    })
+                else:
+                    current_target = nxt
+                    sim_vars["target"] = nxt
+                    sim_vars["chat_title"] = "收藏夹" if nxt.lower() == "me" else nxt
+                    trace.append({
+                        "index": idx, "id": step_id, "type": st_type, "status": "pass",
+                        "target": current_target, "summary": f"后续目标已切换为 {nxt}",
+                        "detail": "同时发送 /start" if step.get("auto_start") else "", "rendered_preview": "",
+                    })
+            elif st_type == "send_message":
+                rendered = _render_wf_template(str(step.get("text") or ""), sim_vars)
+                trace.append({
+                    "index": idx, "id": step_id, "type": st_type, "status": "pass" if rendered else "error",
+                    "target": eff_target, "summary": f"模拟发送消息到 {eff_target or '当前会话'}",
+                    "detail": f"等待回复 {step.get('wait_reply_seconds', 2)}s", "rendered_preview": rendered,
+                })
+                if not rendered:
+                    overall_ok = False
+            elif st_type == "click_button":
+                btn = str(step.get("button_text") or "").strip()
+                trace.append({
+                    "index": idx, "id": step_id, "type": st_type, "status": "pass" if btn else "error",
+                    "target": eff_target, "summary": f"查找并点击包含「{btn}」的按钮" if btn else "未填写按钮文字",
+                    "detail": f"超时 {step.get('wait_timeout', 15)}s" + (" · 找不到时忽略" if step.get("optional") else ""),
+                    "rendered_preview": "",
+                })
+                if not btn:
+                    overall_ok = False
+            elif st_type == "condition":
+                op = str(step.get("operator") or "contains").lower()
+                kws = _split_kw(step.get("keywords"))
+                on_match = str(step.get("on_match") or "stop_success")
+                matched = False
+                hit_kw = ""
+                if op == "regex":
+                    for pat in kws:
+                        try:
+                            if re.search(pat, sample_text, re.IGNORECASE):
+                                matched = True
+                                hit_kw = pat
+                                break
+                        except re.error:
+                            pass
+                elif op == "not_contains":
+                    matched = all(k.lower() not in sample_text.lower() for k in kws) if kws else False
+                    hit_kw = "均未包含"
+                else:
+                    for k in kws:
+                        if k.lower() in sample_text.lower():
+                            matched = True
+                            hit_kw = k
+                            break
+                should_stop = (on_match == "stop_success" and matched) or (on_match == "continue" and not matched)
+                if should_stop:
+                    halted = True
+                trace.append({
+                    "index": idx, "id": step_id, "type": st_type,
+                    "status": "stopped" if should_stop else "pass",
+                    "target": eff_target,
+                    "summary": f"条件判断：{'命中' if matched else '未命中'}（{hit_kw or ', '.join(kws)}）→ {'提前正常结束' if should_stop else '继续后续节点'}",
+                    "detail": f"基于示例文本：{sample_text[:80]}",
+                    "rendered_preview": "",
+                })
+            elif st_type == "check_result":
+                s_kws = _split_kw(step.get("success_keywords"))
+                f_kws = _split_kw(step.get("failure_keywords"))
+                ex_re = str(step.get("extract_regex") or "").strip()
+                save_var = sanitize_var_name(step.get("save_as"), default="")
+                fail_hit = next((k for k in f_kws if k.lower() in sample_text.lower()), None)
+                succ_hit = next((k for k in s_kws if k.lower() in sample_text.lower()), None)
+                if fail_hit:
+                    overall_ok = False
+                    if step.get("on_error") != "continue":
+                        halted = True
+                    trace.append({
+                        "index": idx, "id": step_id, "type": st_type, "status": "error",
+                        "target": eff_target, "summary": f"验证失败：命中失败关键词「{fail_hit}」",
+                        "detail": sample_text[:100], "rendered_preview": "",
+                    })
+                elif s_kws and not succ_hit:
+                    overall_ok = False
+                    if step.get("on_error") != "continue":
+                        halted = True
+                    trace.append({
+                        "index": idx, "id": step_id, "type": st_type, "status": "error",
+                        "target": eff_target, "summary": f"验证失败：未命中成功关键词（{', '.join(s_kws)}）",
+                        "detail": sample_text[:100], "rendered_preview": "",
+                    })
+                else:
+                    ex_val = ""
+                    if ex_re:
+                        try:
+                            m = re.search(ex_re, sample_text)
+                            if m:
+                                ex_val = (m.group(1) if m.groups() else m.group(0)).strip()
+                                if ex_val:
+                                    extracted_vals.append(ex_val)
+                                    sim_vars["extracted"] = ", ".join(extracted_vals)
+                                    if save_var:
+                                        sim_vars[save_var] = ex_val
+                        except re.error:
+                            pass
+                    detail_parts = []
+                    if succ_hit:
+                        detail_parts.append(f"命中「{succ_hit}」")
+                    if ex_val:
+                        detail_parts.append(f"提取={ex_val}" + (f" -> {{{save_var}}}" if save_var else ""))
+                    trace.append({
+                        "index": idx, "id": step_id, "type": st_type, "status": "pass",
+                        "target": eff_target, "summary": "结果验证通过" + (f"（{' · '.join(detail_parts)}）" if detail_parts else ""),
+                        "detail": "", "rendered_preview": ex_val,
+                    })
+            elif st_type == "push_notify":
+                title_r = _render_wf_template(str(step.get("title") or ""), sim_vars)
+                body_r = _render_wf_template(str(step.get("body") or ""), sim_vars)
+                trace.append({
+                    "index": idx, "id": step_id, "type": st_type, "status": "pass",
+                    "target": str(step.get("channel") or "default"),
+                    "summary": f"模拟推送通知（渠道: {step.get('channel') or 'default'}）",
+                    "detail": f"标题：{title_r}",
+                    "rendered_preview": body_r,
+                })
+            elif st_type == "http_request":
+                method = str(step.get("method") or "POST").upper()
+                url_r = _render_wf_template(str(step.get("url") or "").strip(), sim_vars)
+                body_r = _render_wf_template(str(step.get("body") or "").strip(), sim_vars)
+                safe = is_safe_outbound_url(url_r)
+                if not safe:
+                    overall_ok = False
+                else:
+                    save_var = sanitize_var_name(step.get("save_as"), default="http_value")
+                    sim_vars["http_status"] = "200"
+                    sim_vars[save_var] = "<mock_http_value>"
+                trace.append({
+                    "index": idx, "id": step_id, "type": st_type,
+                    "status": "pass" if safe else "error",
+                    "target": url_r or "(未填URL)",
+                    "summary": f"模拟 {method} {url_r}" if safe else f"URL 校验不通过：{url_r or '空'}",
+                    "detail": f"期望状态 {step.get('expect_status', '2xx')} · 超时 {step.get('timeout', 10)}s",
+                    "rendered_preview": body_r,
+                })
+            elif st_type == "reply_message":
+                rendered = _render_wf_template(str(step.get("text") or ""), sim_vars)
+                trace.append({
+                    "index": idx, "id": step_id, "type": st_type, "status": "pass" if rendered else "error",
+                    "target": eff_target, "summary": "在原群快捷回复",
+                    "detail": "引用触发消息" if step.get("quote_trigger", True) else "直接发送",
+                    "rendered_preview": rendered,
+                })
+            elif st_type == "forward_message":
+                tgt_c = str(step.get("target_chat") or "me")
+                prefix_r = _render_wf_template(str(step.get("copy_prefix") or ""), sim_vars)
+                trace.append({
+                    "index": idx, "id": step_id, "type": st_type, "status": "pass",
+                    "target": tgt_c, "summary": f"{'复制发送' if step.get('mode') == 'copy' else '转发'}到 {tgt_c}",
+                    "detail": f"前缀：{prefix_r}" if prefix_r else "",
+                    "rendered_preview": f"{prefix_r}\n{sample_text}".strip() if prefix_r else sample_text[:120],
+                })
+            elif st_type == "ai_reply":
+                prompt_r = _render_wf_template(str(step.get("prompt") or ""), sim_vars)
+                has_ai = self._get_ai_tools() is not None
+                trace.append({
+                    "index": idx, "id": step_id, "type": st_type, "status": "pass" if has_ai else "stopped",
+                    "target": str(step.get("action") or "push"),
+                    "summary": f"AI 处理（动作: {step.get('action') or 'push'}）" + ("" if has_ai else " · 提示：尚未配置 AI Key"),
+                    "detail": f"Prompt：{prompt_r[:90]}",
+                    "rendered_preview": "",
+                })
+            else:
+                trace.append({
+                    "index": idx, "id": step_id, "type": st_type, "status": "pass",
+                    "target": eff_target, "summary": f"模拟执行节点 {st_type}",
+                    "detail": "", "rendered_preview": "",
+                })
+
+        return {
+            "ok": overall_ok and triggered,
+            "triggered": triggered,
+            "trigger_summary": trigger_summary,
+            "resolved_accounts": resolved_accounts,
+            "targets": targets,
+            "final_vars": {k: v for k, v in sim_vars.items() if v},
+            "steps": trace,
+        }
+
 
 _workflow_service: Optional[WorkflowService] = None
 

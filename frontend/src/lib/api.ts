@@ -1530,6 +1530,46 @@ export const retryFailedWorkflowAccounts = (token: string, workflowId: string) =
     token
   );
 
+export interface WorkflowDryRunStepTrace {
+  index: number;
+  id: string;
+  type: WorkflowStepType | string;
+  status: "pass" | "stopped" | "error" | "skipped" | string;
+  target: string;
+  summary: string;
+  detail: string;
+  rendered_preview: string;
+}
+
+export interface WorkflowDryRunResult {
+  ok: boolean;
+  triggered: boolean;
+  trigger_summary: string;
+  resolved_accounts: string[];
+  targets: string[];
+  final_vars: Record<string, string>;
+  steps: WorkflowDryRunStepTrace[];
+}
+
+export const dryRunWorkflow = (
+  token: string,
+  workflowId: string,
+  payload?: {
+    sample_reply?: string;
+    account_name?: string;
+    sample_is_self?: boolean;
+    sample_is_bot?: boolean;
+  }
+) =>
+  request<WorkflowDryRunResult>(
+    `/workflows/${encodeURIComponent(workflowId)}/dry-run`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
+    },
+    token
+  );
+
 export const migrateLegacySignTask = (
   token: string,
   payload: { task_name: string; account_name?: string }

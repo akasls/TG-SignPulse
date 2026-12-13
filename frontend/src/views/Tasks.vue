@@ -50,6 +50,7 @@ import {
   X,
   Layers,
   Globe,
+  FlaskConical,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -89,6 +90,7 @@ import WorkflowCanvasEditor from '../components/workflows/WorkflowCanvasEditor.v
 import WorkflowLogsModal from '../components/workflows/WorkflowLogsModal.vue'
 import TargetChatDrawer from '../components/workflows/TargetChatDrawer.vue'
 import TemplateGalleryModal from '../components/workflows/TemplateGalleryModal.vue'
+import DryRunModal from '../components/workflows/DryRunModal.vue'
 import EditTaskModal from '../components/tasks/EditTaskModal.vue'
 import TaskLogsModal from '../components/tasks/TaskLogsModal.vue'
 
@@ -140,6 +142,7 @@ let inlinePollTimer: number | null = null
 const showTargetDrawer = ref(false)
 const targetDrawerValue = ref('')
 const showTemplateGallery = ref(false)
+const showDryRunModal = ref(false)
 
 // Legacy Sign Tasks
 const legacyTasks = ref<any[]>([])
@@ -1665,6 +1668,16 @@ const deleteLegacyTaskItem = async (task: any) => {
 
               <button
                 type="button"
+                @click="showDryRunModal = true"
+                class="h-8 px-2.5 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] dark:hover:border-[#5eb5f7] inline-flex items-center gap-1 transition-colors"
+                :title="locale === 'zh' ? '不发真实消息，本地沙箱模拟演练每一步结果' : 'Dry-run sandbox simulation'"
+              >
+                <FlaskConical class="w-3.5 h-3.5 text-emerald-500" />
+                <span class="hidden lg:inline">{{ locale === 'zh' ? '模拟演练' : 'Dry-Run' }}</span>
+              </button>
+
+              <button
+                type="button"
                 @click="handleValidateWorkflow(selectedWorkflow)"
                 :disabled="healthChecking"
                 class="h-8 px-2.5 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] dark:hover:border-[#5eb5f7] inline-flex items-center gap-1 transition-colors disabled:opacity-50"
@@ -2419,6 +2432,14 @@ const deleteLegacyTaskItem = async (task: any) => {
       @close="showTemplateGallery = false"
       @created="handleTemplateCreated"
       @open-draft="handleTemplateDraft"
+    />
+
+    <!-- Interactive Dry-Run Simulator Modal -->
+    <DryRunModal
+      :isOpen="showDryRunModal"
+      :workflow="selectedWorkflow"
+      :accounts="allAccounts"
+      @close="showDryRunModal = false"
     />
 
     <!-- Live Bot Chat Side Drawer -->
