@@ -301,6 +301,34 @@ async def disconnect_web_chat(
         _raise_http(exc)
 
 
+_MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+_SAFE_INLINE_MIMES = frozenset(
+    {
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "video/mp4",
+        "video/webm",
+        "audio/mpeg",
+        "audio/ogg",
+        "audio/mp4",
+        "audio/wav",
+    }
+)
+_ACTIVE_DANGEROUS_MIMES = frozenset(
+    {
+        "image/svg+xml",
+        "text/html",
+        "application/xhtml+xml",
+        "application/javascript",
+        "text/javascript",
+        "text/xml",
+        "application/xml",
+    }
+)
+
+
 @router.get("/media")
 async def download_web_chat_media(
     account_name: str = Query(..., min_length=1),
@@ -313,11 +341,14 @@ async def download_web_chat_media(
         data, mime_type, file_name = await get_web_chat_service().download_media(
             account_name, chat_id, message_id
         )
-        disposition = "attachment" if download else "inline"
+        norm_mime = str(mime_type or "application/octet-stream").split(";", 1)[0].strip().lower()
+        safe_inline = (not download) and (norm_mime in _SAFE_INLINE_MIMES)
+        disposition = "inline" if safe_inline else "attachment"
+        out_mime = "application/octet-stream" if norm_mime in _ACTIVE_DANGEROUS_MIMES else norm_mime
         encoded_name = quote(file_name)
         return Response(
             content=data,
-            media_type=mime_type,
+            media_type=out_mime,
             headers={
                 "Content-Disposition": f"{disposition}; filename*=UTF-8''{encoded_name}",
                 "Cache-Control": "private, max-age=1800",
@@ -338,7 +369,20 @@ async def send_web_chat_media(
     _current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     try:
-        content = await file.read()
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = await file.read(256 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > _MAX_UPLOAD_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail="上传文件不能超过 10MB（低占用模式限制）",
+                )
+            chunks.append(chunk)
+        content = b"".join(chunks)
         return await get_web_chat_service().send_media(
             account_name,
             chat_id,
@@ -349,6 +393,8 @@ async def send_web_chat_media(
             reply_to_message_id=reply_to_message_id,
             topic_id=topic_id,
         )
+    except HTTPException:
+        raise
     except Exception as exc:
         _raise_http(exc)
 

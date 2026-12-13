@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any, Dict, Optional
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import httpx
 
@@ -11,20 +11,38 @@ logger = logging.getLogger("backend.push_notifications")
 _http_client: Optional[httpx.AsyncClient] = None
 
 
+_BLOCKED_METADATA_HOSTS = frozenset(
+    {
+        "169.254.169.254",
+        "169.254.170.2",
+        "fd00:ec2::254",
+        "100.100.100.200",
+        "metadata.google.internal",
+        "metadata.goog",
+    }
+)
+
+
 def _get_http_client() -> httpx.AsyncClient:
     global _http_client
     if _http_client is None or _http_client.is_closed:
         _http_client = httpx.AsyncClient(
             timeout=10,
             limits=httpx.Limits(max_keepalive_connections=20, max_connections=50),
-            follow_redirects=True,
+            follow_redirects=False,
         )
     return _http_client
 
 
 def _is_valid_url(url: str) -> bool:
-    url_str = str(url or "").strip().lower()
-    return url_str.startswith("http://") or url_str.startswith("https://")
+    url_str = str(url or "").strip()
+    low = url_str.lower()
+    if not (low.startswith("http://") or low.startswith("https://")):
+        return False
+    host = (urlparse(url_str).hostname or "").strip().lower()
+    if not host or host in _BLOCKED_METADATA_HOSTS:
+        return False
+    return True
 
 
 def _as_int_or_none(value: Any) -> Optional[int]:

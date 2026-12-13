@@ -822,9 +822,18 @@ const handleToggleArchiveDialog = async (dialog: WebChatDialog) => {
   }
 }
 
+const openSafeExternalUrl = (rawUrl?: string | null) => {
+  const cleaned = String(rawUrl || '').trim()
+  if (!/^https?:\/\//i.test(cleaned)) {
+    toast.error(locale.value === 'zh' ? '已拦截不安全的链接协议' : 'Blocked unsafe URL protocol')
+    return
+  }
+  window.open(cleaned, '_blank', 'noopener,noreferrer')
+}
+
 const handleInlineButtonClick = async (msg: WebChatMessage, btn: WebChatInlineButton) => {
   if (btn.url && !btn.callback_data) {
-    window.open(btn.url, '_blank', 'noopener,noreferrer')
+    openSafeExternalUrl(btn.url)
     return
   }
   if (!btn.callback_data || !activeDialog.value || !selectedAccount.value) return
@@ -845,7 +854,7 @@ const handleInlineButtonClick = async (msg: WebChatMessage, btn: WebChatInlineBu
       toast.success(`已点击「${btn.text}」`)
     }
     if (res.url) {
-      window.open(res.url, '_blank', 'noopener,noreferrer')
+      openSafeExternalUrl(res.url)
     }
     setTimeout(() => pollNewMessages(true), 1000)
   } catch (e: any) {
@@ -1761,13 +1770,17 @@ onUnmounted(() => {
                     </div>
                   </div>
 
-                  <!-- Safe Rich Formatted Telegram Message Body -->
+                  <!-- Safe Rich Formatted Telegram Message Body (raw text NEVER enters v-html) -->
                   <div
-                    v-if="msg.formatted_html || msg.text"
+                    v-if="msg.formatted_html"
                     class="tg-rich-text"
                     @click="handleMessageBodyClick"
-                    v-html="msg.formatted_html || msg.text"
+                    v-html="msg.formatted_html"
                   ></div>
+                  <div
+                    v-else-if="msg.text"
+                    class="tg-rich-text whitespace-pre-wrap"
+                  >{{ msg.text }}</div>
 
                   <!-- Clean Minimalist Timestamp + Hover/Menu Trigger (No noisy 5-icon clutter) -->
                   <div class="flex items-center justify-end gap-1.5 mt-1 text-[10px] font-mono opacity-60">

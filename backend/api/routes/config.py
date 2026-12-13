@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 
 from backend.core.auth import get_current_user
@@ -704,6 +704,7 @@ async def release_runtime_resources(current_user: User = Depends(get_current_use
 
 @router.post("/proxy/test", response_model=ProxyTestResponse)
 async def test_proxy_connectivity(
+    http_request: Request,
     request: Optional[ProxyTestRequest] = None,
     current_user: User = Depends(get_current_user),
 ):
@@ -711,6 +712,16 @@ async def test_proxy_connectivity(
     import asyncio
     import time
     from urllib.parse import urlparse
+    from backend.core.rate_limit import compose_rate_limit_key, get_rate_limiter
+
+    get_rate_limiter().hit(
+        scope="config.proxy_test",
+        key=compose_rate_limit_key(http_request),
+        max_attempts=20,
+        window_seconds=60,
+        block_seconds=60,
+        detail="代理测试过于频繁，请稍后再试",
+    )
 
     raw_proxy = (
         (request.proxy if request and request.proxy is not None else None)
@@ -727,10 +738,19 @@ async def test_proxy_connectivity(
             ok=False,
             message=f"不支持的代理协议「{scheme or '空'}」，仅支持 http / https / socks5 / socks4",
         )
-    host = parsed.hostname
+    host = (parsed.hostname or "").strip()
     port = parsed.port or (1080 if scheme.startswith("socks") else 8080)
     if not host:
         return ProxyTestResponse(ok=False, message="代理主机地址格式无效")
+    if host.lower() in (
+        "169.254.169.254",
+        "169.254.170.2",
+        "fd00:ec2::254",
+        "100.100.100.200",
+        "metadata.google.internal",
+        "metadata.goog",
+    ):
+        return ProxyTestResponse(ok=False, message="禁止探测云服务元数据地址")
 
     start = time.monotonic()
     try:

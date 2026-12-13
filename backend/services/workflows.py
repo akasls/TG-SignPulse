@@ -1103,6 +1103,9 @@ class WorkflowService:
         active_task = self._active_tasks.get(safe_id)
         if active_task and not active_task.done():
             active_task.cancel()
+        retry_task = self._pending_retry_tasks.pop(safe_id, None)
+        if retry_task and not retry_task.done():
+            retry_task.cancel()
 
         with _WORKFLOW_STORE_LOCK:
             data = self._load_store_unlocked()
@@ -1157,6 +1160,7 @@ class WorkflowService:
             range_start=existing.get("range_start", "08:00"),
             range_end=existing.get("range_end", "09:00"),
             schedule_days=existing.get("schedule_days"),
+            retry_failed_after_minutes=int(existing.get("retry_failed_after_minutes", 0) or 0),
             monitor_config=existing.get("monitor_config"),
             enabled=existing.get("enabled", True),
         )
@@ -2207,6 +2211,22 @@ class WorkflowService:
         )
         self._active_tasks[safe_id] = task
         return self.get_run_status(safe_id)
+
+    async def shutdown(self) -> None:
+        """Cancel all running workflow executions and pending auto-retry timers cleanly."""
+        tasks: List[asyncio.Task] = []
+        for task in list(self._active_tasks.values()):
+            if task and not task.done():
+                task.cancel()
+                tasks.append(task)
+        for task in list(self._pending_retry_tasks.values()):
+            if task and not task.done():
+                task.cancel()
+                tasks.append(task)
+        self._active_tasks.clear()
+        self._pending_retry_tasks.clear()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def stop_workflow_run(self, workflow_id: str) -> Dict[str, Any]:
         safe_id = validate_storage_name(workflow_id, field_name="workflow_id")

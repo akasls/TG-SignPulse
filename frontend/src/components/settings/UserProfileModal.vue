@@ -57,10 +57,13 @@ const handlePasswordChange = async () => {
   error.value = ''
   successMessage.value = ''
   try {
-    await changePassword(token, form.value.old_password, form.value.new_password)
+    const res = await changePassword(token, form.value.old_password, form.value.new_password)
     successMessage.value = t('profile.passwordChanged')
     form.value.old_password = ''
     form.value.new_password = ''
+    if (res.access_token) {
+      localStorage.setItem('tg-signer-token', res.access_token)
+    }
   } catch (e: any) {
     error.value = e.message || t('profile.changeFailed')
   } finally {

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import os
+import secrets
 from datetime import timedelta
 from typing import Optional
 
@@ -21,8 +23,19 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 settings = get_settings()
 
 
-def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
+def compute_password_fingerprint(password_hash: str) -> str:
+    """Short non-reversible fingerprint of the user's password hash for JWT revocation on password change."""
+    return hashlib.sha256(str(password_hash or "").encode("utf-8")).hexdigest()[:16]
+
+
+def create_access_token(
+    data: dict,
+    expires_delta: Optional[timedelta] = None,
+    password_hash: Optional[str] = None,
+) -> str:
     to_encode = data.copy()
+    if password_hash:
+        to_encode["pfp"] = compute_password_fingerprint(password_hash)
     expire = utc_now() + (
         expires_delta or timedelta(hours=settings.access_token_expire_hours)
     )
@@ -83,6 +96,11 @@ def get_current_user(
     user = db.query(User).filter(User.username == username).first()
     if user is None:
         raise credentials_exception
+    token_pfp = payload.get("pfp")
+    if token_pfp is not None and not secrets.compare_digest(
+        str(token_pfp), compute_password_fingerprint(user.password_hash)
+    ):
+        raise credentials_exception
     return user
 
 
@@ -112,4 +130,11 @@ def verify_token(token: str, db: Session) -> Optional[User]:
     except JWTError:
         return None
     user = db.query(User).filter(User.username == username).first()
+    if user is None:
+        return None
+    token_pfp = payload.get("pfp")
+    if token_pfp is not None and not secrets.compare_digest(
+        str(token_pfp), compute_password_fingerprint(user.password_hash)
+    ):
+        return None
     return user

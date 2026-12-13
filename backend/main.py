@@ -104,6 +104,12 @@ async def lifespan(app_instance: FastAPI):
                 await startup_task
         shutdown_scheduler()
         try:
+            from backend.services.workflows import get_workflow_service
+
+            await get_workflow_service().shutdown()
+        except Exception:
+            pass
+        try:
             from backend.services.keyword_monitor import get_keyword_monitor_service
 
             await get_keyword_monitor_service().stop()

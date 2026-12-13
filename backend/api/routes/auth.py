@@ -141,6 +141,7 @@ def login(
     rate_limiter.reset("auth.login", login_key)
     access_token = create_access_token(
         data={"sub": user.username},
+        password_hash=user.password_hash,
     )
     try:
         from backend.services.config import get_config_service

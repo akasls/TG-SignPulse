@@ -15,6 +15,7 @@ from backend.core.auth import (
     create_access_token,
     get_current_user,
     get_current_user_optional,
+    verify_token,
     verify_totp,
 )
 from backend.core.config import get_settings
@@ -93,6 +94,7 @@ class ChangePasswordRequest(BaseModel):
 class ChangePasswordResponse(BaseModel):
     success: bool
     message: str
+    access_token: Optional[str] = None
 
 
 class ChangeUsernameRequest(BaseModel):
@@ -150,7 +152,15 @@ def change_password(
     current_user.password_hash = hash_password(request.new_password)
     db.commit()
 
-    return ChangePasswordResponse(success=True, message="密码修改成功")
+    new_token = create_access_token(
+        data={"sub": current_user.username},
+        password_hash=current_user.password_hash,
+    )
+    return ChangePasswordResponse(
+        success=True,
+        message="密码修改成功",
+        access_token=new_token,
+    )
 
 
 @router.put("/username", response_model=ChangeUsernameResponse)
@@ -187,7 +197,10 @@ def change_username(
     current_user.username = new_username
     db.commit()
 
-    new_token = create_access_token(data={"sub": new_username})
+    new_token = create_access_token(
+        data={"sub": new_username},
+        password_hash=current_user.password_hash,
+    )
     return ChangeUsernameResponse(
         success=True,
         message="用户名修改成功",
@@ -225,13 +238,7 @@ def get_totp_qrcode(
     settings = get_settings()
 
     if current_user is None and token:
-        try:
-            payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
-            username = payload.get("sub")
-            if username:
-                current_user = db.query(User).filter(User.username == username).first()
-        except JWTError:
-            current_user = None
+        current_user = verify_token(token, db)
 
     if current_user is None:
         raise HTTPException(
@@ -316,6 +323,7 @@ def disable_totp(
     current_user.totp_secret = None
     db.commit()
     clear_pending_totp_secret(current_user.id)
+    return DisableTOTPResponse(success=True, message="两步验证已关闭")
 
 class ResetUserTOTPRequest(BaseModel):
     password: str

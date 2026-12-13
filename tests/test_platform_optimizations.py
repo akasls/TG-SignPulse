@@ -1144,3 +1144,156 @@ async def test_security_headers_condition_node_quiet_hours_and_auto_retry(tmp_pa
     assert exec_res2["completed"] == 2
     assert len(fake_client.sent) == 1
     assert fake_client.sent[0][1] == "参与"
+
+
+@pytest.mark.asyncio
+async def test_security_hardening_totp_jwt_revocation_media_ssrf_and_ratelimit(tmp_path, monkeypatch):
+    import pyotp
+    from backend.core import auth as auth_core
+    from backend.core.rate_limit import get_client_identifier
+    from backend.core.security import hash_password
+    from backend.models.user import User
+    from backend.services import push_notifications as push_mod
+    from backend.services import web_chat as wc_mod
+    from backend.services import workflows as wf_mod
+
+    # 1. Rate-limit X-Forwarded-For spoofing defense
+    public_req = SimpleNamespace(
+        client=SimpleNamespace(host="203.0.113.9"),
+        headers={"x-forwarded-for": "1.2.3.4"},
+    )
+    assert get_client_identifier(public_req) == "203.0.113.9"
+    private_proxy_req = SimpleNamespace(
+        client=SimpleNamespace(host="127.0.0.1"),
+        headers={"x-forwarded-for": "198.51.100.7"},
+    )
+    assert get_client_identifier(private_proxy_req) == "198.51.100.7"
+
+    # 2. SSRF metadata block in push notifications & proxy test
+    assert push_mod._is_valid_url("http://169.254.169.254/latest/meta-data/") is False
+    assert push_mod._is_valid_url("http://metadata.google.internal/computeMetadata/v1/") is False
+    assert push_mod._is_valid_url("https://api.day.app/mykey/") is True
+
+    client, headers = _FakeAuthFixture.build_client()
+    ssrf_proxy = client.post(
+        "/api/config/proxy/test",
+        json={"proxy": "http://169.254.169.254:80"},
+        headers=headers,
+    )
+    assert ssrf_proxy.status_code == 200
+    assert ssrf_proxy.json()["ok"] is False
+    assert "元数据" in ssrf_proxy.json()["message"]
+
+    # 3. WebChat media inline SVG/HTML XSS defense + >10MB upload 413 defense
+    class _FakeSvgWebChatSvc:
+        async def download_media(self, account_name, chat_id, message_id):
+            if message_id == 1:
+                return b"<svg onload=alert(1)></svg>", "image/svg+xml", "evil.svg"
+            if message_id == 2:
+                return b"<html><script>alert(1)</script></html>", "text/html", "evil.html"
+            return b"\xff\xd8\xff\xe0JPG", "image/jpeg", "ok.jpg"
+
+    monkeypatch.setattr(wc_mod, "_web_chat_service", _FakeSvgWebChatSvc())
+    svg_res = client.get(
+        "/api/web-chat/media?account_name=a&chat_id=1&message_id=1",
+        headers=headers,
+    )
+    assert svg_res.status_code == 200
+    assert "attachment" in svg_res.headers.get("content-disposition", "")
+    assert svg_res.headers.get("content-type", "").startswith("application/octet-stream")
+
+    jpg_res = client.get(
+        "/api/web-chat/media?account_name=a&chat_id=1&message_id=3",
+        headers=headers,
+    )
+    assert jpg_res.status_code == 200
+    assert "inline" in jpg_res.headers.get("content-disposition", "")
+    assert jpg_res.headers.get("content-type", "").startswith("image/jpeg")
+
+    oversized = client.post(
+        "/api/web-chat/send-media",
+        data={"account_name": "a", "chat_id": "1"},
+        files={"file": ("big.bin", b"0" * (10 * 1024 * 1024 + 5), "application/octet-stream")},
+        headers=headers,
+    )
+    assert oversized.status_code == 413
+
+    # 4. TOTP disable returns 200 (not 500) + password change revokes old JWT
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from backend.core.database import Base, get_db
+    from backend.main import app
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'sec_auth.db'}", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=engine)
+    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    totp_secret = pyotp.random_base32()
+    with SessionLocal() as db:
+        u = User(username="secadmin", password_hash=hash_password("OldPass123"), totp_secret=totp_secret)
+        db.add(u)
+        db.commit()
+        old_hash = u.password_hash
+
+    def _override_db():
+        db = SessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    old_overrides = dict(app.dependency_overrides)
+    try:
+        app.dependency_overrides.clear()
+        app.dependency_overrides[get_db] = _override_db
+        from fastapi.testclient import TestClient
+
+        real_client = TestClient(app)
+        old_tok = auth_core.create_access_token(data={"sub": "secadmin"}, password_hash=old_hash)
+        old_headers = {"Authorization": f"Bearer {old_tok}"}
+
+        # Disable TOTP must return 200 with DisableTOTPResponse
+        code = pyotp.TOTP(totp_secret).now()
+        dis = real_client.post("/api/user/totp/disable", json={"totp_code": code}, headers=old_headers)
+        assert dis.status_code == 200
+        assert dis.json()["success"] is True
+
+        # Change password -> returns fresh token and invalidates old token immediately
+        chg = real_client.put(
+            "/api/user/password",
+            json={"old_password": "OldPass123", "new_password": "NewPass456"},
+            headers=old_headers,
+        )
+        assert chg.status_code == 200
+        new_tok = chg.json()["access_token"]
+        assert new_tok and new_tok != old_tok
+
+        # Old JWT is now rejected with 401
+        assert real_client.get("/api/auth/me", headers=old_headers).status_code == 401
+        # New JWT works
+        assert real_client.get("/api/auth/me", headers={"Authorization": f"Bearer {new_tok}"}).status_code == 200
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(old_overrides)
+        engine.dispose()
+
+    # 5. Workflow duplicate preserves retry_failed_after_minutes & delete cancels pending retry
+    wf_service = WorkflowService()
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: (tmp_path / "wf_sec"))
+    (tmp_path / "wf_sec").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+    wf1 = wf_service.create_workflow(
+        name="原任务",
+        category="scheduled",
+        trigger_mode="daily",
+        retry_failed_after_minutes=15,
+        steps=[{"type": "send_message", "text": "/sign"}],
+    )
+    dup = wf_service.duplicate_workflow(wf1["id"])
+    assert dup is not None
+    assert dup["retry_failed_after_minutes"] == 15
+
+    dummy_retry = asyncio.create_task(asyncio.sleep(300))
+    wf_service._pending_retry_tasks[wf1["id"]] = dummy_retry
+    assert wf_service.delete_workflow(wf1["id"]) is True
+    await asyncio.sleep(0)
+    assert dummy_retry.cancelled() is True

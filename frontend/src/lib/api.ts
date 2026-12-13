@@ -427,7 +427,7 @@ export const deleteSignConfig = (token: string, taskName: string, accountName?: 
 // ============ 用户设置 ============
 
 export const changePassword = (token: string, oldPassword: string, newPassword: string) =>
-  request<{ success: boolean; message: string }>("/user/password", {
+  request<{ success: boolean; message: string; access_token?: string }>("/user/password", {
     method: "PUT",
     body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
   }, token);

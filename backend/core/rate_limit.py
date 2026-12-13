@@ -96,6 +96,7 @@ class InMemoryRateLimiter:
 
 
 import ipaddress
+import os
 
 
 def _is_valid_ip(val: str) -> bool:
@@ -108,19 +109,45 @@ def _is_valid_ip(val: str) -> bool:
         return False
 
 
+_TRUSTED_PROXY_NETWORKS = (
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fc00::/7"),
+)
+
+
+def _is_trusted_proxy_peer(peer_host: str) -> bool:
+    """Trust forwarded IP headers only when traffic arrives from a local/private reverse proxy."""
+    if os.getenv("APP_TRUST_PROXY_HEADERS", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    host = (peer_host or "").strip()
+    if not host or host in ("testclient", "localhost"):
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+        return any(addr in net for net in _TRUSTED_PROXY_NETWORKS)
+    except ValueError:
+        return False
+
+
 def get_client_identifier(request: Request) -> str:
-    forwarded_for = request.headers.get("x-forwarded-for", "")
-    if forwarded_for:
-        first_hop = forwarded_for.split(",", 1)[0].strip()
-        if _is_valid_ip(first_hop):
-            return first_hop
+    direct_host = (request.client.host if request.client and request.client.host else "").strip()
+    if _is_trusted_proxy_peer(direct_host):
+        forwarded_for = request.headers.get("x-forwarded-for", "")
+        if forwarded_for:
+            first_hop = forwarded_for.split(",", 1)[0].strip()
+            if _is_valid_ip(first_hop):
+                return first_hop
 
-    real_ip = request.headers.get("x-real-ip", "").strip()
-    if _is_valid_ip(real_ip):
-        return real_ip
+        real_ip = request.headers.get("x-real-ip", "").strip()
+        if _is_valid_ip(real_ip):
+            return real_ip
 
-    if request.client and request.client.host and _is_valid_ip(request.client.host):
-        return request.client.host
+    if _is_valid_ip(direct_host):
+        return direct_host
     return "unknown"
 
 
