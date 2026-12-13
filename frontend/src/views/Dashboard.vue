@@ -396,8 +396,15 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
               </button>
             </div>
           </div>
-          <div v-if="upcomingWorkflows.length === 0" class="text-xs text-[var(--tg-muted)] py-4">
-            {{ locale === 'zh' ? '暂无已启用的定时排程' : 'No enabled scheduled tasks' }}
+          <div v-if="upcomingWorkflows.length === 0" class="rounded-xl bg-[var(--tg-subtle)]/70 border border-dashed border-[var(--tg-border)] px-3.5 py-4 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--tg-muted)]">
+            <span>{{ locale === 'zh' ? '暂无已启用的定时排程' : 'No enabled scheduled tasks' }}</span>
+            <button
+              type="button"
+              @click="router.push({ path: '/tasks', query: { action: 'templates' } })"
+              class="text-xs font-medium text-[#0088cc] dark:text-[#5eb5f7] hover:underline"
+            >
+              {{ locale === 'zh' ? '从模板库一键创建 →' : 'Create from Template →' }}
+            </button>
           </div>
           <div v-else class="space-y-1.5">
             <div
@@ -485,14 +492,23 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
       <div class="rounded-2xl tg-panel p-4 sm:p-5 min-h-[340px]">
         <div class="flex items-center justify-between gap-2 mb-3.5">
           <div class="text-xs font-semibold text-[var(--tg-text)]">{{ t('dashboard.recentLogs') }}</div>
-          <button
-            type="button"
-            @click="loadDashboardData"
-            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
-          >
-            <RefreshCw class="w-3.5 h-3.5" />
-            <span>{{ locale === 'zh' ? '刷新' : 'Refresh' }}</span>
-          </button>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              @click="router.push('/logs')"
+              class="text-xs font-medium text-[#0088cc] dark:text-[#5eb5f7] hover:underline"
+            >
+              {{ locale === 'zh' ? '日志中心 →' : 'Log Center →' }}
+            </button>
+            <button
+              type="button"
+              @click="loadDashboardData"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
+            >
+              <RefreshCw class="w-3.5 h-3.5" />
+              <span>{{ locale === 'zh' ? '刷新' : 'Refresh' }}</span>
+            </button>
+          </div>
         </div>
         <div v-if="logs.length === 0" class="py-12 text-center text-xs text-[var(--tg-muted)]">
           {{ t('logs.empty') }}
