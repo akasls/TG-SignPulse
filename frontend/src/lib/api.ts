@@ -817,6 +817,48 @@ export interface DailyLogStatItem {
 export const getDailyTaskStats = (token: string, days: number = 7) =>
   request<DailyLogStatItem[]>(`/logs/stats/daily?days=${encodeURIComponent(String(days))}`, {}, token);
 
+export interface LedgerPointItem {
+  date: string;
+  raw: string;
+  num?: number | null;
+}
+
+export interface PointsLedgerItem {
+  account_name: string;
+  workflow_id: string;
+  workflow_name: string;
+  latest_raw: string;
+  latest_num?: number | null;
+  unit: string;
+  previous_num?: number | null;
+  delta?: number | null;
+  success_runs: number;
+  total_runs: number;
+  streak_days: number;
+  last_updated: string;
+  recent_points: LedgerPointItem[];
+}
+
+export const getPointsLedger = (token: string, accountName?: string) => {
+  const params = new URLSearchParams();
+  if (accountName) params.append("account_name", accountName);
+  const q = params.toString();
+  return request<PointsLedgerItem[]>(`/logs/ledger${q ? `?${q}` : ""}`, {}, token);
+};
+
+export const exportPointsLedgerCsv = async (token: string, accountName?: string): Promise<Blob> => {
+  const params = new URLSearchParams();
+  if (accountName) params.append("account_name", accountName);
+  const q = params.toString();
+  const res = await fetch(`${API_BASE}/logs/ledger/export${q ? `?${q}` : ""}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  return res.blob();
+};
+
 // ============ 签到任务管理 ============
 
 export interface SignTaskChat {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, watch, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { RefreshCw, Trash2, ArrowUpRight } from 'lucide-vue-next'
+import { RefreshCw, Trash2, ArrowUpRight, Download, Flame, Coins, TrendingUp } from 'lucide-vue-next'
 import {
   getTaskHistoryLogs,
   getTaskHistoryLogDetail,
@@ -10,7 +10,10 @@ import {
   getLoginAuditLogs,
   clearLoginAuditLogs,
   deleteLoginAuditLog,
+  getPointsLedger,
+  exportPointsLedgerCsv,
   listAccounts,
+  type PointsLedgerItem,
 } from '../lib/api'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
@@ -33,7 +36,7 @@ const translateLoginDetail = (detail: string | null | undefined, success: boolea
   return detail
 }
 
-const activeTab = ref<'tasks' | 'login'>('tasks')
+const activeTab = ref<'tasks' | 'ledger' | 'login'>('tasks')
 
 const filterTask = ref('')
 const filterAccount = ref('')
@@ -41,6 +44,8 @@ const filterDate = ref('')
 const filterStatus = ref<'' | 'success' | 'error'>('')
 
 const logs = ref<any[]>([])
+const ledgerItems = ref<PointsLedgerItem[]>([])
+const exportingCsv = ref(false)
 const pageLoading = ref(true)
 const accountsList = ref<string[]>([])
 const selectedLog = ref<any>(null)
@@ -136,11 +141,58 @@ const loadLoginLogs = async () => {
   }
 }
 
+const loadLedger = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  try {
+    const res = await getPointsLedger(token, filterAccount.value || undefined)
+    ledgerItems.value = Array.isArray(res) ? res : []
+  } catch (e) {
+    console.error('Failed to load points ledger', e)
+  }
+}
+
+const handleExportLedgerCsv = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token || exportingCsv.value) return
+  exportingCsv.value = true
+  try {
+    const blob = await exportPointsLedgerCsv(token, filterAccount.value || undefined)
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `tg-signpulse-ledger-${new Date().toISOString().slice(0, 10)}.csv`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+    toast.success(locale.value === 'zh' ? '已导出积分账本 CSV' : 'Exported ledger CSV')
+  } catch (e: any) {
+    toast.error(e?.message || '导出失败')
+  } finally {
+    exportingCsv.value = false
+  }
+}
+
+const ledgerSummary = computed(() => {
+  let totalSuccess = 0
+  let maxStreak = 0
+  let withValue = 0
+  for (const row of ledgerItems.value) {
+    totalSuccess += row.success_runs
+    if (row.streak_days > maxStreak) maxStreak = row.streak_days
+    if (row.latest_raw) withValue += 1
+  }
+  return { count: ledgerItems.value.length, totalSuccess, maxStreak, withValue }
+})
+
 const loadLogs = async () => {
   pageLoading.value = true
   try {
     if (activeTab.value === 'tasks') {
       await loadTaskLogs()
+    } else if (activeTab.value === 'ledger') {
+      await loadLedger()
     } else {
       await loadLoginLogs()
     }
@@ -256,6 +308,14 @@ onMounted(() => {
           {{ t('logs.taskLogs') }}
         </button>
         <button
+          @click="activeTab = 'ledger'"
+          class="px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+          :class="activeTab === 'ledger' ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
+        >
+          <Coins class="w-3.5 h-3.5" />
+          <span>{{ locale === 'zh' ? '积分与收益账本' : 'Points Ledger' }}</span>
+        </button>
+        <button
           @click="activeTab = 'login'"
           class="px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors"
           :class="activeTab === 'login' ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
@@ -265,6 +325,16 @@ onMounted(() => {
       </div>
       <div class="flex items-center gap-1.5">
         <button
+          v-if="activeTab === 'ledger'"
+          type="button"
+          @click="handleExportLedgerCsv"
+          :disabled="exportingCsv"
+          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50"
+        >
+          <Download class="w-3.5 h-3.5" />
+          <span>{{ locale === 'zh' ? '导出 CSV' : 'Export CSV' }}</span>
+        </button>
+        <button
           type="button"
           @click="loadLogs"
           class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs text-[var(--tg-text)] border border-[var(--tg-border)] hover:border-[#0088cc] bg-[var(--tg-surface)] transition-colors"
@@ -273,6 +343,7 @@ onMounted(() => {
           <span>{{ locale === 'zh' ? '刷新' : 'Refresh' }}</span>
         </button>
         <button
+          v-if="activeTab !== 'ledger'"
           type="button"
           @click="handleClearLogs"
           class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs text-[var(--tg-muted)] border border-[var(--tg-border)] hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-400 bg-[var(--tg-surface)] transition-colors"
@@ -294,6 +365,28 @@ onMounted(() => {
       <CustomSelect v-model="filterAccount" :options="accountOptions" />
       <CustomSelect v-model="filterStatus" :options="statusOptions" />
       <DatePicker v-model="filterDate" />
+    </div>
+
+    <!-- Ledger Filter Strip -->
+    <div v-if="activeTab === 'ledger'" class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+      <div class="p-3 rounded-2xl tg-panel">
+        <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '追踪账本项' : 'Tracked Items' }}</div>
+        <div class="text-lg font-semibold font-mono text-[var(--tg-text)] mt-0.5">{{ ledgerSummary.count }}</div>
+      </div>
+      <div class="p-3 rounded-2xl tg-panel">
+        <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '累计成功打卡' : 'Success Runs' }}</div>
+        <div class="text-lg font-semibold font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">{{ ledgerSummary.totalSuccess }}</div>
+      </div>
+      <div class="p-3 rounded-2xl tg-panel">
+        <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '最高连签天数' : 'Best Streak' }}</div>
+        <div class="text-lg font-semibold font-mono text-amber-600 dark:text-amber-400 mt-0.5 flex items-center gap-1">
+          <Flame class="w-4 h-4" />
+          <span>{{ ledgerSummary.maxStreak }} {{ locale === 'zh' ? '天' : 'd' }}</span>
+        </div>
+      </div>
+      <div class="flex items-center">
+        <CustomSelect v-model="filterAccount" :options="accountOptions" />
+      </div>
     </div>
 
     <!-- Logs List -->
@@ -340,6 +433,77 @@ onMounted(() => {
         </div>
       </div>
       
+      <div v-else-if="activeTab === 'ledger'" class="space-y-2.5">
+        <div v-if="ledgerItems.length === 0" class="flex flex-col items-center justify-center py-16 text-center space-y-2">
+          <div class="w-11 h-11 rounded-2xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-center text-[var(--tg-muted)]">
+            <TrendingUp class="w-5 h-5" />
+          </div>
+          <p class="text-sm font-medium text-[var(--tg-text)]">
+            {{ locale === 'zh' ? '暂无积分或签到账本记录' : 'No points ledger entries yet' }}
+          </p>
+          <p class="text-xs text-[var(--tg-muted)] max-w-md leading-relaxed">
+            {{ locale === 'zh' ? '在任务的「验证结果」节点配置提取正则（如提取积分、余额、GB 流量）并运行后，系统会自动汇总各账号收益变化与连签天数。' : 'Configure an extract regex in a Check Result step and run a workflow to track points & streaks here.' }}
+          </p>
+        </div>
+
+        <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div
+            v-for="item in ledgerItems"
+            :key="`${item.account_name}_${item.workflow_id}`"
+            class="p-4 rounded-2xl bg-[var(--tg-subtle)]/70 border border-[var(--tg-border)] flex flex-col justify-between gap-3"
+          >
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="text-xs font-semibold text-[var(--tg-text)] truncate">{{ item.workflow_name }}</span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)] shrink-0">
+                    {{ item.account_name }}
+                  </span>
+                </div>
+                <div class="text-[11px] font-mono text-[var(--tg-muted)] mt-1">
+                  {{ locale === 'zh' ? '成功' : 'OK' }} {{ item.success_runs }}/{{ item.total_runs }} · {{ formatTime(item.last_updated) }}
+                </div>
+              </div>
+              <span
+                v-if="item.streak_days > 0"
+                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono bg-amber-500/12 text-amber-700 dark:text-amber-300 shrink-0"
+              >
+                <Flame class="w-3 h-3" />
+                {{ item.streak_days }}{{ locale === 'zh' ? '天' : 'd' }}
+              </span>
+            </div>
+
+            <div class="flex items-end justify-between gap-3 pt-1 border-t border-[var(--tg-border)]/70">
+              <div class="flex items-baseline gap-2 min-w-0">
+                <span class="text-lg font-semibold font-mono text-[var(--tg-text)] truncate">
+                  {{ item.latest_raw || (locale === 'zh' ? '已打卡' : 'Checked-in') }}
+                </span>
+                <span
+                  v-if="item.delta !== null && item.delta !== undefined && item.delta !== 0"
+                  class="text-xs font-mono font-medium shrink-0"
+                  :class="item.delta > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'"
+                >
+                  {{ item.delta > 0 ? `+${item.delta}` : item.delta }}
+                </span>
+              </div>
+
+              <!-- Mini 7-sample sparkline -->
+              <div v-if="item.recent_points?.length" class="flex items-end gap-1 h-7 shrink-0">
+                <div
+                  v-for="(pt, pIdx) in item.recent_points"
+                  :key="pIdx"
+                  :title="`${pt.date}: ${pt.raw}`"
+                  class="w-2 rounded-t bg-[#0088cc]/75 dark:bg-[#5eb5f7]/80"
+                  :style="{
+                    height: `${Math.max(20, Math.round(((pt.num ?? 1) / Math.max(...item.recent_points.map(p => Math.abs(p.num ?? 1)), 1)) * 100))}%`
+                  }"
+                ></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div v-else class="font-mono text-xs space-y-2">
         <div v-for="log in loginLogs" :key="log.id" class="group flex items-start gap-4 hover:bg-gray-50 dark:hover:bg-gray-800/30 px-2 py-1.5 -mx-2 transition-colors">
           <span class="text-gray-500 dark:text-gray-600 shrink-0">{{ log.time }}</span>
@@ -384,45 +548,45 @@ onMounted(() => {
             v-if="selectedLog.status === 'error'"
             type="button"
             @click="goToTaskPage"
-            class="inline-flex items-center gap-1 px-2 py-1 text-xs border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-gray-500"
+            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc]"
           >
             <span>{{ locale === 'zh' ? '去任务页排查' : 'Open Tasks' }}</span>
             <ArrowUpRight class="w-3 h-3" />
           </button>
         </div>
         <div class="grid grid-cols-2 gap-3 text-xs">
-          <div><span class="text-gray-500">{{ t('logs.time') }}</span><span class="text-gray-900 dark:text-gray-200">{{ selectedLog.time }}</span></div>
-          <div><span class="text-gray-500">{{ t('logs.account') }}</span><span class="text-gray-900 dark:text-gray-200">{{ selectedLog.account }}</span></div>
-          <div class="col-span-2"><span class="text-gray-500">{{ t('logs.task') }}</span><span class="text-gray-900 dark:text-gray-200">{{ selectedLog.task }}</span></div>
+          <div><span class="text-[var(--tg-muted)]">{{ t('logs.time') }} </span><span class="text-[var(--tg-text)]">{{ selectedLog.time }}</span></div>
+          <div><span class="text-[var(--tg-muted)]">{{ t('logs.account') }} </span><span class="text-[var(--tg-text)]">{{ selectedLog.account }}</span></div>
+          <div class="col-span-2"><span class="text-[var(--tg-muted)]">{{ t('logs.task') }} </span><span class="text-[var(--tg-text)]">{{ selectedLog.task }}</span></div>
         </div>
 
         <!-- Detailed log content -->
-        <div class="pt-2 border-t border-gray-200 dark:border-gray-800/60">
+        <div class="pt-2 border-t border-[var(--tg-border)]">
           <!-- Loading state -->
-          <div v-if="detailLoading" class="flex items-center gap-2 text-xs text-gray-500 py-4 justify-center">
+          <div v-if="detailLoading" class="flex items-center gap-2 text-xs text-[var(--tg-muted)] py-4 justify-center">
             <svg class="animate-spin w-4 h-4" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
             {{ t('common.loading') }}
           </div>
 
           <!-- Last target message -->
           <div v-if="logDetail?.last_target_message" class="mb-3">
-            <div class="text-xs text-gray-500 mb-1 font-semibold">{{ t('taskLogs.lastResponse') }}</div>
-            <div class="p-2 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800/60 text-xs whitespace-pre-wrap break-all max-h-40 overflow-y-auto text-gray-800 dark:text-gray-300">{{ logDetail.last_target_message }}</div>
+            <div class="text-xs text-[var(--tg-muted)] mb-1 font-semibold">{{ t('taskLogs.lastResponse') }}</div>
+            <div class="p-2.5 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-xs whitespace-pre-wrap break-all max-h-40 overflow-y-auto text-[var(--tg-text)]">{{ logDetail.last_target_message }}</div>
           </div>
 
           <!-- Flow logs (detailed execution log) -->
           <div v-if="logDetail?.flow_logs && logDetail.flow_logs.length > 0" class="mb-3">
-            <div class="text-xs text-gray-500 mb-1 font-semibold">{{ t('taskLogs.logDetail') }}</div>
-            <div class="p-2 bg-gray-900 text-gray-300 border border-gray-700 text-xs font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto">
+            <div class="text-xs text-[var(--tg-muted)] mb-1 font-semibold">{{ t('taskLogs.logDetail') }}</div>
+            <div class="p-3 rounded-xl bg-[#0e1621] text-slate-200 border border-[#243447] text-xs font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto">
               <div v-for="(line, i) in logDetail.flow_logs" :key="i">{{ line }}</div>
-              <div v-if="logDetail.flow_truncated" class="text-gray-500 italic mt-1">{{ t('taskLogs.truncated') }}</div>
+              <div v-if="logDetail.flow_truncated" class="text-slate-400 italic mt-1">{{ t('taskLogs.truncated') }}</div>
             </div>
           </div>
 
           <!-- Summary / fallback message -->
           <div v-else-if="!detailLoading">
-            <div class="text-xs text-gray-500 mb-1">{{ t('logs.execInfo') }}</div>
-            <div class="p-2 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800/60 text-xs font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto text-gray-800 dark:text-gray-300">{{ logDetail?.message || selectedLog.text || t('logs.noDetail') }}</div>
+            <div class="text-xs text-[var(--tg-muted)] mb-1">{{ t('logs.execInfo') }}</div>
+            <div class="p-2.5 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-xs font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto text-[var(--tg-text)]">{{ logDetail?.message || selectedLog.text || t('logs.noDetail') }}</div>
           </div>
         </div>
       </div>

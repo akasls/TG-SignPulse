@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+import csv
+import io
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -62,6 +65,35 @@ class DailyLogStatItem(BaseModel):
     success: int
     failed: int
     total: int
+
+
+class LedgerPointItem(BaseModel):
+    date: str
+    raw: str
+    num: Optional[float] = None
+
+
+class PointsLedgerItem(BaseModel):
+    account_name: str
+    workflow_id: str
+    workflow_name: str
+    latest_raw: str = ""
+    latest_num: Optional[float] = None
+    unit: str = ""
+    previous_num: Optional[float] = None
+    delta: Optional[float] = None
+    success_runs: int = 0
+    total_runs: int = 0
+    streak_days: int = 0
+    last_updated: str = ""
+    recent_points: list[LedgerPointItem] = []
+
+
+def _csv_safe_cell(val: object) -> str:
+    text = str(val if val is not None else "")
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{text}"
+    return text
 
 
 def _normalize_date_filter(date: Optional[str]) -> Optional[datetime]:
@@ -357,3 +389,61 @@ def get_daily_task_stats(
         )
         for d_key in ordered_dates
     ]
+
+
+@router.get("/ledger", response_model=list[PointsLedgerItem])
+def get_points_ledger(
+    account_name: Optional[str] = None,
+    limit: int = 200,
+    current_user: User = Depends(get_current_user),
+):
+    del current_user
+    from backend.services.workflows import get_workflow_service
+
+    rows = get_workflow_service().get_extracted_ledger(
+        account_name=account_name,
+        limit=limit,
+    )
+    return [PointsLedgerItem(**r) for r in rows]
+
+
+@router.get("/ledger/export")
+def export_points_ledger_csv(
+    account_name: Optional[str] = None,
+    current_user: User = Depends(get_current_user),
+):
+    del current_user
+    from backend.services.workflows import get_workflow_service
+
+    rows = get_workflow_service().get_extracted_ledger(
+        account_name=account_name,
+        limit=500,
+    )
+    buf = io.StringIO()
+    buf.write("\ufeff")  # UTF-8 BOM for Excel compatibility
+    writer = csv.writer(buf)
+    writer.writerow(["账号", "任务名称", "最新提取值", "较上次变化", "连签天数", "成功次数", "总次数", "最近更新时间"])
+    for r in rows:
+        delta_str = ""
+        if r.get("delta") is not None:
+            d_val = r["delta"]
+            delta_str = f"+{d_val:g}" if d_val > 0 else f"{d_val:g}"
+        writer.writerow(
+            [
+                _csv_safe_cell(r.get("account_name")),
+                _csv_safe_cell(r.get("workflow_name")),
+                _csv_safe_cell(r.get("latest_raw") or "-"),
+                _csv_safe_cell(delta_str or "-"),
+                r.get("streak_days", 0),
+                r.get("success_runs", 0),
+                r.get("total_runs", 0),
+                _csv_safe_cell(r.get("last_updated")),
+            ]
+        )
+
+    filename = f"tg-signpulse-ledger-{datetime.now().strftime('%Y%m%d')}.csv"
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

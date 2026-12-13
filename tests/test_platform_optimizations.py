@@ -2033,3 +2033,79 @@ async def test_http_request_node_ssrf_guard_and_variable_passing(tmp_path, monke
     finally:
         server.shutdown()
         server.server_close()
+
+
+@pytest.mark.asyncio
+async def test_points_ledger_streaks_delta_and_csv_export(tmp_path, monkeypatch):
+    from datetime import timedelta
+    from backend.services import workflows as wf_mod
+
+    wf_service = WorkflowService(ai_tools_factory=lambda: None)
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: (tmp_path / "wf_ledger"))
+    (tmp_path / "wf_ledger").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    wf = wf_service.create_workflow(
+        name="=EvilTaskName",
+        category="scheduled",
+        trigger_mode="daily",
+        target_bots=["@pts_bot"],
+        steps=[{"type": "send_message", "text": "/checkin"}],
+    )
+
+    today = datetime.now()
+    for offset, pts in [(2, "100 积分"), (1, "115 积分"), (0, "132.5 积分")]:
+        iso = (today - timedelta(days=offset)).strftime("%Y-%m-%dT08:00:00+00:00")
+        wf_service._save_history_entry(
+            wf["id"],
+            {
+                "run_id": f"r_{offset}",
+                "state": "finished",
+                "success": True,
+                "total_accounts": 1,
+                "success_count": 1,
+                "failed_count": 0,
+                "started_at": iso,
+                "finished_at": iso,
+                "account_results": [
+                    {
+                        "account_name": "acc_gold",
+                        "status": "success",
+                        "steps_completed": 1,
+                        "steps_total": 1,
+                        "error": "",
+                        "extracted": pts,
+                    }
+                ],
+                "logs": [f"获得 {pts}"],
+            },
+        )
+
+    client, headers = _FakeAuthFixture.build_client()
+    res = client.get("/api/logs/ledger", headers=headers)
+    assert res.status_code == 200
+    rows = res.json()
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["account_name"] == "acc_gold"
+    assert row["latest_raw"] == "132.5 积分"
+    assert row["latest_num"] == 132.5
+    assert row["previous_num"] == 115.0
+    assert row["delta"] == 17.5
+    assert row["streak_days"] == 3
+    assert row["success_runs"] == 3
+    assert len(row["recent_points"]) == 3
+
+    # Account filter mismatch returns empty list
+    res_other = client.get("/api/logs/ledger?account_name=other_acc", headers=headers)
+    assert res_other.status_code == 200
+    assert res_other.json() == []
+
+    # CSV export includes UTF-8 BOM and escapes leading '=' formula injection
+    csv_res = client.get("/api/logs/ledger/export", headers=headers)
+    assert csv_res.status_code == 200
+    assert "text/csv" in csv_res.headers.get("content-type", "")
+    body_text = csv_res.content.decode("utf-8-sig")
+    assert "'=EvilTaskName" in body_text
+    assert "132.5 积分" in body_text
+    assert "+17.5" in body_text
