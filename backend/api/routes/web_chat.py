@@ -462,3 +462,98 @@ async def mute_web_chat_dialog(
         )
     except Exception as exc:
         _raise_http(exc)
+
+
+# ============ 快捷指令短语 (Quick Phrase Snippets) ============
+
+_DEFAULT_SNIPPETS: List[Dict[str, str]] = [
+    {"id": "def_start", "label": "/start", "text": "/start"},
+    {"id": "def_checkin", "label": "/checkin", "text": "/checkin"},
+    {"id": "def_sign", "label": "签到", "text": "签到"},
+    {"id": "def_balance", "label": "/balance", "text": "/balance"},
+    {"id": "def_info", "label": "/info", "text": "/info"},
+]
+
+
+class CreateSnippetRequest(BaseModel):
+    label: str = Field(..., min_length=1, max_length=32)
+    text: str = Field(..., min_length=1, max_length=1000)
+
+
+def _snippets_path():
+    from backend.core.config import get_settings
+
+    return get_settings().resolve_workdir() / "web_chat_snippets.json"
+
+
+def _load_snippets() -> List[Dict[str, str]]:
+    import json
+
+    path = _snippets_path()
+    if not path.exists():
+        return [dict(item) for item in _DEFAULT_SNIPPETS]
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, list):
+            out = []
+            for item in raw:
+                if isinstance(item, dict) and item.get("id") and item.get("text"):
+                    out.append(
+                        {
+                            "id": str(item["id"])[:40],
+                            "label": str(item.get("label") or item["text"])[:32],
+                            "text": str(item["text"])[:1000],
+                        }
+                    )
+            return out
+    except Exception:
+        pass
+    return [dict(item) for item in _DEFAULT_SNIPPETS]
+
+
+def _save_snippets(items: List[Dict[str, str]]) -> None:
+    from tg_signer.utils import atomic_write_json
+
+    path = _snippets_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(path, items[:30], indent=2)
+
+
+@router.get("/snippets")
+def list_web_chat_snippets(
+    _current_user: User = Depends(get_current_user),
+) -> List[Dict[str, str]]:
+    return _load_snippets()
+
+
+@router.post("/snippets", status_code=201)
+def create_web_chat_snippet(
+    payload: CreateSnippetRequest,
+    _current_user: User = Depends(get_current_user),
+) -> Dict[str, str]:
+    import uuid
+
+    items = _load_snippets()
+    if len(items) >= 30:
+        raise HTTPException(status_code=400, detail="最多保存 30 条快捷指令")
+    new_item = {
+        "id": f"snp_{uuid.uuid4().hex[:8]}",
+        "label": payload.label.strip()[:32],
+        "text": payload.text.strip()[:1000],
+    }
+    items.append(new_item)
+    _save_snippets(items)
+    return new_item
+
+
+@router.delete("/snippets/{snippet_id}")
+def delete_web_chat_snippet(
+    snippet_id: str,
+    _current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    items = _load_snippets()
+    kept = [s for s in items if s.get("id") != snippet_id]
+    if len(kept) == len(items):
+        raise HTTPException(status_code=404, detail="快捷指令不存在")
+    _save_snippets(kept)
+    return {"ok": True}

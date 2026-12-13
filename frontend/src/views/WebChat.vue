@@ -45,12 +45,16 @@ import {
   Square,
   CheckCircle2,
   Plus,
+  Bookmark,
 } from 'lucide-vue-next'
 import {
   listAccounts,
   listWorkflows,
   updateWorkflow,
   getGlobalSettings,
+  listWebChatSnippets,
+  createWebChatSnippet,
+  deleteWebChatSnippet,
   listWebChatFolders,
   listWebChatDialogs,
   listWebChatTopics,
@@ -75,6 +79,7 @@ import {
   type WebChatTopic,
   type WebChatMessage,
   type WebChatInlineButton,
+  type WebChatSnippet,
   type WorkflowItem,
   type WorkflowStep,
 } from '../lib/api'
@@ -318,6 +323,61 @@ const showAppendWfModal = ref(false)
 const existingWorkflows = ref<WorkflowItem[]>([])
 const loadingExistingWfs = ref(false)
 const appendingWfId = ref('')
+
+// Quick Phrase Snippets (快捷指令库)
+const snippets = ref<WebChatSnippet[]>([])
+const showSnippetsModal = ref(false)
+const newSnippetLabel = ref('')
+const newSnippetText = ref('')
+const savingSnippet = ref(false)
+
+const loadSnippets = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  try {
+    const res = await listWebChatSnippets(token)
+    snippets.value = Array.isArray(res) ? res : []
+  } catch {}
+}
+
+const handleAddSnippet = async () => {
+  const label = newSnippetLabel.value.trim()
+  const text = newSnippetText.value.trim()
+  if (!label || !text || savingSnippet.value) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  savingSnippet.value = true
+  try {
+    const created = await createWebChatSnippet(token, { label, text })
+    snippets.value = [...snippets.value, created]
+    newSnippetLabel.value = ''
+    newSnippetText.value = ''
+    toast.success(locale.value === 'zh' ? `已添加快捷指令「${created.label}」` : `Added snippet "${created.label}"`)
+  } catch (e: any) {
+    toast.error(e?.message || '添加快捷指令失败')
+  } finally {
+    savingSnippet.value = false
+  }
+}
+
+const handleDeleteSnippet = async (id: string) => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  try {
+    await deleteWebChatSnippet(token, id)
+    snippets.value = snippets.value.filter((s) => s.id !== id)
+    toast.success(locale.value === 'zh' ? '已删除快捷指令' : 'Deleted snippet')
+  } catch (e: any) {
+    toast.error(e?.message || '删除失败')
+  }
+}
+
+const applySnippet = (snp: WebChatSnippet, sendNow = false) => {
+  if (sendNow && activeDialog.value) {
+    handleSendOrEdit(snp.text)
+    return
+  }
+  draftText.value = snp.text
+  nextTick(() => composerInput.value?.focus())
+}
 
 const openAppendToWorkflowModal = async () => {
   if (recordedSteps.value.length === 0) {
@@ -1586,6 +1646,7 @@ watch(selectedAccount, async (nextAcc, prevAcc) => {
 
 onMounted(async () => {
   await loadInitialData()
+  loadSnippets()
   const incomingTarget = handoffStore.consumeChatTarget()
   if (incomingTarget?.target && accounts.value.length > 0) {
     if (incomingTarget.account && accounts.value.includes(incomingTarget.account)) {
@@ -1657,6 +1718,16 @@ onUnmounted(() => {
           <Circle v-else class="w-3 h-3 text-rose-500 fill-rose-500" />
           <span>{{ isRecordingWorkflow ? (locale === 'zh' ? `录制中 (${recordedSteps.length})` : `Rec (${recordedSteps.length})`) : (locale === 'zh' ? '录制步骤' : 'Record') }}</span>
         </button>
+        <button
+          type="button"
+          @click="showSnippetsModal = true; if (!snippets.length) loadSnippets()"
+          class="inline-flex items-center gap-1 h-8 px-2.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
+          :title="locale === 'zh' ? '管理常用 Bot 快捷指令库' : 'Manage Quick Phrase Snippets'"
+        >
+          <Bookmark class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7]" />
+          <span class="hidden sm:inline">{{ locale === 'zh' ? '快捷指令' : 'Snippets' }}</span>
+        </button>
+
         <button
           type="button"
           @click="router.push('/settings')"
@@ -1853,15 +1924,15 @@ onUnmounted(() => {
         <!-- ===== Main Dialogs List + Folders Mode ===== -->
         <template v-else>
           <!-- Telegram Native Chat Folders & Archived Tabs -->
-          <div class="flex items-center gap-1 px-2 py-1.5 border-b border-gray-200 dark:border-gray-800/60 overflow-x-auto no-scrollbar shrink-0 bg-white/80 dark:bg-gray-900/80">
+          <div class="flex items-center gap-1 px-2 py-2 border-b border-[var(--tg-border)] overflow-x-auto no-scrollbar shrink-0 bg-[var(--tg-surface)]">
             <button
               type="button"
               @click="switchTab('all')"
-              class="px-2.5 py-1 text-[11px] font-medium whitespace-nowrap border transition-colors shrink-0"
+              class="px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors shrink-0"
               :class="
                 activeTab === 'all'
-                  ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100'
-                  : 'bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-400 border-gray-200 dark:border-gray-800 hover:border-gray-400'
+                  ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff]'
+                  : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]'
               "
             >
               {{ t('chat.folderAll') }}
@@ -1872,11 +1943,11 @@ onUnmounted(() => {
               :key="f.id"
               type="button"
               @click="switchTab(`folder:${f.id}`)"
-              class="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium whitespace-nowrap border transition-colors shrink-0"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors shrink-0"
               :class="
                 activeTab === `folder:${f.id}`
-                  ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100'
-                  : 'bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-400 border-gray-200 dark:border-gray-800 hover:border-gray-400'
+                  ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff]'
+                  : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]'
               "
             >
               <span v-if="f.emoticon">{{ f.emoticon }}</span>
@@ -1887,11 +1958,11 @@ onUnmounted(() => {
             <button
               type="button"
               @click="switchTab('archived')"
-              class="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium whitespace-nowrap border transition-colors shrink-0 ml-auto"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors shrink-0 ml-auto"
               :class="
                 activeTab === 'archived'
-                  ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100'
-                  : 'bg-white dark:bg-gray-900 text-gray-500 border-gray-200 dark:border-gray-800 hover:border-gray-400'
+                  ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff]'
+                  : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]'
               "
             >
               <Archive class="w-3 h-3" />
@@ -1900,14 +1971,14 @@ onUnmounted(() => {
           </div>
 
           <!-- Search & Direct Open @username / t.me Link -->
-          <div class="p-2 border-b border-gray-200 dark:border-gray-800/60 flex items-center gap-1.5 shrink-0">
+          <div class="p-2.5 border-b border-[var(--tg-border)] flex items-center gap-1.5 shrink-0 bg-[var(--tg-surface)]">
             <div class="relative flex-1 min-w-0">
-              <Search class="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 v-model="searchQuery"
                 @keydown.enter="looksLikeTargetLink && openTargetLink()"
                 :placeholder="t('chat.searchPlaceholder')"
-                class="w-full h-8 pl-8 pr-2 text-xs bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                class="w-full h-8 pl-8 pr-3 rounded-full text-xs bg-[var(--tg-subtle)] border border-transparent focus:border-[#0088cc] text-[var(--tg-text)] outline-none transition-colors"
               />
             </div>
             <button
@@ -1915,7 +1986,7 @@ onUnmounted(() => {
               type="button"
               @click="openTargetLink"
               :disabled="resolvingTarget"
-              class="h-8 px-2.5 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 shrink-0 disabled:opacity-50"
+              class="h-8 px-3 rounded-full text-xs font-medium tg-accent-btn shrink-0 disabled:opacity-50"
             >
               {{ resolvingTarget ? '...' : t('chat.openTarget') }}
             </button>
@@ -1924,7 +1995,7 @@ onUnmounted(() => {
               type="button"
               @click="handleRemoteSearch"
               :disabled="searchingRemote"
-              class="h-8 px-2 text-[11px] border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 hover:border-gray-400 shrink-0 disabled:opacity-50"
+              class="h-8 px-2.5 rounded-full text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] shrink-0 disabled:opacity-50"
               :title="locale === 'zh' ? '按需远程搜索消息' : 'Search remote messages'"
             >
               {{ locale === 'zh' ? '搜消息' : 'Search' }}
@@ -1932,11 +2003,11 @@ onUnmounted(() => {
             <button
               type="button"
               @click="unreadOnly = !unreadOnly"
-              class="h-8 px-2 text-[11px] border transition-colors shrink-0"
+              class="h-8 px-2.5 rounded-full text-[11px] border transition-colors shrink-0"
               :class="
                 unreadOnly
-                  ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100'
-                  : 'bg-white dark:bg-gray-900 text-gray-500 border-gray-200 dark:border-gray-800 hover:border-gray-400'
+                  ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] border-[#0088cc]/40 font-medium'
+                  : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:text-[var(--tg-text)]'
               "
               :title="locale === 'zh' ? '仅显示未读会话' : 'Unread only'"
             >
@@ -2402,8 +2473,33 @@ onUnmounted(() => {
             </button>
           </div>
 
+          <!-- Quick Snippets Bar above Composer -->
+          <div
+            v-if="snippets.length > 0 && (!isCurrentArchivedChat || archivedHistoryLoaded)"
+            class="px-3 py-1.5 border-t border-[var(--tg-border)] bg-[var(--tg-surface)] flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0"
+          >
+            <button
+              v-for="snp in snippets"
+              :key="snp.id"
+              type="button"
+              @click="applySnippet(snp, $event.shiftKey)"
+              class="px-2.5 py-0.5 rounded-full text-[11px] bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] whitespace-nowrap transition-colors shrink-0"
+              :title="`${snp.text}（点击填入，Shift+点击直接发送）`"
+            >
+              {{ snp.label }}
+            </button>
+            <button
+              type="button"
+              @click="showSnippetsModal = true"
+              class="px-2 py-0.5 rounded-full text-[11px] text-[var(--tg-muted)] hover:text-[#0088cc] border border-dashed border-[var(--tg-border)] shrink-0"
+              :title="locale === 'zh' ? '编辑快捷指令' : 'Manage snippets'"
+            >
+              +
+            </button>
+          </div>
+
           <!-- Message Composer -->
-          <div class="p-2.5 sm:p-3 border-t border-gray-200 dark:border-gray-800/60 bg-white dark:bg-gray-900 flex items-end gap-2 shrink-0">
+          <div class="p-2.5 sm:p-3 border-t border-[var(--tg-border)] bg-[var(--tg-surface)] flex items-end gap-2 shrink-0">
             <input
               ref="mediaFileInput"
               type="file"
@@ -2415,7 +2511,7 @@ onUnmounted(() => {
               type="button"
               @click="triggerMediaUpload"
               :disabled="uploadingMedia"
-              class="h-[38px] w-[38px] inline-flex items-center justify-center border border-gray-200 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-950 text-gray-600 dark:text-gray-300 hover:border-gray-400 transition-colors shrink-0 disabled:opacity-40"
+              class="h-[38px] w-[38px] rounded-full inline-flex items-center justify-center border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-[#0088cc] transition-colors shrink-0 disabled:opacity-40"
               :title="locale === 'zh' ? '发送图片或文件（≤10MB）' : 'Send photo or file (<=10MB)'"
             >
               <Loader2 v-if="uploadingMedia" class="w-4 h-4 animate-spin" />
@@ -2642,6 +2738,72 @@ onUnmounted(() => {
             <Loader2 v-if="appendingWfId === wf.id" class="w-4 h-4 animate-spin text-[#0088cc] shrink-0" />
             <Plus v-else class="w-4 h-4 text-[#0088cc] shrink-0" />
           </button>
+        </div>
+      </div>
+    </Modal>
+    <!-- Quick Phrase Snippets Manager Modal -->
+    <Modal
+      :isOpen="showSnippetsModal"
+      @close="showSnippetsModal = false"
+      :title="locale === 'zh' ? '网页聊天快捷指令库' : 'WebChat Quick Phrase Snippets'"
+      maxWidthClass="max-w-md"
+    >
+      <div class="space-y-3.5">
+        <p class="text-xs text-[var(--tg-muted)] leading-relaxed">
+          {{ locale === 'zh' ? '把常用机器人指令或短语存到这里，在聊天输入框上方一键填入（按住 Shift 点击可直接发送）。' : 'Save frequently used bot commands or replies for one-click access above the composer.' }}
+        </p>
+
+        <div class="space-y-2 p-3 rounded-2xl bg-[var(--tg-subtle)] border border-[var(--tg-border)]">
+          <div class="grid grid-cols-[120px_1fr] gap-2">
+            <input
+              v-model="newSnippetLabel"
+              type="text"
+              :placeholder="locale === 'zh' ? '按钮简称' : 'Label'"
+              class="h-8 px-2.5 rounded-xl text-xs bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+            />
+            <input
+              v-model="newSnippetText"
+              type="text"
+              @keydown.enter.prevent="handleAddSnippet"
+              :placeholder="locale === 'zh' ? '实际发送的指令或内容...' : 'Command or phrase text...'"
+              class="h-8 px-2.5 rounded-xl text-xs font-mono bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+            />
+          </div>
+          <div class="flex justify-end">
+            <button
+              type="button"
+              @click="handleAddSnippet"
+              :disabled="savingSnippet || !newSnippetLabel.trim() || !newSnippetText.trim()"
+              class="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-45"
+            >
+              <Plus class="w-3.5 h-3.5" />
+              <span>{{ locale === 'zh' ? '添加指令' : 'Add Snippet' }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="max-h-64 overflow-y-auto space-y-1.5 custom-scrollbar">
+          <div
+            v-for="snp in snippets"
+            :key="snp.id"
+            class="px-3 py-2 rounded-xl border border-[var(--tg-border)] bg-[var(--tg-surface)] flex items-center justify-between gap-2"
+          >
+            <div class="min-w-0">
+              <div class="text-xs font-semibold text-[var(--tg-text)] truncate">{{ snp.label }}</div>
+              <div class="text-[11px] font-mono text-[var(--tg-muted)] truncate">{{ snp.text }}</div>
+            </div>
+            <button
+              type="button"
+              @click="handleDeleteSnippet(snp.id)"
+              class="p-1 rounded-lg text-[var(--tg-muted)] hover:text-rose-500 hover:bg-rose-500/10 transition-colors shrink-0"
+              :title="locale === 'zh' ? '删除' : 'Delete'"
+            >
+              <Trash2 class="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div v-if="snippets.length === 0" class="py-6 text-center text-xs text-[var(--tg-muted)]">
+            {{ locale === 'zh' ? '暂无快捷指令' : 'No snippets yet' }}
+          </div>
         </div>
       </div>
     </Modal>

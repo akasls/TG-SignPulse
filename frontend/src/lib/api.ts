@@ -1855,6 +1855,32 @@ export const disconnectWebChat = (token: string, accountName?: string) =>
     token
   );
 
+export interface WebChatSnippet {
+  id: string;
+  label: string;
+  text: string;
+}
+
+export const listWebChatSnippets = (token: string) =>
+  request<WebChatSnippet[]>("/web-chat/snippets", {}, token);
+
+export const createWebChatSnippet = (token: string, payload: { label: string; text: string }) =>
+  request<WebChatSnippet>(
+    "/web-chat/snippets",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+
+export const deleteWebChatSnippet = (token: string, snippetId: string) =>
+  request<{ ok: boolean }>(
+    `/web-chat/snippets/${encodeURIComponent(snippetId)}`,
+    { method: "DELETE" },
+    token
+  );
+
 export const fetchWebChatMediaBlobUrl = async (
   token: string,
   accountName: string,

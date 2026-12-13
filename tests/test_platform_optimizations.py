@@ -2266,3 +2266,38 @@ async def test_workflow_dry_run_simulator_scheduled_and_monitor(tmp_path, monkey
     dm = rm.json()
     assert dm["triggered"] is True
     assert dm["steps"][0]["rendered_preview"] == "抢 PULSE888"
+
+
+@pytest.mark.asyncio
+async def test_web_chat_quick_snippets_crud(tmp_path, monkeypatch):
+    from backend.api.routes import web_chat as wc_route_mod
+
+    monkeypatch.setattr(wc_route_mod, "_snippets_path", lambda: (tmp_path / "snippets.json"))
+    client, headers = _FakeAuthFixture.build_client()
+
+    # 1. Default built-in snippets returned on first load
+    r_init = client.get("/api/web-chat/snippets", headers=headers)
+    assert r_init.status_code == 200
+    init_list = r_init.json()
+    assert len(init_list) >= 5
+    assert any(s["text"] == "/checkin" for s in init_list)
+
+    # 2. Create custom snippet
+    r_add = client.post(
+        "/api/web-chat/snippets",
+        json={"label": "查余额", "text": "/my_balance"},
+        headers=headers,
+    )
+    assert r_add.status_code == 201
+    created = r_add.json()
+    assert created["label"] == "查余额"
+    assert created["text"] == "/my_balance"
+
+    # 3. Persists across reads
+    r_list = client.get("/api/web-chat/snippets", headers=headers)
+    assert any(s["id"] == created["id"] for s in r_list.json())
+
+    # 4. Delete custom snippet
+    r_del = client.delete(f"/api/web-chat/snippets/{created['id']}", headers=headers)
+    assert r_del.status_code == 200
+    assert all(s["id"] != created["id"] for s in client.get("/api/web-chat/snippets", headers=headers).json())
