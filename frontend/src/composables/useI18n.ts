@@ -310,6 +310,7 @@ const messages: Record<string, Record<string, string>> = {
     // Common
     'common.save': '保存',
     'common.cancel': '取消',
+    'common.close': '关闭',
     'common.confirm': '确认',
     'common.loading': '加载中...',
     'common.noData': '暂无数据',
@@ -844,6 +845,7 @@ const messages: Record<string, Record<string, string>> = {
     // Common
     'common.save': 'Save',
     'common.cancel': 'Cancel',
+    'common.close': 'Close',
     'common.confirm': 'Confirm',
     'common.loading': 'Loading...',
     'common.noData': 'No data',

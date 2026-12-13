@@ -993,6 +993,49 @@ const handleToggleEnabled = async (wf: WorkflowItem) => {
   }
 }
 
+const handleCopyWorkflowRunbook = async (wf: WorkflowItem) => {
+  const targets = collectWorkflowTargets(wf)
+  const schedule = formatScheduleBadge(wf).text
+  const accountsText = formatAccountBadge(wf)
+  const activeSteps = (wf.steps || []).filter((s) => s.enabled !== false)
+  const lines: string[] = [
+    `# ${wf.name}`,
+    '',
+    `- **触发方式**: ${schedule}${wf.enabled === false ? ' (已暂停)' : ''}`,
+    `- **执行账号**: ${accountsText}`,
+  ]
+  if (targets.length) {
+    lines.push(`- **目标会话**: ${targets.join(', ')}`)
+  }
+  if (wf.monitor_config?.keywords) {
+    lines.push(`- **监控关键词**: ${wf.monitor_config.keywords.replace(/\n+/g, ', ')}`)
+  }
+  if (wf.description) {
+    lines.push(`- **备注**: ${wf.description}`)
+  }
+  lines.push('', '## 执行步骤', '')
+  activeSteps.forEach((s, idx) => {
+    const label = t(`workflows.step.${s.type}`)
+    const brief = summarizeStepBrief(s)
+    lines.push(`${idx + 1}. **${label}**${brief ? ` — ${brief}` : ''}`)
+  })
+  const md = lines.join('\n')
+  try {
+    await navigator.clipboard.writeText(md)
+    toast.success(locale.value === 'zh' ? '已复制任务清单 (Markdown)' : 'Copied workflow runbook (Markdown)')
+  } catch {
+    const ta = document.createElement('textarea')
+    ta.value = md
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    document.execCommand('copy')
+    ta.remove()
+    toast.success(locale.value === 'zh' ? '已复制任务清单 (Markdown)' : 'Copied workflow runbook (Markdown)')
+  }
+}
+
 const handleTogglePinned = async (wf: WorkflowItem) => {
   const token = localStorage.getItem('tg-signer-token') || ''
   if (!token) return
@@ -2077,13 +2120,23 @@ const deleteLegacyTaskItem = async (task: any) => {
                 <span class="text-xs font-semibold text-[var(--tg-text)]">
                   {{ locale === 'zh' ? '可视化执行流程' : 'Execution Pipeline' }}
                 </span>
-                <button
-                  type="button"
-                  @click="openEditWorkflow(selectedWorkflow)"
-                  class="text-[11px] font-medium text-[#0088cc] dark:text-[#5eb5f7] hover:underline"
-                >
-                  {{ locale === 'zh' ? '打开完整连线画布 →' : 'Open Full Canvas →' }}
-                </button>
+                <div class="flex items-center gap-3">
+                  <button
+                    type="button"
+                    @click="handleCopyWorkflowRunbook(selectedWorkflow)"
+                    class="text-[11px] text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] transition-colors"
+                    :title="locale === 'zh' ? '复制可读 Markdown 任务说明（不含任何密钥）' : 'Copy readable Markdown runbook (no secrets)'"
+                  >
+                    {{ locale === 'zh' ? '复制 Markdown 清单' : 'Copy Runbook' }}
+                  </button>
+                  <button
+                    type="button"
+                    @click="openEditWorkflow(selectedWorkflow)"
+                    class="text-[11px] font-medium text-[#0088cc] dark:text-[#5eb5f7] hover:underline"
+                  >
+                    {{ locale === 'zh' ? '打开完整连线画布 →' : 'Open Full Canvas →' }}
+                  </button>
+                </div>
               </div>
 
               <div class="flex flex-wrap items-center gap-2">
