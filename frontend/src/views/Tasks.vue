@@ -52,6 +52,7 @@ import {
   Globe,
   FlaskConical,
   Wrench,
+  Pin,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -339,30 +340,32 @@ const categoryCounts = computed(() => {
 
 const visibleWorkflows = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
-  return workflows.value.filter((wf) => {
-    if (activeCategory.value !== 'all' && resolveWorkflowCategory(wf) !== activeCategory.value) {
-      return false
-    }
-    if (statusFilter.value === 'enabled' && wf.enabled === false) return false
-    if (statusFilter.value === 'paused' && wf.enabled !== false) return false
-    if (statusFilter.value === 'failed') {
-      if (!wf.last_run || wf.last_run.success !== false || wf.last_run.state === 'cancelled') return false
-    }
-    if (!q) return true
-    const haystack = [
-      wf.name,
-      wf.description || '',
-      wf.target_bot || '',
-      ...(wf.target_bots || []),
-      ...(wf.steps || []).map((s) => s.target || ''),
-      wf.monitor_config?.keywords || '',
-      wf.monitor_config?.listen_chats || '',
-      ...(wf.account_names || []),
-    ]
-      .join(' ')
-      .toLowerCase()
-    return haystack.includes(q)
-  })
+  return workflows.value
+    .filter((wf) => {
+      if (activeCategory.value !== 'all' && resolveWorkflowCategory(wf) !== activeCategory.value) {
+        return false
+      }
+      if (statusFilter.value === 'enabled' && wf.enabled === false) return false
+      if (statusFilter.value === 'paused' && wf.enabled !== false) return false
+      if (statusFilter.value === 'failed') {
+        if (!wf.last_run || wf.last_run.success !== false || wf.last_run.state === 'cancelled') return false
+      }
+      if (!q) return true
+      const haystack = [
+        wf.name,
+        wf.description || '',
+        wf.target_bot || '',
+        ...(wf.target_bots || []),
+        ...(wf.steps || []).map((s) => s.target || ''),
+        wf.monitor_config?.keywords || '',
+        wf.monitor_config?.listen_chats || '',
+        ...(wf.account_names || []),
+      ]
+        .join(' ')
+        .toLowerCase()
+      return haystack.includes(q)
+    })
+    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
 })
 
 const selectedWorkflow = computed<WorkflowItem | null>(() => {
@@ -989,6 +992,24 @@ const handleToggleEnabled = async (wf: WorkflowItem) => {
   }
 }
 
+const handleTogglePinned = async (wf: WorkflowItem) => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  const nextPinned = !wf.pinned
+  try {
+    await updateWorkflow(token, wf.id, { pinned: nextPinned })
+    wf.pinned = nextPinned
+    toast.success(
+      nextPinned
+        ? (locale.value === 'zh' ? '已置顶到列表顶部' : 'Pinned to top')
+        : (locale.value === 'zh' ? '已取消置顶' : 'Unpinned')
+    )
+    await loadAll()
+  } catch (e: any) {
+    toast.error(e.message || 'Update failed')
+  }
+}
+
 const handleRunClick = (wf: WorkflowItem) => {
   const linked = getLinkedAccounts(wf)
   if (linked.length <= 1) {
@@ -1513,7 +1534,13 @@ const deleteLegacyTaskItem = async (task: any) => {
               <!-- Title + Target + Schedule + Status Dot -->
               <div class="min-w-0 flex-1">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="text-[13px] font-medium text-[var(--tg-text)] truncate">{{ wf.name }}</span>
+                  <div class="flex items-center gap-1 min-w-0">
+                    <Pin
+                      v-if="wf.pinned"
+                      class="w-3 h-3 shrink-0 text-[#0088cc] dark:text-[#5eb5f7] rotate-45"
+                    />
+                    <span class="text-[13px] font-medium text-[var(--tg-text)] truncate">{{ wf.name }}</span>
+                  </div>
                   <span class="text-[11px] font-mono text-[var(--tg-muted)] shrink-0">
                     {{ formatScheduleBadge(wf).short }}
                   </span>
@@ -1822,6 +1849,21 @@ const deleteLegacyTaskItem = async (task: any) => {
               >
                 <FileText class="w-3.5 h-3.5" />
                 <span class="hidden lg:inline">{{ t('workflows.logs') }}</span>
+              </button>
+
+              <button
+                type="button"
+                @click="handleTogglePinned(selectedWorkflow)"
+                class="w-8 h-8 rounded-xl flex items-center justify-center transition-colors"
+                :class="
+                  selectedWorkflow.pinned
+                    ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#7dd3fc]'
+                    : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]'
+                "
+                :title="selectedWorkflow.pinned ? (locale === 'zh' ? '取消置顶' : 'Unpin workflow') : (locale === 'zh' ? '置顶任务' : 'Pin workflow')"
+                :aria-label="selectedWorkflow.pinned ? (locale === 'zh' ? '取消置顶' : 'Unpin workflow') : (locale === 'zh' ? '置顶任务' : 'Pin workflow')"
+              >
+                <Pin class="w-3.5 h-3.5" :class="selectedWorkflow.pinned ? 'rotate-45' : ''" />
               </button>
 
               <button

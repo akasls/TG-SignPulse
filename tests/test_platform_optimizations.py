@@ -3224,3 +3224,62 @@ def test_round21_auth_guards_path_traversal_and_malformed_inputs(tmp_path, monke
     assert r_bad_re.status_code == 200
     assert r_bad_re.json()["ok"] is True
 
+
+@pytest.mark.asyncio
+async def test_workflow_pinning_sorting_and_persistence(tmp_path, monkeypatch):
+    from backend import scheduler as sched_mod
+    from backend.services import keyword_monitor as km_mod
+    from backend.services import workflows as wf_mod
+
+    wf_service = WorkflowService(ai_tools_factory=lambda: None)
+    wf_dir = tmp_path / "wf_pin"
+    wf_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: wf_dir)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    sync_calls = 0
+
+    async def _count_sync(*_a, **_kw):
+        nonlocal sync_calls
+        sync_calls += 1
+
+    monkeypatch.setattr(sched_mod, "sync_jobs", _count_sync)
+    monkeypatch.setattr(km_mod.get_keyword_monitor_service(), "restart_from_tasks", _count_sync)
+
+    client, headers = _FakeAuthFixture.build_client()
+
+    w1 = client.post(
+        "/api/workflows",
+        json={"name": "任务A", "target_bots": ["@pin_bot_a"], "steps": [{"type": "send_message", "text": "/a"}]},
+        headers=headers,
+    ).json()
+    w2 = client.post(
+        "/api/workflows",
+        json={"name": "任务B", "target_bots": ["@pin_bot_b"], "steps": [{"type": "send_message", "text": "/b"}]},
+        headers=headers,
+    ).json()
+    assert w1["pinned"] is False
+    assert w2["pinned"] is False
+
+    # Newly created w2 sits before w1 initially
+    before = [w["id"] for w in client.get("/api/workflows", headers=headers).json()]
+    assert before == [w2["id"], w1["id"]]
+
+    # Pin w1 -> floats to top WITHOUT triggering scheduler/monitor restart
+    calls_before_pin = sync_calls
+    r_pin = client.put(f"/api/workflows/{w1['id']}", json={"pinned": True}, headers=headers)
+    assert r_pin.status_code == 200
+    assert r_pin.json()["pinned"] is True
+    assert sync_calls == calls_before_pin
+
+    after_pin = [w["id"] for w in client.get("/api/workflows", headers=headers).json()]
+    assert after_pin == [w1["id"], w2["id"]]
+
+    # Unpin w1 -> restores natural order
+    r_unpin = client.put(f"/api/workflows/{w1['id']}", json={"pinned": False}, headers=headers)
+    assert r_unpin.status_code == 200
+    assert r_unpin.json()["pinned"] is False
+    after_unpin = [w["id"] for w in client.get("/api/workflows", headers=headers).json()]
+    assert after_unpin == [w2["id"], w1["id"]]
+
+

@@ -1176,6 +1176,7 @@ class WorkflowService:
         with _WORKFLOW_STORE_LOCK:
             data = self._load_store_unlocked()
             workflows = list(data.get("workflows", []))
+        workflows.sort(key=lambda w: 0 if w.get("pinned") else 1)
         return [self._enrich_workflow(wf) for wf in workflows]
 
     def get_workflow(self, workflow_id: str) -> Optional[Dict[str, Any]]:
@@ -1239,6 +1240,7 @@ class WorkflowService:
         retry_failed_after_minutes: int = 0,
         monitor_config: Optional[Dict[str, Any]] = None,
         enabled: bool = True,
+        pinned: bool = False,
     ) -> Dict[str, Any]:
         clean_name = str(name or "").strip()
         if not clean_name:
@@ -1287,6 +1289,7 @@ class WorkflowService:
             "retry_failed_after_minutes": max(0, min(int(retry_failed_after_minutes or 0), 120)),
             "monitor_config": normalized_monitor,
             "enabled": bool(enabled),
+            "pinned": bool(pinned),
             "steps": normalized_steps,
             "edges": normalized_edges,
             "created_at": now,
@@ -1324,6 +1327,7 @@ class WorkflowService:
         retry_failed_after_minutes: Optional[int] = None,
         monitor_config: Optional[Dict[str, Any]] = None,
         enabled: Optional[bool] = None,
+        pinned: Optional[bool] = None,
     ) -> Optional[Dict[str, Any]]:
         safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
         with _WORKFLOW_STORE_LOCK:
@@ -1389,6 +1393,8 @@ class WorkflowService:
                 )
             if enabled is not None:
                 target["enabled"] = bool(enabled)
+            if pinned is not None:
+                target["pinned"] = bool(pinned)
             if steps is not None:
                 if not steps:
                     raise ValueError("请至少添加一个任务节点")

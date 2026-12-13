@@ -1306,6 +1306,7 @@ export interface WorkflowItem {
   monitor_config?: WorkflowMonitorConfig;
   monitor_active?: boolean;
   enabled?: boolean;
+  pinned?: boolean;
   steps: WorkflowStep[];
   edges?: WorkflowEdge[];
   created_at: string;
@@ -1392,6 +1393,7 @@ export interface SaveWorkflowPayload {
   next_run_at?: string | null;
   monitor_config?: WorkflowMonitorConfig;
   enabled?: boolean;
+  pinned?: boolean;
   steps: WorkflowStep[];
   edges?: WorkflowEdge[];
 }

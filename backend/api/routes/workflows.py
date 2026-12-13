@@ -60,6 +60,7 @@ class WorkflowCreate(BaseModel):
     retry_failed_after_minutes: int = Field(0, ge=0, le=120, description="Auto-retry failed accounts once after N minutes (0=off)")
     monitor_config: Optional[Dict[str, Any]] = Field(default=None, description="Monitor trigger rules")
     enabled: bool = Field(True, description="Whether scheduled/monitor execution is enabled")
+    pinned: bool = Field(False, description="Pin workflow to top of list")
     steps: List[Dict[str, Any]] = Field(..., description="Ordered workflow steps")
     edges: Optional[List[Dict[str, Any]]] = Field(default=None, description="Optional visual canvas edges")
 
@@ -83,6 +84,7 @@ class WorkflowUpdate(BaseModel):
     retry_failed_after_minutes: Optional[int] = Field(default=None, ge=0, le=120)
     monitor_config: Optional[Dict[str, Any]] = None
     enabled: Optional[bool] = None
+    pinned: Optional[bool] = None
     steps: Optional[List[Dict[str, Any]]] = None
     edges: Optional[List[Dict[str, Any]]] = None
 
@@ -425,6 +427,7 @@ async def create_workflow(
             retry_failed_after_minutes=payload.retry_failed_after_minutes,
             monitor_config=payload.monitor_config,
             enabled=payload.enabled,
+            pinned=payload.pinned,
         )
         await _sync_all_runtime()
         return wf
@@ -480,10 +483,13 @@ async def update_workflow(
             retry_failed_after_minutes=payload.retry_failed_after_minutes,
             monitor_config=payload.monitor_config,
             enabled=payload.enabled,
+            pinned=payload.pinned,
         )
         if not updated:
             raise HTTPException(status_code=404, detail="工作流不存在")
-        await _sync_all_runtime()
+        provided_fields = set(payload.model_dump(exclude_none=True).keys())
+        if provided_fields != {"pinned"}:
+            await _sync_all_runtime()
         return updated
     except HTTPException:
         raise
