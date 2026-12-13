@@ -533,13 +533,17 @@ def create_web_chat_snippet(
 ) -> Dict[str, str]:
     import uuid
 
+    clean_label = payload.label.strip()[:32]
+    clean_text = payload.text.strip()[:1000]
+    if not clean_label or not clean_text:
+        raise HTTPException(status_code=422, detail="快捷指令名称和内容不能为空")
     items = _load_snippets()
     if len(items) >= 30:
         raise HTTPException(status_code=400, detail="最多保存 30 条快捷指令")
     new_item = {
         "id": f"snp_{uuid.uuid4().hex[:8]}",
-        "label": payload.label.strip()[:32],
-        "text": payload.text.strip()[:1000],
+        "label": clean_label,
+        "text": clean_text,
     }
     items.append(new_item)
     _save_snippets(items)

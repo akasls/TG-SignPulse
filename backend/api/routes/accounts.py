@@ -10,7 +10,7 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.core.auth import get_current_user
 from backend.core.rate_limit import compose_rate_limit_key, get_rate_limiter
@@ -186,14 +186,14 @@ class AccountUpdateRequest(BaseModel):
 
 
 class AccountBatchTagsRequest(BaseModel):
-    account_names: list[str]
-    tags: list[str]
-    mode: str = "add"  # add | set | remove
+    account_names: list[str] = Field(..., max_length=200)
+    tags: list[str] = Field(..., max_length=30)
+    mode: str = Field("add", max_length=16)  # add | set | remove
 
 
 class AccountBatchProxyRequest(BaseModel):
-    account_names: list[str]
-    proxy: Optional[str] = None
+    account_names: list[str] = Field(..., max_length=200)
+    proxy: Optional[str] = Field(default=None, max_length=512)
 
 
 class AccountDiagnosticItem(BaseModel):

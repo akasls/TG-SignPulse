@@ -612,19 +612,24 @@ def test_monitor_rule(
     current_user=Depends(get_current_user),
 ):
     del current_user
-    wf = get_workflow_service().get_workflow(workflow_id)
-    if not wf:
-        raise HTTPException(status_code=404, detail="工作流不存在")
-    matched = match_monitor_message(
-        wf.get("monitor_config") or {},
-        payload.sample_text,
-        is_self=payload.is_self,
-        is_bot=payload.is_bot,
-    )
-    return {
-        "matched": matched is not None,
-        "match_info": matched,
-    }
+    try:
+        wf = get_workflow_service().get_workflow(workflow_id)
+        if not wf:
+            raise HTTPException(status_code=404, detail="工作流不存在")
+        matched = match_monitor_message(
+            wf.get("monitor_config") or {},
+            payload.sample_text,
+            is_self=payload.is_self,
+            is_bot=payload.is_bot,
+        )
+        return {
+            "matched": matched is not None,
+            "match_info": matched,
+        }
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/{workflow_id}/validate")

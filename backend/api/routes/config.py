@@ -7,7 +7,7 @@ import time
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.core.auth import get_current_user
 from backend.models.user import User
@@ -1153,7 +1153,7 @@ class ConfigSnapshotItem(BaseModel):
 
 
 class CreateSnapshotRequest(BaseModel):
-    label: Optional[str] = ""
+    label: Optional[str] = Field(default="", max_length=120)
 
 
 class DeleteSnapshotResponse(BaseModel):

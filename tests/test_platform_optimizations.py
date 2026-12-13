@@ -3096,3 +3096,131 @@ async def test_workflow_smart_import_batch_conflict_modes(tmp_path, monkeypatch)
         headers=headers,
     )
     assert r_bad.status_code == 422
+
+
+def test_round21_auth_guards_path_traversal_and_malformed_inputs(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from backend.main import app as real_app
+    from backend.services import workflows as wf_mod
+
+    # 1. All new endpoints MUST reject unauthenticated requests with 401
+    saved_overrides = dict(real_app.dependency_overrides)
+    real_app.dependency_overrides.clear()
+    try:
+        unauth_client = TestClient(real_app)
+        protected_calls = [
+            ("POST", "/api/workflows/batch-action", {"workflow_ids": ["wf_1"], "action": "enable"}),
+            ("POST", "/api/workflows/import-batch", {"workflows": [{"name": "x", "steps": [{"type": "delay", "seconds": 1}]}]}),
+            ("GET", "/api/workflows/schedule-overview", None),
+            ("POST", "/api/workflows/stagger-schedules", {"gap_minutes": 5}),
+            ("GET", "/api/workflows/macros", None),
+            ("POST", "/api/workflows/macros", {"name": "m", "steps": [{"type": "delay", "seconds": 1}]}),
+            ("DELETE", "/api/workflows/macros/mac_1", None),
+            ("GET", "/api/workflows/wf_1/diagnose", None),
+            ("POST", "/api/workflows/wf_1/auto-fix", {"patch_id": "enable_auto_retry"}),
+            ("POST", "/api/workflows/wf_1/dry-run", {"sample_reply": "ok"}),
+            ("GET", "/api/accounts/diagnostics", None),
+            ("POST", "/api/accounts/batch-proxy", {"account_names": ["a"], "proxy": ""}),
+            ("POST", "/api/accounts/batch-tags", {"account_names": ["a"], "tags": ["vip"], "mode": "add"}),
+            ("GET", "/api/config/backups", None),
+            ("POST", "/api/config/backups", {"label": "test"}),
+            ("GET", "/api/config/storage-stats", None),
+            ("POST", "/api/config/storage-cleanup", {"clear_cache": True}),
+            ("GET", "/api/logs/ledger", None),
+            ("GET", "/api/logs/ledger/export", None),
+            ("GET", "/api/logs/tasks/export", None),
+            ("GET", "/api/web-chat/snippets", None),
+            ("POST", "/api/web-chat/snippets", {"label": "hi", "text": "/hi"}),
+        ]
+        for method, path, body in protected_calls:
+            resp = unauth_client.request(method, path, json=body) if body is not None else unauth_client.request(method, path)
+            assert resp.status_code == 401, f"Expected 401 for unauthenticated {method} {path}, got {resp.status_code}"
+    finally:
+        real_app.dependency_overrides.update(saved_overrides)
+
+    # 2. Authenticated malformed/traversal input guards (must NEVER return 500)
+    wf_service = WorkflowService(ai_tools_factory=lambda: None)
+    wf_dir = tmp_path / "wf_sec"
+    wf_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: wf_dir)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    client, headers = _FakeAuthFixture.build_client()
+
+    # Path traversal / invalid ID on test-monitor, diagnose, dry-run, macros, backups
+    for bad_id in ("..etc", "bad$id", "a;b"):
+        r_tm = client.post(
+            f"/api/workflows/{bad_id}/test-monitor",
+            json={"sample_text": "hello"},
+            headers=headers,
+        )
+        assert r_tm.status_code in (400, 404, 422), f"Unexpected {r_tm.status_code} on test-monitor({bad_id})"
+
+        r_diag = client.get(f"/api/workflows/{bad_id}/diagnose", headers=headers)
+        assert r_diag.status_code in (400, 404, 422)
+
+        r_dr = client.post(f"/api/workflows/{bad_id}/dry-run", json={"sample_reply": "ok"}, headers=headers)
+        assert r_dr.status_code in (400, 404, 422)
+
+        r_mac = client.delete(f"/api/workflows/macros/{bad_id}", headers=headers)
+        assert r_mac.status_code in (400, 404, 422)
+
+        r_bak = client.delete(f"/api/config/backups/{bad_id}", headers=headers)
+        assert r_bak.status_code in (400, 404, 422)
+
+    # 3. Whitespace-only snippet rejected with 422
+    r_snp = client.post(
+        "/api/web-chat/snippets",
+        json={"label": "   ", "text": "   "},
+        headers=headers,
+    )
+    assert r_snp.status_code == 422
+
+    # 4. Overlong snapshot label rejected with 422
+    r_lbl = client.post(
+        "/api/config/backups",
+        json={"label": "A" * 200},
+        headers=headers,
+    )
+    assert r_lbl.status_code == 422
+
+    # 5. Invalid regex rejected on create (422) AND handled gracefully in dry-run if present on disk
+    r_create_bad_re = client.post(
+        "/api/workflows",
+        json={
+            "name": "畸形正则创建拦截",
+            "target_bots": ["@regex_test_bot"],
+            "steps": [
+                {
+                    "type": "check_result",
+                    "success_keywords": "成功",
+                    "extract_regex": "([unclosed",
+                }
+            ],
+        },
+        headers=headers,
+    )
+    assert r_create_bad_re.status_code == 422
+
+    # Manually corrupt stored extract_regex on disk to verify dry-run never 500s
+    import json
+    wf_ok = wf_service.create_workflow(
+        name="畸形正则沙箱容错",
+        target_bots=["@regex_test_bot"],
+        steps=[{"type": "check_result", "success_keywords": "成功", "extract_regex": r"(\d+)"}],
+    )
+    store_path = wf_dir / "workflows.json"
+    raw_store = json.loads(store_path.read_text(encoding="utf-8"))
+    for item in raw_store["workflows"]:
+        if item["id"] == wf_ok["id"]:
+            item["steps"][0]["extract_regex"] = "([unclosed"
+    store_path.write_text(json.dumps(raw_store, ensure_ascii=False), encoding="utf-8")
+
+    r_bad_re = client.post(
+        f"/api/workflows/{wf_ok['id']}/dry-run",
+        json={"sample_reply": "签到成功 +10 积分"},
+        headers=headers,
+    )
+    assert r_bad_re.status_code == 200
+    assert r_bad_re.json()["ok"] is True
+
