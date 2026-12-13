@@ -1160,6 +1160,8 @@ export interface WorkflowItem {
 
 export interface WorkflowTemplate {
   id: string;
+  category?: WorkflowCategory;
+  tags?: string[];
   name_zh: string;
   name_en: string;
   description_zh: string;
@@ -1168,6 +1170,10 @@ export interface WorkflowTemplate {
   schedule_time?: string;
   range_start?: string;
   range_end?: string;
+  auto_start_target?: boolean;
+  target_bot?: string;
+  target_bots?: string[];
+  monitor_config?: WorkflowMonitorConfig;
   steps: WorkflowStep[];
 }
 
@@ -1239,6 +1245,31 @@ export const listWorkflows = (token: string) =>
 
 export const listWorkflowTemplates = (token: string) =>
   request<WorkflowTemplate[]>("/workflows/templates", {}, token);
+
+export const createWorkflowFromTemplate = (
+  token: string,
+  templateId: string,
+  payload?: {
+    name?: string;
+    target_bot?: string;
+    target_bots?: string[];
+    account_names?: string[];
+    schedule_time?: string;
+    range_start?: string;
+    range_end?: string;
+    keywords?: string;
+    listen_chats?: string;
+    enabled?: boolean;
+  }
+) =>
+  request<WorkflowItem>(
+    `/workflows/from-template/${encodeURIComponent(templateId)}`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
+    },
+    token
+  );
 
 export const createWorkflow = (token: string, payload: SaveWorkflowPayload) =>
   request<WorkflowItem>(

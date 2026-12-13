@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { AlertTriangle, BarChart3, CalendarClock, Cpu, MessageSquare, Radio, RefreshCw, Sparkles, Trash2, Users } from 'lucide-vue-next'
+import { AlertTriangle, BarChart3, CalendarClock, Cpu, Layers, MessageSquare, Radio, RefreshCw, Sparkles, Trash2, Users } from 'lucide-vue-next'
 import {
   listAccounts,
   listSignTasks,
@@ -228,6 +228,14 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
         >
           <Sparkles class="w-3.5 h-3.5" />
           <span>{{ locale === 'zh' ? '白话新建任务' : 'Create from Prompt' }}</span>
+        </button>
+        <button
+          type="button"
+          @click="router.push({ path: '/tasks', query: { action: 'templates' } })"
+          class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
+        >
+          <Layers class="w-3.5 h-3.5 text-amber-500" />
+          <span>{{ locale === 'zh' ? '场景模板库' : 'Templates' }}</span>
         </button>
         <button
           type="button"

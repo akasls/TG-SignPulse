@@ -48,6 +48,7 @@ import {
   ChevronUp,
   Terminal,
   X,
+  Layers,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -86,6 +87,7 @@ import Modal from '../components/Modal.vue'
 import WorkflowCanvasEditor from '../components/workflows/WorkflowCanvasEditor.vue'
 import WorkflowLogsModal from '../components/workflows/WorkflowLogsModal.vue'
 import TargetChatDrawer from '../components/workflows/TargetChatDrawer.vue'
+import TemplateGalleryModal from '../components/workflows/TemplateGalleryModal.vue'
 import EditTaskModal from '../components/tasks/EditTaskModal.vue'
 import TaskLogsModal from '../components/tasks/TaskLogsModal.vue'
 
@@ -136,6 +138,7 @@ let inlinePollTimer: number | null = null
 
 const showTargetDrawer = ref(false)
 const targetDrawerValue = ref('')
+const showTemplateGallery = ref(false)
 
 // Legacy Sign Tasks
 const legacyTasks = ref<any[]>([])
@@ -779,14 +782,46 @@ watch(detailTab, (tab) => {
   }
 })
 
+const applyRouteShortcuts = () => {
+  const wfParam = route.query.wf as string | undefined
+  if (wfParam && workflows.value.some((w) => w.id === wfParam)) {
+    selectedWorkflowId.value = wfParam
+    mobileDetailOpen.value = true
+  }
+  const act = route.query.action as string | undefined
+  if (act === 'ai') {
+    openAiGenerator()
+    router.replace({ path: '/tasks', query: { ...route.query, action: undefined } })
+  } else if (act === 'templates') {
+    showTemplateGallery.value = true
+    router.replace({ path: '/tasks', query: { ...route.query, action: undefined } })
+  }
+}
+
+const handleTemplateCreated = async (created: WorkflowItem) => {
+  selectedWorkflowId.value = created.id
+  mobileDetailOpen.value = true
+  await loadAll()
+}
+
+const handleTemplateDraft = (draft: WorkflowItem) => {
+  editingWorkflow.value = { ...draft, id: '' }
+  creatingCategory.value = resolveWorkflowCategory(draft)
+  showCanvasEditor.value = true
+}
+
 onMounted(async () => {
   await loadAll()
   consumeIncomingDraft()
-  if (route.query.action === 'ai') {
-    openAiGenerator()
-    router.replace({ path: '/tasks', query: { ...route.query, action: undefined } })
-  }
+  applyRouteShortcuts()
 })
+
+watch(
+  () => [route.query.wf, route.query.action],
+  () => {
+    applyRouteShortcuts()
+  }
+)
 
 onUnmounted(() => {
   stopInlinePolling()
@@ -1245,6 +1280,15 @@ const deleteLegacyTaskItem = async (task: any) => {
             <div class="flex items-center gap-0.5 shrink-0">
               <button
                 type="button"
+                @click="showTemplateGallery = true"
+                class="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] hover:bg-[var(--tg-subtle)] transition-colors"
+                :title="locale === 'zh' ? '场景模板库' : 'Template Gallery'"
+                :aria-label="locale === 'zh' ? '打开场景模板库' : 'Open Template Gallery'"
+              >
+                <Layers class="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
                 @click="showImportModal = true"
                 class="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
                 :title="locale === 'zh' ? '导入 JSON' : 'Import JSON'"
@@ -1451,7 +1495,7 @@ const deleteLegacyTaskItem = async (task: any) => {
           v-if="!selectedWorkflow"
           class="flex-1 flex flex-col items-center justify-center p-6 text-center"
         >
-          <div class="max-w-md w-full space-y-5">
+          <div class="max-w-2xl w-full space-y-5">
             <div class="w-14 h-14 rounded-2xl mx-auto bg-[var(--tg-surface)] border border-[var(--tg-border)] flex items-center justify-center text-[#0088cc] dark:text-[#5eb5f7] shadow-xs">
               <Workflow class="w-6 h-6" stroke-width="1.6" />
             </div>
@@ -1463,7 +1507,7 @@ const deleteLegacyTaskItem = async (task: any) => {
                 {{ locale === 'zh' ? '支持多 Bot 定时签到、关键词实时监控转发、可视化拖拽画布，以及从网页聊天直接录制步骤。' : 'Schedule multi-bot check-ins, monitor keywords, or record actions directly from WebChat.' }}
               </p>
             </div>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-left">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-left">
               <button
                 type="button"
                 @click="openAiGenerator"
@@ -1472,6 +1516,15 @@ const deleteLegacyTaskItem = async (task: any) => {
                 <Sparkles class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
                 <div class="text-xs font-semibold text-[var(--tg-text)]">{{ locale === 'zh' ? '白话一句话创建' : 'Plain-text Create' }}</div>
                 <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '直接描述需求自动搭好节点' : 'Generate flow from description' }}</div>
+              </button>
+              <button
+                type="button"
+                @click="showTemplateGallery = true"
+                class="p-3.5 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] hover:border-[#0088cc] dark:hover:border-[#5eb5f7] transition-colors space-y-1.5"
+              >
+                <Layers class="w-4 h-4 text-amber-500" />
+                <div class="text-xs font-semibold text-[var(--tg-text)]">{{ locale === 'zh' ? '常用模板库' : 'Template Gallery' }}</div>
+                <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '8 套签到与监控模板一键套用' : '8 curated automation presets' }}</div>
               </button>
               <button
                 type="button"
@@ -2356,6 +2409,14 @@ const deleteLegacyTaskItem = async (task: any) => {
         </div>
       </div>
     </Modal>
+    <!-- Built-in Template Gallery Modal -->
+    <TemplateGalleryModal
+      :isOpen="showTemplateGallery"
+      @close="showTemplateGallery = false"
+      @created="handleTemplateCreated"
+      @open-draft="handleTemplateDraft"
+    />
+
     <!-- Live Bot Chat Side Drawer -->
     <TargetChatDrawer
       :isOpen="showTargetDrawer"

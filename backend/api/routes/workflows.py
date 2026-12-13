@@ -125,6 +125,19 @@ class NLEditWorkflowRequest(BaseModel):
     apply: bool = Field(True, description="Persist changes immediately")
 
 
+class InstantiateTemplateRequest(BaseModel):
+    name: Optional[str] = None
+    target_bot: Optional[str] = None
+    target_bots: Optional[List[str]] = None
+    account_names: Optional[List[str]] = None
+    schedule_time: Optional[str] = None
+    range_start: Optional[str] = None
+    range_end: Optional[str] = None
+    keywords: Optional[str] = None
+    listen_chats: Optional[str] = None
+    enabled: bool = True
+
+
 @router.get("")
 def list_workflows(current_user=Depends(get_current_user)):
     return get_workflow_service().list_workflows()
@@ -133,6 +146,54 @@ def list_workflows(current_user=Depends(get_current_user)):
 @router.get("/templates")
 def list_workflow_templates(current_user=Depends(get_current_user)):
     return get_builtin_templates()
+
+
+@router.post("/from-template/{template_id}", status_code=status.HTTP_201_CREATED)
+async def create_workflow_from_template(
+    template_id: str,
+    payload: Optional[InstantiateTemplateRequest] = Body(default=None),
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    templates = {t["id"]: t for t in get_builtin_templates()}
+    tpl = templates.get(template_id)
+    if not tpl:
+        raise HTTPException(status_code=404, detail="模板不存在")
+    req = payload or InstantiateTemplateRequest()
+    target_bots = req.target_bots if req.target_bots is not None else list(tpl.get("target_bots") or [])
+    target_bot = (req.target_bot or "").strip() or (target_bots[0] if target_bots else str(tpl.get("target_bot") or ""))
+    if target_bot and not target_bots:
+        target_bots = [target_bot]
+
+    mon_cfg = dict(tpl.get("monitor_config") or {}) if tpl.get("monitor_config") else None
+    if mon_cfg is not None:
+        if req.keywords is not None and req.keywords.strip():
+            mon_cfg["keywords"] = req.keywords.strip()
+        if req.listen_chats is not None:
+            mon_cfg["listen_chats"] = req.listen_chats.strip()
+
+    wf_name = (req.name or "").strip() or str(tpl.get("name_zh") or template_id)
+    try:
+        created = get_workflow_service().create_workflow(
+            name=wf_name,
+            description=str(tpl.get("description_zh") or ""),
+            category=tpl.get("category"),
+            account_names=req.account_names or ["*"],
+            target_bot=target_bot,
+            target_bots=target_bots,
+            auto_start_target=bool(tpl.get("auto_start_target", False)),
+            trigger_mode=str(tpl.get("trigger_mode") or "manual"),
+            schedule_time=req.schedule_time or str(tpl.get("schedule_time") or "08:00"),
+            range_start=req.range_start or str(tpl.get("range_start") or "08:00"),
+            range_end=req.range_end or str(tpl.get("range_end") or "09:30"),
+            monitor_config=mon_cfg,
+            enabled=req.enabled,
+            steps=[dict(s) for s in (tpl.get("steps") or [])],
+        )
+        await _sync_all_runtime()
+        return created
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/test-monitor-preview")

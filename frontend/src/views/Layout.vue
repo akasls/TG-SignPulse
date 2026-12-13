@@ -15,11 +15,13 @@ import {
   Sun,
   Menu,
   Cpu,
+  Search,
 } from 'lucide-vue-next'
 import { useTheme } from '../composables/useTheme'
 import { useI18n } from '../composables/useI18n'
 import { getRuntimeStatus } from '../lib/api'
 import BrandLogo from '../components/BrandLogo.vue'
+import CommandPalette from '../components/CommandPalette.vue'
 import UserProfileModal from '../components/settings/UserProfileModal.vue'
 
 const route = useRoute()
@@ -27,6 +29,7 @@ const { isDark, toggleTheme } = useTheme()
 const { toggleLanguage, t, locale } = useI18n()
 const isMobileMenuOpen = ref(false)
 const showProfileModal = ref(false)
+const showCommandPalette = ref(false)
 const rssMb = ref<number | null>(null)
 
 const navigation = [
@@ -155,6 +158,17 @@ onMounted(async () => {
         <div class="flex items-center gap-1.5">
           <button
             type="button"
+            @click="showCommandPalette = true"
+            class="h-8 px-2.5 rounded-full flex items-center gap-2 text-xs text-[var(--tg-muted)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[#0088cc] hover:text-[var(--tg-text)] transition-colors"
+            :title="locale === 'zh' ? '全局快捷命令面板 (Ctrl+K)' : 'Command Palette (Ctrl+K)'"
+            :aria-label="locale === 'zh' ? '全局快捷命令面板' : 'Open Command Palette'"
+          >
+            <Search class="w-3.5 h-3.5" />
+            <span class="hidden sm:inline">{{ locale === 'zh' ? '快捷跳转...' : 'Jump to...' }}</span>
+            <kbd class="hidden md:inline px-1.5 py-0.5 rounded-md text-[10px] font-mono bg-[var(--tg-surface)] border border-[var(--tg-border)]">Ctrl K</kbd>
+          </button>
+          <button
+            type="button"
             @click="openGithub"
             class="w-8 h-8 rounded-xl flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
             title="GitHub"
@@ -197,6 +211,11 @@ onMounted(async () => {
       </div>
 
       <UserProfileModal :isOpen="showProfileModal" @close="showProfileModal = false" />
+      <CommandPalette
+        :isOpen="showCommandPalette"
+        @open="showCommandPalette = true"
+        @close="showCommandPalette = false"
+      />
     </main>
   </div>
 </template>

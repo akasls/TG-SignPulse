@@ -1894,3 +1894,56 @@ async def test_validate_health_retry_failed_daily_stats_and_scheduled_vars(tmp_p
     assert ai_calls[0][0] == "提取重点"
     assert "签到成功" in ai_calls[0][1]
     assert captured_pushes[-1]["body"].startswith("AI摘要:")
+
+
+@pytest.mark.asyncio
+async def test_workflow_template_gallery_and_instantiation(tmp_path, monkeypatch):
+    from backend.api.routes import workflows as wf_route_mod
+    from backend.services import workflows as wf_mod
+
+    wf_service = WorkflowService(ai_tools_factory=lambda: None)
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: (tmp_path / "wf_tpl"))
+    (tmp_path / "wf_tpl").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    async def _noop_sync():
+        return None
+
+    monkeypatch.setattr(wf_route_mod, "_sync_all_runtime", _noop_sync)
+    client, headers = _FakeAuthFixture.build_client()
+
+    res = client.get("/api/workflows/templates", headers=headers)
+    assert res.status_code == 200
+    tpls = res.json()
+    assert len(tpls) >= 8
+    ids = {t["id"] for t in tpls}
+    assert {"daily_bot_checkin", "captcha_checkin_notify", "monitor_keyword_forward", "monitor_grab_code"} <= ids
+
+    # Instantiate scheduled template with custom targets
+    c1 = client.post(
+        "/api/workflows/from-template/daily_bot_checkin",
+        json={"name": "我的Emby签到", "target_bots": ["@emby1_bot", "@emby2_bot"]},
+        headers=headers,
+    )
+    assert c1.status_code == 201
+    wf1 = c1.json()
+    assert wf1["name"] == "我的Emby签到"
+    assert wf1["category"] == "scheduled"
+    assert wf1["target_bots"] == ["@emby1_bot", "@emby2_bot"]
+    assert wf1["auto_start_target"] is True
+    assert [s["type"] for s in wf1["steps"]] == ["click_button", "check_result"]
+
+    # Instantiate monitor template with custom keywords
+    c2 = client.post(
+        "/api/workflows/from-template/monitor_keyword_forward",
+        json={"keywords": "内测码, 抽奖"},
+        headers=headers,
+    )
+    assert c2.status_code == 201
+    wf2 = c2.json()
+    assert wf2["trigger_mode"] == "monitor"
+    assert wf2["monitor_config"]["keywords"] == "内测码, 抽奖"
+
+    # Nonexistent template -> 404
+    c404 = client.post("/api/workflows/from-template/does_not_exist", json={}, headers=headers)
+    assert c404.status_code == 404
