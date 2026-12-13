@@ -1029,7 +1029,8 @@ export type WorkflowStepType =
   | "forward_message"
   | "push_notify"
   | "reply_message"
-  | "ai_reply";
+  | "ai_reply"
+  | "http_request";
 
 export type WorkflowCategory = "scheduled" | "monitor" | "workflow";
 
@@ -1085,6 +1086,14 @@ export interface WorkflowStep {
   success_keywords?: string;
   failure_keywords?: string;
   extract_regex?: string;
+  save_as?: string;
+  // http_request
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | string;
+  url?: string;
+  headers?: string;
+  timeout?: number;
+  extract_path?: string;
+  expect_status?: string;
   // send_message
   text?: string;
   reply_to_trigger?: boolean;

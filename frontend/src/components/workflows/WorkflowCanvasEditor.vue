@@ -36,6 +36,7 @@ import {
   GitBranch,
   ArrowRightLeft,
   MessageSquare,
+  Globe,
 } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
 import MultiSelect from '../MultiSelect.vue'
@@ -845,12 +846,20 @@ const allNodeMetas: NodeMeta[] = [
     hintZh: '切换到另一个机器人、群组或频道，后续节点自动针对新目标执行',
     hintEn: 'Switch to another bot, group, or channel for subsequent steps',
   },
+  {
+    type: 'http_request',
+    icon: Globe,
+    colorBar: 'bg-gray-900 dark:bg-gray-200',
+    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    hintZh: '请求外部 HTTP/Webhook API（支持传递变量、解析 JSON 路径并传给后续节点）',
+    hintEn: 'Call external HTTP/Webhook API and extract JSON/regex variables',
+  },
 ]
 
 const nodePalette = computed<NodeMeta[]>(() => {
   const order: WorkflowStepType[] = isMonitorMode.value
-    ? ['forward_message', 'push_notify', 'reply_message', 'ai_reply', 'condition', 'switch_target', 'click_button', 'send_message', 'join_chat']
-    : ['click_button', 'send_message', 'switch_target', 'verify_group', 'join_chat', 'check_result', 'condition', 'push_notify', 'forward_message']
+    ? ['forward_message', 'push_notify', 'http_request', 'reply_message', 'ai_reply', 'condition', 'switch_target', 'click_button', 'send_message', 'join_chat']
+    : ['click_button', 'send_message', 'switch_target', 'verify_group', 'join_chat', 'check_result', 'condition', 'http_request', 'push_notify', 'forward_message']
   return order.map((tp) => allNodeMetas.find((m) => m.type === tp)!).filter(Boolean)
 })
 
@@ -954,7 +963,20 @@ const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140): WorkflowSt
         success_keywords: '成功, 已签到',
         failure_keywords: '失败, 错误',
         extract_regex: '',
+        save_as: '',
         wait_timeout: 8,
+      }
+    case 'http_request':
+      return {
+        ...base,
+        method: 'POST',
+        url: '',
+        headers: '',
+        body: '{"account": "{account}", "result": "{extracted}"}',
+        timeout: 10,
+        extract_path: '',
+        save_as: 'http_value',
+        expect_status: '2xx',
       }
     case 'start_bot':
       return { ...base, bot_url: '', wait_reply_seconds: 3 }
@@ -1061,7 +1083,7 @@ const effectiveTargetByNodeId = computed(() => {
 })
 
 const nodeTargetBadge = (node: WorkflowStep): string => {
-  if (node.type === 'switch_target' || node.type === 'push_notify' || node.type === 'wait') return ''
+  if (node.type === 'switch_target' || node.type === 'push_notify' || node.type === 'http_request' || node.type === 'wait') return ''
   const defaultStart = (targetBots.value[0] || targetBot.value || '').trim().toLowerCase()
   const eff = (effectiveTargetByNodeId.value[node.id] || '').trim()
   if (!eff) return ''
@@ -1694,6 +1716,12 @@ const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolea
       if (!tgt) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
       const label = formatTargetChip(tgt)
       return { text: node.auto_start ? `切到 ${label} + /start` : `切到 ${label}`, needsConfig: false }
+    }
+    case 'http_request': {
+      const u = (node.url || '').trim()
+      if (!u) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
+      const shortU = u.replace(/^https?:\/\//i, '').slice(0, 26)
+      return { text: `${node.method || 'POST'} ${shortU}`, needsConfig: false }
     }
     case 'wait':
       return { text: `等 ${node.seconds || '2'} 秒`, needsConfig: false }
@@ -3452,6 +3480,15 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 </div>
               </div>
 
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '存为变量名（选填，供后续节点 {变量名} 引用）' : 'Save Extracted As Variable (Optional)' }}</label>
+                <input
+                  v-model="selectedNode.save_as"
+                  placeholder="points"
+                  class="w-full h-9 px-2.5 text-xs font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+                />
+              </div>
+
               <details class="pt-2 border-t border-gray-100 dark:border-gray-800/60">
                 <summary class="text-[11px] text-gray-500 cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
                 <div class="mt-3 space-y-3">
@@ -3481,6 +3518,112 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                       :placeholder="t('workflows.field.targetOverridePlaceholder')"
                       class="w-full h-8 px-2 text-xs font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
                     />
+                  </div>
+                </div>
+              </details>
+            </template>
+
+            <!-- 5.5 http_request -->
+            <template v-else-if="selectedNode.type === 'http_request'">
+              <p class="text-[11px] text-[var(--tg-muted)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] rounded-xl p-2.5 leading-relaxed">
+                {{ locale === 'zh' ? '调用外部 HTTP / Webhook API，支持变量替换，并可从返回 JSON 提取字段存入变量供后续节点使用。' : 'Call external HTTP/Webhook APIs, interpolate variables, and extract JSON/regex values.' }}
+              </p>
+
+              <div class="grid grid-cols-[92px_1fr] gap-2 items-end">
+                <div class="space-y-1">
+                  <label class="text-xs font-medium text-[var(--tg-muted)] block">{{ locale === 'zh' ? '方法' : 'Method' }}</label>
+                  <select
+                    v-model="selectedNode.method"
+                    class="w-full h-9 px-2 py-1 text-xs font-mono leading-normal rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+                  >
+                    <option value="POST">POST</option>
+                    <option value="GET">GET</option>
+                    <option value="PUT">PUT</option>
+                    <option value="PATCH">PATCH</option>
+                    <option value="DELETE">DELETE</option>
+                  </select>
+                </div>
+                <div class="space-y-1">
+                  <label class="text-xs font-medium text-[var(--tg-muted)] block">URL</label>
+                  <input
+                    v-model="selectedNode.url"
+                    placeholder="https://example.com/api/hook"
+                    class="w-full h-9 px-2.5 text-xs font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+                  />
+                </div>
+              </div>
+
+              <div v-if="selectedNode.method !== 'GET'" class="space-y-1.5">
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '请求体 (JSON / 文本)' : 'Request Body' }}</label>
+                <textarea
+                  v-model="selectedNode.body"
+                  rows="3"
+                  placeholder='{"account": "{account}", "extracted": "{extracted}"}'
+                  class="w-full p-2.5 text-xs font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+                ></textarea>
+                <div class="flex flex-wrap gap-1">
+                  <button
+                    v-for="chip in templateVarChips"
+                    :key="`http_${chip.token}`"
+                    type="button"
+                    @click="appendVarToSelectedField('body', chip.token)"
+                    class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-[#0088cc]"
+                  >
+                    {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2 items-end">
+                <div class="space-y-1">
+                  <label class="text-[11px] text-[var(--tg-muted)] block truncate">{{ locale === 'zh' ? '响应提取 (路径/正则)' : 'Extract Path / Regex' }}</label>
+                  <input
+                    v-model="selectedNode.extract_path"
+                    placeholder="data.code"
+                    class="w-full h-8 px-2.5 text-xs font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+                  />
+                </div>
+                <div class="space-y-1">
+                  <label class="text-[11px] text-[var(--tg-muted)] block truncate">{{ locale === 'zh' ? '存入变量名' : 'Save As Var' }}</label>
+                  <input
+                    v-model="selectedNode.save_as"
+                    placeholder="http_value"
+                    class="w-full h-8 px-2.5 text-xs font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+                  />
+                </div>
+              </div>
+
+              <details class="pt-2 border-t border-[var(--tg-border)]">
+                <summary class="text-[11px] text-[var(--tg-muted)] cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
+                <div class="mt-3 space-y-2.5">
+                  <div class="space-y-1">
+                    <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '自定义请求头 (每行 Key: Value 或 JSON)' : 'Headers (Key: Value or JSON)' }}</label>
+                    <textarea
+                      v-model="selectedNode.headers"
+                      rows="2"
+                      placeholder="Authorization: Bearer xxx"
+                      class="w-full p-2 text-xs font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+                    ></textarea>
+                  </div>
+                  <div class="grid grid-cols-2 gap-2">
+                    <div class="space-y-1">
+                      <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '期望状态码' : 'Expect Status' }}</label>
+                      <input
+                        v-model="selectedNode.expect_status"
+                        placeholder="2xx / 200,201 / any"
+                        class="w-full h-8 px-2 text-xs font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+                      />
+                    </div>
+                    <div class="space-y-1">
+                      <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '超时 (秒)' : 'Timeout (s)' }}</label>
+                      <input
+                        v-model.number="selectedNode.timeout"
+                        type="number"
+                        min="1"
+                        max="30"
+                        class="w-full h-8 px-2 text-xs font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+                      />
+                    </div>
                   </div>
                 </div>
               </details>

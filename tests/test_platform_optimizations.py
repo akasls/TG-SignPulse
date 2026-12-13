@@ -1947,3 +1947,89 @@ async def test_workflow_template_gallery_and_instantiation(tmp_path, monkeypatch
     # Nonexistent template -> 404
     c404 = client.post("/api/workflows/from-template/does_not_exist", json={}, headers=headers)
     assert c404.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_http_request_node_ssrf_guard_and_variable_passing(tmp_path, monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from backend.utils.url_safety import extract_json_path, is_safe_outbound_url
+
+    # 1. Shared SSRF guard + JSON path extractor checks
+    assert is_safe_outbound_url("http://169.254.169.254/latest/meta-data/") is False
+    assert is_safe_outbound_url("http://169.254.10.20/test") is False
+    assert is_safe_outbound_url("ftp://example.com/a") is False
+    assert is_safe_outbound_url("https://api.example.com/hook") is True
+    assert extract_json_path({"data": {"items": [{"code": "VIP-99"}]}}, "data.items.0.code") == "VIP-99"
+
+    # 2. Spin up a tiny local HTTP test server
+    received: list[dict[str, Any]] = []
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length).decode("utf-8") if length else ""
+            received.append({"path": self.path, "auth": self.headers.get("Authorization"), "body": raw})
+            resp = json.dumps({"ok": True, "data": {"ticket": "TKT-2026"}}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(resp)))
+            self.end_headers()
+            self.wfile.write(resp)
+
+        def log_message(self, format, *args):
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), _Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        wf_service = WorkflowService(ai_tools_factory=lambda: None)
+        monkeypatch.setattr(wf_service, "_workflows_dir", lambda: (tmp_path / "wf_http"))
+        (tmp_path / "wf_http").mkdir(parents=True, exist_ok=True)
+
+        # Normalize rejects SSRF metadata URL
+        with pytest.raises(ValueError, match="云元数据"):
+            wf_service.create_workflow(
+                name="恶意URL",
+                steps=[{"type": "http_request", "method": "GET", "url": "http://169.254.169.254/latest/"}],
+            )
+
+        # Execute http_request with template vars + JSON path extraction -> downstream variable
+        ctx = {
+            "account_name": "acc_demo",
+            "extracted_values": ["88积分"],
+            "trigger_vars": {
+                "account": "acc_demo",
+                "points": "88",
+                "extracted": "88积分",
+            },
+        }
+        logs: list[str] = []
+        await wf_service._execute_step(
+            client=SimpleNamespace(),
+            step={
+                "type": "http_request",
+                "method": "POST",
+                "url": f"http://127.0.0.1:{port}/report/{{account}}",
+                "headers": "Authorization: Bearer secret_tok",
+                "body": '{"acc": "{account}", "pts": "{points}"}',
+                "extract_path": "data.ticket",
+                "save_as": "ticket_id",
+                "expect_status": "2xx",
+            },
+            ctx=ctx,
+            log_fn=logs.append,
+        )
+        assert len(received) == 1
+        assert received[0]["path"] == "/report/acc_demo"
+        assert received[0]["auth"] == "Bearer secret_tok"
+        assert json.loads(received[0]["body"]) == {"acc": "acc_demo", "pts": "88"}
+        assert ctx["trigger_vars"]["http_status"] == "200"
+        assert ctx["trigger_vars"]["ticket_id"] == "TKT-2026"
+        assert "TKT-2026" in ctx["trigger_vars"]["extracted"]
+    finally:
+        server.shutdown()
+        server.server_close()

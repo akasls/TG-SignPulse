@@ -2,25 +2,15 @@ from __future__ import annotations
 
 import logging
 from typing import Any, Dict, Optional
-from urllib.parse import quote, urlparse
+from urllib.parse import quote
 
 import httpx
+
+from backend.utils.url_safety import is_safe_outbound_url
 
 logger = logging.getLogger("backend.push_notifications")
 
 _http_client: Optional[httpx.AsyncClient] = None
-
-
-_BLOCKED_METADATA_HOSTS = frozenset(
-    {
-        "169.254.169.254",
-        "169.254.170.2",
-        "fd00:ec2::254",
-        "100.100.100.200",
-        "metadata.google.internal",
-        "metadata.goog",
-    }
-)
 
 
 def _get_http_client() -> httpx.AsyncClient:
@@ -35,14 +25,7 @@ def _get_http_client() -> httpx.AsyncClient:
 
 
 def _is_valid_url(url: str) -> bool:
-    url_str = str(url or "").strip()
-    low = url_str.lower()
-    if not (low.startswith("http://") or low.startswith("https://")):
-        return False
-    host = (urlparse(url_str).hostname or "").strip().lower()
-    if not host or host in _BLOCKED_METADATA_HOSTS:
-        return False
-    return True
+    return is_safe_outbound_url(url)
 
 
 def _as_int_or_none(value: Any) -> Optional[int]:

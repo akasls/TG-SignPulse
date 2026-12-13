@@ -49,6 +49,7 @@ import {
   Terminal,
   X,
   Layers,
+  Globe,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -189,6 +190,7 @@ const stepIcons: Record<WorkflowStepType, any> = {
   push_notify: Bell,
   reply_message: Reply,
   ai_reply: Sparkles,
+  http_request: Globe,
   wait: Clock,
 }
 
@@ -456,6 +458,8 @@ const summarizeStepBrief = (s: WorkflowStep): string => {
       return (s.text || '').slice(0, 26)
     case 'switch_target':
       return s.target ? `→ ${cleanTargetDisplay(s.target)}` : ''
+    case 'http_request':
+      return `${s.method || 'POST'} ${(s.url || '').replace(/^https?:\/\//i, '').slice(0, 24)}`
     case 'check_result':
       return (s.success_keywords || s.failure_keywords || '').slice(0, 24)
     case 'forward_message':

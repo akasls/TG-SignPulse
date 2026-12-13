@@ -51,6 +51,11 @@ from backend.utils.tg_session import (
     load_session_string_file,
 )
 from backend.utils.time import utc_now_iso
+from backend.utils.url_safety import (
+    extract_json_path,
+    is_safe_outbound_url,
+    sanitize_var_name,
+)
 from tg_signer.async_utils import create_logged_task
 from tg_signer.core import get_client
 from tg_signer.utils import atomic_write_json
@@ -72,6 +77,7 @@ SUPPORTED_STEP_TYPES = {
     "push_notify",
     "reply_message",
     "ai_reply",
+    "http_request",
 }
 
 SUPPORTED_CATEGORIES = {"scheduled", "monitor", "workflow"}
@@ -817,6 +823,7 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
                 "success_keywords": str(step.get("success_keywords") or "").strip(),
                 "failure_keywords": str(step.get("failure_keywords") or "").strip(),
                 "extract_regex": extract_regex,
+                "save_as": sanitize_var_name(step.get("save_as"), default=""),
                 "wait_timeout": max(1.0, min(float(step.get("wait_timeout", 8) or 8), 60.0)),
             }
         )
@@ -862,6 +869,27 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
                 "title": str(step.get("title") or "TG-SignPulse 监控命中").strip(),
                 "body": str(step.get("body") or "命中关键词「{keyword}」\n来源：{chat_title} / {sender}\n内容：{text}").strip(),
                 "include_url": bool(step.get("include_url", True)),
+            }
+        )
+    elif step_type == "http_request":
+        method = str(step.get("method") or "POST").strip().upper()
+        if method not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
+            method = "POST"
+        url = str(step.get("url") or "").strip()
+        if enabled and not url:
+            raise ValueError("「外部接口 / Webhook」节点需要填写请求 URL")
+        if url and "{" not in url and not is_safe_outbound_url(url):
+            raise ValueError("「外部接口 / Webhook」URL 必须为合法 http(s) 地址，且禁止访问云元数据地址")
+        base.update(
+            {
+                "method": method,
+                "url": url,
+                "headers": str(step.get("headers") or "").strip(),
+                "body": str(step.get("body") or "").strip(),
+                "timeout": max(1, min(int(step.get("timeout", 10) or 10), 30)),
+                "extract_path": str(step.get("extract_path") or "").strip(),
+                "save_as": sanitize_var_name(step.get("save_as"), default="http_value"),
+                "expect_status": str(step.get("expect_status") or "2xx").strip() or "2xx",
             }
         )
     elif step_type == "reply_message":
@@ -4024,7 +4052,12 @@ class WorkflowService:
                                 ctx.setdefault("extracted_values", []).append(val)
                                 tv = ctx.setdefault("trigger_vars", {})
                                 tv["extracted"] = ", ".join(ctx["extracted_values"])
-                                log_fn(f"提取结果: {val}")
+                                save_var = sanitize_var_name(step.get("save_as"), default="")
+                                if save_var:
+                                    tv[save_var] = val
+                                    log_fn(f"提取结果: {val} (已存入变量 {{{save_var}}})")
+                                else:
+                                    log_fn(f"提取结果: {val}")
                     except re.error:
                         pass
 
@@ -4339,6 +4372,89 @@ class WorkflowService:
                     url=trigger_vars.get("url", ""),
                 )
                 log_fn(f"AI 已生成并推送通知: {ai_result[:80]} ✓")
+            return
+
+        if step_type == "http_request":
+            import httpx
+
+            trigger_vars = ctx.setdefault("trigger_vars", {})
+            method = str(step.get("method") or "POST").strip().upper()
+            url = _render_wf_template(str(step.get("url") or "").strip(), trigger_vars)
+            if not is_safe_outbound_url(url):
+                raise RuntimeError(f"拒绝不安全的外部请求地址: {url}")
+
+            headers_raw = _render_wf_template(str(step.get("headers") or "").strip(), trigger_vars)
+            req_headers: Dict[str, str] = {}
+            if headers_raw:
+                if headers_raw.startswith("{"):
+                    try:
+                        parsed_h = json.loads(headers_raw)
+                        if isinstance(parsed_h, dict):
+                            req_headers = {str(k): str(v) for k, v in parsed_h.items()}
+                    except Exception:
+                        pass
+                else:
+                    for line in headers_raw.splitlines():
+                        if ":" in line:
+                            k, v = line.split(":", 1)
+                            if k.strip():
+                                req_headers[k.strip()] = v.strip()
+
+            body_raw = _render_wf_template(str(step.get("body") or "").strip(), trigger_vars)
+            timeout = max(1, min(int(step.get("timeout", 10) or 10), 30))
+            req_kwargs: Dict[str, Any] = {"headers": req_headers}
+            if method != "GET" and body_raw:
+                if body_raw.startswith("{") or body_raw.startswith("["):
+                    try:
+                        req_kwargs["json"] = json.loads(body_raw)
+                    except Exception:
+                        req_kwargs["content"] = body_raw.encode("utf-8")
+                else:
+                    req_kwargs["content"] = body_raw.encode("utf-8")
+
+            async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as http_client:
+                resp = await http_client.request(method, url, **req_kwargs)
+
+            status_code = int(resp.status_code)
+            resp_text = (resp.text or "")[:4000]
+            trigger_vars["http_status"] = str(status_code)
+            trigger_vars["http_body"] = resp_text[:1000]
+
+            expect = str(step.get("expect_status") or "2xx").strip().lower()
+            status_ok = False
+            if expect == "any":
+                status_ok = True
+            elif expect == "2xx":
+                status_ok = 200 <= status_code < 300
+            else:
+                allowed = {s.strip() for s in expect.replace("，", ",").split(",") if s.strip()}
+                status_ok = str(status_code) in allowed
+            if not status_ok:
+                raise RuntimeError(f"外部接口返回非预期状态码 HTTP {status_code}: {resp_text[:160]}")
+
+            extract_path = str(step.get("extract_path") or "").strip()
+            save_var = sanitize_var_name(step.get("save_as"), default="http_value")
+            extracted_val = ""
+            if extract_path:
+                try:
+                    parsed_json = resp.json()
+                    extracted_val = extract_json_path(parsed_json, extract_path)
+                except Exception:
+                    extracted_val = ""
+                if not extracted_val:
+                    try:
+                        m = re.search(extract_path, resp_text)
+                        if m:
+                            extracted_val = (m.group(1) if m.groups() else m.group(0)).strip()
+                    except re.error:
+                        pass
+            if extracted_val:
+                trigger_vars[save_var] = extracted_val
+                ctx.setdefault("extracted_values", []).append(extracted_val)
+                trigger_vars["extracted"] = ", ".join(ctx["extracted_values"])
+                log_fn(f"HTTP {method} {status_code} ✓ 提取 {{{save_var}}} = {extracted_val[:80]}")
+            else:
+                log_fn(f"HTTP {method} {status_code} ✓ ({resp_text[:80]})")
             return
 
         if step_type == "click_button":
@@ -5395,6 +5511,20 @@ class WorkflowService:
                         "level": "error",
                         "title": f"第 {idx} 步条件正则无效",
                         "detail": str(exc),
+                    })
+            elif st == "http_request":
+                raw_url = str(s.get("url") or "").strip()
+                if not raw_url:
+                    checks.append({
+                        "level": "error",
+                        "title": f"第 {idx} 步外部接口未填写 URL",
+                        "detail": "请填写 http:// 或 https:// 接口地址。",
+                    })
+                elif "{" not in raw_url and not is_safe_outbound_url(raw_url):
+                    checks.append({
+                        "level": "error",
+                        "title": f"第 {idx} 步外部接口 URL 不安全",
+                        "detail": "禁止访问非 HTTP(S) 协议或云元数据地址。",
                     })
 
         if needs_ai and self._get_ai_tools() is None:
