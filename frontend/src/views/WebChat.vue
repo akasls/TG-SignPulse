@@ -1939,6 +1939,8 @@ onUnmounted(() => {
             <button
               type="button"
               @click="openForumTopics(activeForumDialog)"
+              :aria-label="locale === 'zh' ? '刷新话题列表' : 'Refresh topics'"
+              :title="locale === 'zh' ? '刷新话题列表' : 'Refresh topics'"
               class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
             >
               <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': loadingTopics }" />
@@ -2142,6 +2144,8 @@ onUnmounted(() => {
                     <button
                       type="button"
                       @click.stop="openDialogContextMenu(d, $event)"
+                      :aria-label="locale === 'zh' ? '会话操作菜单' : 'Chat actions'"
+                      :title="locale === 'zh' ? '会话操作菜单' : 'Chat actions'"
                       class="p-0.5 text-[var(--tg-muted)] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[var(--tg-text)] transition-opacity"
                     >
                       <MoreVertical class="w-3.5 h-3.5" />
@@ -2530,7 +2534,7 @@ onUnmounted(() => {
               <span class="text-amber-700 dark:text-amber-300 font-medium shrink-0">{{ t('chat.editingMsg') }}:</span>
               <span class="text-[var(--tg-text)] truncate">{{ editingMsg.text }}</span>
             </div>
-            <button type="button" @click="cancelComposeMode" class="text-[var(--tg-muted)] hover:text-[var(--tg-text)]">
+            <button type="button" @click="cancelComposeMode" :aria-label="locale === 'zh' ? '取消编辑' : 'Cancel edit'" class="text-[var(--tg-muted)] hover:text-[var(--tg-text)]">
               <X class="w-3.5 h-3.5" />
             </button>
           </div>
@@ -2545,7 +2549,7 @@ onUnmounted(() => {
               <span class="text-[var(--tg-muted)] shrink-0">{{ t('chat.replyingTo') }}:</span>
               <span class="text-[var(--tg-text)] truncate">{{ replyToMsg.text || `[${replyToMsg.media_type}]` }}</span>
             </div>
-            <button type="button" @click="replyToMsg = null" class="text-[var(--tg-muted)] hover:text-[var(--tg-text)]">
+            <button type="button" @click="replyToMsg = null" :aria-label="locale === 'zh' ? '取消回复' : 'Cancel reply'" class="text-[var(--tg-muted)] hover:text-[var(--tg-text)]">
               <X class="w-3.5 h-3.5" />
             </button>
           </div>

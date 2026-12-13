@@ -2211,7 +2211,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
       class="px-4 py-2 text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border-b border-rose-200 dark:border-rose-800/50 flex items-center justify-between"
     >
       <span>{{ errorMsg }}</span>
-      <button type="button" @click="errorMsg = ''" class="text-rose-500 hover:text-rose-700">
+      <button type="button" @click="errorMsg = ''" :aria-label="locale === 'zh' ? '关闭错误提示' : 'Dismiss error'" class="text-rose-500 hover:text-rose-700">
         <X class="w-3.5 h-3.5" />
       </button>
     </div>
@@ -2322,6 +2322,8 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   type="button"
                   :disabled="idx === 0"
                   @click="moveStepOrder(idx, -1)"
+                  :aria-label="locale === 'zh' ? '上移步骤' : 'Move step up'"
+                  :title="locale === 'zh' ? '上移' : 'Move up'"
                   class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] disabled:opacity-25"
                 >
                   <ArrowUp class="w-3.5 h-3.5" />
@@ -2330,6 +2332,8 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   type="button"
                   :disabled="idx === orderedNodes.length - 1"
                   @click="moveStepOrder(idx, 1)"
+                  :aria-label="locale === 'zh' ? '下移步骤' : 'Move step down'"
+                  :title="locale === 'zh' ? '下移' : 'Move down'"
                   class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] disabled:opacity-25"
                 >
                   <ArrowDown class="w-3.5 h-3.5" />
@@ -2337,6 +2341,8 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 <button
                   type="button"
                   @click="deleteNode(node.id)"
+                  :aria-label="locale === 'zh' ? '删除步骤' : 'Delete step'"
+                  :title="locale === 'zh' ? '删除' : 'Delete'"
                   class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-rose-500"
                 >
                   <Trash2 class="w-3.5 h-3.5" />
@@ -3353,7 +3359,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 <div v-if="inspectResult" class="p-2.5 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] space-y-1.5">
                   <div class="flex items-center justify-between text-[10px] text-[var(--tg-muted)]">
                     <span>{{ locale === 'zh' ? `点选填入按钮（${inspectResult.chat_title || inspectResult.username || inspectResult.chat_id}）` : `Pick button (${inspectResult.chat_title || inspectResult.username || inspectResult.chat_id})` }}</span>
-                    <button type="button" @click="inspectResult = null" class="hover:text-[var(--tg-text)]">
+                    <button type="button" @click="inspectResult = null" :aria-label="locale === 'zh' ? '关闭预览' : 'Close preview'" class="hover:text-[var(--tg-text)]">
                       <X class="w-3 h-3" />
                     </button>
                   </div>
@@ -3635,7 +3641,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               <div v-if="inspectResult?.messages?.length" class="p-2.5 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] space-y-1.5 max-h-36 overflow-y-auto">
                 <div class="flex items-center justify-between text-[10px] text-[var(--tg-muted)]">
                   <span>{{ locale === 'zh' ? '最近回复（可供对照关键词）' : 'Recent bot replies' }}</span>
-                  <button type="button" @click="inspectResult = null" class="hover:text-[var(--tg-text)]">
+                  <button type="button" @click="inspectResult = null" :aria-label="locale === 'zh' ? '关闭回复预览' : 'Close reply preview'" class="hover:text-[var(--tg-text)]">
                     <X class="w-3 h-3" />
                   </button>
                 </div>

@@ -210,7 +210,7 @@ const formatDate = (dateStr: string) => {
           </span>
           {{ t('taskLogs.running') }}
         </span>
-        <button @click="loadLogs" :disabled="loading" class="p-1.5 text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] rounded-xl hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-50">
+        <button type="button" @click="loadLogs" :disabled="loading" aria-label="Refresh logs" title="Refresh logs" class="p-1.5 text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] rounded-xl hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-50">
           <RefreshCw class="w-4 h-4" :class="{'animate-spin': loading}" />
         </button>
       </div>

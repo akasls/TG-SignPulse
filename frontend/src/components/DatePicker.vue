@@ -129,11 +129,11 @@ const displayValue = computed(() => {
     <div v-if="isOpen" class="absolute z-[60] mt-1.5 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl p-3 w-[264px] right-0">
       <!-- Month navigation -->
       <div class="flex items-center justify-between mb-2">
-        <button type="button" @click="prevMonth" class="p-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors">
+        <button type="button" @click="prevMonth" aria-label="Previous month" title="Previous month" class="p-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors">
           <ChevronLeft class="w-4 h-4" />
         </button>
         <span class="text-xs font-semibold text-[var(--tg-text)]">{{ monthLabel }}</span>
-        <button type="button" @click="nextMonth" class="p-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors">
+        <button type="button" @click="nextMonth" aria-label="Next month" title="Next month" class="p-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors">
           <ChevronRight class="w-4 h-4" />
         </button>
       </div>

@@ -335,6 +335,8 @@ const jumpToRoute = (path?: string) => {
           type="button"
           @click="loadHistory"
           :disabled="loadingHistory"
+          aria-label="Refresh history"
+          title="Refresh history"
           class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-50"
         >
           <RefreshCw class="w-4 h-4" :class="{ 'animate-spin': loadingHistory }" />

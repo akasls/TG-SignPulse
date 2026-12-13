@@ -1644,8 +1644,8 @@ const deleteLegacyTaskItem = async (task: any) => {
                   >
                     {{ migratingLegacyName === lt.name ? '...' : (locale === 'zh' ? '转画布' : 'Migrate') }}
                   </button>
-                  <button type="button" @click="runLegacyTask(lt)" class="p-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)]"><Play class="w-3.5 h-3.5" /></button>
-                  <button type="button" @click="deleteLegacyTaskItem(lt)" class="p-1 text-[var(--tg-muted)] hover:text-rose-500"><Trash2 class="w-3.5 h-3.5" /></button>
+                  <button type="button" @click="runLegacyTask(lt)" :aria-label="t('workflows.run')" :title="t('workflows.run')" class="p-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)]"><Play class="w-3.5 h-3.5" /></button>
+                  <button type="button" @click="deleteLegacyTaskItem(lt)" :aria-label="t('workflows.delete')" :title="t('workflows.delete')" class="p-1 text-[var(--tg-muted)] hover:text-rose-500"><Trash2 class="w-3.5 h-3.5" /></button>
                 </div>
               </div>
             </div>
@@ -2003,6 +2003,7 @@ const deleteLegacyTaskItem = async (task: any) => {
                 <button
                   type="button"
                   @click="healthReport = null"
+                  :aria-label="locale === 'zh' ? '关闭预检报告' : 'Close health report'"
                   class="p-1 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]"
                 >
                   <X class="w-3.5 h-3.5" />

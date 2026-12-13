@@ -194,9 +194,9 @@ onMounted(()=>{loadAccounts()})
           </div>
           <!-- Move & Delete -->
           <div class="flex items-center gap-0.5 shrink-0">
-            <button type="button" @click="moveAction(idx, -1)" class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)] transition-colors"><ArrowUp class="w-3.5 h-3.5" /></button>
-            <button type="button" @click="moveAction(idx, 1)" class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)] transition-colors"><ArrowDown class="w-3.5 h-3.5" /></button>
-            <button type="button" @click="removeAction(idx)" class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-rose-500 hover:bg-rose-500/10 transition-colors"><Trash2 class="w-3.5 h-3.5" /></button>
+            <button type="button" @click="moveAction(idx, -1)" aria-label="Move up" title="Move up" class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)] transition-colors"><ArrowUp class="w-3.5 h-3.5" /></button>
+            <button type="button" @click="moveAction(idx, 1)" aria-label="Move down" title="Move down" class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)] transition-colors"><ArrowDown class="w-3.5 h-3.5" /></button>
+            <button type="button" @click="removeAction(idx)" aria-label="Remove action" title="Remove action" class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-rose-500 hover:bg-rose-500/10 transition-colors"><Trash2 class="w-3.5 h-3.5" /></button>
           </div>
         </div>
         <button type="button" @click="addAction" class="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] border border-dashed border-[var(--tg-border)] hover:border-[#0088cc] transition-colors w-full justify-center">
