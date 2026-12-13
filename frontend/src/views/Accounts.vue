@@ -49,17 +49,30 @@ const checkingAccount = ref('')
 const batchChecking = ref(false)
 const searchQuery = ref('')
 const statusFilter = ref<'all' | 'active' | 'error'>('all')
+const tagFilter = ref<string>('')
+
+const availableTags = computed(() => {
+  const set = new Set<string>()
+  for (const acc of accounts.value) {
+    for (const tag of acc.tags || []) {
+      set.add(tag)
+    }
+  }
+  return Array.from(set).sort()
+})
 
 const filteredAccounts = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   return accounts.value.filter((acc) => {
     if (statusFilter.value === 'active' && acc.status !== 'active') return false
     if (statusFilter.value === 'error' && acc.status !== 'error') return false
+    if (tagFilter.value && !(acc.tags || []).includes(tagFilter.value)) return false
     if (!q) return true
     return (
       String(acc.name || '').toLowerCase().includes(q) ||
       String(acc.remark || '').toLowerCase().includes(q) ||
-      String(acc.raw?.proxy || '').toLowerCase().includes(q)
+      String(acc.raw?.proxy || '').toLowerCase().includes(q) ||
+      (acc.tags || []).some((tg: string) => tg.toLowerCase().includes(q))
     )
   })
 })
@@ -124,6 +137,7 @@ const loadAccounts = async () => {
         id: acc.name,
         name: acc.name,
         remark: acc.remark,
+        tags: Array.isArray(acc.tags) ? acc.tags : [],
         status: uiStatus,
         message,
         avatarUrl: '',
@@ -359,6 +373,34 @@ const goTasks = (name: string) => {
             {{ locale === 'zh' ? sf.zh : sf.en }}
           </button>
         </div>
+        <div v-if="availableTags.length > 0" class="flex flex-wrap items-center gap-1">
+          <button
+            type="button"
+            @click="tagFilter = ''"
+            class="px-2.5 py-1 rounded-full text-[11px] transition-colors"
+            :class="
+              tagFilter === ''
+                ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] font-medium'
+                : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border border-[var(--tg-border)] hover:text-[var(--tg-text)]'
+            "
+          >
+            {{ locale === 'zh' ? '全部分组' : 'All Tags' }}
+          </button>
+          <button
+            v-for="tg in availableTags"
+            :key="tg"
+            type="button"
+            @click="tagFilter = tagFilter === tg ? '' : tg"
+            class="px-2.5 py-1 rounded-full text-[11px] transition-colors"
+            :class="
+              tagFilter === tg
+                ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] font-medium'
+                : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border border-[var(--tg-border)] hover:text-[var(--tg-text)]'
+            "
+          >
+            #{{ tg }}
+          </button>
+        </div>
         <div class="text-xs font-mono text-[var(--tg-muted)]">
           {{ locale === 'zh' ? `${filteredAccounts.length}/${accounts.length}` : `${filteredAccounts.length}/${accounts.length}` }}
         </div>
@@ -416,8 +458,8 @@ const goTasks = (name: string) => {
               <span v-else>{{ acc.name.substring(0, 2) }}</span>
             </div>
             <div class="truncate">
-              <div class="text-sm font-medium text-gray-900 dark:text-gray-200 truncate" :title="acc.name">{{ acc.name }}</div>
-              <div class="text-xs text-gray-500 mt-0.5 font-mono truncate" :title="acc.remark || t('accounts.noRemark')">{{ acc.remark || t('accounts.noRemark') }}</div>
+              <div class="text-sm font-medium text-[var(--tg-text)] truncate" :title="acc.name">{{ acc.name }}</div>
+              <div class="text-xs text-[var(--tg-muted)] mt-0.5 font-mono truncate" :title="acc.remark || t('accounts.noRemark')">{{ acc.remark || t('accounts.noRemark') }}</div>
             </div>
           </div>
           
@@ -444,6 +486,19 @@ const goTasks = (name: string) => {
               }"
             ></div>
           </div>
+        </div>
+
+        <!-- Account Tags Strip -->
+        <div v-if="acc.tags && acc.tags.length > 0" class="flex flex-wrap gap-1 mb-3">
+          <button
+            v-for="tg in acc.tags"
+            :key="tg"
+            type="button"
+            @click="tagFilter = tagFilter === tg ? '' : tg"
+            class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#e5f3fb]/80 dark:bg-[#2b5278]/60 text-[#0077b5] dark:text-[#7dd3fc] hover:opacity-85 transition-opacity"
+          >
+            #{{ tg }}
+          </button>
         </div>
 
         <!-- Actions -->

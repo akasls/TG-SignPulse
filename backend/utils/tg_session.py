@@ -178,14 +178,40 @@ def rename_account_entry(old_account_name: str, new_account_name: str) -> None:
         _save_account_store_unlocked(data)
 
 
+def normalize_account_tags(raw: Any) -> list[str]:
+    if not raw:
+        return []
+    if isinstance(raw, str):
+        items = [part.strip() for part in raw.replace("，", ",").split(",")]
+    elif isinstance(raw, (list, tuple, set)):
+        items = [str(part).strip() for part in raw if part is not None]
+    else:
+        return []
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for tag in items:
+        tag = tag.lstrip("#@").strip()[:24]
+        if not tag or "/" in tag or "\\" in tag:
+            continue
+        low = tag.lower()
+        if low in seen:
+            continue
+        seen.add(low)
+        cleaned.append(tag)
+        if len(cleaned) >= 10:
+            break
+    return cleaned
+
+
 def get_account_profile(account_name: str) -> dict[str, Any]:
     data = _load_account_store()
     entry = data.get("accounts", {}).get(account_name)
     if not isinstance(entry, dict):
-        return {}
+        return {"tags": []}
     return {
         "remark": entry.get("remark"),
         "proxy": entry.get("proxy"),
+        "tags": normalize_account_tags(entry.get("tags")),
         "status": entry.get("status"),
         "status_message": entry.get("status_message"),
         "status_code": entry.get("status_code"),
@@ -211,8 +237,30 @@ def get_account_remark(account_name: str) -> Optional[str]:
     return None
 
 
+def get_accounts_by_tag(tag: str) -> list[str]:
+    target = str(tag or "").strip().lstrip("#@").lower()
+    if not target:
+        return []
+    data = _load_account_store()
+    accounts = data.get("accounts")
+    if not isinstance(accounts, dict):
+        return []
+    matched: list[str] = []
+    for name, entry in accounts.items():
+        if not isinstance(entry, dict):
+            continue
+        tags = normalize_account_tags(entry.get("tags"))
+        if any(t.lower() == target for t in tags):
+            matched.append(str(name))
+    return sorted(matched)
+
+
 def set_account_profile(
-    account_name: str, *, remark: Optional[str] = None, proxy: Optional[str] = None
+    account_name: str,
+    *,
+    remark: Optional[str] = None,
+    proxy: Optional[str] = None,
+    tags: Optional[list[str]] = None,
 ) -> None:
     with _ACCOUNT_STORE_LOCK:
         data = _load_account_store_unlocked()
@@ -227,6 +275,8 @@ def set_account_profile(
             entry["remark"] = remark.strip() if isinstance(remark, str) else remark
         if proxy is not None:
             entry["proxy"] = proxy.strip() if isinstance(proxy, str) else proxy
+        if tags is not None:
+            entry["tags"] = normalize_account_tags(tags)
         entry["updated_at"] = utc_now_iso()
         accounts[account_name] = entry
         _save_account_store_unlocked(data)

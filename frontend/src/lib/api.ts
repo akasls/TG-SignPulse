@@ -188,6 +188,7 @@ export interface AccountInfo {
   size: number;
   remark?: string | null;
   proxy?: string | null;
+  tags?: string[];
   status?: "connected" | "invalid" | "checking" | "error" | string;
   status_message?: string | null;
   status_code?: string | null;
@@ -251,11 +252,21 @@ export const updateAccount = (
     new_account_name?: string | null;
     remark?: string | null;
     proxy?: string | null;
+    tags?: string[] | null;
   }
 ) =>
   request<{ success: boolean; message: string; account?: AccountInfo | null }>(`/accounts/${accountName}`, {
     method: "PATCH",
     body: JSON.stringify(data),
+  }, token);
+
+export const batchUpdateAccountTags = (
+  token: string,
+  payload: { account_names: string[]; tags: string[]; mode?: "add" | "set" | "remove" }
+) =>
+  request<{ ok: boolean; updated: number }>("/accounts/batch-tags", {
+    method: "POST",
+    body: JSON.stringify(payload),
   }, token);
 
 export const startQrLogin = (token: string, data: QrLoginStartRequest) =>

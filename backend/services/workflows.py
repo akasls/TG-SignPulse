@@ -45,6 +45,7 @@ from backend.utils.telegram_links import (
 from backend.utils.tg_session import (
     get_account_proxy,
     get_account_session_string,
+    get_accounts_by_tag,
     get_global_semaphore,
     get_session_mode,
     list_account_names,
@@ -1076,6 +1077,14 @@ class WorkflowService:
                 continue
             if cleaned == "*":
                 return ["*"]
+            if cleaned.lower().startswith("@tag:"):
+                tag_name = cleaned[5:].strip().lstrip("#@")[:24]
+                if not tag_name or "/" in tag_name or "\\" in tag_name:
+                    raise ValueError("无效的账号分组标签格式")
+                token = f"@tag:{tag_name}"
+                if token not in ordered:
+                    ordered.append(token)
+                continue
             validated = validate_storage_name(cleaned, field_name="account_name")
             if validated not in ordered:
                 ordered.append(validated)
@@ -2148,9 +2157,19 @@ class WorkflowService:
         target_list = override_accounts if override_accounts else workflow.get("account_names", ["*"])
         if not target_list or "*" in target_list:
             return self._discover_all_accounts()
+        discovered = set(self._discover_all_accounts())
         result: List[str] = []
         for acc in target_list:
-            cleaned = validate_storage_name(str(acc), field_name="account_name")
+            raw = str(acc or "").strip()
+            if not raw:
+                continue
+            if raw.lower().startswith("@tag:"):
+                tag_name = raw[5:].strip()
+                for tagged_acc in get_accounts_by_tag(tag_name):
+                    if (not discovered or tagged_acc in discovered) and tagged_acc not in result:
+                        result.append(tagged_acc)
+                continue
+            cleaned = validate_storage_name(raw, field_name="account_name")
             if cleaned not in result:
                 result.append(cleaned)
         return result
@@ -5419,18 +5438,28 @@ class WorkflowService:
                 "detail": "请先在「账号管理」登录至少一个 Telegram 账号。",
             })
         elif "*" not in bound:
-            missing = [a for a in bound if a not in all_accounts]
+            resolved_accounts = self._resolve_execution_accounts(wf)
+            missing = [a for a in bound if not a.lower().startswith("@tag:") and a not in all_accounts]
+            empty_tags = [
+                a for a in bound if a.lower().startswith("@tag:") and not get_accounts_by_tag(a[5:])
+            ]
             if missing:
                 checks.append({
                     "level": "warning",
                     "title": f"存在 {len(missing)} 个缺失账号",
                     "detail": f"账号 {', '.join(missing)} 未找到本地 Session，运行时会跳过或失败。",
                 })
+            elif empty_tags:
+                checks.append({
+                    "level": "warning",
+                    "title": f"分组下暂无匹配账号 ({', '.join(empty_tags)})",
+                    "detail": "请前往「账号管理」为至少一个账号打上对应分组标签。",
+                })
             else:
                 checks.append({
                     "level": "ok",
-                    "title": f"关联账号就绪 ({len(bound)} 个)",
-                    "detail": ", ".join(bound[:4]) + ("..." if len(bound) > 4 else ""),
+                    "title": f"关联账号就绪 ({len(resolved_accounts)} 个)",
+                    "detail": ", ".join(resolved_accounts[:4]) + ("..." if len(resolved_accounts) > 4 else ""),
                 })
         else:
             checks.append({

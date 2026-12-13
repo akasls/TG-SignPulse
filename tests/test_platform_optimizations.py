@@ -2109,3 +2109,81 @@ async def test_points_ledger_streaks_delta_and_csv_export(tmp_path, monkeypatch)
     assert "'=EvilTaskName" in body_text
     assert "132.5 积分" in body_text
     assert "+17.5" in body_text
+
+
+@pytest.mark.asyncio
+async def test_account_tags_batch_update_and_workflow_tag_binding(tmp_path, monkeypatch):
+    from backend.api.routes import accounts as acc_route_mod
+    from backend.services import workflows as wf_mod
+    from backend.utils import tg_session as sess_mod
+
+    # Isolate account store JSON in tmp_path
+    store_file = tmp_path / "account_store.json"
+    monkeypatch.setattr(sess_mod, "_account_store_path", lambda: store_file)
+    sess_mod.set_account_profile("acc_a", remark="A", tags=["Emby", "主力"])
+    sess_mod.set_account_profile("acc_b", remark="B", tags=["小号"])
+    sess_mod.set_account_profile("acc_c", remark="C", tags=["Emby"])
+
+    assert sess_mod.get_accounts_by_tag("emby") == ["acc_a", "acc_c"]
+
+    # Fake TelegramService for batch-tags endpoint
+    class _FakeAccSvc:
+        def list_accounts(self, force_refresh: bool = False):
+            return [
+                {"name": n, **sess_mod.get_account_profile(n)}
+                for n in ("acc_a", "acc_b", "acc_c")
+            ]
+
+    monkeypatch.setattr(acc_route_mod, "get_telegram_service", lambda: _FakeAccSvc())
+    client, headers = _FakeAuthFixture.build_client()
+
+    # Batch add tag 'VIP' to acc_a and acc_b
+    b1 = client.post(
+        "/api/accounts/batch-tags",
+        json={"account_names": ["acc_a", "acc_b"], "tags": ["VIP"], "mode": "add"},
+        headers=headers,
+    )
+    assert b1.status_code == 200
+    assert b1.json()["updated"] == 2
+    assert "VIP" in sess_mod.get_account_profile("acc_b")["tags"]
+
+    # Batch remove tag '小号' from acc_b
+    b2 = client.post(
+        "/api/accounts/batch-tags",
+        json={"account_names": ["acc_b"], "tags": ["小号"], "mode": "remove"},
+        headers=headers,
+    )
+    assert b2.status_code == 200
+    assert "小号" not in sess_mod.get_account_profile("acc_b")["tags"]
+
+    # Workflow bound to @tag:Emby resolves dynamically to acc_a & acc_c
+    wf_service = WorkflowService(ai_tools_factory=lambda: None)
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: (tmp_path / "wf_tags"))
+    (tmp_path / "wf_tags").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_service, "_discover_all_accounts", lambda: ["acc_a", "acc_b", "acc_c"])
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    wf = wf_service.create_workflow(
+        name="Emby分组签到",
+        category="scheduled",
+        trigger_mode="daily",
+        account_names=["@tag:Emby"],
+        target_bots=["@emby_bot"],
+        steps=[{"type": "click_button", "button_text": "签到"}],
+    )
+    assert wf["account_names"] == ["@tag:Emby"]
+    assert wf_service._resolve_execution_accounts(wf) == ["acc_a", "acc_c"]
+
+    health = wf_service.validate_workflow_health(wf["id"])
+    assert health["ok"] is True
+    assert any("关联账号就绪 (2 个)" in c["title"] for c in health["checks"])
+
+    # Empty tag group produces warning in pre-flight check
+    wf_empty = wf_service.create_workflow(
+        name="空分组",
+        account_names=["@tag:NonExistentGroup"],
+        target_bots=["@emby_bot"],
+        steps=[{"type": "click_button", "button_text": "签到"}],
+    )
+    h_empty = wf_service.validate_workflow_health(wf_empty["id"])
+    assert any(c["level"] == "warning" and "暂无匹配账号" in c["title"] for c in h_empty["checks"])

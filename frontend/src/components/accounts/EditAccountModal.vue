@@ -18,8 +18,24 @@ const emit = defineEmits<{ (e: 'close'): void, (e: 'success'): void, (e: 'relogi
 const form = ref({
   new_account_name: '',
   remark: '',
-  proxy: ''
+  proxy: '',
+  tags: [] as string[],
 })
+const tagInput = ref('')
+const quickTagPresets = ['主力', 'Emby', '监控', '小号']
+
+const addTag = (raw?: string) => {
+  const clean = (raw ?? tagInput.value).trim().replace(/^[#@]+/, '').slice(0, 24)
+  if (!clean) return
+  if (!form.value.tags.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+    form.value.tags.push(clean)
+  }
+  if (raw === undefined) tagInput.value = ''
+}
+
+const removeTag = (idx: number) => {
+  form.value.tags.splice(idx, 1)
+}
 const loading = ref(false)
 const testingProxy = ref(false)
 const error = ref('')
@@ -48,8 +64,10 @@ watch(() => props.isOpen, (val) => {
     form.value = {
       new_account_name: props.account.name || '',
       remark: props.account.remark || '',
-      proxy: props.account.proxy || ''
+      proxy: props.account.proxy || '',
+      tags: Array.isArray(props.account.tags) ? [...props.account.tags] : [],
     }
+    tagInput.value = ''
     error.value = ''
   }
 })
@@ -58,13 +76,18 @@ const handleSave = async () => {
   const token = localStorage.getItem('tg-signer-token')
   if (!token || !props.account) return
 
+  if (tagInput.value.trim()) {
+    addTag()
+  }
+
   loading.value = true
   error.value = ''
   try {
     await updateAccount(token, props.account.name, {
       new_account_name: form.value.new_account_name || null,
       remark: form.value.remark || null,
-      proxy: form.value.proxy || null
+      proxy: form.value.proxy || null,
+      tags: form.value.tags,
     })
     emit('success')
     emit('close')
@@ -121,6 +144,51 @@ const handleSave = async () => {
           placeholder="socks5://..."
           class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-[#0088cc]"
         >
+      </div>
+
+      <!-- Account Group Tags -->
+      <div class="space-y-2">
+        <label class="text-xs text-[var(--tg-muted)] block">
+          {{ locale === 'zh' ? '分组标签（可在任务中按 @tag:标签 批量绑定账号）' : 'Account Tags (use @tag:name in workflows)' }}
+        </label>
+        <div v-if="form.tags.length > 0" class="flex flex-wrap gap-1.5">
+          <span
+            v-for="(tag, idx) in form.tags"
+            :key="tag"
+            class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff]"
+          >
+            <span>#{{ tag }}</span>
+            <button type="button" @click="removeTag(idx)" class="hover:text-rose-500 font-bold leading-none">×</button>
+          </span>
+        </div>
+        <div class="flex gap-1.5">
+          <input
+            v-model="tagInput"
+            type="text"
+            @keydown.enter.prevent="addTag()"
+            :placeholder="locale === 'zh' ? '输入标签名后回车添加...' : 'Type tag and press Enter...'"
+            class="flex-1 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-1.5 text-xs outline-none focus:border-[#0088cc]"
+          />
+          <button
+            type="button"
+            @click="addTag()"
+            :disabled="!tagInput.trim()"
+            class="px-3 py-1.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] disabled:opacity-40"
+          >
+            {{ locale === 'zh' ? '添加' : 'Add' }}
+          </button>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          <button
+            v-for="preset in quickTagPresets"
+            :key="preset"
+            type="button"
+            @click="addTag(preset)"
+            class="px-2 py-0.5 rounded-full text-[11px] bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[#0088cc] hover:border-[#0088cc]/50 transition-colors"
+          >
+            + {{ preset }}
+          </button>
+        </div>
       </div>
     </div>
 

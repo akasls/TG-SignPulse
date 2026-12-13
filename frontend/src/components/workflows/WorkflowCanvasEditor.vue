@@ -97,6 +97,7 @@ const targetInterval = ref('2-5')
 const continueOnTargetError = ref(true)
 const autoStartTarget = ref(false)
 const accounts = ref<string[]>([])
+const accountTags = ref<string[]>([])
 const selectedAccounts = ref<string[]>([])
 const allAccountsMode = ref(true)
 const accountInterval = ref('2-5')
@@ -745,7 +746,13 @@ const pickerContext = ref<
 >(null)
 const mobileInsertIndex = ref<number | null>(null)
 
-const accountOptions = computed(() => accounts.value.map((a) => ({ label: a, value: a })))
+const accountOptions = computed(() => [
+  ...accountTags.value.map((tg) => ({
+    label: locale.value === 'zh' ? `分组: #${tg}` : `Group: #${tg}`,
+    value: `@tag:${tg}`,
+  })),
+  ...accounts.value.map((a) => ({ label: a, value: a })),
+])
 
 // Strictly 5 clean task nodes exposed in the palette
 interface NodeMeta {
@@ -1158,7 +1165,15 @@ const initCanvas = async () => {
   const token = localStorage.getItem('tg-signer-token') || ''
   try {
     const res = await listAccounts(token)
-    accounts.value = (res.accounts || []).map((a) => a.name)
+    const list = res.accounts || []
+    accounts.value = list.map((a) => a.name)
+    const tagSet = new Set<string>()
+    for (const a of list) {
+      for (const tg of a.tags || []) {
+        tagSet.add(tg)
+      }
+    }
+    accountTags.value = Array.from(tagSet).sort()
   } catch {}
 
   if (props.workflow) {
@@ -1209,7 +1224,9 @@ const initCanvas = async () => {
       selectedAccounts.value = [...accounts.value]
     } else {
       allAccountsMode.value = false
-      selectedAccounts.value = accs.filter((a) => accounts.value.includes(a))
+      selectedAccounts.value = accs.filter(
+        (a) => accounts.value.includes(a) || a.toLowerCase().startsWith('@tag:')
+      )
     }
 
     const cloned = (props.workflow.steps || []).map((s, idx) => ({

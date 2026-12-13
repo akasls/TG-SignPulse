@@ -111,6 +111,7 @@ class AccountInfo(BaseModel):
     size: int
     remark: Optional[str] = None
     proxy: Optional[str] = None
+    tags: list[str] = []
     status: str = "connected"
     status_message: Optional[str] = None
     status_code: Optional[str] = None
@@ -177,10 +178,17 @@ class DeleteAccountResponse(BaseModel):
 
 class AccountUpdateRequest(BaseModel):
     new_account_name: Optional[str] = None
-    """更新账号备注/代理"""
+    """更新账号备注/代理/标签"""
 
     remark: Optional[str] = None
     proxy: Optional[str] = None
+    tags: Optional[list[str]] = None
+
+
+class AccountBatchTagsRequest(BaseModel):
+    account_names: list[str]
+    tags: list[str]
+    mode: str = "add"  # add | set | remove
 
 
 class AccountUpdateResponse(BaseModel):
@@ -797,6 +805,7 @@ async def update_account(
             target_account_name,
             remark=request.remark,
             proxy=request.proxy,
+            tags=request.tags,
         )
 
         if renamed:
@@ -867,6 +876,48 @@ class ClearAccountLogsResponse(BaseModel):
     cleared: int
     message: str
     code: Optional[str] = None
+
+
+@router.post("/batch-tags")
+def batch_update_account_tags(
+    payload: AccountBatchTagsRequest,
+    current_user: User = Depends(get_current_user),
+):
+    del current_user
+    from backend.utils.tg_session import (
+        get_account_profile,
+        normalize_account_tags,
+        set_account_profile,
+    )
+
+    mode = str(payload.mode or "add").strip().lower()
+    if mode not in ("add", "set", "remove"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="INVALID_TAG_MODE")
+
+    incoming = normalize_account_tags(payload.tags)
+    service = get_telegram_service()
+    existing_names = {a.get("name") for a in service.list_accounts(force_refresh=True)}
+    updated_count = 0
+    for raw_name in payload.account_names or []:
+        try:
+            acc_name = validate_storage_name(raw_name, field_name="account_name")
+        except ValueError:
+            continue
+        if acc_name not in existing_names:
+            continue
+        cur = get_account_profile(acc_name).get("tags") or []
+        if mode == "set":
+            next_tags = incoming
+        elif mode == "remove":
+            rem_low = {t.lower() for t in incoming}
+            next_tags = [t for t in cur if t.lower() not in rem_low]
+        else:
+            next_tags = normalize_account_tags([*cur, *incoming])
+        set_account_profile(acc_name, tags=next_tags)
+        updated_count += 1
+
+    service.list_accounts(force_refresh=True)
+    return {"ok": True, "updated": updated_count}
 
 
 @router.post("/logs/clear", response_model=ClearAccountLogsResponse)
