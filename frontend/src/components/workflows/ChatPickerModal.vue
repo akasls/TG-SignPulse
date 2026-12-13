@@ -149,18 +149,18 @@ const iconForType = (type: string) => {
         <select
           v-model="selectedAccount"
           :disabled="accounts.length === 0 || loading"
-          class="h-8 px-2 text-xs font-mono bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none max-w-[140px]"
+          class="py-1.5 px-2.5 rounded-xl text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc] max-w-[140px]"
         >
           <option v-if="accounts.length === 0" value="">{{ locale === 'zh' ? '暂无账号' : 'No accounts' }}</option>
           <option v-for="acc in accounts" :key="acc" :value="acc">{{ acc }}</option>
         </select>
 
         <div class="relative flex-1 min-w-[140px]">
-          <Search class="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             v-model="query"
             :placeholder="locale === 'zh' ? '搜索名称、@用户名或 ID...' : 'Search name, @username, ID...'"
-            class="w-full h-8 pl-8 pr-2 text-xs bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+            class="w-full h-8 pl-8 pr-3 rounded-full text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
           />
         </div>
 
@@ -168,7 +168,7 @@ const iconForType = (type: string) => {
           type="button"
           @click="loadChats"
           :disabled="loading || !selectedAccount"
-          class="h-8 px-2 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 disabled:opacity-40"
+          class="h-8 px-2.5 rounded-xl text-[var(--tg-muted)] hover:text-[var(--tg-text)] border border-[var(--tg-border)] bg-[var(--tg-subtle)] disabled:opacity-40 transition-colors"
           :title="locale === 'zh' ? '刷新会话' : 'Refresh'"
         >
           <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': loading }" />
@@ -176,7 +176,7 @@ const iconForType = (type: string) => {
       </div>
 
       <!-- Type Filter Pills -->
-      <div class="flex flex-wrap items-center gap-1">
+      <div class="flex flex-wrap items-center gap-1.5">
         <button
           v-for="tab in [
             { id: 'all', label: locale === 'zh' ? '全部' : 'All' },
@@ -188,11 +188,11 @@ const iconForType = (type: string) => {
           :key="tab.id"
           type="button"
           @click="typeFilter = tab.id as any"
-          class="px-2 py-0.5 text-[11px] border transition-colors"
+          class="px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors"
           :class="
             typeFilter === tab.id
-              ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100'
-              : 'bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-400 border-gray-200 dark:border-gray-800 hover:border-gray-400'
+              ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] border-[#0088cc]/40'
+              : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:text-[var(--tg-text)]'
           "
         >
           {{ tab.label }}
@@ -204,25 +204,25 @@ const iconForType = (type: string) => {
         v-if="allowMe"
         type="button"
         @click="handlePickValue('me')"
-        class="w-full px-3 py-2 text-left flex items-center justify-between gap-2 border border-gray-200 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-950/60 hover:border-gray-400 transition-colors"
+        class="w-full px-3 py-2 rounded-xl text-left flex items-center justify-between gap-2 border border-[var(--tg-border)] bg-[var(--tg-subtle)]/70 hover:border-[#0088cc] transition-colors"
       >
-        <div class="flex items-center gap-2 text-xs text-gray-900 dark:text-gray-100">
-          <Bookmark class="w-3.5 h-3.5 text-gray-500" />
+        <div class="flex items-center gap-2 text-xs text-[var(--tg-text)]">
+          <Bookmark class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7]" />
           <span class="font-medium">{{ locale === 'zh' ? '收藏夹 (Saved Messages)' : 'Saved Messages' }}</span>
         </div>
-        <span class="text-[11px] font-mono text-gray-400">me</span>
+        <span class="text-[11px] font-mono text-[var(--tg-muted)]">me</span>
       </button>
 
       <!-- Dialogs List -->
-      <div class="border border-gray-200 dark:border-gray-800 max-h-72 overflow-y-auto divide-y divide-gray-100 dark:divide-gray-800/60">
-        <div v-if="loading" class="flex items-center justify-center py-10 text-xs text-gray-400 gap-2">
-          <Loader2 class="w-4 h-4 animate-spin" />
+      <div class="rounded-2xl border border-[var(--tg-border)] overflow-hidden max-h-72 overflow-y-auto divide-y divide-[var(--tg-border)]/60">
+        <div v-if="loading" class="flex items-center justify-center py-10 text-xs text-[var(--tg-muted)] gap-2">
+          <Loader2 class="w-4 h-4 animate-spin text-[#0088cc]" />
           <span>{{ locale === 'zh' ? '正在按需读取会话列表...' : 'Loading dialogs...' }}</span>
         </div>
         <div v-else-if="errorMsg" class="p-4 text-xs text-rose-600 dark:text-rose-400 text-center">
           {{ errorMsg }}
         </div>
-        <div v-else-if="filteredDialogs.length === 0" class="py-10 text-center text-xs text-gray-400">
+        <div v-else-if="filteredDialogs.length === 0" class="py-10 text-center text-xs text-[var(--tg-muted)]">
           {{ locale === 'zh' ? '未找到匹配的会话，也可直接手动输入 @用户名 或 Chat ID' : 'No matching chats' }}
         </div>
         <button
@@ -230,32 +230,32 @@ const iconForType = (type: string) => {
           :key="d.chat_id"
           type="button"
           @click="handlePickValue(formatTargetValue(d))"
-          class="w-full px-3 py-2 text-left flex items-center justify-between gap-2 hover:bg-gray-50 dark:hover:bg-gray-800/60 transition-colors"
-          :class="pickedValues.includes(formatTargetValue(d)) ? 'bg-gray-100 dark:bg-gray-800' : ''"
+          class="w-full px-3 py-2 text-left flex items-center justify-between gap-2 hover:bg-[var(--tg-subtle)] transition-colors"
+          :class="pickedValues.includes(formatTargetValue(d)) ? 'bg-[#e5f3fb]/60 dark:bg-[#2b5278]/40' : ''"
         >
           <div class="flex items-center gap-2 min-w-0">
-            <component :is="iconForType(d.type)" class="w-3.5 h-3.5 text-gray-400 shrink-0" />
+            <component :is="iconForType(d.type)" class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" />
             <div class="min-w-0">
-              <div class="text-xs font-medium text-gray-900 dark:text-gray-100 truncate">{{ d.title }}</div>
-              <div class="text-[10px] font-mono text-gray-400 truncate">
+              <div class="text-xs font-medium text-[var(--tg-text)] truncate">{{ d.title }}</div>
+              <div class="text-[10px] font-mono text-[var(--tg-muted)] truncate">
                 {{ d.username ? `@${d.username}` : `ID: ${d.chat_id}` }}
               </div>
             </div>
           </div>
-          <Check v-if="multi && pickedValues.includes(formatTargetValue(d))" class="w-3.5 h-3.5 text-gray-900 dark:text-gray-100 shrink-0" />
+          <Check v-if="multi && pickedValues.includes(formatTargetValue(d))" class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7] shrink-0" />
         </button>
       </div>
     </div>
 
     <template v-if="multi" #footer>
-      <button type="button" @click="emit('close')" class="px-3.5 py-1.5 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-gray-100">
+      <button type="button" @click="emit('close')" class="px-3.5 py-1.5 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)]">
         {{ locale === 'zh' ? '取消' : 'Cancel' }}
       </button>
       <button
         type="button"
         @click="confirmMulti"
         :disabled="pickedValues.length === 0"
-        class="px-3.5 py-1.5 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 disabled:opacity-40"
+        class="px-4 py-1.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-40"
       >
         {{ locale === 'zh' ? `添加已选 (${pickedValues.length})` : `Add (${pickedValues.length})` }}
       </button>

@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { AlertTriangle, CalendarClock, Cpu, Radio, RefreshCw, Trash2 } from 'lucide-vue-next'
+import { AlertTriangle, BarChart3, CalendarClock, Cpu, MessageSquare, Radio, RefreshCw, Sparkles, Trash2, Users } from 'lucide-vue-next'
 import {
   listAccounts,
   listSignTasks,
   listWorkflows,
   getTaskHistoryLogs,
   getRecentAccountLogs,
+  getDailyTaskStats,
   getRuntimeStatus,
   releaseRuntimeResources,
+  type DailyLogStatItem,
   type RuntimeStatus,
   type WorkflowItem,
 } from '../lib/api'
@@ -33,10 +35,25 @@ const stats = ref([
 ])
 
 const logs = ref<any[]>([])
+const dailyStats = ref<DailyLogStatItem[]>([])
 const expiredAccounts = ref<string[]>([])
 const upcomingWorkflows = ref<WorkflowItem[]>([])
 const runtimeStatus = ref<RuntimeStatus | null>(null)
 const pageLoading = ref(true)
+
+const trendSummary = computed(() => {
+  let success = 0
+  let failed = 0
+  let maxDay = 0
+  for (const item of dailyStats.value) {
+    success += item.success
+    failed += item.failed
+    if (item.total > maxDay) maxDay = item.total
+  }
+  const total = success + failed
+  const rate = total > 0 ? Math.round((success / total) * 100) : null
+  return { success, failed, total, rate, maxDay: Math.max(maxDay, 1) }
+})
 
 const formatTime = (isoString: string) => {
   if (!isoString) return ''
@@ -68,13 +85,14 @@ const loadDashboardData = async () => {
 
   const todayLocal = getTodayLocalDate()
 
-  const [accRes, tasksRes, workflowsRes, todayLogsRes, recentLogsRes, rtRes] = await Promise.all([
+  const [accRes, tasksRes, workflowsRes, todayLogsRes, recentLogsRes, rtRes, dailyRes] = await Promise.all([
     listAccounts(token).catch(() => ({ accounts: [], total: 0 })),
     listSignTasks(token).catch(() => []),
     listWorkflows(token).catch(() => []),
     getTaskHistoryLogs(token, { date: todayLocal, limit: 500 }).catch(() => []),
     getRecentAccountLogs(token, 20).catch(() => []),
     getRuntimeStatus(token).catch(() => null),
+    getDailyTaskStats(token, 7).catch(() => []),
   ])
 
   const accList = accRes.accounts || []
@@ -107,6 +125,7 @@ const loadDashboardData = async () => {
   ]
 
   runtimeStatus.value = rtRes
+  dailyStats.value = Array.isArray(dailyRes) ? dailyRes : []
 
   if (Array.isArray(recentLogsRes)) {
     logs.value = recentLogsRes.map((l: any) => ({
@@ -200,6 +219,34 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
         </div>
       </div>
 
+      <!-- Quick Actions Strip -->
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          @click="router.push({ path: '/tasks', query: { action: 'ai' } })"
+          class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium tg-accent-btn"
+        >
+          <Sparkles class="w-3.5 h-3.5" />
+          <span>{{ locale === 'zh' ? '白话新建任务' : 'Create from Prompt' }}</span>
+        </button>
+        <button
+          type="button"
+          @click="router.push('/chat')"
+          class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
+        >
+          <MessageSquare class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7]" />
+          <span>{{ locale === 'zh' ? '网页聊天录制' : 'WebChat Recorder' }}</span>
+        </button>
+        <button
+          type="button"
+          @click="router.push('/accounts')"
+          class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
+        >
+          <Users class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
+          <span>{{ locale === 'zh' ? '管理与检测账号' : 'Manage Accounts' }}</span>
+        </button>
+      </div>
+
       <!-- VPS Lightweight Runtime Bar + Upcoming Schedule -->
       <div v-if="hasWidgets" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <!-- VPS Runtime Resource Strip -->
@@ -279,6 +326,64 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
         </div>
       </div>
 
+      <!-- 7-Day Real Execution Trend -->
+      <div v-if="dailyStats.length > 0" class="rounded-2xl tg-panel p-4 sm:p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 text-xs font-semibold text-[var(--tg-text)]">
+            <BarChart3 class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
+            <span>{{ locale === 'zh' ? '近 7 天执行趋势' : '7-Day Execution Trend' }}</span>
+          </div>
+          <div class="flex items-center gap-3 text-[11px] font-mono">
+            <span class="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+              <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+              {{ locale === 'zh' ? '成功' : 'OK' }} {{ trendSummary.success }}
+            </span>
+            <span class="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400">
+              <span class="w-2 h-2 rounded-full bg-rose-500"></span>
+              {{ locale === 'zh' ? '失败' : 'Fail' }} {{ trendSummary.failed }}
+            </span>
+            <span
+              v-if="trendSummary.rate !== null"
+              class="px-2 py-0.5 rounded-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)]"
+            >
+              {{ trendSummary.rate }}%
+            </span>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-7 gap-2 sm:gap-3 items-end h-28 pt-2">
+          <div
+            v-for="day in dailyStats"
+            :key="day.date"
+            class="flex flex-col items-center justify-end h-full gap-1.5 group"
+            :title="`${day.date}: ${locale === 'zh' ? '成功' : 'OK'} ${day.success} / ${locale === 'zh' ? '失败' : 'Fail'} ${day.failed}`"
+          >
+            <span class="text-[10px] font-mono text-[var(--tg-muted)] tabular-nums">
+              {{ day.total > 0 ? day.total : '·' }}
+            </span>
+            <div class="w-full max-w-[36px] flex-1 flex flex-col justify-end items-center">
+              <div
+                v-if="day.total > 0"
+                class="w-full rounded-t-lg overflow-hidden flex flex-col justify-end transition-all group-hover:opacity-90"
+                :style="{ height: `${Math.max(12, Math.round((day.total / trendSummary.maxDay) * 100))}%` }"
+              >
+                <div
+                  v-if="day.failed > 0"
+                  class="w-full bg-rose-500/85"
+                  :style="{ height: `${Math.round((day.failed / day.total) * 100)}%` }"
+                ></div>
+                <div
+                  v-if="day.success > 0"
+                  class="w-full bg-emerald-500/85 flex-1"
+                ></div>
+              </div>
+              <div v-else class="w-full h-1 rounded-full bg-[var(--tg-border)]/80"></div>
+            </div>
+            <span class="text-[10px] font-mono text-[var(--tg-muted)]">{{ day.label }}</span>
+          </div>
+        </div>
+      </div>
+
       <!-- Recent Execution Logs -->
       <div class="rounded-2xl tg-panel p-4 sm:p-5 min-h-[340px]">
         <div class="flex items-center justify-between gap-2 mb-3.5">
@@ -327,16 +432,16 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
         <div v-if="selectedLog" class="space-y-3 text-sm">
           <div class="flex items-center gap-3">
             <div class="w-2 h-2 rounded-full" :class="selectedLog.status === 'success' ? 'bg-emerald-500' : 'bg-rose-500'"></div>
-            <span class="font-medium text-gray-900 dark:text-gray-100">{{ selectedLog.status === 'success' ? t('logs.execSuccess') : t('logs.execFailed') }}</span>
+            <span class="font-medium text-[var(--tg-text)]">{{ selectedLog.status === 'success' ? t('logs.execSuccess') : t('logs.execFailed') }}</span>
           </div>
           <div class="grid grid-cols-2 gap-3 text-xs">
-            <div><span class="text-gray-500">{{ t('logs.time') }}</span><span class="text-gray-900 dark:text-gray-200">{{ selectedLog.time }}</span></div>
-            <div><span class="text-gray-500">{{ t('logs.account') }}</span><span class="text-gray-900 dark:text-gray-200">{{ selectedLog.account }}</span></div>
-            <div class="col-span-2"><span class="text-gray-500">{{ t('logs.task') }}</span><span class="text-gray-900 dark:text-gray-200">{{ selectedLog.task }}</span></div>
+            <div><span class="text-[var(--tg-muted)]">{{ t('logs.time') }} </span><span class="text-[var(--tg-text)]">{{ selectedLog.time }}</span></div>
+            <div><span class="text-[var(--tg-muted)]">{{ t('logs.account') }} </span><span class="text-[var(--tg-text)]">{{ selectedLog.account }}</span></div>
+            <div class="col-span-2"><span class="text-[var(--tg-muted)]">{{ t('logs.task') }} </span><span class="text-[var(--tg-text)]">{{ selectedLog.task }}</span></div>
           </div>
-          <div class="pt-2 border-t border-gray-200 dark:border-gray-800/60">
-            <div class="text-xs text-gray-500 mb-1">{{ t('logs.execInfo') }}</div>
-            <div class="p-2 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800/60 text-xs font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto text-gray-800 dark:text-gray-300">{{ selectedLog.text || selectedLog.rawMessage || t('logs.noDetail') }}</div>
+          <div class="pt-2 border-t border-[var(--tg-border)]">
+            <div class="text-xs text-[var(--tg-muted)] mb-1.5">{{ t('logs.execInfo') }}</div>
+            <div class="p-3 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-xs font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto text-[var(--tg-text)]">{{ selectedLog.text || selectedLog.rawMessage || t('logs.noDetail') }}</div>
           </div>
         </div>
       </Modal>

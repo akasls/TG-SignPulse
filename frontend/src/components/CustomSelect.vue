@@ -41,24 +41,24 @@ const selectedLabel = computed(() => {
 <template>
   <div class="relative" ref="selectRef" :class="className || 'w-full'">
     <button type="button" @click="toggle" :disabled="disabled"
-      class="w-full flex items-center justify-between h-9 sm:h-10 px-3 text-sm border border-gray-200 dark:border-gray-800/60 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400 dark:focus:border-gray-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
+      class="w-full flex items-center justify-between h-9 sm:h-10 px-3 rounded-xl text-sm border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc] dark:focus:border-[#5eb5f7] disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
       <span class="truncate">{{ selectedLabel }}</span>
-      <ChevronDown class="w-4 h-4 text-gray-400 transition-transform" :class="isOpen ? 'rotate-180' : ''" />
+      <ChevronDown class="w-4 h-4 text-[var(--tg-muted)] transition-transform" :class="isOpen ? 'rotate-180' : ''" />
     </button>
     
-    <div v-if="isOpen" class="absolute z-[60] w-full mt-1 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 shadow-lg py-1 max-h-60 overflow-y-auto">
+    <div v-if="isOpen" class="absolute z-[60] w-full mt-1.5 rounded-xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl py-1 max-h-60 overflow-y-auto">
       <button v-for="opt in options" :key="opt.value" type="button"
         @click="!opt.disabled && select(opt.value)"
-        class="w-full text-left py-2 text-sm flex items-center justify-between"
+        class="w-full text-left py-2 text-sm flex items-center justify-between transition-colors"
         :class="[
-          opt.disabled ? 'text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider cursor-default pt-3 pb-1 px-3' : 'hover:bg-gray-50 dark:hover:bg-gray-800/50 cursor-pointer',
-          modelValue === opt.value ? 'text-gray-900 dark:text-gray-100 bg-gray-50 dark:bg-gray-800/50' : (!opt.disabled ? 'text-gray-700 dark:text-gray-300' : ''),
+          opt.disabled ? 'text-xs font-semibold text-[var(--tg-muted)] uppercase tracking-wider cursor-default pt-3 pb-1 px-3' : 'hover:bg-[var(--tg-subtle)] cursor-pointer',
+          modelValue === opt.value ? 'text-[#0077b5] dark:text-[#7dd3fc] bg-[#e5f3fb]/60 dark:bg-[#2b5278]/40 font-medium' : (!opt.disabled ? 'text-[var(--tg-text)]' : ''),
           opt.indent ? 'pl-6 pr-3' : 'px-3'
         ]">
         <span class="truncate">{{ opt.label }}</span>
-        <Check v-if="modelValue === opt.value && !opt.disabled" class="w-4 h-4 flex-shrink-0" />
+        <Check v-if="modelValue === opt.value && !opt.disabled" class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7] flex-shrink-0" />
       </button>
-      <div v-if="!options.length" class="px-3 py-2 text-sm text-gray-400">无选项</div>
+      <div v-if="!options.length" class="px-3 py-2 text-sm text-[var(--tg-muted)]">无选项</div>
     </div>
   </div>
 </template>

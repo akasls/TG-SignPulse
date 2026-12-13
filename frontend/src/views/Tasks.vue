@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Workflow,
@@ -39,6 +39,15 @@ import {
   CheckSquare,
   SlidersHorizontal,
   ExternalLink,
+  RotateCcw,
+  Square,
+  RefreshCw,
+  AlertTriangle,
+  ShieldAlert,
+  ChevronDown,
+  ChevronUp,
+  Terminal,
+  X,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -47,6 +56,11 @@ import {
   deleteWorkflow,
   duplicateWorkflow,
   startWorkflowRun,
+  stopWorkflowRun,
+  getWorkflowRunStatus,
+  getWorkflowHistory,
+  validateWorkflowHealth,
+  retryFailedWorkflowAccounts,
   exportSingleWorkflow,
   migrateLegacySignTask,
   aiGenerateWorkflow,
@@ -57,7 +71,10 @@ import {
   listAccounts,
   type AIGenerateWorkflowResult,
   type WorkflowCategory,
+  type WorkflowHealthReport,
+  type WorkflowHistoryItem,
   type WorkflowItem,
+  type WorkflowRunStatus,
   type WorkflowStep,
   type WorkflowStepType,
 } from '../lib/api'
@@ -68,6 +85,7 @@ import { useAutomationHandoffStore } from '../stores/automationHandoff'
 import Modal from '../components/Modal.vue'
 import WorkflowCanvasEditor from '../components/workflows/WorkflowCanvasEditor.vue'
 import WorkflowLogsModal from '../components/workflows/WorkflowLogsModal.vue'
+import TargetChatDrawer from '../components/workflows/TargetChatDrawer.vue'
 import EditTaskModal from '../components/tasks/EditTaskModal.vue'
 import TaskLogsModal from '../components/tasks/TaskLogsModal.vue'
 
@@ -99,11 +117,25 @@ const showCanvasEditor = ref(false)
 const editingWorkflow = ref<WorkflowItem | null>(null)
 const creatingCategory = ref<WorkflowCategory>('scheduled')
 
-// Modals
+// Modals & Inline Detail Workspace
 const showWfLogsModal = ref(false)
 const logsWorkflow = ref<WorkflowItem | null>(null)
 const logsLiveMode = ref(false)
 const runMenuOpen = ref(false)
+
+const detailTab = ref<'overview' | 'logs'>('overview')
+const healthReport = ref<WorkflowHealthReport | null>(null)
+const healthChecking = ref(false)
+const retryingFailed = ref(false)
+
+const inlineRunStatus = ref<WorkflowRunStatus | null>(null)
+const inlineHistory = ref<WorkflowHistoryItem[]>([])
+const inlineLogsLoading = ref(false)
+const expandedHistoryKey = ref<string | null>(null)
+let inlinePollTimer: number | null = null
+
+const showTargetDrawer = ref(false)
+const targetDrawerValue = ref('')
 
 // Legacy Sign Tasks
 const legacyTasks = ref<any[]>([])
@@ -593,9 +625,171 @@ const consumeIncomingDraft = () => {
   }
 }
 
+const stopInlinePolling = () => {
+  if (inlinePollTimer !== null) {
+    window.clearInterval(inlinePollTimer)
+    inlinePollTimer = null
+  }
+}
+
+const loadInlineLogsAndStatus = async (wfId: string, silent = false) => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token || !wfId) return
+  if (!silent) inlineLogsLoading.value = true
+  try {
+    const [statusRes, histRes] = await Promise.all([
+      getWorkflowRunStatus(token, wfId).catch(() => null),
+      getWorkflowHistory(token, wfId, 15).catch(() => []),
+    ])
+    if (selectedWorkflowId.value !== wfId) return
+    inlineRunStatus.value = statusRes
+    inlineHistory.value = Array.isArray(histRes) ? histRes : []
+
+    if (statusRes && statusRes.state === 'running') {
+      if (inlinePollTimer === null) {
+        inlinePollTimer = window.setInterval(() => {
+          if (selectedWorkflowId.value === wfId) {
+            loadInlineLogsAndStatus(wfId, true)
+          } else {
+            stopInlinePolling()
+          }
+        }, 1800)
+      }
+    } else if (inlinePollTimer !== null) {
+      stopInlinePolling()
+      await loadAll()
+    }
+  } finally {
+    if (!silent) inlineLogsLoading.value = false
+  }
+}
+
+const handleValidateWorkflow = async (wf: WorkflowItem) => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  healthChecking.value = true
+  try {
+    healthReport.value = await validateWorkflowHealth(token, wf.id)
+    if (healthReport.value.ok) {
+      toast.success(locale.value === 'zh' ? '预检通过，配置完整可用' : 'Pre-flight check passed')
+    } else {
+      toast.error(locale.value === 'zh' ? '发现配置错误，请查看下方预检报告' : 'Pre-flight check found errors')
+    }
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '预检失败' : 'Validation failed'))
+  } finally {
+    healthChecking.value = false
+  }
+}
+
+const handleRetryFailed = async (wf: WorkflowItem) => {
+  if (retryingFailed.value) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  retryingFailed.value = true
+  try {
+    await retryFailedWorkflowAccounts(token, wf.id)
+    toast.success(locale.value === 'zh' ? '已启动失败账号补跑' : 'Retrying failed accounts')
+    detailTab.value = 'logs'
+    await loadAll()
+    await loadInlineLogsAndStatus(wf.id)
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '补跑失败' : 'Retry failed'))
+  } finally {
+    retryingFailed.value = false
+  }
+}
+
+const handleStopInlineRun = async (wf: WorkflowItem) => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  try {
+    await stopWorkflowRun(token, wf.id)
+    toast.info(locale.value === 'zh' ? '已发送停止指令' : 'Stop signal sent')
+    await loadInlineLogsAndStatus(wf.id, true)
+  } catch (e: any) {
+    toast.error(e.message || 'Stop failed')
+  }
+}
+
+const openTargetDrawer = (target: string) => {
+  targetDrawerValue.value = target
+  showTargetDrawer.value = true
+}
+
+const handleAppendStepFromTargetDrawer = async (step: WorkflowStep) => {
+  const wf = selectedWorkflow.value
+  if (!wf) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  try {
+    const nextSteps = [...(wf.steps || []), step]
+    const prevId = wf.steps?.length ? wf.steps[wf.steps.length - 1].id : 'trigger'
+    const nextEdges = [
+      ...(wf.edges || []),
+      { id: `e_${prevId}_${step.id}`, source: prevId, target: step.id },
+    ]
+    await updateWorkflow(token, wf.id, { steps: nextSteps, edges: nextEdges })
+    await loadAll()
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '追加步骤失败' : 'Failed to append step'))
+  }
+}
+
+const formatIsoShort = (iso?: string | null) => {
+  if (!iso) return '-'
+  try {
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return iso
+    return d.toLocaleString([], {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    })
+  } catch {
+    return iso
+  }
+}
+
+const formatNextRunShort = (raw?: string | null) => {
+  const s = (raw || '').trim()
+  if (!s) return ''
+  // Strip leading YYYY- so "2026-12-14 09:45" fits cleanly as "12-14 09:45"
+  return s.replace(/^\d{4}-/, '')
+}
+
+watch(selectedWorkflowId, (newId) => {
+  healthReport.value = null
+  expandedHistoryKey.value = null
+  stopInlinePolling()
+  inlineRunStatus.value = null
+  inlineHistory.value = []
+  if (newId && detailTab.value === 'logs') {
+    loadInlineLogsAndStatus(newId)
+  }
+})
+
+watch(detailTab, (tab) => {
+  if (tab === 'logs' && selectedWorkflowId.value) {
+    loadInlineLogsAndStatus(selectedWorkflowId.value)
+  } else {
+    stopInlinePolling()
+  }
+})
+
 onMounted(async () => {
   await loadAll()
   consumeIncomingDraft()
+  if (route.query.action === 'ai') {
+    openAiGenerator()
+    router.replace({ path: '/tasks', query: { ...route.query, action: undefined } })
+  }
+})
+
+onUnmounted(() => {
+  stopInlinePolling()
 })
 
 watch(
@@ -618,9 +812,11 @@ const openEditWorkflow = (wf: WorkflowItem) => {
 }
 
 const openWorkflowLogs = (wf: WorkflowItem, live = false) => {
-  logsWorkflow.value = wf
-  logsLiveMode.value = live
-  showWfLogsModal.value = true
+  selectedWorkflowId.value = wf.id
+  mobileDetailOpen.value = true
+  detailTab.value = 'logs'
+  void live
+  loadInlineLogsAndStatus(wf.id)
 }
 
 const openTargetInWebChat = (target: string, wf?: WorkflowItem) => {
@@ -938,7 +1134,10 @@ const handleMigrateLegacy = async (task: any) => {
   migratingLegacyName.value = task.name
   const token = localStorage.getItem('tg-signer-token') || ''
   try {
-    const created = await migrateLegacySignTask(token, task.name)
+    const created = await migrateLegacySignTask(token, {
+      task_name: task.name,
+      account_name: getLegacyAccount(task) || undefined,
+    })
     toast.success(
       locale.value === 'zh'
         ? `已将旧任务「${task.name}」转为可视化画布任务`
@@ -1304,7 +1503,9 @@ const deleteLegacyTaskItem = async (task: any) => {
               <button
                 type="button"
                 @click="mobileDetailOpen = false"
-                class="md:hidden w-8 h-8 -ml-1 rounded-xl flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]"
+                :aria-label="locale === 'zh' ? '返回任务列表' : 'Back to task list'"
+                :title="locale === 'zh' ? '返回任务列表' : 'Back to task list'"
+                class="md:hidden w-8 h-8 -ml-1 rounded-xl flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] shrink-0"
               >
                 <ArrowLeft class="w-4 h-4" />
               </button>
@@ -1338,7 +1539,7 @@ const deleteLegacyTaskItem = async (task: any) => {
             </div>
 
             <!-- Action Bar -->
-            <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+            <div class="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
               <button
                 v-if="formatScheduleBadge(selectedWorkflow).canToggleEnabled"
                 type="button"
@@ -1394,6 +1595,30 @@ const deleteLegacyTaskItem = async (task: any) => {
               </div>
 
               <button
+                v-if="selectedWorkflow.last_run && selectedWorkflow.last_run.failed_count > 0 && !selectedWorkflow.is_running"
+                type="button"
+                @click="handleRetryFailed(selectedWorkflow)"
+                :disabled="retryingFailed"
+                class="h-8 px-2.5 rounded-xl text-xs font-medium bg-amber-500/12 border border-amber-500/30 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 inline-flex items-center gap-1 transition-colors disabled:opacity-50"
+                :title="locale === 'zh' ? '仅重新运行最近一次失败的账号' : 'Retry only failed accounts from last run'"
+              >
+                <RotateCcw class="w-3.5 h-3.5" :class="retryingFailed ? 'animate-spin' : ''" />
+                <span>{{ locale === 'zh' ? `重跑失败 (${selectedWorkflow.last_run.failed_count})` : `Retry (${selectedWorkflow.last_run.failed_count})` }}</span>
+              </button>
+
+              <button
+                type="button"
+                @click="handleValidateWorkflow(selectedWorkflow)"
+                :disabled="healthChecking"
+                class="h-8 px-2.5 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] dark:hover:border-[#5eb5f7] inline-flex items-center gap-1 transition-colors disabled:opacity-50"
+                :title="locale === 'zh' ? '运行前检查账号、目标、正则和推送配置' : 'Pre-flight config validation'"
+              >
+                <Loader2 v-if="healthChecking" class="w-3.5 h-3.5 animate-spin text-[#0088cc]" />
+                <ShieldCheck v-else class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7]" />
+                <span class="hidden lg:inline">{{ locale === 'zh' ? '配置预检' : 'Check' }}</span>
+              </button>
+
+              <button
                 type="button"
                 @click="openEditWorkflow(selectedWorkflow)"
                 class="h-8 px-3 rounded-xl text-xs font-medium bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] dark:hover:border-[#5eb5f7] inline-flex items-center gap-1.5 transition-colors"
@@ -1404,8 +1629,13 @@ const deleteLegacyTaskItem = async (task: any) => {
 
               <button
                 type="button"
-                @click="openWorkflowLogs(selectedWorkflow, selectedWorkflow.is_running)"
-                class="h-8 px-2.5 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] inline-flex items-center gap-1 transition-colors"
+                @click="detailTab = detailTab === 'logs' ? 'overview' : 'logs'"
+                class="h-8 px-2.5 rounded-xl text-xs border inline-flex items-center gap-1 transition-colors"
+                :class="
+                  detailTab === 'logs'
+                    ? 'border-[#0088cc]/50 bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff]'
+                    : 'bg-[var(--tg-subtle)] border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+                "
                 :title="t('workflows.logs')"
               >
                 <FileText class="w-3.5 h-3.5" />
@@ -1441,8 +1671,98 @@ const deleteLegacyTaskItem = async (task: any) => {
             </div>
           </div>
 
-          <!-- Middle Scrollable Canvas Overview & Targets & Conversational Feedback -->
-          <div class="flex-1 overflow-y-auto custom-scrollbar p-3.5 sm:p-4 space-y-3">
+          <!-- Detail Workspace Segmented Tabs -->
+          <div class="px-4 py-2 bg-[var(--tg-surface)]/80 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 shrink-0">
+            <div class="inline-flex items-center p-0.5 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)]">
+              <button
+                type="button"
+                @click="detailTab = 'overview'"
+                class="px-3 py-1 rounded-lg text-xs font-medium transition-colors"
+                :class="
+                  detailTab === 'overview'
+                    ? 'bg-[var(--tg-surface)] text-[#0077b5] dark:text-[#7dd3fc] shadow-2xs'
+                    : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+                "
+              >
+                {{ locale === 'zh' ? '流程总览' : 'Overview' }}
+              </button>
+              <button
+                type="button"
+                @click="detailTab = 'logs'"
+                class="px-3 py-1 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                :class="
+                  detailTab === 'logs'
+                    ? 'bg-[var(--tg-surface)] text-[#0077b5] dark:text-[#7dd3fc] shadow-2xs'
+                    : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+                "
+              >
+                <span>{{ locale === 'zh' ? '运行日志与历史' : 'Logs & History' }}</span>
+                <span
+                  v-if="selectedWorkflow.is_running"
+                  class="w-1.5 h-1.5 rounded-full bg-[#0088cc] animate-pulse"
+                ></span>
+              </button>
+            </div>
+
+            <button
+              v-if="selectedWorkflow.trigger_mode !== 'monitor'"
+              type="button"
+              @click="openTargetDrawer(collectWorkflowTargets(selectedWorkflow)[0] || '')"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-medium text-[#0088cc] dark:text-[#5eb5f7] hover:bg-[var(--tg-subtle)] transition-colors"
+            >
+              <MessageSquare class="w-3.5 h-3.5" />
+              <span>{{ locale === 'zh' ? '侧边实时对话联调' : 'Live Bot Drawer' }}</span>
+            </button>
+          </div>
+
+          <!-- ==================== TAB 1: OVERVIEW ==================== -->
+          <div v-if="detailTab === 'overview'" class="flex-1 overflow-y-auto custom-scrollbar p-3.5 sm:p-4 space-y-3">
+            <!-- Inline Pre-flight Health Check Report -->
+            <div
+              v-if="healthReport"
+              class="p-3.5 rounded-2xl bg-[var(--tg-surface)] border space-y-2"
+              :class="healthReport.ok ? 'border-emerald-500/30' : 'border-rose-500/35'"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-1.5 text-xs font-semibold">
+                  <CheckCircle2 v-if="healthReport.ok" class="w-4 h-4 text-emerald-500" />
+                  <ShieldAlert v-else class="w-4 h-4 text-rose-500" />
+                  <span class="text-[var(--tg-text)]">
+                    {{ healthReport.ok ? (locale === 'zh' ? '预检通过' : 'Pre-flight OK') : (locale === 'zh' ? '预检发现问题' : 'Pre-flight Issues') }}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  @click="healthReport = null"
+                  class="p-1 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]"
+                >
+                  <X class="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                <div
+                  v-for="(chk, idx) in healthReport.checks"
+                  :key="idx"
+                  class="px-2.5 py-2 rounded-xl text-[11px] flex items-start gap-2 border"
+                  :class="
+                    chk.level === 'error'
+                      ? 'bg-rose-500/8 border-rose-500/25 text-rose-700 dark:text-rose-300'
+                      : chk.level === 'warning'
+                        ? 'bg-amber-500/8 border-amber-500/25 text-amber-800 dark:text-amber-300'
+                        : 'bg-emerald-500/8 border-emerald-500/20 text-emerald-800 dark:text-emerald-300'
+                  "
+                >
+                  <ShieldAlert v-if="chk.level === 'error'" class="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <AlertTriangle v-else-if="chk.level === 'warning'" class="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <CheckCircle2 v-else class="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <div class="min-w-0">
+                    <div class="font-medium">{{ chk.title }}</div>
+                    <div class="opacity-80 text-[10px] break-all mt-0.5">{{ chk.detail }}</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <!-- Key Metadata Strip -->
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div class="p-2.5 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)]">
@@ -1460,9 +1780,12 @@ const deleteLegacyTaskItem = async (task: any) => {
               </div>
               <div class="p-2.5 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)]">
                 <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '下次预计执行' : 'Next Run' }}</div>
-                <div class="text-xs font-semibold font-mono text-[var(--tg-text)] mt-0.5 flex items-center gap-1 truncate">
+                <div
+                  class="text-xs font-semibold font-mono text-[var(--tg-text)] mt-0.5 flex items-center gap-1 truncate"
+                  :title="selectedWorkflow.next_run_at || undefined"
+                >
                   <CalendarClock class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" />
-                  <span class="truncate">{{ selectedWorkflow.next_run_at || (selectedWorkflow.trigger_mode === 'monitor' ? (locale === 'zh' ? '实时触发' : 'Real-time') : '-') }}</span>
+                  <span class="truncate">{{ formatNextRunShort(selectedWorkflow.next_run_at) || (selectedWorkflow.trigger_mode === 'monitor' ? (locale === 'zh' ? '实时触发' : 'Real-time') : '-') }}</span>
                 </div>
               </div>
               <div class="p-2.5 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)]">
@@ -1484,7 +1807,7 @@ const deleteLegacyTaskItem = async (task: any) => {
                   {{ locale === 'zh' ? `执行目标 (${collectWorkflowTargets(selectedWorkflow).length})` : `Targets (${collectWorkflowTargets(selectedWorkflow).length})` }}
                 </span>
                 <span class="text-[11px] text-[var(--tg-muted)]">
-                  {{ locale === 'zh' ? '点击任意目标可直接在网页聊天打开调试' : 'Click any target to open in WebChat' }}
+                  {{ locale === 'zh' ? '点击任意目标可在侧边抽屉实时互动并抓取节点' : 'Click any target to open live chat drawer' }}
                 </span>
               </div>
               <div class="flex flex-wrap gap-1.5">
@@ -1492,13 +1815,13 @@ const deleteLegacyTaskItem = async (task: any) => {
                   v-for="tgt in collectWorkflowTargets(selectedWorkflow)"
                   :key="tgt"
                   type="button"
-                  @click="openTargetInWebChat(tgt, selectedWorkflow)"
+                  @click="openTargetDrawer(tgt)"
                   class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] dark:hover:border-[#5eb5f7] transition-colors"
-                  :title="locale === 'zh' ? `在网页聊天中打开 ${tgt}` : `Open ${tgt} in WebChat`"
+                  :title="locale === 'zh' ? `侧边实时对话联调 ${tgt}` : `Live chat drawer for ${tgt}`"
                 >
                   <AtSign class="w-3 h-3 text-[#0088cc] dark:text-[#5eb5f7]" />
                   <span>{{ tgt.replace(/^@/, '') }}</span>
-                  <ExternalLink class="w-3 h-3 text-[var(--tg-muted)]" />
+                  <MessageSquare class="w-3 h-3 text-[var(--tg-muted)]" />
                 </button>
               </div>
             </div>
@@ -1595,6 +1918,192 @@ const deleteLegacyTaskItem = async (task: any) => {
                 >
                   <span>{{ msg.text }}</span>
                   <span v-if="msg.meta" class="ml-1.5 text-[10px] font-mono opacity-60">[{{ msg.meta }}]</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ==================== TAB 2: INLINE LOGS & HISTORY ==================== -->
+          <div v-else class="flex-1 overflow-y-auto custom-scrollbar p-3.5 sm:p-4 space-y-3">
+            <!-- Live / Latest Run Status Card -->
+            <div class="p-3.5 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <Terminal class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
+                  <span class="text-xs font-semibold text-[var(--tg-text)]">
+                    {{
+                      inlineRunStatus?.state === 'running'
+                        ? (locale === 'zh' ? '实时执行中' : 'Running Live')
+                        : (locale === 'zh' ? '最近执行状态' : 'Latest Run Status')
+                    }}
+                  </span>
+                  <span
+                    v-if="inlineRunStatus"
+                    class="px-2 py-0.5 rounded-full text-[10px] font-mono"
+                    :class="
+                      inlineRunStatus.state === 'running'
+                        ? 'bg-[#e5f3fb] text-[#0077b5] dark:bg-[#2b5278] dark:text-[#7dd3fc]'
+                        : inlineRunStatus.failed_count > 0
+                          ? 'bg-rose-500/12 text-rose-600 dark:text-rose-400'
+                          : inlineRunStatus.success_count > 0
+                            ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'
+                            : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)]'
+                    "
+                  >
+                    {{
+                      inlineRunStatus.state === 'running'
+                        ? `${(inlineRunStatus.success_count || 0) + (inlineRunStatus.failed_count || 0)}/${inlineRunStatus.total_accounts}`
+                        : `✓ ${inlineRunStatus.success_count || 0} / ✗ ${inlineRunStatus.failed_count || 0}`
+                    }}
+                  </span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button
+                    v-if="inlineRunStatus?.state === 'running'"
+                    type="button"
+                    @click="handleStopInlineRun(selectedWorkflow)"
+                    class="h-7 px-2.5 rounded-lg text-[11px] font-medium bg-rose-500/12 text-rose-600 dark:text-rose-400 border border-rose-500/25 inline-flex items-center gap-1 hover:bg-rose-500/20"
+                  >
+                    <Square class="w-3 h-3" />
+                    <span>{{ locale === 'zh' ? '停止' : 'Stop' }}</span>
+                  </button>
+                  <button
+                    v-else-if="(inlineRunStatus?.failed_count || selectedWorkflow.last_run?.failed_count || 0) > 0"
+                    type="button"
+                    @click="handleRetryFailed(selectedWorkflow)"
+                    :disabled="retryingFailed"
+                    class="h-7 px-2.5 rounded-lg text-[11px] font-medium bg-amber-500/12 text-amber-700 dark:text-amber-300 border border-amber-500/25 inline-flex items-center gap-1 hover:bg-amber-500/20"
+                  >
+                    <RotateCcw class="w-3 h-3" />
+                    <span>{{ locale === 'zh' ? '重跑失败账号' : 'Retry Failed' }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    @click="loadInlineLogsAndStatus(selectedWorkflow.id)"
+                    :disabled="inlineLogsLoading"
+                    class="h-7 px-2 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] inline-flex items-center gap-1"
+                  >
+                    <RefreshCw class="w-3 h-3" :class="inlineLogsLoading ? 'animate-spin' : ''" />
+                    <span>{{ locale === 'zh' ? '刷新' : 'Refresh' }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    @click="logsWorkflow = selectedWorkflow; logsLiveMode = Boolean(selectedWorkflow.is_running); showWfLogsModal = true"
+                    class="h-7 px-2 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] inline-flex items-center gap-1"
+                    :title="locale === 'zh' ? '弹窗全屏查看实时日志' : 'Open full-screen logs modal'"
+                  >
+                    <ExternalLink class="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+
+              <!-- Per-account result pills -->
+              <div
+                v-if="inlineRunStatus?.account_results && inlineRunStatus.account_results.length > 0"
+                class="flex flex-wrap gap-1.5"
+              >
+                <div
+                  v-for="ar in inlineRunStatus.account_results"
+                  :key="ar.account_name"
+                  class="px-2.5 py-1 rounded-xl text-[11px] font-mono border inline-flex items-center gap-1.5"
+                  :class="
+                    ar.status === 'success'
+                      ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+                      : ar.status === 'failed'
+                        ? 'bg-rose-500/10 border-rose-500/25 text-rose-600 dark:text-rose-300'
+                        : 'bg-[#e5f3fb] dark:bg-[#2b5278]/60 border-[#0088cc]/30 text-[#0077b5] dark:text-[#7dd3fc]'
+                  "
+                >
+                  <span>{{ ar.account_name }}</span>
+                  <span v-if="ar.extracted" class="font-semibold">({{ ar.extracted }})</span>
+                  <span v-else-if="ar.error" class="max-w-[160px] truncate opacity-80">· {{ ar.error }}</span>
+                </div>
+              </div>
+
+              <!-- Live Console Output -->
+              <div
+                v-if="inlineRunStatus?.logs && inlineRunStatus.logs.length > 0"
+                class="max-h-56 overflow-y-auto custom-scrollbar p-3 rounded-xl bg-[#0e1621] text-slate-200 font-mono text-[11px] leading-relaxed space-y-0.5"
+              >
+                <div v-for="(line, lIdx) in inlineRunStatus.logs" :key="lIdx" class="break-words">
+                  {{ line }}
+                </div>
+              </div>
+              <div v-else class="text-xs text-[var(--tg-muted)] py-2">
+                {{ locale === 'zh' ? '暂无本次实时运行日志，点击上方「运行」立即执行并查看输出。' : 'No active run logs yet. Click Run to start.' }}
+              </div>
+            </div>
+
+            <!-- Run History List -->
+            <div class="p-3.5 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-[var(--tg-text)]">
+                  {{ locale === 'zh' ? `历史执行记录 (${inlineHistory.length})` : `Run History (${inlineHistory.length})` }}
+                </span>
+              </div>
+
+              <div v-if="inlineLogsLoading && inlineHistory.length === 0" class="py-8 flex items-center justify-center">
+                <Loader2 class="w-5 h-5 animate-spin text-[var(--tg-muted)]" />
+              </div>
+
+              <div v-else-if="inlineHistory.length === 0" class="py-6 text-center text-xs text-[var(--tg-muted)]">
+                {{ locale === 'zh' ? '还没有历史运行记录' : 'No run history yet' }}
+              </div>
+
+              <div v-else class="space-y-2">
+                <div
+                  v-for="(item, hIdx) in inlineHistory"
+                  :key="item.run_id || hIdx"
+                  class="rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)]/60 overflow-hidden"
+                >
+                  <button
+                    type="button"
+                    @click="expandedHistoryKey = expandedHistoryKey === (item.run_id || String(hIdx)) ? null : (item.run_id || String(hIdx))"
+                    class="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--tg-subtle)] transition-colors"
+                  >
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span
+                        class="w-2 h-2 rounded-full shrink-0"
+                        :class="item.failed_count > 0 ? 'bg-rose-500' : 'bg-emerald-500'"
+                      ></span>
+                      <span class="text-xs font-mono text-[var(--tg-text)] truncate">
+                        {{ formatIsoShort(item.finished_at || item.started_at) }}
+                      </span>
+                      <span class="text-[11px] font-mono text-[var(--tg-muted)] shrink-0">
+                        ✓ {{ item.success_count }} / ✗ {{ item.failed_count }}
+                      </span>
+                    </div>
+                    <component
+                      :is="expandedHistoryKey === (item.run_id || String(hIdx)) ? ChevronUp : ChevronDown"
+                      class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0"
+                    />
+                  </button>
+
+                  <div
+                    v-if="expandedHistoryKey === (item.run_id || String(hIdx))"
+                    class="px-3 pb-3 pt-1 border-t border-[var(--tg-border)] space-y-2"
+                  >
+                    <div v-if="item.account_results?.length" class="flex flex-wrap gap-1.5">
+                      <span
+                        v-for="ar in item.account_results"
+                        :key="ar.account_name"
+                        class="px-2 py-0.5 rounded-lg text-[10px] font-mono border"
+                        :class="
+                          ar.status === 'success'
+                            ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-rose-500/10 border-rose-500/25 text-rose-600 dark:text-rose-300'
+                        "
+                      >
+                        {{ ar.account_name }}: {{ ar.extracted || (ar.status === 'success' ? 'OK' : ar.error || 'Failed') }}
+                      </span>
+                    </div>
+                    <div
+                      v-if="item.logs?.length"
+                      class="max-h-48 overflow-y-auto custom-scrollbar p-2.5 rounded-lg bg-[#0e1621] text-slate-200 font-mono text-[10px] leading-relaxed space-y-0.5"
+                    >
+                      <div v-for="(line, li) in item.logs" :key="li" class="break-words">{{ line }}</div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1847,5 +2356,20 @@ const deleteLegacyTaskItem = async (task: any) => {
         </div>
       </div>
     </Modal>
+    <!-- Live Bot Chat Side Drawer -->
+    <TargetChatDrawer
+      :isOpen="showTargetDrawer"
+      :accounts="allAccounts"
+      :defaultAccount="
+        selectedWorkflow && selectedWorkflow.account_names?.length && !selectedWorkflow.account_names.includes('*')
+          ? selectedWorkflow.account_names[0]
+          : allAccounts[0] || ''
+      "
+      :target="targetDrawerValue"
+      :workflowName="selectedWorkflow?.name"
+      @close="showTargetDrawer = false"
+      @append-step="handleAppendStepFromTargetDrawer"
+      @open-full-chat="({ target, account }) => { showTargetDrawer = false; openTargetInWebChat(target, account ? { ...selectedWorkflow!, account_names: [account] } : selectedWorkflow || undefined) }"
+    />
   </div>
 </template>

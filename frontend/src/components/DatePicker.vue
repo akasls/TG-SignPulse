@@ -116,47 +116,47 @@ const displayValue = computed(() => {
 <template>
   <div class="relative" ref="pickerRef">
     <button type="button" @click="toggle"
-      class="w-full flex items-center justify-between h-9 sm:h-10 px-3 text-sm border border-gray-200 dark:border-gray-800/60 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400 dark:focus:border-gray-600 transition-colors">
-      <span class="truncate" :class="!modelValue ? 'text-gray-400 dark:text-gray-600' : ''">{{ displayValue || placeholder || (locale === 'zh' ? '选择日期' : 'Select date') }}</span>
+      class="w-full flex items-center justify-between h-9 sm:h-10 px-3 rounded-xl text-sm border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc] dark:focus:border-[#5eb5f7] transition-colors">
+      <span class="truncate" :class="!modelValue ? 'text-[var(--tg-muted)]' : ''">{{ displayValue || placeholder || (locale === 'zh' ? '选择日期' : 'Select date') }}</span>
       <div class="flex items-center gap-1">
-        <button v-if="modelValue" type="button" @click="clear" class="p-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
+        <button v-if="modelValue" type="button" @click="clear" class="p-0.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)]">
           <X class="w-3 h-3" />
         </button>
-        <ChevronDown class="w-4 h-4 text-gray-400 transition-transform" :class="isOpen ? 'rotate-180' : ''" />
+        <ChevronDown class="w-4 h-4 text-[var(--tg-muted)] transition-transform" :class="isOpen ? 'rotate-180' : ''" />
       </div>
     </button>
 
-    <div v-if="isOpen" class="absolute z-[60] mt-1 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 shadow-lg p-3 w-[260px] right-0">
+    <div v-if="isOpen" class="absolute z-[60] mt-1.5 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl p-3 w-[264px] right-0">
       <!-- Month navigation -->
       <div class="flex items-center justify-between mb-2">
-        <button type="button" @click="prevMonth" class="p-1 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 rounded transition-colors">
+        <button type="button" @click="prevMonth" class="p-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors">
           <ChevronLeft class="w-4 h-4" />
         </button>
-        <span class="text-xs font-medium text-gray-900 dark:text-gray-100">{{ monthLabel }}</span>
-        <button type="button" @click="nextMonth" class="p-1 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 rounded transition-colors">
+        <span class="text-xs font-semibold text-[var(--tg-text)]">{{ monthLabel }}</span>
+        <button type="button" @click="nextMonth" class="p-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors">
           <ChevronRight class="w-4 h-4" />
         </button>
       </div>
 
       <!-- Week days header -->
       <div class="grid grid-cols-7 gap-0 mb-1">
-        <div v-for="wd in weekDays" :key="wd" class="text-center text-[10px] text-gray-500 font-medium py-1">{{ wd }}</div>
+        <div v-for="wd in weekDays" :key="wd" class="text-center text-[10px] text-[var(--tg-muted)] font-medium py-1">{{ wd }}</div>
       </div>
 
       <!-- Days grid -->
-      <div class="grid grid-cols-7 gap-0">
+      <div class="grid grid-cols-7 gap-0.5">
         <button
           v-for="(item, idx) in days"
           :key="idx"
           type="button"
           @click="selectDate(item.date)"
           :disabled="!item.day"
-          class="h-8 w-8 mx-auto flex items-center justify-center text-xs rounded transition-colors"
+          class="h-8 w-8 mx-auto flex items-center justify-center text-xs rounded-full transition-colors"
           :class="[
             !item.day ? 'invisible' : '',
-            item.isSelected ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 font-medium' : '',
-            item.isToday && !item.isSelected ? 'border border-gray-400 dark:border-gray-500 text-gray-900 dark:text-gray-100' : '',
-            !item.isSelected && !item.isToday && item.day ? 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800' : ''
+            item.isSelected ? 'bg-[#0088cc] text-white font-semibold' : '',
+            item.isToday && !item.isSelected ? 'border border-[#0088cc]/60 text-[#0088cc] dark:text-[#5eb5f7] font-medium' : '',
+            !item.isSelected && !item.isToday && item.day ? 'text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]' : ''
           ]"
         >
           {{ item.day || '' }}

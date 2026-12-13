@@ -346,43 +346,43 @@ const handleImport = async (e: Event) => {
           </div>
           <div class="space-y-5">
             <div class="space-y-1.5">
-              <label class="text-xs text-gray-500 block">{{ t('settings.logRetention') }}</label>
-              <input v-model="settings.logDays" type="number" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+              <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.logRetention') }}</label>
+              <input v-model="settings.logDays" type="number" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
             </div>
             <div class="space-y-1.5">
-              <label class="text-xs text-gray-500 block">{{ t('settings.dataDir') }}</label>
-              <input v-model="settings.dataDir" type="text" placeholder="/data" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800 placeholder:text-gray-400">
+              <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.dataDir') }}</label>
+              <input v-model="settings.dataDir" type="text" placeholder="/data" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc] placeholder:text-[var(--tg-muted)]">
             </div>
             <div class="space-y-1.5">
               <div class="flex items-center justify-between gap-2">
-                <label class="text-xs text-gray-500 block">{{ t('settings.proxy') }}</label>
+                <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.proxy') }}</label>
                 <button
                   type="button"
                   @click="handleTestProxy"
                   :disabled="proxyTesting || !settings.proxy.trim()"
-                  class="px-2 py-0.5 text-[11px] border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-gray-500 disabled:opacity-40"
+                  class="px-2.5 py-0.5 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[#0088cc] dark:text-[#5eb5f7] hover:border-[#0088cc] disabled:opacity-40"
                 >
                   {{ proxyTesting ? (locale === 'zh' ? '测试中...' : 'Testing...') : (locale === 'zh' ? '测试连通性' : 'Test Proxy') }}
                 </button>
               </div>
-              <input v-model="settings.proxy" type="text" placeholder="socks5://127.0.0.1:1080" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800 placeholder:text-gray-400">
+              <input v-model="settings.proxy" type="text" placeholder="socks5://127.0.0.1:1080" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-[#0088cc] placeholder:text-[var(--tg-muted)]">
             </div>
             <div class="space-y-1.5">
-              <label class="text-xs text-gray-500 block">{{ t('settings.concurrency') }}</label>
-              <input v-model.number="settings.concurrency" type="number" min="1" max="10" :placeholder="t('settings.concurrencyPlaceholder')" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800 placeholder:text-gray-400">
+              <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.concurrency') }}</label>
+              <input v-model.number="settings.concurrency" type="number" min="1" max="10" :placeholder="t('settings.concurrencyPlaceholder')" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc] placeholder:text-[var(--tg-muted)]">
             </div>
-            <div class="pt-2 border-t border-gray-100 dark:border-gray-800/60 grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="pt-3 border-t border-[var(--tg-border)] grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div class="space-y-1.5">
-                <label class="text-xs text-gray-500 block">{{ t('settings.webChatDialogLimit') }}</label>
-                <input v-model.number="settings.webChatDialogLimit" type="number" min="5" max="80" placeholder="25" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm font-mono outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+                <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.webChatDialogLimit') }}</label>
+                <input v-model.number="settings.webChatDialogLimit" type="number" min="5" max="80" placeholder="25" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-[#0088cc]">
               </div>
               <div class="space-y-1.5">
-                <label class="text-xs text-gray-500 block">{{ t('settings.webChatMessageLimit') }}</label>
-                <input v-model.number="settings.webChatMessageLimit" type="number" min="5" max="60" placeholder="20" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm font-mono outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+                <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.webChatMessageLimit') }}</label>
+                <input v-model.number="settings.webChatMessageLimit" type="number" min="5" max="60" placeholder="20" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-[#0088cc]">
               </div>
               <div class="space-y-1.5">
-                <label class="text-xs text-gray-500 block">{{ t('settings.webChatIdleTtl') }}</label>
-                <input v-model.number="settings.webChatIdleTtl" type="number" min="15" max="1800" placeholder="90" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm font-mono outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+                <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.webChatIdleTtl') }}</label>
+                <input v-model.number="settings.webChatIdleTtl" type="number" min="15" max="1800" placeholder="90" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-[#0088cc]">
               </div>
             </div>
             <div class="pt-2">
@@ -402,15 +402,15 @@ const handleImport = async (e: Event) => {
           </div>
           <div class="space-y-5">
             <div class="space-y-1.5">
-              <label class="text-xs text-gray-500 block">API ID</label>
-              <input v-model="tgConfig.api_id" type="password" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+              <label class="text-xs text-[var(--tg-muted)] block">API ID</label>
+              <input v-model="tgConfig.api_id" type="password" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
             </div>
             <div class="space-y-1.5">
-              <label class="text-xs text-gray-500 block">API Hash</label>
-              <input v-model="tgConfig.api_hash" type="password" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+              <label class="text-xs text-[var(--tg-muted)] block">API Hash</label>
+              <input v-model="tgConfig.api_hash" type="password" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
             </div>
-            <div class="p-3 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-800/50 text-xs text-amber-700 dark:text-amber-400 leading-relaxed">
-              <p>由于默认 API 可能存在大量自动化操作，如果该 API 的请求账号出现多个被封可能影响整个 API 权重！为了你的账号安全，我强烈建议你申请一个自己的开发者 API，申请地址：<a href="https://my.telegram.org/auth" target="_blank" rel="noopener" class="underline hover:text-amber-900 dark:hover:text-amber-300 font-medium">https://my.telegram.org/auth</a></p>
+            <div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
+              <p>由于默认 API 可能存在大量自动化操作，如果该 API 的请求账号出现多个被封可能影响整个 API 权重！为了你的账号安全，我强烈建议你申请一个自己的开发者 API，申请地址：<a href="https://my.telegram.org/auth" target="_blank" rel="noopener" class="underline hover:opacity-80 font-medium">https://my.telegram.org/auth</a></p>
             </div>
             <div class="pt-2">
               <button @click="saveTgConfig" :disabled="tgLoading || !tgConfig.api_id || !tgConfig.api_hash" class="w-full py-2.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">{{ tgLoading ? t('settings.saving') : t('settings.saveTgConfig') }}</button>
@@ -432,16 +432,16 @@ const handleImport = async (e: Event) => {
           </div>
           <div class="space-y-5">
             <div class="space-y-1.5">
-              <label class="text-xs text-gray-500 block">{{ t('settings.apiBaseUrl') }}</label>
-              <input v-model="aiConfig.base_url" type="text" placeholder="https://api.openai.com/v1" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+              <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.apiBaseUrl') }}</label>
+              <input v-model="aiConfig.base_url" type="text" placeholder="https://api.openai.com/v1" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
             </div>
             <div class="space-y-1.5">
-              <label class="text-xs text-gray-500 block">{{ t('settings.model') }}</label>
-              <input v-model="aiConfig.model" type="text" placeholder="gpt-4" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+              <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.model') }}</label>
+              <input v-model="aiConfig.model" type="text" placeholder="gpt-4" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
             </div>
             <div class="space-y-1.5">
-              <label class="text-xs text-gray-500 block">{{ t('settings.apiKey') }}</label>
-              <input v-model="aiConfig.api_key" type="password" placeholder="sk-..." class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+              <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.apiKey') }}</label>
+              <input v-model="aiConfig.api_key" type="password" placeholder="sk-..." class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
             </div>
             <div class="pt-2">
               <button @click="saveAiConfig" :disabled="aiLoading" class="w-full py-2.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">{{ aiLoading ? t('settings.saving') : t('settings.saveAiConfig') }}</button>
@@ -504,28 +504,28 @@ const handleImport = async (e: Event) => {
 
             <template v-if="settings.notifyChannel === 'telegram'">
               <div class="space-y-1.5">
-                <label class="text-xs text-gray-500 block">{{ t('settings.botToken') }}</label>
-                <input v-model="settings.botToken" type="password" placeholder="123456:ABC-DEF..." class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+                <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.botToken') }}</label>
+                <input v-model="settings.botToken" type="password" placeholder="123456:ABC-DEF..." class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
               </div>
               <div class="space-y-1.5">
-                <label class="text-xs text-gray-500 block">{{ t('settings.targetChatId') }}</label>
-                <input v-model="settings.botChatId" type="text" placeholder="-1001234567890" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+                <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.targetChatId') }}</label>
+                <input v-model="settings.botChatId" type="text" placeholder="-1001234567890" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
               </div>
               <div class="space-y-1.5">
-                <label class="text-xs text-gray-500 block">{{ t('settings.threadId') }}</label>
-                <input v-model="settings.botThreadId" type="text" :placeholder="t('settings.threadIdPlaceholder')" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+                <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.threadId') }}</label>
+                <input v-model="settings.botThreadId" type="text" :placeholder="t('settings.threadIdPlaceholder')" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
               </div>
             </template>
 
             <div v-else-if="settings.notifyChannel === 'bark'" class="space-y-1.5">
-              <label class="text-xs text-gray-500 block">Bark URL</label>
-              <input v-model="settings.notifyBarkUrl" type="text" placeholder="https://api.day.app/your_key/" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm font-mono outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
+              <label class="text-xs text-[var(--tg-muted)] block">Bark URL</label>
+              <input v-model="settings.notifyBarkUrl" type="text" placeholder="https://api.day.app/your_key/" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-[#0088cc]">
             </div>
 
             <div v-else class="space-y-1.5">
-              <label class="text-xs text-gray-500 block">Webhook URL</label>
-              <input v-model="settings.notifyWebhookUrl" type="text" placeholder="https://example.com/hook?title={title}&body={body}" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm font-mono outline-none transition-colors focus:bg-white dark:focus:bg-gray-800">
-              <p class="text-[10px] text-gray-400">{{ locale === 'zh' ? '含 {title}/{body} 时发 GET 请求，否则发 JSON POST。' : 'Sends GET if {title}/{body} placeholders exist, otherwise JSON POST.' }}</p>
+              <label class="text-xs text-[var(--tg-muted)] block">Webhook URL</label>
+              <input v-model="settings.notifyWebhookUrl" type="text" placeholder="https://example.com/hook?title={title}&body={body}" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-[#0088cc]">
+              <p class="text-[10px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '含 {title}/{body} 时发 GET 请求，否则发 JSON POST。' : 'Sends GET if {title}/{body} placeholders exist, otherwise JSON POST.' }}</p>
             </div>
 
             <div class="flex flex-wrap gap-x-6 gap-y-3 pt-2">

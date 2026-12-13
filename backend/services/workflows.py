@@ -2384,8 +2384,23 @@ class WorkflowService:
                             ctx["last_callback_answer"] = ""
                             ctx["extracted_values"] = []
                             ctx["stop_early"] = False
-
+                            now_local = datetime.now()
                             target_label = target_bot or "默认目标"
+                            ctx["trigger_vars"] = {
+                                "account": account_name,
+                                "workflow": str((workflow or {}).get("name") or ""),
+                                "target": target_label,
+                                "date": now_local.strftime("%Y-%m-%d"),
+                                "time": now_local.strftime("%H:%M:%S"),
+                                "last_reply": "",
+                                "text": "",
+                                "extracted": "",
+                                "keyword": "",
+                                "group1": "",
+                                "chat_title": target_label,
+                                "sender": "",
+                                "url": "",
+                            }
                             if is_multi_target:
                                 log_fn(f"── 目标 [{t_idx}/{len(target_slots)}] {target_label} ──")
                             try:
@@ -3429,6 +3444,9 @@ class WorkflowService:
                 ctx["current_start_param"] = None
                 ctx["last_sent_msg_id"] = 0
                 ctx["last_callback_answer"] = ""
+                tv = ctx.setdefault("trigger_vars", {})
+                tv["target"] = "me"
+                tv["chat_title"] = "收藏夹"
                 log_fn("已切换后续目标为: 收藏夹 (me)")
                 return
             parsed = parse_bot_url(raw_target)
@@ -3445,6 +3463,9 @@ class WorkflowService:
             ctx["current_start_param"] = parsed.start_param
             ctx["last_sent_msg_id"] = 0
             ctx["last_callback_answer"] = ""
+            tv = ctx.setdefault("trigger_vars", {})
+            tv["target"] = parsed.display
+            tv["chat_title"] = str(title or parsed.display)
             log_fn(f"已切换后续目标为: {title} ({parsed.display}, ID={chat_id})")
             if bool(step.get("auto_start", False)):
                 sent = await self._send_start_command(
@@ -3801,9 +3822,17 @@ class WorkflowService:
                             val = (m.group(1) if m.groups() else m.group(0)).strip()
                             if val:
                                 ctx.setdefault("extracted_values", []).append(val)
+                                tv = ctx.setdefault("trigger_vars", {})
+                                tv["extracted"] = ", ".join(ctx["extracted_values"])
                                 log_fn(f"提取结果: {val}")
                     except re.error:
                         pass
+
+                if last_seen_reply:
+                    tv = ctx.setdefault("trigger_vars", {})
+                    tv["last_reply"] = last_seen_reply
+                    if not tv.get("text"):
+                        tv["text"] = last_seen_reply
 
                 for fkw in failure_kws:
                     if fkw.lower() in joined_text:
@@ -3876,6 +3905,9 @@ class WorkflowService:
                         if not getattr(from_user, "is_self", False):
                             summary = _summarize_message(msg)
                             if summary:
+                                tv = ctx.setdefault("trigger_vars", {})
+                                tv["last_reply"] = summary
+                                tv["text"] = summary
                                 log_fn(f"收到回复: {summary}")
                             break
                 except Exception:
@@ -4033,7 +4065,21 @@ class WorkflowService:
             full_prompt = f"{prompt}\n\n消息内容：\n{source_text}" if source_text else prompt
             ai_result = ""
             if hasattr(ai_tools, "get_reply"):
-                ai_result = str(await ai_tools.get_reply(full_prompt) or "").strip()
+                import inspect
+
+                sig = inspect.signature(ai_tools.get_reply)
+                pos_params = [
+                    p
+                    for p in sig.parameters.values()
+                    if p.name != "self"
+                    and p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                ]
+                if len(pos_params) >= 2:
+                    ai_result = str(
+                        await ai_tools.get_reply(prompt or "请简洁处理以下内容", source_text or prompt) or ""
+                    ).strip()
+                else:
+                    ai_result = str(await ai_tools.get_reply(full_prompt) or "").strip()
             elif hasattr(ai_tools, "chat"):
                 ai_result = str(await ai_tools.chat(full_prompt) or "").strip()
             else:
@@ -5036,6 +5082,182 @@ class WorkflowService:
                 "未识别到明确的修改项；试试说「改成每天 09:30」「再加一个目标 @cloud_bot」「最后加一步推送通知」或「暂停任务」。"
             )
         return wf, "；".join(changes)
+
+    def validate_workflow_health(self, workflow_id: str) -> Optional[Dict[str, Any]]:
+        """Run pre-flight configuration diagnostics on a workflow before execution."""
+        wf = self.get_workflow(workflow_id)
+        if not wf:
+            return None
+
+        checks: List[Dict[str, str]] = []
+        mode = str(wf.get("trigger_mode") or "manual")
+        steps = [s for s in (wf.get("steps") or []) if s.get("enabled", True)]
+
+        # 1. Accounts check
+        all_accounts = self._discover_all_accounts()
+        bound = wf.get("account_names") or ["*"]
+        if not all_accounts:
+            checks.append({
+                "level": "error",
+                "title": "未检测到已登录账号",
+                "detail": "请先在「账号管理」登录至少一个 Telegram 账号。",
+            })
+        elif "*" not in bound:
+            missing = [a for a in bound if a not in all_accounts]
+            if missing:
+                checks.append({
+                    "level": "warning",
+                    "title": f"存在 {len(missing)} 个缺失账号",
+                    "detail": f"账号 {', '.join(missing)} 未找到本地 Session，运行时会跳过或失败。",
+                })
+            else:
+                checks.append({
+                    "level": "ok",
+                    "title": f"关联账号就绪 ({len(bound)} 个)",
+                    "detail": ", ".join(bound[:4]) + ("..." if len(bound) > 4 else ""),
+                })
+        else:
+            checks.append({
+                "level": "ok",
+                "title": f"关联全部账号 ({len(all_accounts)} 个)",
+                "detail": "将按顺序依次执行。",
+            })
+
+        # 2. Targets / Monitor rules check
+        targets = normalize_target_bots(wf.get("target_bots"), wf.get("target_bot"), validate=False)
+        if mode == "monitor":
+            mon = wf.get("monitor_config") or {}
+            kws = str(mon.get("keywords") or "").strip()
+            if not kws:
+                checks.append({
+                    "level": "error",
+                    "title": "未填写监控关键词",
+                    "detail": "请在触发器中至少填写一个监控关键词或正则。",
+                })
+            else:
+                if mon.get("match_mode") == "regex":
+                    try:
+                        re.compile(kws)
+                        checks.append({"level": "ok", "title": "监控正则语法正常", "detail": kws[:50]})
+                    except re.error as exc:
+                        checks.append({"level": "error", "title": "监控正则表达式有误", "detail": str(exc)})
+                else:
+                    checks.append({"level": "ok", "title": "监控关键词已配置", "detail": kws[:50]})
+        else:
+            has_step_target = any(
+                str(s.get("target") or s.get("bot_url") or s.get("targets") or "").strip()
+                for s in steps
+            )
+            if not targets and not has_step_target:
+                checks.append({
+                    "level": "error",
+                    "title": "缺少目标机器人或群组",
+                    "detail": "请在开始触发节点添加至少一个目标机器人、群组或频道。",
+                })
+            else:
+                checks.append({
+                    "level": "ok",
+                    "title": f"目标会话已配置 ({len(targets) or 1} 个)",
+                    "detail": ", ".join(targets[:3]) + ("..." if len(targets) > 3 else ""),
+                })
+
+        # 3. Step-level regex & external dependencies check
+        if not steps:
+            checks.append({
+                "level": "warning",
+                "title": "未配置启用中的执行节点",
+                "detail": "当前流程没有可执行的步骤，运行将直接结束。",
+            })
+        needs_ai = False
+        needs_push = False
+        for idx, s in enumerate(steps, start=1):
+            st = s.get("type")
+            if st == "ai_reply":
+                needs_ai = True
+            elif st == "verify_group" and s.get("use_ai", True):
+                needs_ai = True
+            elif st == "push_notify":
+                needs_push = True
+            elif st == "check_result" and str(s.get("extract_regex") or "").strip():
+                try:
+                    re.compile(str(s["extract_regex"]))
+                except re.error as exc:
+                    checks.append({
+                        "level": "error",
+                        "title": f"第 {idx} 步提取正则无效",
+                        "detail": str(exc),
+                    })
+            elif st == "condition" and s.get("operator") == "regex":
+                try:
+                    re.compile(str(s.get("keywords") or ""))
+                except re.error as exc:
+                    checks.append({
+                        "level": "error",
+                        "title": f"第 {idx} 步条件正则无效",
+                        "detail": str(exc),
+                    })
+
+        if needs_ai and self._get_ai_tools() is None:
+            checks.append({
+                "level": "warning",
+                "title": "未配置 AI API Key",
+                "detail": "流程含 AI 处理或 AI 识图验证节点，建议前往「系统设置」配置模型 API Key。",
+            })
+        if needs_push:
+            try:
+                from backend.services.config import get_config_service
+
+                gs = get_config_service().get_global_settings()
+                has_channel = bool(
+                    gs.get("notify_bark_url")
+                    or gs.get("notify_webhook_url")
+                    or (gs.get("bot_token") and gs.get("bot_chat_id"))
+                )
+                if not has_channel:
+                    checks.append({
+                        "level": "warning",
+                        "title": "未配置通知推送渠道",
+                        "detail": "流程含「推送通知」节点，但尚未在系统设置中配置 Telegram Bot / Bark / Webhook。",
+                    })
+            except Exception:
+                pass
+
+        has_error = any(c["level"] == "error" for c in checks)
+        return {
+            "ok": not has_error,
+            "checks": checks,
+        }
+
+    async def retry_failed_accounts(self, workflow_id: str) -> Dict[str, Any]:
+        """Start a new run targeting ONLY accounts that failed in the latest run."""
+        safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
+        wf = self.get_workflow(safe_id)
+        if not wf:
+            raise ValueError(f"工作流 {safe_id} 不存在")
+        if self.is_workflow_running(safe_id):
+            raise ValueError("该任务正在运行中，请等待完成或先停止后再重试")
+
+        failed_accounts: List[str] = []
+        active = self._active_runs.get(safe_id)
+        if active and active.get("account_results"):
+            failed_accounts = [
+                str(r["account_name"])
+                for r in active["account_results"]
+                if isinstance(r, dict) and r.get("status") == "failed" and r.get("account_name")
+            ]
+        if not failed_accounts:
+            history = self.get_history(safe_id, limit=1)
+            if history:
+                failed_accounts = [
+                    str(r["account_name"])
+                    for r in (history[0].get("account_results") or [])
+                    if isinstance(r, dict) and r.get("status") == "failed" and r.get("account_name")
+                ]
+
+        if not failed_accounts:
+            raise ValueError("最近一次运行没有失败的账号需要重跑")
+
+        return await self.start_workflow_run(safe_id, account_names=failed_accounts)
 
 
 _workflow_service: Optional[WorkflowService] = None

@@ -1676,3 +1676,221 @@ async def test_conversational_nl_edit_workflow_local_and_llm(tmp_path, monkeypat
     assert body3["workflow"]["trigger_mode"] == "range"
     assert body3["workflow"]["range_start"] == "08:15"
     assert [s["type"] for s in body3["workflow"]["steps"]] == ["click_button", "verify_group"]
+
+
+@pytest.mark.asyncio
+async def test_validate_health_retry_failed_daily_stats_and_scheduled_vars(tmp_path, monkeypatch):
+    from datetime import timedelta
+    from backend.api.routes import logs as logs_route_mod
+    from backend.api.routes import workflows as wf_route_mod
+    from backend.services import config as cfg_mod
+    from backend.services import push_notifications as push_mod
+    from backend.services import workflows as wf_mod
+
+    # 1. Isolate ConfigService & WorkflowService
+    cfg_service = cfg_mod.ConfigService()
+    cfg_dir = tmp_path / "cfg_iter2"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    cfg_service.workdir = cfg_dir
+    monkeypatch.setattr(cfg_mod, "_config_service", cfg_service)
+
+    wf_service = WorkflowService(ai_tools_factory=lambda: None)
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: (tmp_path / "wf_iter2"))
+    (tmp_path / "wf_iter2").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_service, "_discover_all_accounts", lambda: ["acc_ok", "acc_bad"])
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    async def _noop_sync():
+        return None
+
+    monkeypatch.setattr(wf_route_mod, "_sync_all_runtime", _noop_sync)
+
+    client, headers = _FakeAuthFixture.build_client()
+
+    # 2. Pre-flight health check: detects missing target + invalid regex + missing AI/push warnings
+    bad_wf = wf_service.create_workflow(
+        name="不完整任务",
+        category="scheduled",
+        trigger_mode="daily",
+        account_names=["acc_ok", "acc_missing"],
+        steps=[
+            {"type": "check_result", "extract_regex": r"\d+"},
+            {"type": "ai_reply", "prompt": "总结", "action": "push"},
+            {"type": "push_notify", "title": "T", "body": "{account}"},
+        ],
+    )
+    # Simulate a corrupted/hand-edited regex on disk so pre-flight catches it too
+    store_path = wf_service._store_path()
+    store_data = json.loads(store_path.read_text(encoding="utf-8"))
+    for wf_entry in store_data["workflows"]:
+        if wf_entry["id"] == bad_wf["id"]:
+            wf_entry["steps"][0]["extract_regex"] = "[unclosed("
+    store_path.write_text(json.dumps(store_data, ensure_ascii=False), encoding="utf-8")
+    val_bad = client.post(f"/api/workflows/{bad_wf['id']}/validate", headers=headers)
+    assert val_bad.status_code == 200
+    rep_bad = val_bad.json()
+    assert rep_bad["ok"] is False
+    levels = [c["level"] for c in rep_bad["checks"]]
+    titles = " | ".join(c["title"] for c in rep_bad["checks"])
+    assert "error" in levels
+    assert "warning" in levels
+    assert "缺少目标" in titles
+    assert "提取正则无效" in titles
+    assert "未配置 AI API Key" in titles
+    assert "未配置通知推送渠道" in titles
+
+    # Healthy workflow passes pre-flight with ok=True
+    good_wf = wf_service.create_workflow(
+        name="健康签到任务",
+        category="scheduled",
+        trigger_mode="daily",
+        account_names=["acc_ok"],
+        target_bots=["@healthy_bot"],
+        steps=[{"type": "send_message", "text": "/checkin"}],
+    )
+    val_good = client.post(f"/api/workflows/{good_wf['id']}/validate", headers=headers)
+    assert val_good.status_code == 200
+    assert val_good.json()["ok"] is True
+
+    # 3. Retry-failed endpoint: 400 when no failed accounts, retries ONLY failed accounts when present
+    no_fail = client.post(f"/api/workflows/{good_wf['id']}/run/retry-failed", headers=headers)
+    assert no_fail.status_code == 400
+
+    today_iso = datetime.now().strftime("%Y-%m-%dT09:00:00+00:00")
+    yesterday_iso = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%dT09:00:00+00:00")
+    # Save older run first, then latest run (today) so history[0] is today's run with acc_bad failed
+    wf_service._save_history_entry(
+        good_wf["id"],
+        {
+            "run_id": "run_yest",
+            "state": "finished",
+            "success": True,
+            "total_accounts": 1,
+            "success_count": 1,
+            "failed_count": 0,
+            "started_at": yesterday_iso,
+            "finished_at": yesterday_iso,
+            "account_results": [
+                {"account_name": "acc_ok", "status": "success", "steps_completed": 1, "steps_total": 1, "error": ""},
+            ],
+            "logs": ["[acc_ok] ok"],
+        },
+    )
+    wf_service._save_history_entry(
+        good_wf["id"],
+        {
+            "run_id": "run_prev",
+            "state": "finished",
+            "success": False,
+            "total_accounts": 2,
+            "success_count": 1,
+            "failed_count": 1,
+            "started_at": today_iso,
+            "finished_at": today_iso,
+            "account_results": [
+                {"account_name": "acc_ok", "status": "success", "steps_completed": 1, "steps_total": 1, "error": ""},
+                {"account_name": "acc_bad", "status": "failed", "steps_completed": 0, "steps_total": 1, "error": "timeout"},
+            ],
+            "logs": ["[acc_bad] timeout"],
+        },
+    )
+
+    retried_calls: list[tuple[str, list[str] | None]] = []
+
+    async def _fake_start_run(wf_id: str, account_names=None):
+        retried_calls.append((wf_id, account_names))
+        return {"workflow_id": wf_id, "run_id": "run_retry", "state": "running", "total_accounts": len(account_names or [])}
+
+    monkeypatch.setattr(wf_service, "start_workflow_run", _fake_start_run)
+    retry_res = client.post(f"/api/workflows/{good_wf['id']}/run/retry-failed", headers=headers)
+    assert retry_res.status_code == 200
+    assert retried_calls == [(good_wf["id"], ["acc_bad"])]
+
+    # 4. GET /api/logs/stats/daily?days=7 aggregates real workflow + sign-task counts accurately
+    class _EmptySignTaskSvc:
+        def get_filtered_history_logs(self, limit=1000):
+            return []
+
+    monkeypatch.setattr(logs_route_mod, "get_sign_task_service", lambda: _EmptySignTaskSvc())
+    stats_res = client.get("/api/logs/stats/daily?days=7", headers=headers)
+    assert stats_res.status_code == 200
+    daily = stats_res.json()
+    assert len(daily) == 7
+    by_date = {d["date"]: d for d in daily}
+    today_key = datetime.now().strftime("%Y-%m-%d")
+    yest_key = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+    assert by_date[today_key]["success"] == 1
+    assert by_date[today_key]["failed"] == 1
+    assert by_date[today_key]["total"] == 2
+    assert by_date[yest_key]["success"] == 1
+    assert by_date[yest_key]["failed"] == 0
+
+    # 5. Scheduled trigger_vars interpolation in push_notify & 2-arg AITools.get_reply fix in ai_reply
+    captured_pushes: list[dict[str, str]] = []
+
+    async def _cap_push(settings, *, title, body, url="", channel_override=None):
+        captured_pushes.append({"title": title, "body": body})
+        return True
+
+    monkeypatch.setattr(push_mod, "send_system_notification", _cap_push)
+
+    ai_calls: list[tuple[str, str]] = []
+
+    class _TwoArgAITools:
+        async def get_reply(self, prompt: str, query: str) -> str:
+            ai_calls.append((prompt, query))
+            return f"AI摘要:{query}"
+
+    wf_service._ai_tools_factory = lambda: _TwoArgAITools()
+
+    ctx = {
+        "account_name": "acc_ok",
+        "current_chat_id": 12345,
+        "current_bot_username": "healthy_bot",
+        "current_start_param": None,
+        "last_sent_msg_id": 0,
+        "last_callback_answer": "",
+        "extracted": "积分 128",
+        "trigger_vars": {
+            "account": "acc_ok",
+            "workflow": "健康签到任务",
+            "target": "@healthy_bot",
+            "chat_title": "HealthyBot",
+            "date": today_key,
+            "time": "09:00:00",
+            "last_reply": "签到成功，获得 128 积分",
+            "text": "签到成功，获得 128 积分",
+            "extracted": "积分 128",
+        },
+    }
+    step_logs: list[str] = []
+    await wf_service._execute_step(
+        client=SimpleNamespace(),
+        step={
+            "type": "push_notify",
+            "title": "{workflow} ({account})",
+            "body": "目标:{target} 结果:{extracted} 回复:{last_reply}",
+            "include_url": False,
+        },
+        ctx=ctx,
+        log_fn=step_logs.append,
+    )
+    assert len(captured_pushes) == 1
+    assert captured_pushes[0]["title"] == "健康签到任务 (acc_ok)"
+    assert "@healthy_bot" in captured_pushes[0]["body"]
+    assert "积分 128" in captured_pushes[0]["body"]
+
+    await wf_service._execute_step(
+        client=SimpleNamespace(),
+        step={
+            "type": "ai_reply",
+            "prompt": "提取重点",
+            "action": "push",
+        },
+        ctx=ctx,
+        log_fn=step_logs.append,
+    )
+    assert len(ai_calls) == 1
+    assert ai_calls[0][0] == "提取重点"
+    assert "签到成功" in ai_calls[0][1]
+    assert captured_pushes[-1]["body"].startswith("AI摘要:")

@@ -408,6 +408,35 @@ def test_monitor_rule(
     }
 
 
+@router.post("/{workflow_id}/validate")
+def validate_workflow_health(
+    workflow_id: str,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    try:
+        res = get_workflow_service().validate_workflow_health(workflow_id)
+        if not res:
+            raise HTTPException(status_code=404, detail="工作流不存在")
+        return res
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/{workflow_id}/run/retry-failed")
+async def retry_failed_workflow_accounts(
+    workflow_id: str,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    try:
+        return await get_workflow_service().retry_failed_accounts(workflow_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/{workflow_id}/run/start")
 async def start_workflow_run(
     workflow_id: str,

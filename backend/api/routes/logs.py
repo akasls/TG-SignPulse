@@ -56,6 +56,14 @@ class DeleteLogResponse(BaseModel):
     message: str
 
 
+class DailyLogStatItem(BaseModel):
+    date: str
+    label: str
+    success: int
+    failed: int
+    total: int
+
+
 def _normalize_date_filter(date: Optional[str]) -> Optional[datetime]:
     if not date:
         return None
@@ -287,3 +295,65 @@ def delete_task_log(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="TASK_LOG_NOT_FOUND")
 
     return DeleteLogResponse(success=True, message="Task log deleted")
+
+
+@router.get("/stats/daily", response_model=list[DailyLogStatItem])
+def get_daily_task_stats(
+    days: int = 7,
+    current_user: User = Depends(get_current_user),
+):
+    """Aggregate real daily success/failure counts across SignTasks and Workflows."""
+    del current_user
+    safe_days = max(3, min(int(days or 7), 30))
+    today = datetime.now().date()
+    buckets: dict[str, dict[str, int]] = {}
+    ordered_dates: list[str] = []
+    for offset in range(safe_days - 1, -1, -1):
+        d = today - timedelta(days=offset)
+        key = d.strftime("%Y-%m-%d")
+        ordered_dates.append(key)
+        buckets[key] = {"success": 0, "failed": 0}
+
+    all_entries: list[dict] = []
+    try:
+        all_entries.extend(
+            get_sign_task_service().get_filtered_history_logs(limit=1000) or []
+        )
+    except Exception:
+        pass
+    try:
+        from backend.services.workflows import get_workflow_service
+
+        all_entries.extend(
+            get_workflow_service().get_unified_history_logs(limit=1000) or []
+        )
+    except Exception:
+        pass
+
+    for item in all_entries:
+        raw_t = str(item.get("time") or "").strip()
+        if not raw_t:
+            continue
+        day_key = raw_t[:10]
+        if day_key not in buckets:
+            try:
+                parsed = datetime.fromisoformat(raw_t.replace("Z", "+00:00"))
+                day_key = parsed.astimezone().strftime("%Y-%m-%d")
+            except Exception:
+                continue
+        if day_key in buckets:
+            if bool(item.get("success", False)):
+                buckets[day_key]["success"] += 1
+            else:
+                buckets[day_key]["failed"] += 1
+
+    return [
+        DailyLogStatItem(
+            date=d_key,
+            label=d_key[5:],
+            success=buckets[d_key]["success"],
+            failed=buckets[d_key]["failed"],
+            total=buckets[d_key]["success"] + buckets[d_key]["failed"],
+        )
+        for d_key in ordered_dates
+    ]

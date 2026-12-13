@@ -806,6 +806,17 @@ export const deleteTaskHistoryLog = (
   );
 };
 
+export interface DailyLogStatItem {
+  date: string;
+  label: string;
+  success: number;
+  failed: number;
+  total: number;
+}
+
+export const getDailyTaskStats = (token: string, days: number = 7) =>
+  request<DailyLogStatItem[]>(`/logs/stats/daily?days=${encodeURIComponent(String(days))}`, {}, token);
+
 // ============ 签到任务管理 ============
 
 export interface SignTaskChat {
@@ -1398,6 +1409,31 @@ export const nlEditWorkflow = (
       method: "POST",
       body: JSON.stringify(payload),
     },
+    token
+  );
+
+export interface WorkflowHealthCheckItem {
+  level: "ok" | "warning" | "error";
+  title: string;
+  detail: string;
+}
+
+export interface WorkflowHealthReport {
+  ok: boolean;
+  checks: WorkflowHealthCheckItem[];
+}
+
+export const validateWorkflowHealth = (token: string, workflowId: string) =>
+  request<WorkflowHealthReport>(
+    `/workflows/${encodeURIComponent(workflowId)}/validate`,
+    { method: "POST" },
+    token
+  );
+
+export const retryFailedWorkflowAccounts = (token: string, workflowId: string) =>
+  request<WorkflowRunStatus>(
+    `/workflows/${encodeURIComponent(workflowId)}/run/retry-failed`,
+    { method: "POST" },
     token
   );
 

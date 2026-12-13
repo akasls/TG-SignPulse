@@ -78,7 +78,13 @@ const importForm = ref({
 const showExportModal = ref(false)
 const exportedSession = ref<{ account_name: string; session_string: string } | null>(null)
 
+let avatarAbortController: AbortController | null = null
+
 const revokeAvatarUrls = () => {
+  if (avatarAbortController) {
+    avatarAbortController.abort()
+    avatarAbortController = null
+  }
   for (const acc of accounts.value) {
     if (acc.avatarUrl) {
       URL.revokeObjectURL(acc.avatarUrl)
@@ -94,6 +100,8 @@ const loadAccounts = async () => {
   try {
     const res = await listAccounts(token)
     revokeAvatarUrls()
+    avatarAbortController = new AbortController()
+    const signal = avatarAbortController.signal
     accounts.value = res.accounts.map((acc) => {
       let uiStatus = 'active'
       let message = ''
@@ -124,7 +132,7 @@ const loadAccounts = async () => {
       }
     })
     for (const acc of accounts.value) {
-      loadAvatar(acc)
+      loadAvatar(acc, signal)
     }
   } catch (e) {
     console.error('Failed to fetch accounts', e)
@@ -133,15 +141,16 @@ const loadAccounts = async () => {
   }
 }
 
-const loadAvatar = async (acc: any) => {
+const loadAvatar = async (acc: any, signal?: AbortSignal) => {
   const token = localStorage.getItem('tg-signer-token') || ''
   try {
     const res = await fetch(`/api/accounts/${encodeURIComponent(acc.name)}/avatar`, {
       headers: { Authorization: `Bearer ${token}` },
+      signal,
     })
     if (res.status === 200) {
       const blob = await res.blob()
-      if (blob.size > 0) {
+      if (!signal?.aborted && blob.size > 0) {
         acc.avatarUrl = URL.createObjectURL(blob)
       }
     }
@@ -502,31 +511,31 @@ const goTasks = (name: string) => {
     <Modal :isOpen="showImportModal" @close="showImportModal = false" :title="locale === 'zh' ? '导入 Session String' : 'Import Session String'">
       <div class="space-y-4">
         <div class="space-y-1.5">
-          <label class="text-xs text-gray-500 block">{{ locale === 'zh' ? '账号名称' : 'Account Name' }}</label>
-          <input v-model="importForm.account_name" type="text" placeholder="my_account" class="w-full px-3 py-2 text-sm bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400" />
+          <label class="text-xs text-[var(--tg-muted)] block">{{ locale === 'zh' ? '账号名称' : 'Account Name' }}</label>
+          <input v-model="importForm.account_name" type="text" placeholder="my_account" class="w-full px-3 py-2 rounded-xl text-sm bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]" />
         </div>
         <div class="space-y-1.5">
-          <label class="text-xs text-gray-500 block">Pyrogram Session String</label>
-          <textarea v-model="importForm.session_string" rows="4" placeholder="1BQA..." class="w-full px-3 py-2 text-xs font-mono bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400 break-all"></textarea>
+          <label class="text-xs text-[var(--tg-muted)] block">Pyrogram Session String</label>
+          <textarea v-model="importForm.session_string" rows="4" placeholder="1BQA..." class="w-full px-3 py-2 rounded-xl text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc] break-all"></textarea>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div class="space-y-1.5">
-            <label class="text-xs text-gray-500 block">{{ locale === 'zh' ? '备注（选填）' : 'Remark (Optional)' }}</label>
-            <input v-model="importForm.remark" type="text" class="w-full px-3 py-2 text-xs bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400" />
+            <label class="text-xs text-[var(--tg-muted)] block">{{ locale === 'zh' ? '备注（选填）' : 'Remark (Optional)' }}</label>
+            <input v-model="importForm.remark" type="text" class="w-full px-3 py-2 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]" />
           </div>
           <div class="space-y-1.5">
-            <label class="text-xs text-gray-500 block">{{ locale === 'zh' ? '独立代理（选填）' : 'Proxy (Optional)' }}</label>
-            <input v-model="importForm.proxy" type="text" placeholder="socks5://127.0.0.1:1080" class="w-full px-3 py-2 text-xs font-mono bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400" />
+            <label class="text-xs text-[var(--tg-muted)] block">{{ locale === 'zh' ? '独立代理（选填）' : 'Proxy (Optional)' }}</label>
+            <input v-model="importForm.proxy" type="text" placeholder="socks5://127.0.0.1:1080" class="w-full px-3 py-2 rounded-xl text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]" />
           </div>
         </div>
-        <label class="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400 cursor-pointer">
-          <input type="checkbox" v-model="importForm.overwrite" class="accent-gray-900 dark:accent-gray-100" />
+        <label class="flex items-center gap-2 text-xs text-[var(--tg-muted)] cursor-pointer">
+          <input type="checkbox" v-model="importForm.overwrite" class="accent-[#0088cc]" />
           <span>{{ locale === 'zh' ? '同名账号已存在时覆盖' : 'Overwrite if account exists' }}</span>
         </label>
       </div>
       <template #footer>
-        <button @click="showImportModal = false" class="px-4 py-2 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-gray-100">{{ t('common.cancel') }}</button>
-        <button @click="handleImportSession" :disabled="importLoading" class="px-4 py-2 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white disabled:opacity-50">
+        <button @click="showImportModal = false" class="px-4 py-2 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)]">{{ t('common.cancel') }}</button>
+        <button @click="handleImportSession" :disabled="importLoading" class="px-4 py-2 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">
           {{ importLoading ? (locale === 'zh' ? '导入中...' : 'Importing...') : (locale === 'zh' ? '确认导入' : 'Import') }}
         </button>
       </template>
@@ -535,14 +544,14 @@ const goTasks = (name: string) => {
     <!-- Export Session String Modal -->
     <Modal :isOpen="showExportModal" @close="showExportModal = false" :title="`${exportedSession?.account_name || ''} · Session String`">
       <div v-if="exportedSession" class="space-y-3">
-        <p class="text-xs text-gray-500">
+        <p class="text-xs text-[var(--tg-muted)]">
           {{ locale === 'zh' ? '请妥善保管该 Session String，持有它即可直接登录对应 Telegram 账号。' : 'Keep this Session String secret. Anyone with it can access this Telegram account.' }}
         </p>
-        <textarea readonly :value="exportedSession.session_string" rows="5" class="w-full p-2.5 text-xs font-mono bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 break-all outline-none"></textarea>
+        <textarea readonly :value="exportedSession.session_string" rows="5" class="w-full p-2.5 rounded-xl text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] break-all outline-none"></textarea>
       </div>
       <template #footer>
-        <button @click="showExportModal = false" class="px-4 py-2 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-gray-100">{{ t('common.close') }}</button>
-        <button @click="copyExportedSession" class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white">
+        <button @click="showExportModal = false" class="px-4 py-2 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)]">{{ t('common.close') }}</button>
+        <button @click="copyExportedSession" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium tg-accent-btn">
           <Copy class="w-3.5 h-3.5" />
           <span>{{ locale === 'zh' ? '复制' : 'Copy' }}</span>
         </button>

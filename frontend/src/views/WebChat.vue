@@ -43,9 +43,13 @@ import {
   Workflow,
   Circle,
   Square,
+  CheckCircle2,
+  Plus,
 } from 'lucide-vue-next'
 import {
   listAccounts,
+  listWorkflows,
+  updateWorkflow,
   getGlobalSettings,
   listWebChatFolders,
   listWebChatDialogs,
@@ -270,6 +274,116 @@ const clearRecording = () => {
   recordedSteps.value = []
   recordedTarget.value = activeDialog.value ? getDialogTargetToken(activeDialog.value) : ''
   recordedLastTarget.value = recordedTarget.value
+}
+
+const removeRecordedStep = (idx: number) => {
+  if (idx < 0 || idx >= recordedSteps.value.length) return
+  recordedSteps.value.splice(idx, 1)
+}
+
+const describeRecordedStep = (s: WorkflowStep) => {
+  if (s.type === 'send_message') return `发:${(s.text || '').slice(0, 12)}`
+  if (s.type === 'click_button') return `点:${(s.button_text || '').slice(0, 12)}`
+  if (s.type === 'check_result') return `验:${(s.success_keywords || '结果').slice(0, 10)}`
+  if (s.type === 'switch_target') return `切:${(s.target || '').slice(0, 12)}`
+  return s.type
+}
+
+const recordCheckResultFromMessage = (msg: WebChatMessage) => {
+  const txt = (msg.text || '').trim()
+  if (!txt) return
+  const lines = txt.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  const firstLine = (lines[0] || txt).slice(0, 20)
+  const commonSuccess = ['签到成功', '成功', '已签到', '领取成功', '打卡成功', '获得', '积分', '余额']
+  const matchedKw = commonSuccess.find((kw) => txt.includes(kw))
+  const successKeywords = matchedKw ? `${matchedKw}, 成功, 已签到` : `${firstLine}, 成功`
+  let extractRegex = ''
+  if (/(?:积分|金币|余额|流量|天数|经验|点数|GB|MB|USDT|元)/.test(txt)) {
+    extractRegex = '(\\d+(?:\\.\\d+)?)\\s*(?:积分|金币|余额|分|GB|MB|天|元|USDT)'
+  }
+  recordActionStep({
+    id: `rec_chk_${Date.now().toString(36)}`,
+    type: 'check_result',
+    enabled: true,
+    target: '',
+    success_keywords: successKeywords,
+    failure_keywords: '失败, 错误, 上限, 冷却',
+    extract_regex: extractRegex,
+    wait_timeout: 8,
+  })
+  toast.success(locale.value === 'zh' ? '已录为结果验证步骤' : 'Recorded result check step')
+}
+
+const showAppendWfModal = ref(false)
+const existingWorkflows = ref<WorkflowItem[]>([])
+const loadingExistingWfs = ref(false)
+const appendingWfId = ref('')
+
+const openAppendToWorkflowModal = async () => {
+  if (recordedSteps.value.length === 0) {
+    toast.info(locale.value === 'zh' ? '请先录制至少一个步骤' : 'Record at least one step first')
+    return
+  }
+  showAppendWfModal.value = true
+  loadingExistingWfs.value = true
+  const token = localStorage.getItem('tg-signer-token') || ''
+  try {
+    const res = await listWorkflows(token)
+    existingWorkflows.value = Array.isArray(res) ? res : []
+  } catch (e: any) {
+    toast.error(e?.message || '加载已有任务失败')
+  } finally {
+    loadingExistingWfs.value = false
+  }
+}
+
+const submitAppendToExistingWorkflow = async (wf: WorkflowItem) => {
+  if (appendingWfId.value) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  appendingWfId.value = wf.id
+  try {
+    const stepsToAppend = [...recordedSteps.value]
+    const existingTargets = Array.isArray(wf.target_bots) && wf.target_bots.length
+      ? wf.target_bots
+      : wf.target_bot ? [wf.target_bot] : []
+    const firstRecTarget = recordedTarget.value.trim()
+    if (
+      firstRecTarget &&
+      existingTargets.length > 0 &&
+      !existingTargets.some((t) => t.toLowerCase() === firstRecTarget.toLowerCase()) &&
+      stepsToAppend[0]?.type !== 'switch_target'
+    ) {
+      stepsToAppend.unshift({
+        id: `rec_sw_${Date.now().toString(36)}`,
+        type: 'switch_target',
+        enabled: true,
+        target: firstRecTarget,
+        auto_start: false,
+        wait_reply_seconds: 2,
+      })
+    }
+    const existingSteps = [...(wf.steps || [])]
+    const nextSteps = [...existingSteps, ...stepsToAppend]
+    const nextEdges = [...(wf.edges || [])]
+    let prevId = existingSteps.length > 0 ? existingSteps[existingSteps.length - 1].id : 'trigger'
+    for (const s of stepsToAppend) {
+      nextEdges.push({ id: `e_${prevId}_${s.id}`, source: prevId, target: s.id })
+      prevId = s.id
+    }
+    await updateWorkflow(token, wf.id, { steps: nextSteps, edges: nextEdges })
+    toast.success(
+      locale.value === 'zh'
+        ? `已将 ${stepsToAppend.length} 个步骤追加到「${wf.name}」`
+        : `Appended ${stepsToAppend.length} steps to "${wf.name}"`
+    )
+    showAppendWfModal.value = false
+    isRecordingWorkflow.value = false
+    recordedSteps.value = []
+  } catch (e: any) {
+    toast.error(e?.message || '追加步骤失败')
+  } finally {
+    appendingWfId.value = ''
+  }
 }
 
 const finishRecordingToWorkflow = () => {
@@ -1546,7 +1660,7 @@ onUnmounted(() => {
         <button
           type="button"
           @click="router.push('/settings')"
-          class="inline-flex items-center gap-1 h-8 px-2 text-xs border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 hover:border-gray-400 transition-colors"
+          class="inline-flex items-center gap-1 h-8 px-2 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
           :title="t('chat.openSettings')"
         >
           <Settings class="w-3.5 h-3.5" />
@@ -1556,11 +1670,11 @@ onUnmounted(() => {
           v-if="connected"
           type="button"
           @click="autoPollEnabled = !autoPollEnabled"
-          class="inline-flex items-center gap-1 h-8 px-2 text-xs border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-300 hover:border-gray-400 transition-colors"
+          class="inline-flex items-center gap-1 h-8 px-2.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
           :title="autoPollEnabled ? t('chat.autoPollOn') : t('chat.autoPollOff')"
         >
           <Pause v-if="autoPollEnabled" class="w-3 h-3 text-emerald-500" />
-          <Play v-else class="w-3 h-3 text-gray-400" />
+          <Play v-else class="w-3 h-3 text-[var(--tg-muted)]" />
           <span class="hidden sm:inline">{{ autoPollEnabled ? t('chat.autoPollOn') : t('chat.autoPollOff') }}</span>
         </button>
 
@@ -1568,7 +1682,7 @@ onUnmounted(() => {
           type="button"
           @click="connected ? loadDialogsForTab(activeTab, true) : connectAndRefresh()"
           :disabled="!selectedAccount || loadingDialogs"
-          class="inline-flex items-center gap-1 h-8 px-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 hover:border-gray-400 transition-colors disabled:opacity-40"
+          class="inline-flex items-center gap-1 h-8 px-2.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors disabled:opacity-40"
         >
           <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': loadingDialogs }" />
           <span class="hidden sm:inline">{{ t('chat.refresh') }}</span>
@@ -1578,7 +1692,7 @@ onUnmounted(() => {
           v-if="connected"
           type="button"
           @click="handleDisconnect(false)"
-          class="inline-flex items-center gap-1 h-8 px-2.5 text-xs border border-rose-200 dark:border-rose-900/60 bg-white dark:bg-gray-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
+          class="inline-flex items-center gap-1 h-8 px-2.5 rounded-xl text-xs border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 transition-colors"
         >
           <Power class="w-3.5 h-3.5" />
           <span class="hidden sm:inline">{{ t('chat.disconnect') }}</span>
@@ -1591,14 +1705,32 @@ onUnmounted(() => {
       v-if="isRecordingWorkflow"
       class="px-3 sm:px-4 py-2 border-b border-rose-500/25 bg-rose-500/8 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
     >
-      <div class="flex items-center gap-2 min-w-0">
+      <div class="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
         <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0"></span>
         <span class="font-medium text-rose-700 dark:text-rose-300 shrink-0">
-          {{ locale === 'zh' ? `步骤录制中（已录 ${recordedSteps.length} 步）` : `Recording (${recordedSteps.length} steps)` }}
+          {{ locale === 'zh' ? `录制中 (${recordedSteps.length}步)` : `Rec (${recordedSteps.length})` }}
         </span>
-        <span class="text-[11px] text-[var(--tg-muted)] truncate hidden sm:inline">
-          {{ recordedSteps.length === 0 ? (locale === 'zh' ? '请像平时一样发送消息或点击机器人按钮，切换会话将自动插入切换目标节点' : 'Send messages or click buttons; switching chats inserts switch_target') : recordedSteps.map(s => s.type === 'send_message' ? `发:${s.text}` : s.type === 'click_button' ? `点:${s.button_text}` : `切:${s.target}`).join(' → ') }}
+        <span v-if="recordedSteps.length === 0" class="text-[11px] text-[var(--tg-muted)] truncate">
+          {{ locale === 'zh' ? '发消息、点按钮，或点机器人回复下方「+ 录为结果验证」' : 'Send messages, click buttons, or capture bot replies' }}
         </span>
+        <div v-else class="flex flex-wrap items-center gap-1">
+          <span
+            v-for="(st, sIdx) in recordedSteps"
+            :key="st.id || sIdx"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)]"
+          >
+            <span class="font-mono text-[10px] text-[#0088cc] dark:text-[#5eb5f7]">{{ sIdx + 1 }}</span>
+            <span>{{ describeRecordedStep(st) }}</span>
+            <button
+              type="button"
+              @click="removeRecordedStep(sIdx)"
+              class="text-[var(--tg-muted)] hover:text-rose-500 transition-colors"
+              :title="locale === 'zh' ? '移除此步' : 'Remove step'"
+            >
+              <X class="w-3 h-3" />
+            </button>
+          </span>
+        </div>
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
         <button
@@ -1610,13 +1742,22 @@ onUnmounted(() => {
           {{ locale === 'zh' ? '清空' : 'Clear' }}
         </button>
         <button
+          v-if="recordedSteps.length > 0"
+          type="button"
+          @click="openAppendToWorkflowModal"
+          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc]"
+        >
+          <Plus class="w-3 h-3 text-[#0088cc] dark:text-[#5eb5f7]" />
+          <span>{{ locale === 'zh' ? '追加到已有任务' : 'Append' }}</span>
+        </button>
+        <button
           type="button"
           @click="finishRecordingToWorkflow"
           :disabled="recordedSteps.length === 0"
           class="inline-flex items-center gap-1 px-3 py-1 rounded-lg text-[11px] font-medium tg-accent-btn disabled:opacity-40"
         >
           <Workflow class="w-3 h-3" />
-          <span>{{ locale === 'zh' ? '完成并生成任务' : 'Finish & Build Task' }}</span>
+          <span>{{ locale === 'zh' ? '生成新任务' : 'Build Task' }}</span>
         </button>
       </div>
     </div>
@@ -2196,6 +2337,18 @@ onUnmounted(() => {
                     </button>
                   </div>
                 </div>
+
+                <!-- Capture Bot Reply as check_result while Recording -->
+                <div v-if="isRecordingWorkflow && !msg.is_outgoing && msg.text" class="flex items-center gap-1.5 pt-0.5">
+                  <button
+                    type="button"
+                    @click="recordCheckResultFromMessage(msg)"
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-[var(--tg-surface)] border border-emerald-500/35 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 transition-colors"
+                  >
+                    <CheckCircle2 class="w-3 h-3" />
+                    <span>{{ locale === 'zh' ? '+ 录为结果验证' : '+ Record Check' }}</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -2451,6 +2604,45 @@ onUnmounted(() => {
           </div>
           <div class="text-xs text-gray-600 dark:text-gray-400 truncate">{{ item.text || `[${item.media_type}]` }}</div>
         </button>
+      </div>
+    </Modal>
+
+    <!-- Append Recorded Steps to Existing Workflow Modal -->
+    <Modal
+      :isOpen="showAppendWfModal"
+      @close="showAppendWfModal = false"
+      :title="locale === 'zh' ? '追加录制步骤到已有任务' : 'Append Recorded Steps to Workflow'"
+      maxWidthClass="max-w-md"
+    >
+      <div class="space-y-3">
+        <p class="text-xs text-[var(--tg-muted)]">
+          {{ locale === 'zh' ? `选择一个现有任务，将当前录制的 ${recordedSteps.length} 个步骤直接接到流程末尾：` : `Pick an existing workflow to append ${recordedSteps.length} steps:` }}
+        </p>
+        <div v-if="loadingExistingWfs" class="py-8 flex items-center justify-center">
+          <Loader2 class="w-5 h-5 animate-spin text-[var(--tg-muted)]" />
+        </div>
+        <div v-else-if="existingWorkflows.length === 0" class="py-6 text-center text-xs text-[var(--tg-muted)]">
+          {{ locale === 'zh' ? '暂无已有任务，请直接点「生成新任务」' : 'No existing workflows found' }}
+        </div>
+        <div v-else class="max-h-72 overflow-y-auto space-y-1.5">
+          <button
+            v-for="wf in existingWorkflows"
+            :key="wf.id"
+            type="button"
+            :disabled="Boolean(appendingWfId)"
+            @click="submitAppendToExistingWorkflow(wf)"
+            class="w-full text-left px-3 py-2.5 rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)]/60 hover:border-[#0088cc] transition-colors flex items-center justify-between gap-2 disabled:opacity-50"
+          >
+            <div class="min-w-0">
+              <div class="text-xs font-semibold text-[var(--tg-text)] truncate">{{ wf.name }}</div>
+              <div class="text-[11px] text-[var(--tg-muted)] font-mono truncate">
+                {{ wf.target_bot || (wf.target_bots && wf.target_bots[0]) || wf.trigger_mode }} · {{ wf.steps?.length || 0 }} 步
+              </div>
+            </div>
+            <Loader2 v-if="appendingWfId === wf.id" class="w-4 h-4 animate-spin text-[#0088cc] shrink-0" />
+            <Plus v-else class="w-4 h-4 text-[#0088cc] shrink-0" />
+          </button>
+        </div>
       </div>
     </Modal>
   </div>

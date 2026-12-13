@@ -79,38 +79,38 @@ const handleSave = async () => {
 <template>
   <Modal :isOpen="isOpen" @close="$emit('close')" :title="t('editAccount.title')">
     <div class="space-y-4">
-      <div v-if="error" class="text-xs text-rose-600 dark:text-rose-500 bg-rose-50 dark:bg-rose-500/10 p-2 border border-rose-200 dark:border-transparent">
+      <div v-if="error" class="text-xs text-rose-600 dark:text-rose-400 bg-rose-500/10 p-2.5 rounded-xl border border-rose-500/25">
         {{ error }}
       </div>
 
       <div class="space-y-1.5">
-        <label class="text-xs text-gray-500 block">{{ t('editAccount.nameLabel') }}</label>
+        <label class="text-xs text-[var(--tg-muted)] block">{{ t('editAccount.nameLabel') }}</label>
         <input 
           v-model="form.new_account_name"
           type="text" 
           :placeholder="t('editAccount.namePlaceholder')"
-          class="w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-gray-50 dark:focus:bg-gray-800"
+          class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]"
         >
       </div>
 
       <div class="space-y-1.5">
-        <label class="text-xs text-gray-500 block">{{ t('editAccount.remarkLabel') }}</label>
+        <label class="text-xs text-[var(--tg-muted)] block">{{ t('editAccount.remarkLabel') }}</label>
         <input 
           v-model="form.remark"
           type="text" 
           :placeholder="t('editAccount.remarkPlaceholder')"
-          class="w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-gray-50 dark:focus:bg-gray-800"
+          class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]"
         >
       </div>
 
       <div class="space-y-1.5">
         <div class="flex items-center justify-between gap-2">
-          <label class="text-xs text-gray-500 block">{{ t('editAccount.proxyLabel') }}</label>
+          <label class="text-xs text-[var(--tg-muted)] block">{{ t('editAccount.proxyLabel') }}</label>
           <button
             type="button"
             @click="handleTestProxy"
             :disabled="testingProxy || !form.proxy.trim()"
-            class="px-2 py-0.5 text-[11px] border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-gray-500 disabled:opacity-40"
+            class="px-2.5 py-0.5 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[#0088cc] dark:text-[#5eb5f7] hover:border-[#0088cc] disabled:opacity-40"
           >
             {{ testingProxy ? (locale === 'zh' ? '测试中...' : 'Testing...') : (locale === 'zh' ? '测试连通性' : 'Test Proxy') }}
           </button>
@@ -119,7 +119,7 @@ const handleSave = async () => {
           v-model="form.proxy"
           type="text" 
           placeholder="socks5://..."
-          class="w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-gray-50 dark:focus:bg-gray-800"
+          class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-[#0088cc]"
         >
       </div>
     </div>
@@ -128,21 +128,21 @@ const handleSave = async () => {
       <div class="flex-1">
         <button 
           @click="$emit('relogin', account?.name)"
-          class="px-4 py-2 text-sm text-rose-600 hover:bg-rose-50 dark:text-rose-500 dark:hover:bg-rose-500/10 transition-colors border border-rose-200 dark:border-rose-500/30"
+          class="px-3.5 py-2 rounded-xl text-sm text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors border border-rose-500/30"
         >
           {{ t('editAccount.relogin') }}
         </button>
       </div>
       <button 
         @click="$emit('close')"
-        class="px-4 py-2 text-sm text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 transition-colors"
+        class="px-4 py-2 rounded-xl text-sm text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
       >
         {{ t('editAccount.cancel') }}
       </button>
       <button 
         @click="handleSave"
         :disabled="loading"
-        class="px-4 py-2 text-sm bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors disabled:opacity-50"
+        class="px-4 py-2 rounded-xl text-sm font-medium tg-accent-btn disabled:opacity-50"
       >
         {{ loading ? t('editAccount.saving') : t('editAccount.saveChanges') }}
       </button>

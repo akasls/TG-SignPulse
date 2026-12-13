@@ -314,10 +314,10 @@ const jumpToRoute = (path?: string) => {
   >
     <template #header-extra>
       <div class="flex items-center gap-2">
-        <span v-if="isRunning" class="flex items-center gap-1.5 text-xs text-blue-600 dark:text-blue-400">
+        <span v-if="isRunning" class="flex items-center gap-1.5 text-xs text-[#0088cc] dark:text-[#5eb5f7]">
           <span class="relative flex h-2 w-2">
-            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-500 opacity-75"></span>
-            <span class="relative inline-flex rounded-full h-2 w-2 bg-blue-500"></span>
+            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#0088cc] opacity-75"></span>
+            <span class="relative inline-flex rounded-full h-2 w-2 bg-[#0088cc]"></span>
           </span>
           {{ t('workflows.running') }} ({{ successCount + failedCount }}/{{ totalAccounts }})
         </span>
@@ -326,7 +326,7 @@ const jumpToRoute = (path?: string) => {
           type="button"
           @click="handleStop"
           :disabled="stopping"
-          class="inline-flex items-center gap-1 px-2 py-1 text-xs text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800/60 hover:bg-rose-50 dark:hover:bg-rose-900/20 transition-colors disabled:opacity-50"
+          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs text-rose-600 dark:text-rose-400 border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 transition-colors disabled:opacity-50"
         >
           <Square class="w-3 h-3" />
           {{ t('workflows.stop') }}
@@ -335,7 +335,7 @@ const jumpToRoute = (path?: string) => {
           type="button"
           @click="loadHistory"
           :disabled="loadingHistory"
-          class="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 transition-colors disabled:opacity-50"
+          class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-50"
         >
           <RefreshCw class="w-4 h-4" :class="{ 'animate-spin': loadingHistory }" />
         </button>
@@ -345,17 +345,17 @@ const jumpToRoute = (path?: string) => {
     <div class="space-y-4 min-h-[360px]">
       <!-- Live Per-Account Progress -->
       <div v-if="accountResults.length > 0" class="space-y-2">
-        <div class="text-xs font-medium text-gray-500">{{ t('workflows.progress') }}</div>
+        <div class="text-xs font-medium text-[var(--tg-muted)]">{{ t('workflows.progress') }}</div>
         <div class="flex flex-wrap gap-2">
           <div
             v-for="item in accountResults"
             :key="item.account_name"
-            class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs border"
+            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs border"
             :class="{
-              'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:border-emerald-800/50': item.status === 'success',
-              'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-900/30 dark:text-rose-300 dark:border-rose-800/50': item.status === 'failed',
-              'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/30 dark:text-blue-300 dark:border-blue-800/50': item.status === 'running',
-              'bg-gray-50 text-gray-500 border-gray-200 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-700': item.status === 'pending' || item.status === 'cancelled',
+              'bg-emerald-500/10 text-emerald-700 border-emerald-500/25 dark:text-emerald-300': item.status === 'success',
+              'bg-rose-500/10 text-rose-700 border-rose-500/25 dark:text-rose-300': item.status === 'failed',
+              'bg-[#e5f3fb] text-[#0077b5] border-[#0088cc]/30 dark:bg-[#2b5278]/60 dark:text-[#7dd3fc]': item.status === 'running',
+              'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)]': item.status === 'pending' || item.status === 'cancelled',
             }"
             :title="item.error || ''"
           >
@@ -372,20 +372,20 @@ const jumpToRoute = (path?: string) => {
       <!-- Live Failure Diagnosis Guide -->
       <div
         v-if="liveDiagnosis"
-        class="p-3 bg-gray-50 dark:bg-gray-950 border border-rose-200 dark:border-rose-800/60 flex items-start justify-between gap-3"
+        class="p-3 rounded-2xl bg-[var(--tg-subtle)] border border-rose-500/30 flex items-start justify-between gap-3"
       >
         <div class="flex items-start gap-2 min-w-0">
           <AlertCircle class="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
           <div class="space-y-0.5 min-w-0">
-            <div class="text-xs font-medium text-gray-900 dark:text-gray-100">{{ liveDiagnosis.summary }}</div>
-            <div class="text-[11px] text-gray-600 dark:text-gray-400 leading-relaxed">{{ liveDiagnosis.advice }}</div>
+            <div class="text-xs font-medium text-[var(--tg-text)]">{{ liveDiagnosis.summary }}</div>
+            <div class="text-[11px] text-[var(--tg-muted)] leading-relaxed">{{ liveDiagnosis.advice }}</div>
           </div>
         </div>
         <button
           v-if="liveDiagnosis.route"
           type="button"
           @click="jumpToRoute(liveDiagnosis.route)"
-          class="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-200 hover:border-gray-500 shrink-0"
+          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc] shrink-0"
         >
           <span>{{ liveDiagnosis.routeLabel }}</span>
           <ArrowUpRight class="w-3 h-3" />
@@ -394,13 +394,13 @@ const jumpToRoute = (path?: string) => {
 
       <!-- Realtime Terminal -->
       <div v-if="realtimeLogs.length > 0 || isRunning">
-        <div class="text-xs font-medium text-gray-500 mb-1.5">{{ t('workflows.realtimeLogs') }}</div>
+        <div class="text-xs font-medium text-[var(--tg-muted)] mb-1.5">{{ t('workflows.realtimeLogs') }}</div>
         <div
           ref="logContainer"
-          class="p-3 bg-gray-950 text-emerald-400 border border-gray-800 text-xs font-mono whitespace-pre-wrap break-all max-h-64 overflow-y-auto"
+          class="p-3 rounded-2xl bg-[#0e1621] text-emerald-300 border border-[#243447] text-xs font-mono whitespace-pre-wrap break-all max-h-64 overflow-y-auto"
         >
           <div v-for="(line, i) in realtimeLogs" :key="i" class="leading-relaxed">{{ line }}</div>
-          <div v-if="isRunning && realtimeLogs.length === 0" class="text-gray-500 flex items-center gap-2">
+          <div v-if="isRunning && realtimeLogs.length === 0" class="text-slate-400 flex items-center gap-2">
             <Loader2 class="w-3 h-3 animate-spin" /> {{ t('workflows.waitingOutput') }}
           </div>
         </div>
@@ -408,28 +408,28 @@ const jumpToRoute = (path?: string) => {
 
       <!-- History -->
       <div class="space-y-2.5">
-        <div class="text-xs font-medium text-gray-500">{{ t('workflows.history') }}</div>
+        <div class="text-xs font-medium text-[var(--tg-muted)]">{{ t('workflows.history') }}</div>
         <div v-if="loadingHistory && history.length === 0" class="flex items-center justify-center py-10">
-          <Loader2 class="w-5 h-5 animate-spin text-gray-400" />
+          <Loader2 class="w-5 h-5 animate-spin text-[var(--tg-muted)]" />
         </div>
-        <div v-else-if="history.length === 0 && !isRunning" class="text-center py-10 text-xs text-gray-400">
+        <div v-else-if="history.length === 0 && !isRunning" class="text-center py-10 text-xs text-[var(--tg-muted)]">
           {{ t('workflows.noHistory') }}
         </div>
         <div
           v-for="item in history"
           :key="item.run_id"
-          class="p-3 bg-gray-50 dark:bg-gray-950/60 border border-gray-200 dark:border-gray-800/60 space-y-2"
+          class="p-3.5 rounded-2xl bg-[var(--tg-subtle)]/70 border border-[var(--tg-border)] space-y-2"
         >
           <div class="flex items-center justify-between gap-2 text-xs">
             <div class="flex items-center gap-2">
               <span
-                class="px-2 py-0.5 border text-[11px]"
+                class="px-2 py-0.5 rounded-full border text-[11px]"
                 :class="
                   item.state === 'cancelled'
-                    ? 'bg-gray-100 text-gray-600 border-gray-200 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-700'
+                    ? 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border-[var(--tg-border)]'
                     : item.success
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-400 dark:border-emerald-800/50'
-                      : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-900/30 dark:text-rose-400 dark:border-rose-800/50'
+                      ? 'bg-emerald-500/10 text-emerald-700 border-emerald-500/25 dark:text-emerald-300'
+                      : 'bg-rose-500/10 text-rose-600 border-rose-500/25 dark:text-rose-300'
                 "
               >
                 {{
@@ -441,9 +441,9 @@ const jumpToRoute = (path?: string) => {
                 }}
                 {{ item.success_count }}/{{ item.total_accounts }}
               </span>
-              <span class="font-mono text-[11px] text-gray-400">#{{ item.run_id }}</span>
+              <span class="font-mono text-[11px] text-[var(--tg-muted)]">#{{ item.run_id }}</span>
             </div>
-            <span class="text-[11px] text-gray-500 font-mono">{{ formatDate(item.started_at) }}</span>
+            <span class="text-[11px] text-[var(--tg-muted)] font-mono">{{ formatDate(item.started_at) }}</span>
           </div>
 
           <!-- Account outcomes -->
@@ -451,11 +451,11 @@ const jumpToRoute = (path?: string) => {
             <span
               v-for="acc in item.account_results"
               :key="acc.account_name"
-              class="px-2 py-0.5 text-[11px] font-mono border"
+              class="px-2 py-0.5 rounded-lg text-[11px] font-mono border"
               :class="
                 acc.status === 'success'
-                  ? 'bg-emerald-50/70 text-emerald-700 border-emerald-200/80 dark:bg-emerald-900/20 dark:text-emerald-400 dark:border-emerald-800/40'
-                  : 'bg-rose-50/70 text-rose-700 border-rose-200/80 dark:bg-rose-900/20 dark:text-rose-400 dark:border-rose-800/40'
+                  ? 'bg-emerald-500/10 text-emerald-700 border-emerald-500/25 dark:text-emerald-300'
+                  : 'bg-rose-500/10 text-rose-600 border-rose-500/25 dark:text-rose-300'
               "
               :title="acc.error || ''"
             >
@@ -466,15 +466,15 @@ const jumpToRoute = (path?: string) => {
           <!-- Historical Failure Diagnosis -->
           <div
             v-if="!item.success && item.state !== 'cancelled' && diagnoseFailure(item.account_results, item.logs)"
-            class="p-2.5 bg-white dark:bg-gray-900 border border-rose-200/80 dark:border-rose-800/50 flex items-start justify-between gap-2.5"
+            class="p-2.5 rounded-xl bg-[var(--tg-surface)] border border-rose-500/25 flex items-start justify-between gap-2.5"
           >
             <div class="flex items-start gap-1.5 min-w-0">
               <AlertCircle class="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
               <div class="space-y-0.5 min-w-0">
-                <div class="text-[11px] font-medium text-gray-900 dark:text-gray-100">
+                <div class="text-[11px] font-medium text-[var(--tg-text)]">
                   {{ diagnoseFailure(item.account_results, item.logs)?.summary }}
                 </div>
-                <div class="text-[11px] text-gray-500 leading-relaxed">
+                <div class="text-[11px] text-[var(--tg-muted)] leading-relaxed">
                   {{ diagnoseFailure(item.account_results, item.logs)?.advice }}
                 </div>
               </div>
@@ -483,7 +483,7 @@ const jumpToRoute = (path?: string) => {
               v-if="diagnoseFailure(item.account_results, item.logs)?.route"
               type="button"
               @click="jumpToRoute(diagnoseFailure(item.account_results, item.logs)?.route)"
-              class="inline-flex items-center gap-0.5 px-2 py-1 text-[11px] border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-gray-500 shrink-0"
+              class="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg text-[11px] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] shrink-0"
             >
               <span>{{ diagnoseFailure(item.account_results, item.logs)?.routeLabel }}</span>
               <ArrowUpRight class="w-3 h-3" />
@@ -491,10 +491,10 @@ const jumpToRoute = (path?: string) => {
           </div>
 
           <details v-if="item.logs?.length" class="text-xs">
-            <summary class="cursor-pointer text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 select-none">
+            <summary class="cursor-pointer text-[var(--tg-muted)] hover:text-[var(--tg-text)] select-none">
               {{ t('taskLogs.logDetail') }} ({{ item.logs.length }})
             </summary>
-            <div class="mt-2 p-2.5 bg-gray-900 text-gray-300 border border-gray-800 text-[11px] font-mono whitespace-pre-wrap break-all max-h-48 overflow-y-auto">
+            <div class="mt-2 p-3 rounded-xl bg-[#0e1621] text-slate-200 border border-[#243447] text-[11px] font-mono whitespace-pre-wrap break-all max-h-48 overflow-y-auto">
               <div v-for="(line, i) in item.logs" :key="i">{{ line }}</div>
             </div>
           </details>

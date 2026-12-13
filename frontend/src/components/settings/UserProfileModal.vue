@@ -154,46 +154,46 @@ const handleLogout = () => {
 
 <template>
   <Modal :isOpen="isOpen" @close="$emit('close')" :title="t('profile.title')">
-    <div class="flex gap-4 mb-6 border-b border-gray-200 dark:border-gray-800/60 pb-2 overflow-x-auto">
+    <div class="inline-flex items-center p-1 mb-5 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] gap-1 overflow-x-auto max-w-full">
       <button 
         @click="activeTab = 'username'; error = ''; successMessage = ''"
-        class="text-sm font-medium transition-colors whitespace-nowrap"
-        :class="activeTab === 'username' ? 'text-gray-900 dark:text-gray-100' : 'text-gray-500 hover:text-gray-900 dark:hover:text-gray-300'"
+        class="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap"
+        :class="activeTab === 'username' ? 'bg-[var(--tg-surface)] text-[#0077b5] dark:text-[#7dd3fc] shadow-2xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
       >{{ t('profile.changeUsername') }}</button>
       <button 
         @click="activeTab = 'password'; error = ''; successMessage = ''"
-        class="text-sm font-medium transition-colors whitespace-nowrap"
-        :class="activeTab === 'password' ? 'text-gray-900 dark:text-gray-100' : 'text-gray-500 hover:text-gray-900 dark:hover:text-gray-300'"
+        class="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap"
+        :class="activeTab === 'password' ? 'bg-[var(--tg-surface)] text-[#0077b5] dark:text-[#7dd3fc] shadow-2xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
       >{{ t('profile.changePassword') }}</button>
       <button 
         @click="activeTab = 'totp'; error = ''; successMessage = ''"
-        class="text-sm font-medium transition-colors whitespace-nowrap"
-        :class="activeTab === 'totp' ? 'text-gray-900 dark:text-gray-100' : 'text-gray-500 hover:text-gray-900 dark:hover:text-gray-300'"
+        class="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap"
+        :class="activeTab === 'totp' ? 'bg-[var(--tg-surface)] text-[#0077b5] dark:text-[#7dd3fc] shadow-2xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
       >{{ t('profile.totp') }}</button>
     </div>
 
     <!-- Messages -->
-    <div v-if="error" class="text-xs text-rose-600 dark:text-rose-500 bg-rose-50 dark:bg-rose-500/10 p-2 border border-rose-200 dark:border-transparent mb-4">
+    <div v-if="error" class="text-xs text-rose-600 dark:text-rose-400 bg-rose-500/10 p-2.5 rounded-xl border border-rose-500/25 mb-4">
       {{ error }}
     </div>
-    <div v-if="successMessage" class="text-xs text-emerald-600 dark:text-emerald-500 bg-emerald-50 dark:bg-emerald-500/10 p-2 border border-emerald-200 dark:border-transparent mb-4">
+    <div v-if="successMessage" class="text-xs text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 p-2.5 rounded-xl border border-emerald-500/25 mb-4">
       {{ successMessage }}
     </div>
 
     <!-- Username Tab -->
     <div v-if="activeTab === 'username'" class="space-y-4">
       <div class="space-y-1.5">
-        <label class="text-xs text-gray-500 block">{{ t('profile.newUsername') }}</label>
-        <input v-model="usernameForm.new_username" type="text" :placeholder="t('profile.newUsernamePlaceholder')" class="w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-gray-50 dark:focus:bg-gray-800">
+        <label class="text-xs text-[var(--tg-muted)] block">{{ t('profile.newUsername') }}</label>
+        <input v-model="usernameForm.new_username" type="text" :placeholder="t('profile.newUsernamePlaceholder')" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
       </div>
       <div class="space-y-1.5">
-        <label class="text-xs text-gray-500 block">{{ t('profile.currentPassword') }}</label>
-        <input v-model="usernameForm.password" type="password" :placeholder="t('profile.currentPasswordPlaceholder')" class="w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-gray-50 dark:focus:bg-gray-800">
+        <label class="text-xs text-[var(--tg-muted)] block">{{ t('profile.currentPassword') }}</label>
+        <input v-model="usernameForm.password" type="password" :placeholder="t('profile.currentPasswordPlaceholder')" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
       </div>
       <button 
         @click="handleUsernameChange"
         :disabled="loading || !usernameForm.new_username || !usernameForm.password"
-        class="w-full mt-2 px-4 py-2 text-sm bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors disabled:opacity-50"
+        class="w-full mt-2 px-4 py-2 rounded-xl text-sm font-medium tg-accent-btn disabled:opacity-50"
       >
         {{ loading ? t('profile.changing') : t('profile.confirmChangeUsername') }}
       </button>
@@ -202,17 +202,17 @@ const handleLogout = () => {
     <!-- Password Tab -->
     <div v-else-if="activeTab === 'password'" class="space-y-4">
       <div class="space-y-1.5">
-        <label class="text-xs text-gray-500 block">{{ t('profile.oldPassword') }}</label>
-        <input v-model="form.old_password" type="password" class="w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-gray-50 dark:focus:bg-gray-800">
+        <label class="text-xs text-[var(--tg-muted)] block">{{ t('profile.oldPassword') }}</label>
+        <input v-model="form.old_password" type="password" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
       </div>
       <div class="space-y-1.5">
-        <label class="text-xs text-gray-500 block">{{ t('profile.newPassword') }}</label>
-        <input v-model="form.new_password" type="password" class="w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-gray-50 dark:focus:bg-gray-800">
+        <label class="text-xs text-[var(--tg-muted)] block">{{ t('profile.newPassword') }}</label>
+        <input v-model="form.new_password" type="password" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
       </div>
       <button 
         @click="handlePasswordChange"
         :disabled="loading || !form.old_password || !form.new_password"
-        class="w-full mt-2 px-4 py-2 text-sm bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors disabled:opacity-50"
+        class="w-full mt-2 px-4 py-2 rounded-xl text-sm font-medium tg-accent-btn disabled:opacity-50"
       >
         {{ loading ? t('profile.changing') : t('profile.confirmChangePassword') }}
       </button>
@@ -221,41 +221,41 @@ const handleLogout = () => {
     <!-- TOTP Tab -->
     <div v-else class="space-y-4">
       <div v-if="totpEnabled" class="space-y-4">
-        <div class="flex items-center gap-2 p-3 bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-800/50">
+        <div class="flex items-center gap-2 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25">
           <div class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></div>
           <p class="text-sm text-emerald-700 dark:text-emerald-400 font-medium">{{ t('profile.totpEnabled') }}</p>
         </div>
-        <p class="text-xs text-gray-500">{{ t('profile.totpDisableHint') }}</p>
-        <input v-model="totpCode" type="text" :placeholder="t('profile.totpCodePlaceholder')" maxlength="6" class="w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm text-center font-mono tracking-widest outline-none transition-colors focus:bg-gray-50 dark:focus:bg-gray-800">
+        <p class="text-xs text-[var(--tg-muted)]">{{ t('profile.totpDisableHint') }}</p>
+        <input v-model="totpCode" type="text" :placeholder="t('profile.totpCodePlaceholder')" maxlength="6" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm text-center font-mono tracking-widest outline-none transition-colors focus:border-[#0088cc]">
         <button 
           @click="handleDisableTOTP"
           :disabled="loading || !totpCode"
-          class="w-full px-4 py-2 text-sm text-rose-600 dark:text-rose-500 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-800/50 hover:bg-rose-100 dark:hover:bg-rose-500/20 transition-colors disabled:opacity-50"
+          class="w-full px-4 py-2 rounded-xl text-sm font-medium text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/25 hover:bg-rose-500/20 transition-colors disabled:opacity-50"
         >
           {{ loading ? t('settings.processing') : t('profile.disableTotp') }}
         </button>
       </div>
 
       <div v-else class="space-y-4">
-        <div class="flex items-center gap-2 p-3 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-800/50">
+        <div class="flex items-center gap-2 p-3 rounded-xl bg-amber-500/10 border border-amber-500/25">
           <div class="w-2 h-2 rounded-full bg-amber-500 shrink-0"></div>
-          <p class="text-sm text-amber-700 dark:text-amber-400 font-medium">{{ t('profile.totpDisabled') }}</p>
+          <p class="text-sm text-amber-700 dark:text-amber-300 font-medium">{{ t('profile.totpDisabled') }}</p>
         </div>
-        <p class="text-xs text-gray-500">{{ t('profile.totpScanHint') }}</p>
-        <div v-if="qrUrl" class="flex justify-center p-4 bg-white dark:bg-white mx-auto w-max border border-gray-200 dark:border-gray-300">
+        <p class="text-xs text-[var(--tg-muted)]">{{ t('profile.totpScanHint') }}</p>
+        <div v-if="qrUrl" class="flex justify-center p-4 rounded-2xl bg-white mx-auto w-max border border-[var(--tg-border)]">
           <img :src="qrUrl" alt="TOTP QR Code" class="w-36 h-36" />
         </div>
-        <p v-else class="text-xs text-gray-400 text-center py-4">{{ t('profile.loadingQr') }}</p>
-        <div v-if="totpSecret" class="mt-2 p-2 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-center">
-          <p class="text-[10px] text-gray-500 mb-1">{{ t('profile.manualEntry') }}</p>
-          <code class="text-xs font-mono text-gray-900 dark:text-gray-100 select-all break-all">{{ totpSecret }}</code>
+        <p v-else class="text-xs text-[var(--tg-muted)] text-center py-4">{{ t('profile.loadingQr') }}</p>
+        <div v-if="totpSecret" class="mt-2 p-2.5 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-center">
+          <p class="text-[10px] text-[var(--tg-muted)] mb-1">{{ t('profile.manualEntry') }}</p>
+          <code class="text-xs font-mono text-[var(--tg-text)] select-all break-all">{{ totpSecret }}</code>
         </div>
-        <p class="text-xs text-gray-500">{{ t('profile.totpVerifyHint') }}</p>
-        <input v-model="totpCode" type="text" :placeholder="t('profile.totpCodePlaceholder')" maxlength="6" class="w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm text-center font-mono tracking-widest outline-none transition-colors focus:bg-gray-50 dark:focus:bg-gray-800">
+        <p class="text-xs text-[var(--tg-muted)]">{{ t('profile.totpVerifyHint') }}</p>
+        <input v-model="totpCode" type="text" :placeholder="t('profile.totpCodePlaceholder')" maxlength="6" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm text-center font-mono tracking-widest outline-none transition-colors focus:border-[#0088cc]">
         <button 
           @click="handleEnableTOTP"
           :disabled="loading || !totpCode"
-          class="w-full px-4 py-2 text-sm bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors disabled:opacity-50"
+          class="w-full px-4 py-2 rounded-xl text-sm font-medium tg-accent-btn disabled:opacity-50"
         >
           {{ loading ? t('profile.verifying') : t('profile.enableTotp') }}
         </button>
@@ -265,13 +265,13 @@ const handleLogout = () => {
     <template #footer>
       <button 
         @click="handleLogout"
-        class="px-4 py-2 text-sm text-rose-600 dark:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors"
+        class="px-4 py-2 rounded-xl text-sm text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors"
       >
         {{ t('profile.logout') }}
       </button>
       <button 
         @click="$emit('close')"
-        class="px-4 py-2 text-sm text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 transition-colors"
+        class="px-4 py-2 rounded-xl text-sm text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
       >
         {{ t('profile.close') }}
       </button>
