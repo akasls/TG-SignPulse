@@ -53,6 +53,7 @@ class WorkflowCreate(BaseModel):
     schedule_time: str = Field("08:00", description="HH:MM for daily mode")
     range_start: str = Field("08:00", description="HH:MM for range mode start")
     range_end: str = Field("09:00", description="HH:MM for range mode end")
+    schedule_days: List[int] = Field(default_factory=list, description="0=Mon..6=Sun; empty=every day")
     monitor_config: Optional[Dict[str, Any]] = Field(default=None, description="Monitor trigger rules")
     enabled: bool = Field(True, description="Whether scheduled/monitor execution is enabled")
     steps: List[Dict[str, Any]] = Field(..., description="Ordered workflow steps")
@@ -71,6 +72,7 @@ class WorkflowUpdate(BaseModel):
     schedule_time: Optional[str] = None
     range_start: Optional[str] = None
     range_end: Optional[str] = None
+    schedule_days: Optional[List[int]] = None
     monitor_config: Optional[Dict[str, Any]] = None
     enabled: Optional[bool] = None
     steps: Optional[List[Dict[str, Any]]] = None
@@ -87,6 +89,24 @@ class MonitorTestRequest(BaseModel):
     is_bot: bool = False
 
 
+class MonitorPreviewRequest(BaseModel):
+    monitor_config: Dict[str, Any] = Field(default_factory=dict)
+    sample_text: str = Field(..., min_length=1, max_length=4096)
+    is_self: bool = False
+    is_bot: bool = False
+
+
+class InspectTargetRequest(BaseModel):
+    account_name: str = Field(..., min_length=1)
+    target: str = Field(..., min_length=1, max_length=256)
+    limit: int = Field(3, ge=1, le=8)
+
+
+class MigrateLegacyTaskRequest(BaseModel):
+    task_name: str = Field(..., min_length=1)
+    account_name: Optional[str] = None
+
+
 @router.get("")
 def list_workflows(current_user=Depends(get_current_user)):
     return get_workflow_service().list_workflows()
@@ -95,6 +115,71 @@ def list_workflows(current_user=Depends(get_current_user)):
 @router.get("/templates")
 def list_workflow_templates(current_user=Depends(get_current_user)):
     return get_builtin_templates()
+
+
+@router.post("/test-monitor-preview")
+def preview_monitor_rule(
+    payload: MonitorPreviewRequest,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    try:
+        matched = match_monitor_message(
+            payload.monitor_config or {},
+            payload.sample_text,
+            is_self=payload.is_self,
+            is_bot=payload.is_bot,
+        )
+        return {
+            "matched": matched is not None,
+            "match_info": matched,
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/inspect-target")
+async def inspect_workflow_target(
+    payload: InspectTargetRequest,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    try:
+        return await get_workflow_service().inspect_target_messages(
+            account_name=payload.account_name,
+            target=payload.target,
+            limit=payload.limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"读取目标会话失败: {str(exc) or type(exc).__name__}",
+        ) from exc
+
+
+@router.post("/migrate-legacy", status_code=status.HTTP_201_CREATED)
+async def migrate_legacy_task(
+    payload: MigrateLegacyTaskRequest,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    from backend.services.sign_tasks import get_sign_task_service
+
+    legacy = get_sign_task_service().get_task(
+        payload.task_name,
+        account_name=payload.account_name,
+        aggregate=not bool(payload.account_name),
+    )
+    if not legacy:
+        raise HTTPException(status_code=404, detail="未找到对应的旧版任务")
+    try:
+        wf = get_workflow_service().migrate_legacy_sign_task(legacy)
+        await _sync_all_runtime()
+        return wf
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -117,6 +202,7 @@ async def create_workflow(
             schedule_time=payload.schedule_time,
             range_start=payload.range_start,
             range_end=payload.range_end,
+            schedule_days=payload.schedule_days,
             monitor_config=payload.monitor_config,
             enabled=payload.enabled,
         )
@@ -167,6 +253,7 @@ async def update_workflow(
             schedule_time=payload.schedule_time,
             range_start=payload.range_start,
             range_end=payload.range_end,
+            schedule_days=payload.schedule_days,
             monitor_config=payload.monitor_config,
             enabled=payload.enabled,
         )
@@ -181,6 +268,23 @@ async def update_workflow(
             status_code=422,
             detail=str(exc),
         ) from exc
+
+
+@router.get("/{workflow_id}/export")
+def export_single_workflow(
+    workflow_id: str,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    try:
+        data = get_workflow_service().export_single_workflow(workflow_id)
+        if not data:
+            raise HTTPException(status_code=404, detail="工作流不存在")
+        return data
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.delete("/{workflow_id}")

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref, watch, nextTick, onUnmounted } from 'vue'
-import { Loader2, RefreshCw, Square, CheckCircle2, XCircle, Clock } from 'lucide-vue-next'
+import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
+import { useRouter } from 'vue-router'
+import { Loader2, RefreshCw, Square, CheckCircle2, XCircle, Clock, AlertCircle, ArrowUpRight } from 'lucide-vue-next'
 import Modal from '../Modal.vue'
 import {
   getWorkflowHistory,
@@ -13,7 +14,8 @@ import {
 import { useI18n } from '../../composables/useI18n'
 import { useToast } from '../../composables/useToast'
 
-const { t } = useI18n()
+const router = useRouter()
+const { t, locale } = useI18n()
 const toast = useToast()
 
 const props = defineProps<{
@@ -217,6 +219,90 @@ const formatDate = (dateStr?: string | null) => {
     return dateStr
   }
 }
+
+interface FailureDiagnosis {
+  summary: string
+  advice: string
+  route?: string
+  routeLabel?: string
+}
+
+const diagnoseFailure = (results?: WorkflowAccountResult[], logs?: string[]): FailureDiagnosis | null => {
+  const failedErrors = (results || [])
+    .filter((r) => r.status === 'failed' && r.error)
+    .map((r) => String(r.error))
+  const combined = [...failedErrors, ...(logs || []).slice(-30)].join('\n')
+  if (!failedErrors.length && !/失败|error|exception/i.test(combined)) return null
+
+  const zh = locale.value === 'zh'
+  if (/AUTH_KEY|SESSION_REVOKED|USER_DEACTIVATED|未登录|Session|登录已失效|UNAUTHORIZED/i.test(combined)) {
+    return {
+      summary: zh ? '账号登录态已失效或 Session 异常' : 'Telegram session expired or invalid',
+      advice: zh ? '请前往账号管理页重新扫码或导入 Session 登录该账号。' : 'Re-login the account in Accounts page.',
+      route: '/accounts',
+      routeLabel: zh ? '去账号管理' : 'Accounts',
+    }
+  }
+  if (/未找到.*按钮|button.*not found|找不到.*按钮/i.test(combined)) {
+    return {
+      summary: zh ? '未匹配到目标按钮文字' : 'Button text not found',
+      advice: zh
+        ? '建议编辑该任务的「点击按钮」节点，点击右上角「读取最新按钮」直接点选机器人真实按钮文字，或开启「自动 /start」。'
+        : 'Open Click Button step and use "Inspect Buttons" to pick the exact button text.',
+    }
+  }
+  if (/FLOOD_WAIT|FloodWait|频率限制/i.test(combined)) {
+    return {
+      summary: zh ? '触发 Telegram 接口频率限制 (FloodWait)' : 'Telegram rate limit (FloodWait)',
+      advice: zh
+        ? '建议调大步骤「执行后等待」和多账号「账号间随机间隔」（例如 5-12 秒）。'
+        : 'Increase step post-delay and multi-account random interval.',
+    }
+  }
+  if (/API Key|OpenAI|AI.*未配置|LLM|模型/i.test(combined)) {
+    return {
+      summary: zh ? 'AI 模型配置缺失或调用失败' : 'AI configuration missing or call failed',
+      advice: zh ? '请前往系统设置检查 AI Base URL、API Key 与模型名称是否正确。' : 'Check AI settings in System Settings.',
+      route: '/settings',
+      routeLabel: zh ? '去系统设置' : 'Settings',
+    }
+  }
+  if (/推送|Webhook|Bark|Bot Token|chat_id|push/i.test(combined) && /未配置|失败|错误|401|403|404/i.test(combined)) {
+    return {
+      summary: zh ? '推送通知渠道配置有误' : 'Notification channel error',
+      advice: zh ? '请前往系统设置 → 通知推送，检查对应渠道参数并先点一次测试推送。' : 'Verify push settings in System Settings.',
+      route: '/settings',
+      routeLabel: zh ? '去检查推送' : 'Settings',
+    }
+  }
+  if (/PeerIdInvalid|UsernameNotOccupied|USERNAME_INVALID|无法解析|找不到.*会话/i.test(combined)) {
+    return {
+      summary: zh ? '目标机器人或群组地址无法识别' : 'Target bot or chat could not be resolved',
+      advice: zh
+        ? '建议使用编辑器里的「选会话」按钮直接从已加入对话中点选，或先让账号和该机器人对话一次。'
+        : 'Use the Chat Picker in the editor or message the bot once first.',
+    }
+  }
+  if (failedErrors.length > 0) {
+    return {
+      summary: zh ? `执行出现异常：${failedErrors[0]}` : `Run failed: ${failedErrors[0]}`,
+      advice: zh ? '可展开下方详细日志定位具体出错步骤，并在该步骤开启「失败重试」。' : 'Expand logs below to inspect the failed step.',
+    }
+  }
+  return null
+}
+
+const liveDiagnosis = computed(() => {
+  if (isRunning.value) return null
+  if (failedCount.value <= 0) return null
+  return diagnoseFailure(accountResults.value, realtimeLogs.value)
+})
+
+const jumpToRoute = (path?: string) => {
+  if (!path) return
+  emit('close')
+  router.push(path)
+}
 </script>
 
 <template>
@@ -281,6 +367,29 @@ const formatDate = (dateStr?: string | null) => {
             <span class="text-[10px] opacity-75">({{ item.steps_completed }}/{{ item.steps_total }})</span>
           </div>
         </div>
+      </div>
+
+      <!-- Live Failure Diagnosis Guide -->
+      <div
+        v-if="liveDiagnosis"
+        class="p-3 bg-gray-50 dark:bg-gray-950 border border-rose-200 dark:border-rose-800/60 flex items-start justify-between gap-3"
+      >
+        <div class="flex items-start gap-2 min-w-0">
+          <AlertCircle class="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+          <div class="space-y-0.5 min-w-0">
+            <div class="text-xs font-medium text-gray-900 dark:text-gray-100">{{ liveDiagnosis.summary }}</div>
+            <div class="text-[11px] text-gray-600 dark:text-gray-400 leading-relaxed">{{ liveDiagnosis.advice }}</div>
+          </div>
+        </div>
+        <button
+          v-if="liveDiagnosis.route"
+          type="button"
+          @click="jumpToRoute(liveDiagnosis.route)"
+          class="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-200 hover:border-gray-500 shrink-0"
+        >
+          <span>{{ liveDiagnosis.routeLabel }}</span>
+          <ArrowUpRight class="w-3 h-3" />
+        </button>
       </div>
 
       <!-- Realtime Terminal -->
@@ -352,6 +461,33 @@ const formatDate = (dateStr?: string | null) => {
             >
               {{ acc.account_name }}: {{ acc.status === 'success' ? (acc.extracted ? `✓ ${acc.extracted}` : '✓') : acc.error || acc.status }}
             </span>
+          </div>
+
+          <!-- Historical Failure Diagnosis -->
+          <div
+            v-if="!item.success && item.state !== 'cancelled' && diagnoseFailure(item.account_results, item.logs)"
+            class="p-2.5 bg-white dark:bg-gray-900 border border-rose-200/80 dark:border-rose-800/50 flex items-start justify-between gap-2.5"
+          >
+            <div class="flex items-start gap-1.5 min-w-0">
+              <AlertCircle class="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
+              <div class="space-y-0.5 min-w-0">
+                <div class="text-[11px] font-medium text-gray-900 dark:text-gray-100">
+                  {{ diagnoseFailure(item.account_results, item.logs)?.summary }}
+                </div>
+                <div class="text-[11px] text-gray-500 leading-relaxed">
+                  {{ diagnoseFailure(item.account_results, item.logs)?.advice }}
+                </div>
+              </div>
+            </div>
+            <button
+              v-if="diagnoseFailure(item.account_results, item.logs)?.route"
+              type="button"
+              @click="jumpToRoute(diagnoseFailure(item.account_results, item.logs)?.route)"
+              class="inline-flex items-center gap-0.5 px-2 py-1 text-[11px] border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-gray-500 shrink-0"
+            >
+              <span>{{ diagnoseFailure(item.account_results, item.logs)?.routeLabel }}</span>
+              <ArrowUpRight class="w-3 h-3" />
+            </button>
           </div>
 
           <details v-if="item.logs?.length" class="text-xs">

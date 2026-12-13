@@ -313,7 +313,10 @@ async def sync_jobs() -> None:
 
         # 3. 同步定时工作流任务 (Workflow)
         try:
-            from backend.services.workflows import get_workflow_service
+            from backend.services.workflows import (
+                get_workflow_service,
+                schedule_days_to_cron_dow,
+            )
 
             wf_list = get_workflow_service().list_workflows()
             for wf in wf_list:
@@ -324,8 +327,24 @@ async def sync_jobs() -> None:
                 job_id = f"wf-{wf_id}"
                 desired_ids.add(job_id)
                 try:
-                    clock_str = wf.get("range_start") if mode == "range" else wf.get("schedule_time")
-                    trigger = create_cron_trigger(str(clock_str or "08:00"))
+                    clock_str = str(
+                        (wf.get("range_start") if mode == "range" else wf.get("schedule_time"))
+                        or "08:00"
+                    )
+                    dow = schedule_days_to_cron_dow(wf.get("schedule_days"))
+                    if dow != "*" and ":" in clock_str:
+                        parts = clock_str.split(":")
+                        h_val = int(parts[0])
+                        m_val = int(parts[1])
+                        s_val = int(parts[2]) if len(parts) >= 3 else 0
+                        trigger = CronTrigger(
+                            second=s_val,
+                            minute=m_val,
+                            hour=h_val,
+                            day_of_week=dow,
+                        )
+                    else:
+                        trigger = create_cron_trigger(clock_str)
                     if job_id in existing_ids:
                         scheduler.reschedule_job(job_id, trigger=trigger)
                     else:

@@ -27,13 +27,21 @@ import {
   Forward,
   Bell,
   Reply,
+  Search,
+  Upload,
+  Download,
+  ArrowRightLeft,
+  CalendarClock,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
+  createWorkflow,
   updateWorkflow,
   deleteWorkflow,
   duplicateWorkflow,
   startWorkflowRun,
+  exportSingleWorkflow,
+  migrateLegacySignTask,
   listSignTasks,
   deleteSignTask,
   startSignTaskRun,
@@ -45,6 +53,7 @@ import {
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
+import Modal from '../components/Modal.vue'
 import WorkflowCanvasEditor from '../components/workflows/WorkflowCanvasEditor.vue'
 import WorkflowLogsModal from '../components/workflows/WorkflowLogsModal.vue'
 import EditTaskModal from '../components/tasks/EditTaskModal.vue'
@@ -80,6 +89,17 @@ const editingLegacyTask = ref<any>(null)
 const showLegacyLogsModal = ref(false)
 const logsLegacyTask = ref<any>(null)
 const logsLegacyRunAccount = ref('')
+const migratingLegacyName = ref('')
+
+// Search, Status Filter, Single-Workflow Export / Import
+const searchQuery = ref('')
+const statusFilter = ref<'all' | 'enabled' | 'paused' | 'failed'>('all')
+const showExportModal = ref(false)
+const exportWorkflowName = ref('')
+const exportJsonText = ref('')
+const showImportModal = ref(false)
+const importJsonText = ref('')
+const importingSingle = ref(false)
 
 const stepIcons: Record<WorkflowStepType, any> = {
   start_bot: Bot,
@@ -116,10 +136,44 @@ const manualWorkflows = computed(() =>
 )
 
 const visibleWorkflows = computed(() => {
-  if (activeCategory.value === 'scheduled') return scheduledWorkflows.value
-  if (activeCategory.value === 'monitor') return monitorWorkflows.value
-  return manualWorkflows.value
+  const base =
+    activeCategory.value === 'scheduled'
+      ? scheduledWorkflows.value
+      : activeCategory.value === 'monitor'
+        ? monitorWorkflows.value
+        : manualWorkflows.value
+
+  const q = searchQuery.value.trim().toLowerCase()
+  return base.filter((wf) => {
+    if (statusFilter.value === 'enabled' && wf.enabled === false) return false
+    if (statusFilter.value === 'paused' && wf.enabled !== false) return false
+    if (statusFilter.value === 'failed') {
+      if (!wf.last_run || wf.last_run.success !== false || wf.last_run.state === 'cancelled') return false
+    }
+    if (!q) return true
+    const haystack = [
+      wf.name,
+      wf.description || '',
+      wf.target_bot || '',
+      wf.monitor_config?.keywords || '',
+      wf.monitor_config?.listen_chats || '',
+      ...(wf.account_names || []),
+    ]
+      .join(' ')
+      .toLowerCase()
+    return haystack.includes(q)
+  })
 })
+
+const formatWeekdaysBadge = (days?: number[]): string => {
+  if (!days || !days.length || days.length >= 7) return ''
+  const labels = locale.value === 'zh' ? ['一', '二', '三', '四', '五', '六', '日'] : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+  const mapped = days
+    .filter((d) => d >= 0 && d <= 6)
+    .sort((a, b) => a - b)
+    .map((d) => labels[d])
+  return mapped.length ? (locale.value === 'zh' ? `周${mapped.join('、')}` : mapped.join(',')) : ''
+}
 
 const visibleLegacyTasks = computed(() => {
   if (activeCategory.value === 'scheduled') {
@@ -400,6 +454,120 @@ const runLegacyTask = async (task: any) => {
   }
 }
 
+const handleExportSingle = async (wf: WorkflowItem) => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  try {
+    const data = await exportSingleWorkflow(token, wf.id)
+    exportWorkflowName.value = wf.name || 'workflow'
+    exportJsonText.value = JSON.stringify(data, null, 2)
+    showExportModal.value = true
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '导出失败' : 'Export failed'))
+  }
+}
+
+const copyExportJson = async () => {
+  try {
+    await navigator.clipboard.writeText(exportJsonText.value)
+    toast.success(locale.value === 'zh' ? '已复制脱敏配置 JSON' : 'Copied JSON')
+  } catch {
+    toast.error(locale.value === 'zh' ? '复制失败，请手动全选复制' : 'Copy failed')
+  }
+}
+
+const downloadExportJson = () => {
+  const blob = new Blob([exportJsonText.value], { type: 'application/json;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${exportWorkflowName.value.replace(/[\\/:*?"<>|]/g, '_') || 'workflow'}.json`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+const handleImportFile = (e: Event) => {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  const reader = new FileReader()
+  reader.onload = () => {
+    importJsonText.value = String(reader.result || '')
+  }
+  reader.readAsText(file)
+  input.value = ''
+}
+
+const submitImportSingle = async () => {
+  const raw = importJsonText.value.trim()
+  if (!raw) {
+    toast.error(locale.value === 'zh' ? '请粘贴任务 JSON 或选择文件' : 'Paste workflow JSON first')
+    return
+  }
+  let parsed: any
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    toast.error(locale.value === 'zh' ? 'JSON 格式不正确，请检查' : 'Invalid JSON format')
+    return
+  }
+  const item = Array.isArray(parsed) ? parsed[0] : parsed.workflow || parsed
+  if (!item || typeof item !== 'object' || !Array.isArray(item.steps)) {
+    toast.error(locale.value === 'zh' ? '未识别到有效的任务步骤数据 (steps)' : 'Missing valid steps array')
+    return
+  }
+  importingSingle.value = true
+  const token = localStorage.getItem('tg-signer-token') || ''
+  try {
+    const created = await createWorkflow(token, {
+      name: String(item.name || (locale.value === 'zh' ? '导入的任务' : 'Imported Workflow')),
+      description: String(item.description || ''),
+      category: item.category || activeCategory.value,
+      target_bot: String(item.target_bot || ''),
+      auto_start_target: Boolean(item.auto_start_target),
+      account_names: Array.isArray(item.account_names) && item.account_names.length ? item.account_names : ['*'],
+      account_interval: String(item.account_interval || '2-5'),
+      trigger_mode: item.trigger_mode || (activeCategory.value === 'monitor' ? 'monitor' : activeCategory.value === 'scheduled' ? 'daily' : 'manual'),
+      schedule_time: String(item.schedule_time || '08:00'),
+      range_start: String(item.range_start || '08:00'),
+      range_end: String(item.range_end || '09:30'),
+      schedule_days: Array.isArray(item.schedule_days) ? item.schedule_days : [],
+      enabled: item.enabled !== false,
+      monitor_config: item.monitor_config || undefined,
+      steps: item.steps,
+      edges: Array.isArray(item.edges) ? item.edges : [],
+    })
+    showImportModal.value = false
+    importJsonText.value = ''
+    activeCategory.value = resolveWorkflowCategory(created)
+    toast.success(locale.value === 'zh' ? `已导入「${created.name}」` : `Imported "${created.name}"`)
+    await loadAll()
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '导入失败' : 'Import failed'))
+  } finally {
+    importingSingle.value = false
+  }
+}
+
+const handleMigrateLegacy = async (task: any) => {
+  migratingLegacyName.value = task.name
+  const token = localStorage.getItem('tg-signer-token') || ''
+  try {
+    const created = await migrateLegacySignTask(token, task.name)
+    toast.success(
+      locale.value === 'zh'
+        ? `已将旧任务「${task.name}」转为可视化画布任务（原旧任务仍保留，确认无误后可自行删除）`
+        : `Migrated "${task.name}" to canvas workflow`
+    )
+    activeCategory.value = resolveWorkflowCategory(created)
+    await loadAll()
+    openEditWorkflow(created)
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '迁移失败' : 'Migration failed'))
+  } finally {
+    migratingLegacyName.value = ''
+  }
+}
+
 const deleteLegacyTaskItem = async (task: any) => {
   if (!(await ask({ message: `${t('tasks.deleteConfirm')} ${task.name} ?`, danger: true }))) return
   const token = localStorage.getItem('tg-signer-token') || ''
@@ -474,14 +642,61 @@ const deleteLegacyTaskItem = async (task: any) => {
           </button>
         </div>
 
-        <button
-          type="button"
-          @click="openCreateBlank(activeCategory)"
-          class="mb-1.5 inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors"
-        >
-          <Plus class="w-3.5 h-3.5" />
-          <span>{{ createBtnLabel }}</span>
-        </button>
+        <div class="flex items-center gap-1.5 mb-1.5">
+          <button
+            type="button"
+            @click="showImportModal = true"
+            class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-800 hover:border-gray-400 bg-white dark:bg-gray-900 transition-colors"
+            :title="locale === 'zh' ? '导入分享的单条任务 JSON' : 'Import workflow JSON'"
+          >
+            <Upload class="w-3.5 h-3.5" />
+            <span class="hidden sm:inline">{{ locale === 'zh' ? '导入' : 'Import' }}</span>
+          </button>
+          <button
+            type="button"
+            @click="openCreateBlank(activeCategory)"
+            class="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors"
+          >
+            <Plus class="w-3.5 h-3.5" />
+            <span>{{ createBtnLabel }}</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Compact Search & Status Filter Bar -->
+      <div
+        v-if="!pageLoading && (workflows.length > 0 || searchQuery || statusFilter !== 'all')"
+        class="flex flex-wrap items-center justify-between gap-2 mb-3.5"
+      >
+        <div class="relative flex-1 min-w-[180px] max-w-xs">
+          <Search class="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            v-model="searchQuery"
+            :placeholder="locale === 'zh' ? '搜索任务名、机器人、关键词...' : 'Search name, bot, keyword...'"
+            class="w-full h-8 pl-8 pr-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+          />
+        </div>
+        <div class="flex items-center gap-1">
+          <button
+            v-for="sf in [
+              { id: 'all', zh: '全部', en: 'All' },
+              { id: 'enabled', zh: '已启用', en: 'Active' },
+              { id: 'paused', zh: '已暂停', en: 'Paused' },
+              { id: 'failed', zh: '最近失败', en: 'Failed' },
+            ]"
+            :key="sf.id"
+            type="button"
+            @click="statusFilter = sf.id as any"
+            class="px-2 py-1 text-[11px] border transition-colors"
+            :class="
+              statusFilter === sf.id
+                ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100'
+                : 'bg-white dark:bg-gray-900 text-gray-500 border-gray-200 dark:border-gray-800 hover:border-gray-400'
+            "
+          >
+            {{ locale === 'zh' ? sf.zh : sf.en }}
+          </button>
+        </div>
       </div>
 
       <div v-if="pageLoading" class="flex items-center justify-center py-20">
@@ -560,6 +775,17 @@ const deleteLegacyTaskItem = async (task: any) => {
                     "
                   >
                     {{ formatScheduleBadge(wf).text }}
+                    <span v-if="formatWeekdaysBadge(wf.schedule_days)" class="opacity-75">· {{ formatWeekdaysBadge(wf.schedule_days) }}</span>
+                  </span>
+
+                  <!-- Next Run Preview Badge -->
+                  <span
+                    v-if="wf.next_run_at && wf.enabled !== false"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-mono bg-gray-50 dark:bg-gray-950 text-gray-500 dark:text-gray-400 border border-gray-200 dark:border-gray-800"
+                    :title="locale === 'zh' ? '下次预计执行时间' : 'Next scheduled run'"
+                  >
+                    <CalendarClock class="w-3 h-3" />
+                    <span>{{ wf.next_run_at }}</span>
                   </span>
 
                   <!-- Accounts Badge -->
@@ -677,6 +903,15 @@ const deleteLegacyTaskItem = async (task: any) => {
 
                 <button
                   type="button"
+                  @click="handleExportSingle(wf)"
+                  class="flex items-center gap-1 px-2 py-1.5 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                  :title="locale === 'zh' ? '脱敏导出分享 JSON' : 'Export sanitized JSON'"
+                >
+                  <Download class="w-3.5 h-3.5" />
+                </button>
+
+                <button
+                  type="button"
                   @click="openEditWorkflow(wf)"
                   class="flex items-center gap-1 px-2 py-1.5 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
                 >
@@ -721,6 +956,15 @@ const deleteLegacyTaskItem = async (task: any) => {
             </div>
 
             <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                :disabled="migratingLegacyName === task.name"
+                @click="handleMigrateLegacy(task)"
+                class="flex items-center gap-1 px-2 py-1 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white disabled:opacity-50"
+              >
+                <ArrowRightLeft class="w-3 h-3" />
+                <span>{{ migratingLegacyName === task.name ? (locale === 'zh' ? '转换中...' : 'Migrating...') : (locale === 'zh' ? '转为画布任务' : 'Migrate to Canvas') }}</span>
+              </button>
               <button
                 type="button"
                 :disabled="task.execution_mode === 'listen'"
@@ -788,5 +1032,85 @@ const deleteLegacyTaskItem = async (task: any) => {
       :runAccount="logsLegacyRunAccount"
       @close="showLegacyLogsModal = false"
     />
+
+    <!-- Single-Workflow Sanitized Export Modal -->
+    <Modal
+      :isOpen="showExportModal"
+      @close="showExportModal = false"
+      :title="locale === 'zh' ? `脱敏导出 · ${exportWorkflowName}` : `Export · ${exportWorkflowName}`"
+      maxWidthClass="max-w-lg"
+    >
+      <div class="space-y-3">
+        <p class="text-xs text-gray-500 leading-relaxed">
+          {{ locale === 'zh' ? '已自动去除你的账号名与执行历史，仅保留触发规则和步骤编排，可放心分享给他人导入使用。' : 'Account bindings and run history have been stripped for safe sharing.' }}
+        </p>
+        <textarea
+          :value="exportJsonText"
+          readonly
+          rows="10"
+          class="w-full p-2.5 text-[11px] font-mono border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-800 dark:text-gray-200 outline-none"
+        ></textarea>
+        <div class="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            @click="downloadExportJson"
+            class="inline-flex items-center gap-1 px-3 py-1.5 text-xs border border-gray-200 dark:border-gray-800 text-gray-700 dark:text-gray-300 hover:border-gray-400"
+          >
+            <Download class="w-3.5 h-3.5" /> {{ locale === 'zh' ? '下载 JSON' : 'Download' }}
+          </button>
+          <button
+            type="button"
+            @click="copyExportJson"
+            class="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950"
+          >
+            <Copy class="w-3.5 h-3.5" /> {{ locale === 'zh' ? '复制 JSON' : 'Copy JSON' }}
+          </button>
+        </div>
+      </div>
+    </Modal>
+
+    <!-- Single-Workflow Import Modal -->
+    <Modal
+      :isOpen="showImportModal"
+      @close="showImportModal = false"
+      :title="locale === 'zh' ? '导入单条任务配置' : 'Import Single Workflow'"
+      maxWidthClass="max-w-lg"
+    >
+      <div class="space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <p class="text-xs text-gray-500">
+            {{ locale === 'zh' ? '粘贴他人分享的任务 JSON，或直接选择 .json 文件。' : 'Paste shared workflow JSON or pick a .json file.' }}
+          </p>
+          <label class="inline-flex items-center gap-1 px-2.5 py-1 text-xs border border-gray-200 dark:border-gray-800 text-gray-700 dark:text-gray-300 hover:border-gray-400 cursor-pointer shrink-0">
+            <Upload class="w-3.5 h-3.5" />
+            <span>{{ locale === 'zh' ? '选文件' : 'File' }}</span>
+            <input type="file" accept=".json,application/json" class="hidden" @change="handleImportFile" />
+          </label>
+        </div>
+        <textarea
+          v-model="importJsonText"
+          rows="10"
+          :placeholder="locale === 'zh' ? '在此粘贴导出的 JSON 内容...' : 'Paste exported workflow JSON here...'"
+          class="w-full p-2.5 text-[11px] font-mono border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+        ></textarea>
+        <div class="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            @click="showImportModal = false"
+            class="px-3 py-1.5 text-xs border border-gray-200 dark:border-gray-800 text-gray-600 dark:text-gray-400"
+          >
+            {{ locale === 'zh' ? '取消' : 'Cancel' }}
+          </button>
+          <button
+            type="button"
+            :disabled="importingSingle"
+            @click="submitImportSingle"
+            class="px-3.5 py-1.5 text-xs font-medium bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 disabled:opacity-50"
+          >
+            {{ importingSingle ? (locale === 'zh' ? '导入中...' : 'Importing...') : (locale === 'zh' ? '确认导入' : 'Import') }}
+          </button>
+        </div>
+      </div>
+    </Modal>
   </div>
 </template>

@@ -74,6 +74,63 @@ SUPPORTED_STEP_TYPES = {
 
 SUPPORTED_CATEGORIES = {"scheduled", "monitor", "workflow"}
 _WF_TEMPLATE_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
+_WEEKDAY_CRON_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def normalize_schedule_days(days: Optional[Iterable[Any]]) -> List[int]:
+    """Normalize weekday list: 0=Mon .. 6=Sun; empty list means every day."""
+    if not days:
+        return []
+    cleaned: set[int] = set()
+    for raw in days:
+        try:
+            v = int(raw)
+            if 0 <= v <= 6:
+                cleaned.add(v)
+        except (TypeError, ValueError):
+            continue
+    if len(cleaned) >= 7:
+        return []
+    return sorted(cleaned)
+
+
+def schedule_days_to_cron_dow(days: Optional[Iterable[Any]]) -> str:
+    norm = normalize_schedule_days(days)
+    if not norm:
+        return "*"
+    return ",".join(_WEEKDAY_CRON_NAMES[d] for d in norm)
+
+
+def compute_next_run_text(
+    *,
+    trigger_mode: str,
+    schedule_time: str,
+    range_start: str,
+    schedule_days: Optional[List[int]] = None,
+    enabled: bool = True,
+) -> Optional[str]:
+    """Compute next scheduled run display string in local server time."""
+    if not enabled or trigger_mode not in ("daily", "range"):
+        return None
+    clock = (range_start if trigger_mode == "range" else schedule_time) or "08:00"
+    parts = clock.strip().split(":")
+    try:
+        hour = int(parts[0])
+        minute = int(parts[1])
+    except (ValueError, IndexError):
+        return None
+    allowed_days = set(normalize_schedule_days(schedule_days))
+    now = datetime.now()
+    for offset in range(0, 8):
+        candidate = (now + timedelta(days=offset)).replace(
+            hour=hour, minute=minute, second=0, microsecond=0
+        )
+        if candidate <= now:
+            continue
+        if allowed_days and candidate.weekday() not in allowed_days:
+            continue
+        return candidate.strftime("%Y-%m-%d %H:%M")
+    return None
 
 
 def _render_wf_template(text: str, variables: Optional[Dict[str, str]]) -> str:
@@ -728,25 +785,39 @@ class WorkflowService:
                 }
         trigger_mode = str(wf.get("trigger_mode") or "manual")
         category = infer_workflow_category(wf.get("category"), trigger_mode)
+        schedule_time = str(wf.get("schedule_time") or "08:00")
+        range_start = str(wf.get("range_start") or "08:00")
+        range_end = str(wf.get("range_end") or "09:00")
+        schedule_days = normalize_schedule_days(wf.get("schedule_days"))
+        enabled_flag = bool(wf.get("enabled", True))
         monitor_config = normalize_monitor_config(wf.get("monitor_config"), require_keywords=False)
         monitor_active = False
-        if trigger_mode == "monitor" and bool(wf.get("enabled", True)):
+        if trigger_mode == "monitor" and enabled_flag:
             try:
                 from backend.services.keyword_monitor import get_keyword_monitor_service
 
                 monitor_active = get_keyword_monitor_service().is_workflow_monitoring_active(wf_id)
             except Exception:
                 monitor_active = False
+        next_run_at = compute_next_run_text(
+            trigger_mode=trigger_mode,
+            schedule_time=schedule_time,
+            range_start=range_start,
+            schedule_days=schedule_days,
+            enabled=enabled_flag,
+        )
         return {
             **wf,
             "category": category,
             "target_bot": str(wf.get("target_bot") or ""),
             "auto_start_target": bool(wf.get("auto_start_target", False)),
-            "enabled": bool(wf.get("enabled", True)),
+            "enabled": enabled_flag,
             "trigger_mode": trigger_mode,
-            "schedule_time": str(wf.get("schedule_time") or "08:00"),
-            "range_start": str(wf.get("range_start") or "08:00"),
-            "range_end": str(wf.get("range_end") or "09:00"),
+            "schedule_time": schedule_time,
+            "range_start": range_start,
+            "range_end": range_end,
+            "schedule_days": schedule_days,
+            "next_run_at": next_run_at,
             "monitor_config": monitor_config,
             "monitor_active": monitor_active,
             "edges": edges,
@@ -814,6 +885,7 @@ class WorkflowService:
         schedule_time: str = "08:00",
         range_start: str = "08:00",
         range_end: str = "09:00",
+        schedule_days: Optional[List[int]] = None,
         monitor_config: Optional[Dict[str, Any]] = None,
         enabled: bool = True,
     ) -> Dict[str, Any]:
@@ -858,6 +930,7 @@ class WorkflowService:
             "schedule_time": t_sched,
             "range_start": t_start,
             "range_end": t_end,
+            "schedule_days": normalize_schedule_days(schedule_days),
             "monitor_config": normalized_monitor,
             "enabled": bool(enabled),
             "steps": normalized_steps,
@@ -890,6 +963,7 @@ class WorkflowService:
         schedule_time: Optional[str] = None,
         range_start: Optional[str] = None,
         range_end: Optional[str] = None,
+        schedule_days: Optional[List[int]] = None,
         monitor_config: Optional[Dict[str, Any]] = None,
         enabled: Optional[bool] = None,
     ) -> Optional[Dict[str, Any]]:
@@ -932,6 +1006,8 @@ class WorkflowService:
                 target["schedule_time"] = t_sched
                 target["range_start"] = t_start
                 target["range_end"] = t_end
+            if schedule_days is not None:
+                target["schedule_days"] = normalize_schedule_days(schedule_days)
             if category is not None:
                 target["category"] = infer_workflow_category(category, target.get("trigger_mode", "manual"))
             elif "category" not in target:
@@ -1019,6 +1095,7 @@ class WorkflowService:
             schedule_time=existing.get("schedule_time", "08:00"),
             range_start=existing.get("range_start", "08:00"),
             range_end=existing.get("range_end", "09:00"),
+            schedule_days=existing.get("schedule_days"),
             monitor_config=existing.get("monitor_config"),
             enabled=existing.get("enabled", True),
         )
@@ -1057,8 +1134,312 @@ class WorkflowService:
             item = dict(wf)
             item.pop("is_running", None)
             item.pop("last_run", None)
+            item.pop("monitor_active", None)
+            item.pop("next_run_at", None)
             exported.append(item)
         return exported
+
+    def export_single_workflow(self, workflow_id: str) -> Optional[Dict[str, Any]]:
+        """Export a single sanitized workflow for sharing (strips account bindings & runtime fields)."""
+        wf = self.get_workflow(workflow_id)
+        if not wf:
+            return None
+        return {
+            "schema_version": 1,
+            "name": wf.get("name", ""),
+            "description": wf.get("description", ""),
+            "category": wf.get("category", "workflow"),
+            "target_bot": wf.get("target_bot", ""),
+            "auto_start_target": bool(wf.get("auto_start_target", False)),
+            "account_names": ["*"],
+            "account_interval": wf.get("account_interval", "2-5"),
+            "trigger_mode": wf.get("trigger_mode", "manual"),
+            "schedule_time": wf.get("schedule_time", "08:00"),
+            "range_start": wf.get("range_start", "08:00"),
+            "range_end": wf.get("range_end", "09:00"),
+            "schedule_days": wf.get("schedule_days", []),
+            "monitor_config": wf.get("monitor_config", {}),
+            "enabled": True,
+            "steps": wf.get("steps", []),
+            "edges": wf.get("edges", []),
+        }
+
+    async def inspect_target_messages(
+        self,
+        *,
+        account_name: str,
+        target: str,
+        limit: int = 3,
+    ) -> Dict[str, Any]:
+        """On-demand single RPC to inspect a target bot/chat's recent messages & interactive buttons."""
+        safe_account = validate_storage_name(account_name, field_name="account_name")
+        clean_target = str(target or "").strip()
+        if not clean_target:
+            raise ValueError("请先填写目标机器人或会话链接")
+        parsed = parse_bot_url(clean_target)
+        safe_limit = max(1, min(int(limit or 3), 8))
+        client = self._build_client(safe_account)
+        account_lock = get_account_lock(safe_account)
+
+        async with account_lock:
+            async with get_global_semaphore():
+                async with client:
+                    chat = await self._call_tg_with_flood_retry(
+                        lambda: client.get_chat(parsed.peer),
+                        lambda _msg: None,
+                        f"读取目标会话 {parsed.display}",
+                    )
+                    chat_id = getattr(chat, "id", parsed.peer)
+                    chat_title = str(
+                        getattr(chat, "title", None)
+                        or getattr(chat, "first_name", None)
+                        or getattr(chat, "username", None)
+                        or parsed.display
+                    )
+                    recent = await self._fetch_recent_messages(client, chat_id, limit=safe_limit + 4)
+
+        items: List[Dict[str, Any]] = []
+        all_buttons: List[str] = []
+        seen_btns: set[str] = set()
+        for msg in recent:
+            if getattr(getattr(msg, "from_user", None), "is_self", False):
+                continue
+            text = str(getattr(msg, "text", None) or getattr(msg, "caption", None) or "").strip()
+            msg_buttons: List[str] = []
+            reply_markup = getattr(msg, "reply_markup", None)
+            if reply_markup is not None:
+                for row in (getattr(reply_markup, "inline_keyboard", None) or []):
+                    for btn in row or []:
+                        label = str(getattr(btn, "text", "") or "").strip()
+                        if label:
+                            msg_buttons.append(label)
+                            if label not in seen_btns:
+                                seen_btns.add(label)
+                                all_buttons.append(label)
+                for row in (getattr(reply_markup, "keyboard", None) or []):
+                    for btn in row or []:
+                        label = btn if isinstance(btn, str) else str(getattr(btn, "text", "") or "").strip()
+                        if label:
+                            msg_buttons.append(label)
+                            if label not in seen_btns:
+                                seen_btns.add(label)
+                                all_buttons.append(label)
+            if text or msg_buttons:
+                dt = getattr(msg, "date", None)
+                items.append(
+                    {
+                        "id": int(getattr(msg, "id", 0) or 0),
+                        "text": text[:600],
+                        "buttons": msg_buttons,
+                        "date": dt.isoformat() if hasattr(dt, "isoformat") else "",
+                    }
+                )
+            if len(items) >= safe_limit:
+                break
+
+        trim_memory()
+        return {
+            "chat_id": chat_id,
+            "chat_title": chat_title,
+            "username": getattr(chat, "username", None) or parsed.username or "",
+            "messages": items,
+            "buttons": all_buttons,
+        }
+
+    def migrate_legacy_sign_task(self, task: Dict[str, Any]) -> Dict[str, Any]:
+        """Convert a legacy SignTask config dict into a unified visual canvas Workflow."""
+        if not isinstance(task, dict):
+            raise ValueError("旧版任务配置无效")
+        raw_name = str(task.get("name") or "迁移任务").strip()
+        exec_mode = str(task.get("execution_mode") or "fixed").strip().lower()
+        chats = task.get("chats") or []
+        first_chat = chats[0] if chats and isinstance(chats[0], dict) else {}
+        chat_id_raw = first_chat.get("chat_id")
+        target_chat_str = str(chat_id_raw) if chat_id_raw is not None else ""
+
+        acc_names = task.get("account_names") or []
+        if not acc_names and task.get("account_name"):
+            acc_names = [str(task["account_name"])]
+        if not acc_names:
+            acc_names = ["*"]
+
+        def _convert_actions(raw_actions: List[Dict[str, Any]], chat_target: str = "") -> List[Dict[str, Any]]:
+            out_steps: List[Dict[str, Any]] = []
+            for act in raw_actions or []:
+                if not isinstance(act, dict):
+                    continue
+                try:
+                    code = int(act.get("action", 0))
+                except (TypeError, ValueError):
+                    continue
+                delay_str = str(act.get("delay") or "").strip()
+                if code == 1:
+                    txt = str(act.get("text") or "").strip()
+                    if txt:
+                        out_steps.append(
+                            {
+                                "type": "send_message",
+                                "text": txt,
+                                "target": chat_target,
+                                "wait_reply_seconds": 2,
+                                "delay_after": delay_str,
+                            }
+                        )
+                elif code == 2:
+                    dice = str(act.get("dice") or "🎲").strip() or "🎲"
+                    out_steps.append(
+                        {
+                            "type": "send_message",
+                            "text": dice,
+                            "target": chat_target,
+                            "wait_reply_seconds": 2,
+                            "delay_after": delay_str,
+                        }
+                    )
+                elif code == 3:
+                    btn = str(act.get("text") or "").strip()
+                    if btn:
+                        out_steps.append(
+                            {
+                                "type": "click_button",
+                                "button_text": btn,
+                                "target": chat_target,
+                                "wait_timeout": 15,
+                                "delay_after": delay_str,
+                            }
+                        )
+                elif code in (4, 5, 6, 7):
+                    out_steps.append(
+                        {
+                            "type": "verify_group",
+                            "target": chat_target,
+                            "use_ai": True,
+                            "ai_prompt": str(act.get("ai_prompt") or "").strip(),
+                            "wait_timeout": 15,
+                            "optional": False,
+                            "delay_after": delay_str,
+                        }
+                    )
+            return out_steps
+
+        if exec_mode == "listen":
+            actions = first_chat.get("actions") or []
+            kw_act = next(
+                (a for a in actions if isinstance(a, dict) and int(a.get("action") or 0) == 8),
+                {},
+            )
+            kws = kw_act.get("keywords") or []
+            kw_text = (
+                "\n".join(str(k).strip() for k in kws if str(k).strip())
+                if isinstance(kws, list)
+                else str(kws).strip()
+            ) or "关键词"
+            excl_raw = kw_act.get("exclude_keywords") or []
+            excl_text = (
+                "\n".join(str(k).strip() for k in excl_raw if str(k).strip())
+                if isinstance(excl_raw, list)
+                else str(excl_raw).strip()
+            )
+            match_mode = str(kw_act.get("match_mode") or "contains").strip().lower()
+            case_sensitive = not bool(kw_act.get("ignore_case", True))
+            push_channel = str(
+                kw_act.get("push_channel") or kw_act.get("notify_channel") or ""
+            ).strip().lower()
+            fwd_target_raw = str(
+                kw_act.get("forward_chat_id") or kw_act.get("forward_to_chat_id") or ""
+            ).strip()
+            steps: List[Dict[str, Any]] = []
+            if push_channel == "forward" or fwd_target_raw:
+                steps.append(
+                    {
+                        "type": "forward_message",
+                        "target_chat": fwd_target_raw or "me",
+                        "mode": "forward",
+                    }
+                )
+            if push_channel not in ("", "forward", "continue") or (
+                not fwd_target_raw and not (kw_act.get("continue_actions") or [])
+            ):
+                ch_map = (
+                    "webhook"
+                    if push_channel == "custom"
+                    else (push_channel if push_channel in ("telegram", "bark", "webhook") else "default")
+                )
+                steps.append(
+                    {
+                        "type": "push_notify",
+                        "channel": ch_map,
+                        "title": f"监控命中 · {raw_name}",
+                        "body": "命中关键词「{keyword}」\n来源：{chat_title} / {sender}\n内容：{text}",
+                        "include_url": True,
+                    }
+                )
+            if kw_act.get("continue_actions"):
+                cont_target = str(kw_act.get("continue_chat_id") or "").strip()
+                steps.extend(_convert_actions(kw_act.get("continue_actions") or [], chat_target=cont_target))
+            if not steps:
+                steps.append({"type": "push_notify", "channel": "default", "title": f"监控命中 · {raw_name}", "body": "{text}"})
+
+            return self.create_workflow(
+                name=f"{raw_name} (已迁移)",
+                description="从旧版关键词监听任务自动迁移",
+                category="monitor",
+                account_names=acc_names,
+                trigger_mode="monitor",
+                monitor_config={
+                    "listen_chats": target_chat_str,
+                    "keywords": kw_text,
+                    "exclude_keywords": excl_text,
+                    "match_mode": match_mode if match_mode in ("contains", "exact", "regex") else "contains",
+                    "case_sensitive": case_sensitive,
+                    "ignore_self": True,
+                    "ignore_bots": False,
+                    "cooldown_seconds": 3,
+                },
+                steps=steps,
+                enabled=bool(task.get("enabled", True)),
+            )
+
+        # Scheduled fixed / range sign task
+        steps = []
+        for idx, ch in enumerate(chats):
+            if not isinstance(ch, dict):
+                continue
+            override = "" if idx == 0 else str(ch.get("chat_id") or "")
+            steps.extend(_convert_actions(ch.get("actions") or [], chat_target=override))
+        if not steps:
+            steps.append({"type": "send_message", "text": "/checkin", "wait_reply_seconds": 2})
+
+        trigger_mode = "range" if exec_mode == "range" else "daily"
+        # Extract HH:MM from sign_at (supports "HH:MM" or 5/6-field cron "0 30 8 * * *")
+        sign_at = str(task.get("sign_at") or "08:00").strip()
+        sched_hhmm = "08:00"
+        if ":" in sign_at:
+            p = sign_at.split(":")
+            if len(p) >= 2 and p[0].isdigit() and p[1].isdigit():
+                sched_hhmm = f"{int(p[0]):02d}:{int(p[1]):02d}"
+        else:
+            parts = sign_at.split()
+            if len(parts) == 5 and parts[0].isdigit() and parts[1].isdigit():
+                sched_hhmm = f"{int(parts[1]):02d}:{int(parts[0]):02d}"
+            elif len(parts) == 6 and parts[1].isdigit() and parts[2].isdigit():
+                sched_hhmm = f"{int(parts[2]):02d}:{int(parts[1]):02d}"
+
+        r_start = str(task.get("range_start") or sched_hhmm or "08:00")[:5]
+        r_end = str(task.get("range_end") or "09:30")[:5]
+        return self.create_workflow(
+            name=f"{raw_name} (已迁移)",
+            description="从旧版定时签到任务自动迁移",
+            category="scheduled",
+            account_names=acc_names,
+            target_bot=target_chat_str,
+            trigger_mode=trigger_mode,
+            schedule_time=sched_hhmm,
+            range_start=r_start,
+            range_end=r_end,
+            steps=steps,
+            enabled=bool(task.get("enabled", True)),
+        )
 
     def import_workflows(
         self,
@@ -1128,6 +1509,7 @@ class WorkflowService:
                         "schedule_time": t_sched,
                         "range_start": t_start,
                         "range_end": t_end,
+                        "schedule_days": normalize_schedule_days(raw.get("schedule_days")),
                         "monitor_config": normalize_monitor_config(
                             raw.get("monitor_config"),
                             require_keywords=(mode == "monitor"),

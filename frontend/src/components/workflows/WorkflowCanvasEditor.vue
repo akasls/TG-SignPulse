@@ -29,14 +29,22 @@ import {
   Forward,
   Bell,
   Reply,
+  Undo2,
+  ListChecks,
+  Eye,
+  Loader2,
 } from 'lucide-vue-next'
 import MultiSelect from '../MultiSelect.vue'
+import ChatPickerModal from './ChatPickerModal.vue'
 import {
   createWorkflow,
   updateWorkflow,
   listAccounts,
+  previewMonitorRule,
+  inspectWorkflowTarget,
   type WorkflowCategory,
   type WorkflowEdge,
+  type WorkflowInspectTargetResult,
   type WorkflowItem,
   type WorkflowMonitorConfig,
   type WorkflowStep,
@@ -45,9 +53,11 @@ import {
 } from '../../lib/api'
 import { useI18n } from '../../composables/useI18n'
 import { useToast } from '../../composables/useToast'
+import { useConfirm } from '../../composables/useConfirm'
 
 const { t, locale } = useI18n()
 const toast = useToast()
+const { ask } = useConfirm()
 
 const props = defineProps<{
   workflow?: WorkflowItem | null
@@ -80,6 +90,7 @@ const triggerMode = ref<WorkflowTriggerMode>('manual')
 const scheduleTime = ref('08:00')
 const rangeStart = ref('08:00')
 const rangeEnd = ref('09:30')
+const scheduleDays = ref<number[]>([])
 const scheduleEnabled = ref(true)
 const monitorConfig = ref<WorkflowMonitorConfig>({
   listen_chats: '',
@@ -94,7 +105,365 @@ const monitorConfig = ref<WorkflowMonitorConfig>({
 const saving = ref(false)
 const errorMsg = ref('')
 
+// Beginner UX state: dirty guard, undo stack, chat picker, monitor live tester, target inspector
+const isDirty = ref(false)
+const hydrating = ref(true)
+const undoStack = ref<Array<{ nodes: WorkflowStep[]; edges: WorkflowEdge[] }>>([])
+
+const chatPicker = ref<{
+  isOpen: boolean
+  field: string
+  multi: boolean
+  allowMe: boolean
+  title: string
+}>({
+  isOpen: false,
+  field: '',
+  multi: false,
+  allowMe: false,
+  title: '',
+})
+
+const monitorSampleText = ref('')
+const monitorTestLoading = ref(false)
+const monitorTestResult = ref<{ matched: boolean; match_info?: { keyword: string; match: string; group1: string } | null } | null>(null)
+
+const inspectLoading = ref(false)
+const inspectResult = ref<WorkflowInspectTargetResult | null>(null)
+
+const weekdayOptions = [
+  { id: 0, zh: '一', en: 'Mon' },
+  { id: 1, zh: '二', en: 'Tue' },
+  { id: 2, zh: '三', en: 'Wed' },
+  { id: 3, zh: '四', en: 'Thu' },
+  { id: 4, zh: '五', en: 'Fri' },
+  { id: 5, zh: '六', en: 'Sat' },
+  { id: 6, zh: '日', en: 'Sun' },
+]
+
+const timeQuickPresets = [
+  { label: '00:05', mode: 'daily' as const, time: '00:05' },
+  { label: '08:00', mode: 'daily' as const, time: '08:00' },
+  { label: '08:00-09:30', mode: 'range' as const, start: '08:00', end: '09:30' },
+  { label: '12:00', mode: 'daily' as const, time: '12:00' },
+  { label: '21:00', mode: 'daily' as const, time: '21:00' },
+]
+
+const templateVarChips = [
+  { labelZh: '+关键词', labelEn: '+keyword', token: '{keyword}' },
+  { labelZh: '+提取值', labelEn: '+group1', token: '{group1}' },
+  { labelZh: '+原文', labelEn: '+text', token: '{text}' },
+  { labelZh: '+群名', labelEn: '+chat', token: '{chat_title}' },
+  { labelZh: '+发送者', labelEn: '+sender', token: '{sender}' },
+  { labelZh: '+链接', labelEn: '+url', token: '{url}' },
+]
+
+const regexQuickPresets = [
+  { labelZh: '积分数字', labelEn: 'Points', pattern: '积分[:：\\s]*(\\d+)' },
+  { labelZh: '余额小数', labelEn: 'Balance', pattern: '余额[:：\\s]*([\\d.]+)' },
+  { labelZh: '兑换码/口令', labelEn: 'Code', pattern: '(?:兑换码|口令|卡密)[:：\\s]*([A-Za-z0-9_-]+)' },
+]
+
 const isMonitorMode = computed(() => triggerMode.value === 'monitor' || category.value === 'monitor')
+
+const toggleScheduleDay = (dayId: number) => {
+  const next = new Set(scheduleDays.value)
+  if (next.has(dayId)) next.delete(dayId)
+  else next.add(dayId)
+  scheduleDays.value = next.size >= 7 ? [] : Array.from(next).sort((a, b) => a - b)
+  isDirty.value = true
+}
+
+const applyTimePreset = (p: (typeof timeQuickPresets)[number]) => {
+  selectTriggerMode(p.mode)
+  if (p.mode === 'daily' && p.time) {
+    scheduleTime.value = p.time
+  } else if (p.mode === 'range' && p.start && p.end) {
+    rangeStart.value = p.start
+    rangeEnd.value = p.end
+  }
+  isDirty.value = true
+}
+
+const nextRunPreview = computed(() => {
+  if (!scheduleEnabled.value || (triggerMode.value !== 'daily' && triggerMode.value !== 'range')) return ''
+  const clock = triggerMode.value === 'range' ? rangeStart.value : scheduleTime.value
+  const parts = (clock || '08:00').split(':')
+  const h = Number(parts[0])
+  const m = Number(parts[1])
+  if (Number.isNaN(h) || Number.isNaN(m)) return ''
+  const now = new Date()
+  const allowed = new Set(scheduleDays.value)
+  for (let offset = 0; offset < 8; offset++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, h, m, 0, 0)
+    if (d <= now) continue
+    // JS getDay(): 0=Sun..6=Sat -> convert to 0=Mon..6=Sun
+    const monDay = (d.getDay() + 6) % 7
+    if (allowed.size > 0 && !allowed.has(monDay)) continue
+    const mo = String(d.getMonth() + 1).padStart(2, '0')
+    const da = String(d.getDate()).padStart(2, '0')
+    const hh = String(h).padStart(2, '0')
+    const mm = String(m).padStart(2, '0')
+    return `${mo}-${da} ${hh}:${mm}`
+  }
+  return ''
+})
+
+const pushUndoSnapshot = () => {
+  const snap = {
+    nodes: JSON.parse(JSON.stringify(nodes.value)),
+    edges: JSON.parse(JSON.stringify(edges.value)),
+  }
+  undoStack.value.push(snap)
+  if (undoStack.value.length > 20) undoStack.value.shift()
+  isDirty.value = true
+}
+
+const handleUndo = () => {
+  const prev = undoStack.value.pop()
+  if (!prev) return
+  nodes.value = prev.nodes
+  edges.value = prev.edges
+  if (selectedNodeId.value && selectedNodeId.value !== 'trigger' && !nodes.value.some((n) => n.id === selectedNodeId.value)) {
+    selectedNodeId.value = null
+  }
+  toast.info(locale.value === 'zh' ? '已撤销上一步操作' : 'Undone')
+}
+
+const openChatPicker = (
+  field: string,
+  options?: { multi?: boolean; allowMe?: boolean; title?: string }
+) => {
+  chatPicker.value = {
+    isOpen: true,
+    field,
+    multi: Boolean(options?.multi),
+    allowMe: Boolean(options?.allowMe),
+    title: options?.title || '',
+  }
+}
+
+const handleChatPicked = (values: string[]) => {
+  if (!values.length) return
+  const field = chatPicker.value.field
+  if (field === 'targetBot') {
+    targetBot.value = values[0]
+  } else if (field === 'listen_chats') {
+    const existing = monitorConfig.value.listen_chats
+      .split(/[\r\n,，]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const merged = Array.from(new Set([...existing, ...values]))
+    monitorConfig.value.listen_chats = merged.join('\n')
+  } else if (selectedNode.value) {
+    if (field === 'node_target_chat') {
+      selectedNode.value.target_chat = values[0]
+    } else if (field === 'node_target') {
+      selectedNode.value.target = values[0]
+    } else if (field === 'node_targets') {
+      const existing = (selectedNode.value.targets || '')
+        .split(/[\r\n,，]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+      const merged = Array.from(new Set([...existing, ...values]))
+      selectedNode.value.targets = merged.join('\n')
+    }
+  }
+  isDirty.value = true
+}
+
+const appendVarToSelectedField = (field: 'text' | 'copy_prefix' | 'title' | 'body' | 'prompt', token: string) => {
+  if (!selectedNode.value) return
+  const cur = String((selectedNode.value as any)[field] || '')
+  ;(selectedNode.value as any)[field] = cur ? `${cur}${token}` : token
+  isDirty.value = true
+}
+
+const runMonitorPreviewTest = async () => {
+  const sample = monitorSampleText.value.trim()
+  if (!sample) {
+    toast.info(locale.value === 'zh' ? '请先粘贴一段测试消息' : 'Enter sample text first')
+    return
+  }
+  const token = localStorage.getItem('tg-signer-token') || ''
+  monitorTestLoading.value = true
+  monitorTestResult.value = null
+  try {
+    monitorTestResult.value = await previewMonitorRule(token, {
+      monitor_config: monitorConfig.value,
+      sample_text: sample,
+    })
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '规则测试失败' : 'Test failed'))
+  } finally {
+    monitorTestLoading.value = false
+  }
+}
+
+const handleInspectTarget = async () => {
+  const effectiveTarget = (selectedNode.value?.target || targetBot.value || '').trim()
+  if (!effectiveTarget) {
+    toast.error(locale.value === 'zh' ? '请先在触发节点设置目标机器人或填写覆盖目标' : 'Please set target bot first')
+    return
+  }
+  const acc = (!allAccountsMode.value && selectedAccounts.value[0]) || accounts.value[0] || ''
+  if (!acc) {
+    toast.error(locale.value === 'zh' ? '请先登录至少一个 Telegram 账号' : 'Please login a Telegram account first')
+    return
+  }
+  const token = localStorage.getItem('tg-signer-token') || ''
+  inspectLoading.value = true
+  inspectResult.value = null
+  try {
+    inspectResult.value = await inspectWorkflowTarget(token, {
+      account_name: acc,
+      target: effectiveTarget,
+      limit: 3,
+    })
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '读取最新消息失败' : 'Inspect failed'))
+  } finally {
+    inspectLoading.value = false
+  }
+}
+
+interface StarterScenario {
+  id: string
+  titleZh: string
+  titleEn: string
+  descZh: string
+  descEn: string
+  buildSteps: () => WorkflowStep[]
+}
+
+const starterScenarios = computed<StarterScenario[]>(() => {
+  if (triggerMode.value === 'monitor' || category.value === 'monitor') {
+    return [
+      {
+        id: 'mon_fwd_me',
+        titleZh: '命中转发到收藏夹',
+        titleEn: 'Forward hits to Saved Messages',
+        descZh: '监听群组关键词，命中后自动转发至收藏夹 (me)',
+        descEn: 'Watch keywords and forward matched messages to me',
+        buildSteps: () => [
+          { ...createDefaultNode('forward_message', 296, 140), target_chat: 'me', mode: 'forward' },
+        ],
+      },
+      {
+        id: 'mon_push',
+        titleZh: '命中推送提醒',
+        titleEn: 'Push alert on match',
+        descZh: '命中关键词后立刻通过 Telegram / Bark / Webhook 推送',
+        descEn: 'Send push notification with link when matched',
+        buildSteps: () => [createDefaultNode('push_notify', 296, 140)],
+      },
+      {
+        id: 'mon_reply',
+        titleZh: '自动抢口令 / 跟发',
+        titleEn: 'Auto reply / grab code',
+        descZh: '命中关键词或正则后直接在群内快捷回复',
+        descEn: 'Quickly reply in triggered chat using {group1}',
+        buildSteps: () => [
+          { ...createDefaultNode('reply_message', 296, 140), text: '{group1}', quote_trigger: true },
+        ],
+      },
+      {
+        id: 'mon_ai',
+        titleZh: 'AI 总结福利并推送',
+        titleEn: 'AI summarize & push',
+        descZh: '用 AI 提取消息重点/兑换码并推送到通知中心',
+        descEn: 'Summarize matched message with AI and push alert',
+        buildSteps: () => [createDefaultNode('ai_reply', 296, 140)],
+      },
+    ]
+  }
+  if (category.value === 'scheduled' || triggerMode.value === 'daily' || triggerMode.value === 'range') {
+    return [
+      {
+        id: 'sched_btn_sign',
+        titleZh: 'Bot 按钮签到',
+        titleEn: 'Bot Button Check-in',
+        descZh: '打开机器人 → 点击「签到」按钮 → 验证回复关键词',
+        descEn: 'Open bot -> Click check-in button -> Check result',
+        buildSteps: () => [
+          { ...createDefaultNode('click_button', 296, 140), button_text: '签到' },
+          createDefaultNode('check_result', 296 + COL_GAP, 140),
+        ],
+      },
+      {
+        id: 'sched_msg_sign',
+        titleZh: '发送命令签到',
+        titleEn: 'Send Command Check-in',
+        descZh: '定时发送 /checkin 或自定义消息 → 验证结果',
+        descEn: 'Send /checkin on schedule -> Verify result',
+        buildSteps: () => [
+          { ...createDefaultNode('send_message', 296, 140), text: '/checkin' },
+          createDefaultNode('check_result', 296 + COL_GAP, 140),
+        ],
+      },
+      {
+        id: 'sched_verify_sign',
+        titleZh: '带验证的 Bot 签到',
+        titleEn: 'Check-in with Smart Verify',
+        descZh: '点击签到 → 智能过算术/AI验证码 → 验证结果',
+        descEn: 'Click check-in -> Auto-solve captcha -> Check result',
+        buildSteps: () => [
+          { ...createDefaultNode('click_button', 296, 140), button_text: '签到' },
+          createDefaultNode('verify_group', 296 + COL_GAP, 140),
+          createDefaultNode('check_result', 296 + COL_GAP * 2, 140),
+        ],
+      },
+    ]
+  }
+  return [
+    {
+      id: 'wf_bot_join',
+      titleZh: '开 Bot 自动加群过验证',
+      titleEn: 'Start Bot & Auto Join',
+      descZh: '自动提取机器人要求的群/频道并加入过验证',
+      descEn: 'Extract required chats from bot reply and verify',
+      buildSteps: () => [
+        { ...createDefaultNode('join_chat', 296, 140), auto_extract_from_reply: true, auto_verify_group: true },
+        createDefaultNode('verify_group', 296 + COL_GAP, 140),
+      ],
+    },
+    {
+      id: 'wf_batch_join',
+      titleZh: '批量加群过验证',
+      titleEn: 'Batch Join & Verify',
+      descZh: '粘贴多个群组链接批量加入并自动处理入群验证',
+      descEn: 'Join multiple groups and auto-solve group guards',
+      buildSteps: () => [
+        { ...createDefaultNode('join_chat', 296, 140), auto_extract_from_reply: false, auto_verify_group: true },
+      ],
+    },
+  ]
+})
+
+const applyStarterScenario = (scenario: StarterScenario) => {
+  pushUndoSnapshot()
+  const built = scenario.buildSteps()
+  nodes.value = built
+  edges.value = buildLinearEdges(built)
+  if (scenario.id === 'sched_btn_sign' || scenario.id === 'sched_verify_sign' || scenario.id === 'wf_bot_join') {
+    autoStartTarget.value = true
+  }
+  selectedNodeId.value = 'trigger'
+  requestAnimationFrame(fitView)
+  toast.success(locale.value === 'zh' ? `已套用「${scenario.titleZh}」，填好左侧触发目标即可保存` : `Applied "${scenario.titleEn}"`)
+}
+
+const handleBack = async () => {
+  if (isDirty.value) {
+    const confirmed = await ask({
+      title: locale.value === 'zh' ? '放弃未保存的修改？' : 'Discard unsaved changes?',
+      message: locale.value === 'zh' ? '当前画布有尚未保存的更改，返回将丢失本次编辑。' : 'You have unsaved changes. Leave without saving?',
+      danger: true,
+    })
+    if (!confirmed) return
+  }
+  emit('back')
+}
 
 // Canvas graph state
 const triggerPos = ref({ x: 40, y: 140 })
@@ -488,6 +857,7 @@ const initCanvas = async () => {
     scheduleTime.value = props.workflow.schedule_time || '08:00'
     rangeStart.value = props.workflow.range_start || '08:00'
     rangeEnd.value = props.workflow.range_end || '09:30'
+    scheduleDays.value = Array.isArray(props.workflow.schedule_days) ? [...props.workflow.schedule_days] : []
     scheduleEnabled.value = props.workflow.enabled !== false
     monitorConfig.value = {
       listen_chats: props.workflow.monitor_config?.listen_chats || '',
@@ -535,6 +905,7 @@ const initCanvas = async () => {
     scheduleTime.value = '08:00'
     rangeStart.value = '08:00'
     rangeEnd.value = '09:30'
+    scheduleDays.value = []
     scheduleEnabled.value = true
     monitorConfig.value = {
       listen_chats: '',
@@ -552,18 +923,55 @@ const initCanvas = async () => {
     edges.value = []
     selectedNodeId.value = window.innerWidth >= 1024 ? 'trigger' : null
   }
+  undoStack.value = []
+  inspectResult.value = null
+  monitorTestResult.value = null
+  hydrating.value = false
+  isDirty.value = false
   requestAnimationFrame(fitView)
 }
 
+const handleEditorKeydown = (e: KeyboardEvent) => {
+  const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase()
+  const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select'
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !isTyping) {
+    if (undoStack.value.length > 0) {
+      e.preventDefault()
+      handleUndo()
+    }
+    return
+  }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && !isTyping) {
+    if (selectedNodeId.value && selectedNodeId.value !== 'trigger') {
+      e.preventDefault()
+      pushUndoSnapshot()
+      deleteNode(selectedNodeId.value)
+    }
+  }
+}
+
+watch(
+  [name, description, targetBot, autoStartTarget, triggerMode, scheduleTime, rangeStart, rangeEnd, scheduleDays, scheduleEnabled, monitorConfig, nodes, edges],
+  () => {
+    if (!hydrating.value) {
+      isDirty.value = true
+    }
+  },
+  { deep: true }
+)
+
 onMounted(() => {
+  hydrating.value = true
   initCanvas()
   window.addEventListener('pointermove', onPointerMove)
   window.addEventListener('pointerup', onPointerUp)
+  window.addEventListener('keydown', handleEditorKeydown)
 })
 
 onUnmounted(() => {
   window.removeEventListener('pointermove', onPointerMove)
   window.removeEventListener('pointerup', onPointerUp)
+  window.removeEventListener('keydown', handleEditorKeydown)
 })
 
 watch(
@@ -747,6 +1155,7 @@ const onWheel = (e: WheelEvent) => {
 
 // Append a node quickly from the bottom dock (both desktop & mobile)
 const quickAppendStep = (type: WorkflowStepType) => {
+  pushUndoSnapshot()
   pickerContext.value = null
   mobileInsertIndex.value = null
   const ordered = getOrderedNodes()
@@ -761,6 +1170,7 @@ const quickAppendStep = (type: WorkflowStepType) => {
 
 // Mobile insert at specific index
 const mobileInsertAt = (index: number, type: WorkflowStepType) => {
+  pushUndoSnapshot()
   const list = [...getOrderedNodes()]
   const created = createDefaultNode(type, 40 + (index + 1) * COL_GAP, 140)
   list.splice(index, 0, created)
@@ -771,6 +1181,7 @@ const mobileInsertAt = (index: number, type: WorkflowStepType) => {
 
 // Mobile reorder step up/down
 const moveStepOrder = (index: number, delta: -1 | 1) => {
+  pushUndoSnapshot()
   const list = [...getOrderedNodes()]
   const targetIdx = index + delta
   if (targetIdx < 0 || targetIdx >= list.length) return
@@ -806,6 +1217,7 @@ const selectNodeTypeFromPicker = (type: WorkflowStepType) => {
   const ctx = pickerContext.value
   if (!ctx) return
   pickerContext.value = null
+  pushUndoSnapshot()
 
   if (ctx.mode === 'append') {
     const src = getNodeBox(ctx.sourceId)
@@ -844,10 +1256,12 @@ const selectNodeTypeFromPicker = (type: WorkflowStepType) => {
 
 const removeEdge = (edgeId: string, e: MouseEvent) => {
   e.stopPropagation()
+  pushUndoSnapshot()
   edges.value = edges.value.filter((ed) => ed.id !== edgeId)
 }
 
 const deleteNode = (nodeId: string) => {
+  pushUndoSnapshot()
   const incoming = edges.value.filter((e) => e.target === nodeId)
   const outgoing = edges.value.filter((e) => e.source === nodeId)
   edges.value = edges.value.filter((e) => e.source !== nodeId && e.target !== nodeId)
@@ -865,6 +1279,7 @@ const deleteNode = (nodeId: string) => {
 }
 
 const duplicateNode = (node: WorkflowStep) => {
+  pushUndoSnapshot()
   const created: WorkflowStep = {
     ...node,
     id: makeId(),
@@ -1013,6 +1428,20 @@ const submit = async (runAfter: boolean) => {
     return
   }
 
+  // Pre-save health check: highlight and focus first incomplete enabled node
+  for (let i = 0; i < ordered.length; i++) {
+    const stepNode = ordered[i]
+    if (stepNode.enabled === false) continue
+    if (getNodeSummary(stepNode).needsConfig) {
+      selectedNodeId.value = stepNode.id
+      errorMsg.value =
+        locale.value === 'zh'
+          ? `第 ${i + 1} 步「${t(`workflows.step.${stepNode.type}`)}」还有必填项未填写，已为你自动定位`
+          : `Step #${i + 1} (${t(`workflows.step.${stepNode.type}`)}) requires configuration`
+      return
+    }
+  }
+
   if (!name.value.trim()) {
     if (triggerMode.value === 'monitor') {
       const firstKw = monitorConfig.value.keywords.split(/[\n,，]+/).map((s) => s.trim()).filter(Boolean)[0] || ''
@@ -1048,6 +1477,7 @@ const submit = async (runAfter: boolean) => {
     schedule_time: scheduleTime.value || '08:00',
     range_start: rangeStart.value || '08:00',
     range_end: rangeEnd.value || '09:30',
+    schedule_days: scheduleDays.value,
     monitor_config: monitorConfig.value,
     enabled: scheduleEnabled.value,
     steps: ordered,
@@ -1059,6 +1489,7 @@ const submit = async (runAfter: boolean) => {
     const saved = props.workflow
       ? await updateWorkflow(token, props.workflow.id, payload)
       : await createWorkflow(token, payload)
+    isDirty.value = false
     toast.success(props.workflow ? t('workflows.updated') : t('workflows.created'))
     emit('saved', saved, triggerMode.value === 'monitor' ? false : runAfter)
   } catch (e: any) {
@@ -1077,7 +1508,7 @@ const submit = async (runAfter: boolean) => {
       <div class="flex items-center gap-2 min-w-0 flex-1 basis-[200px]">
         <button
           type="button"
-          @click="emit('back')"
+          @click="handleBack"
           class="inline-flex items-center gap-1 px-2 py-1.5 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-200/70 dark:hover:bg-gray-800 transition-colors shrink-0"
         >
           <ArrowLeft class="w-3.5 h-3.5" />
@@ -1094,6 +1525,17 @@ const submit = async (runAfter: boolean) => {
       </div>
 
       <div class="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
+        <button
+          v-if="undoStack.length > 0"
+          type="button"
+          @click="handleUndo"
+          class="inline-flex items-center gap-1 h-8 sm:h-9 px-2 text-xs border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-300 hover:border-gray-400 transition-colors"
+          :title="locale === 'zh' ? '撤销 (Ctrl+Z)' : 'Undo (Ctrl+Z)'"
+        >
+          <Undo2 class="w-3.5 h-3.5" />
+          <span class="hidden lg:inline">{{ locale === 'zh' ? '撤销' : 'Undo' }}</span>
+        </button>
+
         <button
           type="button"
           @click="autoLayout"
@@ -1277,6 +1719,28 @@ const submit = async (runAfter: boolean) => {
             </div>
           </div>
         </template>
+
+        <!-- Mobile Quick Starter Scenarios (shown only on empty canvas) -->
+        <div
+          v-if="orderedNodes.length === 0"
+          class="w-full max-w-md mt-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-3 space-y-2"
+        >
+          <div class="text-[11px] font-medium text-gray-500">
+            {{ locale === 'zh' ? '快捷起手式（点一下自动铺好节点）' : 'Quick Starters' }}
+          </div>
+          <div class="grid grid-cols-1 gap-1.5">
+            <button
+              v-for="sc in starterScenarios"
+              :key="`m_sc_${sc.id}`"
+              type="button"
+              @click="applyStarterScenario(sc)"
+              class="text-left p-2.5 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 hover:border-gray-500 transition-colors"
+            >
+              <div class="text-xs font-medium text-gray-900 dark:text-gray-100">{{ locale === 'zh' ? sc.titleZh : sc.titleEn }}</div>
+              <div class="text-[11px] text-gray-500 mt-0.5">{{ locale === 'zh' ? sc.descZh : sc.descEn }}</div>
+            </button>
+          </div>
+        </div>
 
         <!-- Bottom Connector into Mobile 5-Node Add Grid -->
         <div class="w-px h-5 bg-gray-300 dark:bg-gray-700 my-1"></div>
@@ -1622,6 +2086,36 @@ const submit = async (runAfter: boolean) => {
             </button>
           </div>
         </div>
+
+        <!-- Desktop Empty-Canvas Starter Scenarios Overlay -->
+        <div
+          v-if="nodes.length === 0"
+          @pointerdown.stop
+          class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 w-[92%] max-w-lg bg-white/95 dark:bg-gray-900/95 border border-gray-200 dark:border-gray-800 shadow-sm p-4 space-y-3"
+        >
+          <div class="flex items-center justify-between">
+            <div>
+              <div class="text-xs font-medium text-gray-900 dark:text-gray-100">
+                {{ locale === 'zh' ? '新手快捷起手式' : 'Quick Starter Flows' }}
+              </div>
+              <div class="text-[11px] text-gray-500 mt-0.5">
+                {{ locale === 'zh' ? '点一个常用场景自动搭好节点，或直接从底部栏自由添加节点' : 'Pick a starter flow or add nodes from the bottom dock' }}
+              </div>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              v-for="sc in starterScenarios"
+              :key="`d_sc_${sc.id}`"
+              type="button"
+              @click="applyStarterScenario(sc)"
+              class="text-left p-3 bg-gray-50/80 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 hover:border-gray-500 dark:hover:border-gray-500 transition-colors"
+            >
+              <div class="text-xs font-medium text-gray-900 dark:text-gray-100">{{ locale === 'zh' ? sc.titleZh : sc.titleEn }}</div>
+              <div class="text-[11px] text-gray-500 mt-1 leading-relaxed">{{ locale === 'zh' ? sc.descZh : sc.descEn }}</div>
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- Mobile / Tablet Backdrop for Bottom-Sheet Inspector -->
@@ -1717,7 +2211,17 @@ const submit = async (runAfter: boolean) => {
             <template v-if="triggerMode === 'monitor'">
               <div class="space-y-3 pt-2 border-t border-gray-100 dark:border-gray-800/60">
                 <div class="space-y-1.5">
-                  <label class="text-xs font-medium text-gray-700 dark:text-gray-300">{{ locale === 'zh' ? '监听群组 / 频道（选填）' : 'Listen Chats (Optional)' }}</label>
+                  <div class="flex items-center justify-between gap-2">
+                    <label class="text-xs font-medium text-gray-700 dark:text-gray-300">{{ locale === 'zh' ? '监听群组 / 频道（选填）' : 'Listen Chats (Optional)' }}</label>
+                    <button
+                      type="button"
+                      @click="openChatPicker('listen_chats', { multi: true, title: locale === 'zh' ? '选择要监听的群组/频道' : 'Pick Chats to Monitor' })"
+                      class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900"
+                    >
+                      <ListChecks class="w-3 h-3" />
+                      <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
+                    </button>
+                  </div>
                   <textarea
                     v-model="monitorConfig.listen_chats"
                     rows="2"
@@ -1734,6 +2238,17 @@ const submit = async (runAfter: boolean) => {
                     :placeholder="locale === 'zh' ? '逗号或换行分隔，如：抽奖, 红包, 兑换码' : 'Comma or newline separated keywords'"
                     class="w-full p-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
                   ></textarea>
+                  <div v-if="monitorConfig.match_mode === 'regex'" class="flex flex-wrap gap-1">
+                    <button
+                      v-for="rp in regexQuickPresets"
+                      :key="`mon_rp_${rp.labelEn}`"
+                      type="button"
+                      @click="monitorConfig.keywords = rp.pattern"
+                      class="px-1.5 py-0.5 text-[10px] font-mono border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 hover:border-gray-500"
+                    >
+                      {{ locale === 'zh' ? rp.labelZh : rp.labelEn }}
+                    </button>
+                  </div>
                 </div>
 
                 <div class="space-y-1.5">
@@ -1788,13 +2303,62 @@ const submit = async (runAfter: boolean) => {
                   <input type="checkbox" v-model="scheduleEnabled" class="accent-gray-900 dark:accent-gray-100" />
                   <span>{{ locale === 'zh' ? '启用实时监控' : 'Enable live monitoring' }}</span>
                 </label>
+
+                <!-- Live Monitor Rule Tester (No Save Required) -->
+                <div class="pt-2.5 border-t border-gray-100 dark:border-gray-800/60 space-y-2">
+                  <div class="text-[11px] font-medium text-gray-600 dark:text-gray-400">
+                    {{ locale === 'zh' ? '即时测试规则（无需先保存）' : 'Test Rule Live' }}
+                  </div>
+                  <div class="flex gap-1.5">
+                    <input
+                      v-model="monitorSampleText"
+                      @keydown.enter="runMonitorPreviewTest"
+                      :placeholder="locale === 'zh' ? '粘贴一段群消息试试能否命中...' : 'Paste sample message...'"
+                      class="flex-1 h-8 px-2 text-xs bg-gray-50/70 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                    />
+                    <button
+                      type="button"
+                      @click="runMonitorPreviewTest"
+                      :disabled="monitorTestLoading"
+                      class="h-8 px-2.5 text-xs border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-200 hover:border-gray-500 shrink-0 disabled:opacity-40"
+                    >
+                      {{ monitorTestLoading ? '...' : (locale === 'zh' ? '测试' : 'Test') }}
+                    </button>
+                  </div>
+                  <div
+                    v-if="monitorTestResult"
+                    class="p-2 text-[11px] border font-mono"
+                    :class="
+                      monitorTestResult.matched
+                        ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/50 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-gray-50 dark:bg-gray-950 border-gray-200 dark:border-gray-800 text-gray-500'
+                    "
+                  >
+                    <div v-if="monitorTestResult.matched">
+                      ✓ {{ locale === 'zh' ? '命中' : 'Matched' }} · keyword={{ monitorTestResult.match_info?.keyword }} · group1={{ monitorTestResult.match_info?.group1 }}
+                    </div>
+                    <div v-else>
+                      × {{ locale === 'zh' ? '未命中当前规则（或被屏蔽词过滤）' : 'Not matched' }}
+                    </div>
+                  </div>
+                </div>
               </div>
             </template>
 
             <!-- Scheduled / Manual Target Bot & Time Pickers -->
             <template v-else>
               <div class="space-y-1.5 pt-2 border-t border-gray-100 dark:border-gray-800/60">
-                <label class="text-xs font-medium text-gray-700 dark:text-gray-300">{{ t('workflows.targetBot') }}</label>
+                <div class="flex items-center justify-between gap-2">
+                  <label class="text-xs font-medium text-gray-700 dark:text-gray-300">{{ t('workflows.targetBot') }}</label>
+                  <button
+                    type="button"
+                    @click="openChatPicker('targetBot', { title: locale === 'zh' ? '选择目标机器人 / 群组' : 'Pick Target Bot / Chat' })"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900"
+                  >
+                    <ListChecks class="w-3 h-3" />
+                    <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
+                  </button>
+                </div>
                 <input
                   v-model="targetBot"
                   :placeholder="t('workflows.targetBotPlaceholder')"
@@ -1807,31 +2371,81 @@ const submit = async (runAfter: boolean) => {
                 </label>
               </div>
 
-              <div v-if="triggerMode === 'daily'" class="space-y-1.5">
-                <label class="text-xs text-gray-500">{{ t('workflows.trigger.time') }}</label>
-                <input
-                  v-model="scheduleTime"
-                  type="time"
-                  class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
-                />
-              </div>
+              <!-- Quick Time Presets -->
+              <div v-if="triggerMode === 'daily' || triggerMode === 'range'" class="space-y-2">
+                <div class="flex flex-wrap gap-1">
+                  <button
+                    v-for="tp in timeQuickPresets"
+                    :key="tp.label"
+                    type="button"
+                    @click="applyTimePreset(tp)"
+                    class="px-1.5 py-0.5 text-[10px] font-mono border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 hover:border-gray-500"
+                  >
+                    {{ tp.label }}
+                  </button>
+                </div>
 
-              <div v-else-if="triggerMode === 'range'" class="grid grid-cols-2 gap-2.5">
-                <div class="space-y-1">
-                  <label class="text-[11px] text-gray-500">{{ t('workflows.trigger.startTime') }}</label>
+                <div v-if="triggerMode === 'daily'" class="space-y-1">
+                  <label class="text-xs text-gray-500">{{ t('workflows.trigger.time') }}</label>
                   <input
-                    v-model="rangeStart"
+                    v-model="scheduleTime"
                     type="time"
-                    class="w-full h-9 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                    class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
                   />
                 </div>
+
+                <div v-else class="grid grid-cols-2 gap-2.5">
+                  <div class="space-y-1">
+                    <label class="text-[11px] text-gray-500">{{ t('workflows.trigger.startTime') }}</label>
+                    <input
+                      v-model="rangeStart"
+                      type="time"
+                      class="w-full h-9 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                    />
+                  </div>
+                  <div class="space-y-1">
+                    <label class="text-[11px] text-gray-500">{{ t('workflows.trigger.endTime') }}</label>
+                    <input
+                      v-model="rangeEnd"
+                      type="time"
+                      class="w-full h-9 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+                    />
+                  </div>
+                </div>
+
+                <!-- Weekday Selector -->
                 <div class="space-y-1">
-                  <label class="text-[11px] text-gray-500">{{ t('workflows.trigger.endTime') }}</label>
-                  <input
-                    v-model="rangeEnd"
-                    type="time"
-                    class="w-full h-9 px-2 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
-                  />
+                  <div class="flex items-center justify-between text-[11px] text-gray-500">
+                    <span>{{ locale === 'zh' ? '执行周期（不选=每天）' : 'Weekdays (none = daily)' }}</span>
+                    <button
+                      v-if="scheduleDays.length > 0"
+                      type="button"
+                      @click="scheduleDays = []"
+                      class="underline hover:text-gray-900 dark:hover:text-gray-100"
+                    >
+                      {{ locale === 'zh' ? '每天' : 'Every day' }}
+                    </button>
+                  </div>
+                  <div class="grid grid-cols-7 gap-1">
+                    <button
+                      v-for="wd in weekdayOptions"
+                      :key="wd.id"
+                      type="button"
+                      @click="toggleScheduleDay(wd.id)"
+                      class="h-7 text-[11px] border transition-colors"
+                      :class="
+                        scheduleDays.length === 0 || scheduleDays.includes(wd.id)
+                          ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100'
+                          : 'bg-gray-50 dark:bg-gray-950 text-gray-400 border-gray-200 dark:border-gray-800'
+                      "
+                    >
+                      {{ locale === 'zh' ? wd.zh : wd.en }}
+                    </button>
+                  </div>
+                </div>
+
+                <div v-if="nextRunPreview" class="text-[11px] font-mono text-gray-500">
+                  {{ locale === 'zh' ? `下次预计执行：${nextRunPreview}` : `Next run: ${nextRunPreview}` }}
                 </div>
               </div>
 
@@ -1919,12 +2533,46 @@ const submit = async (runAfter: boolean) => {
                 {{ locale === 'zh' ? '填按钮上的几个字即可，带表情符号也能自动认出并点击；支持内联按钮、回复键盘与小程序按钮。' : 'Enter a few words from the button text; emojis are ignored automatically.' }}
               </p>
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.field.buttonText') }}</label>
+                <div class="flex items-center justify-between gap-2">
+                  <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.field.buttonText') }}</label>
+                  <button
+                    type="button"
+                    @click="handleInspectTarget"
+                    :disabled="inspectLoading"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900 disabled:opacity-50"
+                  >
+                    <Loader2 v-if="inspectLoading" class="w-3 h-3 animate-spin" />
+                    <Eye v-else class="w-3 h-3" />
+                    <span>{{ locale === 'zh' ? '读取最新按钮' : 'Inspect Buttons' }}</span>
+                  </button>
+                </div>
                 <input
                   v-model="selectedNode.button_text"
                   :placeholder="t('workflows.field.buttonTextPlaceholder')"
                   class="w-full h-9 px-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
                 />
+                <div v-if="inspectResult" class="p-2 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 space-y-1.5">
+                  <div class="flex items-center justify-between text-[10px] text-gray-500">
+                    <span>{{ locale === 'zh' ? `点选填入按钮（${inspectResult.chat_title || inspectResult.username || inspectResult.chat_id}）` : `Pick button (${inspectResult.chat_title || inspectResult.username || inspectResult.chat_id})` }}</span>
+                    <button type="button" @click="inspectResult = null" class="hover:text-gray-800 dark:hover:text-gray-200">
+                      <X class="w-3 h-3" />
+                    </button>
+                  </div>
+                  <div v-if="inspectResult.buttons.length" class="flex flex-wrap gap-1">
+                    <button
+                      v-for="btn in inspectResult.buttons"
+                      :key="btn"
+                      type="button"
+                      @click="selectedNode.button_text = btn; isDirty = true"
+                      class="px-2 py-0.5 text-[11px] border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-200 hover:border-gray-900 dark:hover:border-gray-200"
+                    >
+                      {{ btn }}
+                    </button>
+                  </div>
+                  <div v-else class="text-[11px] text-gray-400">
+                    {{ locale === 'zh' ? '最近 3 条机器人消息未发现按钮，可先发送 /start 再读取。' : 'No buttons found in recent messages.' }}
+                  </div>
+                </div>
               </div>
 
               <label class="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400 cursor-pointer select-none">
@@ -1946,7 +2594,16 @@ const submit = async (runAfter: boolean) => {
                     />
                   </div>
                   <div class="space-y-1">
-                    <label class="text-[11px] text-gray-500">{{ t('workflows.field.targetOverride') }}</label>
+                    <div class="flex items-center justify-between gap-2">
+                      <label class="text-[11px] text-gray-500">{{ t('workflows.field.targetOverride') }}</label>
+                      <button
+                        type="button"
+                        @click="openChatPicker('node_target', { title: locale === 'zh' ? '选择本步目标会话' : 'Pick Step Target' })"
+                        class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500"
+                      >
+                        <ListChecks class="w-2.5 h-2.5" /> {{ locale === 'zh' ? '选会话' : 'Pick' }}
+                      </button>
+                    </div>
                     <input
                       v-model="selectedNode.target"
                       :placeholder="t('workflows.field.targetOverridePlaceholder')"
@@ -1967,6 +2624,17 @@ const submit = async (runAfter: boolean) => {
                   :placeholder="t('workflows.field.messageTextPlaceholder')"
                   class="w-full p-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
                 ></textarea>
+                <div class="flex flex-wrap gap-1">
+                  <button
+                    v-for="chip in templateVarChips"
+                    :key="chip.token"
+                    type="button"
+                    @click="appendVarToSelectedField('text', chip.token)"
+                    class="px-1.5 py-0.5 text-[10px] font-mono border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 hover:border-gray-500"
+                  >
+                    {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
+                  </button>
+                </div>
               </div>
               <details class="pt-2 border-t border-gray-100 dark:border-gray-800/60">
                 <summary class="text-[11px] text-gray-500 cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
@@ -1982,7 +2650,16 @@ const submit = async (runAfter: boolean) => {
                     />
                   </div>
                   <div class="space-y-1">
-                    <label class="text-[11px] text-gray-500">{{ t('workflows.field.targetOverride') }}</label>
+                    <div class="flex items-center justify-between gap-2">
+                      <label class="text-[11px] text-gray-500">{{ t('workflows.field.targetOverride') }}</label>
+                      <button
+                        type="button"
+                        @click="openChatPicker('node_target', { allowMe: true, title: locale === 'zh' ? '选择本步目标会话' : 'Pick Step Target' })"
+                        class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500"
+                      >
+                        <ListChecks class="w-2.5 h-2.5" /> {{ locale === 'zh' ? '选会话' : 'Pick' }}
+                      </button>
+                    </div>
                     <input
                       v-model="selectedNode.target"
                       :placeholder="t('workflows.field.targetOverridePlaceholder')"
@@ -2060,10 +2737,20 @@ const submit = async (runAfter: boolean) => {
               </label>
 
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">
-                  {{ t('workflows.field.joinTargets') }}
-                  <span v-if="selectedNode.auto_extract_from_reply" class="text-[10px] text-gray-400 font-normal">({{ locale === 'zh' ? '选填，可额外补充' : 'optional extra' }})</span>
-                </label>
+                <div class="flex items-center justify-between gap-2">
+                  <label class="text-xs font-medium text-gray-600 dark:text-gray-400">
+                    {{ t('workflows.field.joinTargets') }}
+                    <span v-if="selectedNode.auto_extract_from_reply" class="text-[10px] text-gray-400 font-normal">({{ locale === 'zh' ? '选填，可额外补充' : 'optional extra' }})</span>
+                  </label>
+                  <button
+                    type="button"
+                    @click="openChatPicker('node_targets', { multi: true, title: locale === 'zh' ? '选择群组 / 频道' : 'Pick Chats' })"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900"
+                  >
+                    <ListChecks class="w-3 h-3" />
+                    <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
+                  </button>
+                </div>
                 <textarea
                   v-model="selectedNode.targets"
                   rows="3"
@@ -2122,6 +2809,36 @@ const submit = async (runAfter: boolean) => {
                 {{ t('workflows.field.checkResultHint') }}
               </p>
 
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[11px] text-gray-500">{{ locale === 'zh' ? '不确定机器人回复文案？可读取参考' : 'Preview recent bot replies' }}</span>
+                <button
+                  type="button"
+                  @click="handleInspectTarget"
+                  :disabled="inspectLoading"
+                  class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900 disabled:opacity-50"
+                >
+                  <Loader2 v-if="inspectLoading" class="w-3 h-3 animate-spin" />
+                  <Eye v-else class="w-3 h-3" />
+                  <span>{{ locale === 'zh' ? '读取最新回复' : 'Inspect' }}</span>
+                </button>
+              </div>
+
+              <div v-if="inspectResult?.messages?.length" class="p-2 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 space-y-1.5 max-h-36 overflow-y-auto">
+                <div class="flex items-center justify-between text-[10px] text-gray-500">
+                  <span>{{ locale === 'zh' ? '最近回复（可供对照关键词）' : 'Recent bot replies' }}</span>
+                  <button type="button" @click="inspectResult = null" class="hover:text-gray-800 dark:hover:text-gray-200">
+                    <X class="w-3 h-3" />
+                  </button>
+                </div>
+                <div
+                  v-for="m in inspectResult.messages"
+                  :key="m.id"
+                  class="text-[11px] font-mono text-gray-700 dark:text-gray-300 p-1.5 bg-white dark:bg-gray-900 border border-gray-200/70 dark:border-gray-800 whitespace-pre-wrap break-all"
+                >
+                  {{ m.text || (locale === 'zh' ? '[无文本内容]' : '[No text]') }}
+                </div>
+              </div>
+
               <div class="space-y-1.5">
                 <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('workflows.field.successKeywords') }}</label>
                 <textarea
@@ -2151,6 +2868,17 @@ const submit = async (runAfter: boolean) => {
                   :placeholder="locale === 'zh' ? '如：积分[:：]\\s*(\\d+)' : 'e.g. points:\\s*(\\d+)'"
                   class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
                 />
+                <div class="flex flex-wrap gap-1">
+                  <button
+                    v-for="rp in regexQuickPresets"
+                    :key="rp.pattern"
+                    type="button"
+                    @click="selectedNode.extract_regex = rp.pattern; isDirty = true"
+                    class="px-1.5 py-0.5 text-[10px] border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 hover:border-gray-500"
+                  >
+                    +{{ locale === 'zh' ? rp.labelZh : rp.labelEn }}
+                  </button>
+                </div>
               </div>
 
               <details class="pt-2 border-t border-gray-100 dark:border-gray-800/60">
@@ -2167,7 +2895,16 @@ const submit = async (runAfter: boolean) => {
                     />
                   </div>
                   <div class="space-y-1">
-                    <label class="text-[11px] text-gray-500">{{ t('workflows.field.targetOverride') }}</label>
+                    <div class="flex items-center justify-between gap-2">
+                      <label class="text-[11px] text-gray-500">{{ t('workflows.field.targetOverride') }}</label>
+                      <button
+                        type="button"
+                        @click="openChatPicker('node_target', { title: locale === 'zh' ? '选择本步目标会话' : 'Pick Step Target' })"
+                        class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500"
+                      >
+                        <ListChecks class="w-2.5 h-2.5" /> {{ locale === 'zh' ? '选会话' : 'Pick' }}
+                      </button>
+                    </div>
                     <input
                       v-model="selectedNode.target"
                       :placeholder="t('workflows.field.targetOverridePlaceholder')"
@@ -2184,7 +2921,17 @@ const submit = async (runAfter: boolean) => {
                 {{ locale === 'zh' ? '将监控命中消息（或工作流最新回复）转发或无来源复制到目标会话，填 me 可直接存进「收藏夹」。' : 'Forward or copy the matched message to any chat/channel, or use "me" for Saved Messages.' }}
               </p>
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '目标会话' : 'Target Chat' }}</label>
+                <div class="flex items-center justify-between gap-2">
+                  <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '目标会话' : 'Target Chat' }}</label>
+                  <button
+                    type="button"
+                    @click="openChatPicker('node_target_chat', { allowMe: true, title: locale === 'zh' ? '选择转发目标会话' : 'Pick Forward Target' })"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900"
+                  >
+                    <ListChecks class="w-3 h-3" />
+                    <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
+                  </button>
+                </div>
                 <input
                   v-model="selectedNode.target_chat"
                   placeholder="me / @username / -1001234567890"
@@ -2208,13 +2955,24 @@ const submit = async (runAfter: boolean) => {
                   placeholder="【{chat_title}】{sender}:"
                   class="w-full h-9 px-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
                 />
+                <div class="flex flex-wrap gap-1">
+                  <button
+                    v-for="chip in templateVarChips"
+                    :key="chip.token"
+                    type="button"
+                    @click="appendVarToSelectedField('copy_prefix', chip.token)"
+                    class="px-1.5 py-0.5 text-[10px] font-mono border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 hover:border-gray-500"
+                  >
+                    {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
+                  </button>
+                </div>
               </div>
             </template>
 
             <!-- 7. push_notify -->
             <template v-else-if="selectedNode.type === 'push_notify'">
               <p class="text-[11px] text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 p-2.5 leading-relaxed">
-                {{ locale === 'zh' ? '使用系统设置中的推送渠道发送通知，支持变量：{keyword} {match} {group1} {text} {chat_title} {sender} {url} {extracted}。' : 'Push alert via configured notification channel. Supports template variables.' }}
+                {{ locale === 'zh' ? '使用系统设置中的推送渠道发送通知，点击下方变量标签可一键插入正文。' : 'Push alert via configured notification channel. Click variable chips to insert.' }}
               </p>
               <div class="space-y-1.5">
                 <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '推送渠道' : 'Channel' }}</label>
@@ -2242,6 +3000,17 @@ const submit = async (runAfter: boolean) => {
                   rows="3"
                   class="w-full p-2.5 text-xs font-mono border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
                 ></textarea>
+                <div class="flex flex-wrap gap-1">
+                  <button
+                    v-for="chip in templateVarChips"
+                    :key="chip.token"
+                    type="button"
+                    @click="appendVarToSelectedField('body', chip.token)"
+                    class="px-1.5 py-0.5 text-[10px] font-mono border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 hover:border-gray-500"
+                  >
+                    {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
+                  </button>
+                </div>
               </div>
               <label class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer">
                 <input type="checkbox" v-model="selectedNode.include_url" class="accent-gray-900 dark:accent-gray-100" />
@@ -2252,7 +3021,7 @@ const submit = async (runAfter: boolean) => {
             <!-- 8. reply_message -->
             <template v-else-if="selectedNode.type === 'reply_message'">
               <p class="text-[11px] text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 p-2.5 leading-relaxed">
-                {{ locale === 'zh' ? '在触发群组/会话内立即回复或跟发口令，支持 {keyword}、{match}、{group1}（正则捕获组）与 {text}。' : 'Reply immediately in the triggered chat. Supports {keyword}, {match}, {group1}, {text}.' }}
+                {{ locale === 'zh' ? '在触发群组/会话内立即回复或跟发口令，可点选下方变量标签插入。' : 'Reply immediately in the triggered chat. Click variable chips to insert.' }}
               </p>
               <div class="space-y-1.5">
                 <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '回复内容' : 'Reply Text' }}</label>
@@ -2262,6 +3031,17 @@ const submit = async (runAfter: boolean) => {
                   :placeholder="locale === 'zh' ? '如：参与抽奖 或 {group1}' : 'e.g. Join or {group1}'"
                   class="w-full p-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
                 ></textarea>
+                <div class="flex flex-wrap gap-1">
+                  <button
+                    v-for="chip in templateVarChips"
+                    :key="chip.token"
+                    type="button"
+                    @click="appendVarToSelectedField('text', chip.token)"
+                    class="px-1.5 py-0.5 text-[10px] font-mono border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 hover:border-gray-500"
+                  >
+                    {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
+                  </button>
+                </div>
               </div>
               <label class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer">
                 <input type="checkbox" v-model="selectedNode.quote_trigger" class="accent-gray-900 dark:accent-gray-100" />
@@ -2281,6 +3061,17 @@ const submit = async (runAfter: boolean) => {
                   rows="3"
                   class="w-full p-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
                 ></textarea>
+                <div class="flex flex-wrap gap-1">
+                  <button
+                    v-for="chip in templateVarChips"
+                    :key="chip.token"
+                    type="button"
+                    @click="appendVarToSelectedField('prompt', chip.token)"
+                    class="px-1.5 py-0.5 text-[10px] font-mono border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 hover:border-gray-500"
+                  >
+                    {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
+                  </button>
+                </div>
               </div>
               <div class="space-y-1.5">
                 <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? 'AI 结果输出方式' : 'Output Action' }}</label>
@@ -2294,7 +3085,17 @@ const submit = async (runAfter: boolean) => {
                 </select>
               </div>
               <div v-if="selectedNode.action === 'forward'" class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '目标会话' : 'Target Chat' }}</label>
+                <div class="flex items-center justify-between gap-2">
+                  <label class="text-xs font-medium text-gray-600 dark:text-gray-400">{{ locale === 'zh' ? '目标会话' : 'Target Chat' }}</label>
+                  <button
+                    type="button"
+                    @click="openChatPicker('node_target_chat', { allowMe: true, title: locale === 'zh' ? '选择 AI 发送目标会话' : 'Pick AI Output Chat' })"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900"
+                  >
+                    <ListChecks class="w-3 h-3" />
+                    <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
+                  </button>
+                </div>
                 <input
                   v-model="selectedNode.target_chat"
                   placeholder="me / @username / -100..."
@@ -2398,6 +3199,18 @@ const submit = async (runAfter: boolean) => {
         </template>
       </aside>
     </div>
+
+    <!-- Visual Chat / Bot Picker Modal -->
+    <ChatPickerModal
+      :isOpen="chatPicker.isOpen"
+      :accounts="accounts"
+      :defaultAccount="(!allAccountsMode && selectedAccounts[0]) || accounts[0] || ''"
+      :multi="chatPicker.multi"
+      :allowMe="chatPicker.allowMe"
+      :title="chatPicker.title"
+      @close="chatPicker.isOpen = false"
+      @select="handleChatPicked"
+    />
   </div>
 </template>
 

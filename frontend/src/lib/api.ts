@@ -1079,6 +1079,8 @@ export interface WorkflowItem {
   schedule_time?: string;
   range_start?: string;
   range_end?: string;
+  schedule_days?: number[];
+  next_run_at?: string | null;
   monitor_config?: WorkflowMonitorConfig;
   monitor_active?: boolean;
   enabled?: boolean;
@@ -1154,6 +1156,8 @@ export interface SaveWorkflowPayload {
   schedule_time?: string;
   range_start?: string;
   range_end?: string;
+  schedule_days?: number[];
+  next_run_at?: string | null;
   monitor_config?: WorkflowMonitorConfig;
   enabled?: boolean;
   steps: WorkflowStep[];
@@ -1240,6 +1244,72 @@ export const getWorkflowHistory = (
   request<WorkflowHistoryItem[]>(
     `/workflows/${encodeURIComponent(workflowId)}/history?limit=${limit}`,
     {},
+    token
+  );
+
+export interface WorkflowInspectMessage {
+  id: number;
+  text: string;
+  buttons: string[];
+  date: string;
+}
+
+export interface WorkflowInspectTargetResult {
+  chat_id: number | string;
+  chat_title: string;
+  username: string;
+  messages: WorkflowInspectMessage[];
+  buttons: string[];
+}
+
+export const previewMonitorRule = (
+  token: string,
+  payload: {
+    monitor_config: Partial<WorkflowMonitorConfig>;
+    sample_text: string;
+    is_self?: boolean;
+    is_bot?: boolean;
+  }
+) =>
+  request<{ matched: boolean; match_info?: { keyword: string; match: string; group1: string } | null }>(
+    "/workflows/test-monitor-preview",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+
+export const inspectWorkflowTarget = (
+  token: string,
+  payload: { account_name: string; target: string; limit?: number }
+) =>
+  request<WorkflowInspectTargetResult>(
+    "/workflows/inspect-target",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+
+export const exportSingleWorkflow = (token: string, workflowId: string) =>
+  request<Record<string, any>>(
+    `/workflows/${encodeURIComponent(workflowId)}/export`,
+    {},
+    token
+  );
+
+export const migrateLegacySignTask = (
+  token: string,
+  payload: { task_name: string; account_name?: string }
+) =>
+  request<WorkflowItem>(
+    "/workflows/migrate-legacy",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
     token
   );
 

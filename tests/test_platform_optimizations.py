@@ -656,3 +656,232 @@ async def test_monitor_workflow_matching_actions_and_api(tmp_path, monkeypatch):
     logs = wf_service.get_unified_history_logs(account_name="acc_mon", limit=5)
     assert len(logs) == 1
     assert logs[0]["task_name"] == "福利监控转发"
+
+
+class _FakeInspectClient:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+    async def get_chat(self, peer):
+        return SimpleNamespace(id=777001, username=str(peer).lstrip("@"), title="CheckinBot")
+
+    async def get_chat_history(self, chat_id, limit=10):
+        # 1. Self message (should be skipped)
+        yield SimpleNamespace(
+            id=103,
+            text="/start",
+            caption=None,
+            outgoing=True,
+            from_user=SimpleNamespace(id=1, is_self=True),
+            reply_markup=None,
+            date=datetime(2026, 12, 13, 8, 0, tzinfo=timezone.utc),
+        )
+        # 2. Bot inline keyboard message
+        yield SimpleNamespace(
+            id=102,
+            text="欢迎使用签到机器人，当前积分：120",
+            caption=None,
+            outgoing=False,
+            from_user=SimpleNamespace(id=777001, is_self=False),
+            reply_markup=SimpleNamespace(
+                inline_keyboard=[
+                    [SimpleNamespace(text="📅 每日签到"), SimpleNamespace(text="🎁 领取奖励")],
+                ],
+                keyboard=None,
+            ),
+            date=datetime(2026, 12, 13, 8, 1, tzinfo=timezone.utc),
+        )
+        # 3. Bot reply keyboard message
+        yield SimpleNamespace(
+            id=101,
+            text="菜单如下",
+            caption=None,
+            outgoing=False,
+            from_user=SimpleNamespace(id=777001, is_self=False),
+            reply_markup=SimpleNamespace(
+                inline_keyboard=None,
+                keyboard=[
+                    [SimpleNamespace(text="查询余额")],
+                ],
+            ),
+            date=datetime(2026, 12, 13, 8, 2, tzinfo=timezone.utc),
+        )
+
+
+def test_beginner_orchestration_features(tmp_path, monkeypatch):
+    from backend.services import workflows as wf_mod
+    from backend.services import sign_tasks as st_mod
+    from backend.services.workflows import (
+        normalize_schedule_days,
+        schedule_days_to_cron_dow,
+        compute_next_run_text,
+    )
+
+    # 1. Weekday normalization, cron conversion & next run preview
+    assert normalize_schedule_days([0, 2, 4, 2, 9, -1]) == [0, 2, 4]
+    assert normalize_schedule_days([0, 1, 2, 3, 4, 5, 6]) == []  # all 7 days => empty (daily)
+    assert schedule_days_to_cron_dow([0, 2, 4]) == "mon,wed,fri"
+    assert schedule_days_to_cron_dow([]) == "*"
+
+    nxt = compute_next_run_text(
+        trigger_mode="daily",
+        schedule_time="08:30",
+        range_start="08:00",
+        schedule_days=[0],
+        enabled=True,
+    )
+    assert nxt is not None and nxt.endswith(" 08:30")
+    assert compute_next_run_text(trigger_mode="daily", schedule_time="08:30", range_start="08:00", enabled=False) is None
+    assert compute_next_run_text(trigger_mode="manual", schedule_time="08:30", range_start="08:00", enabled=True) is None
+
+    # 2. Isolated WorkflowService
+    wf_service = WorkflowService()
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: (tmp_path / "workflows"))
+    (tmp_path / "workflows").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+    monkeypatch.setattr(wf_service, "_build_client", lambda _acc: _FakeInspectClient())
+
+    client, headers = _FakeAuthFixture.build_client()
+
+    # 3. Live monitor rule preview (no save required)
+    prev_ok = client.post(
+        "/api/workflows/test-monitor-preview",
+        json={
+            "monitor_config": {
+                "keywords": r"积分[:：]\s*(\d+)",
+                "exclude_keywords": "失败",
+                "match_mode": "regex",
+            },
+            "sample_text": "签到成功，获得积分：256",
+        },
+        headers=headers,
+    )
+    assert prev_ok.status_code == 200
+    assert prev_ok.json()["matched"] is True
+    assert prev_ok.json()["match_info"]["group1"] == "256"
+
+    prev_excl = client.post(
+        "/api/workflows/test-monitor-preview",
+        json={
+            "monitor_config": {"keywords": "积分", "exclude_keywords": "失败", "match_mode": "contains"},
+            "sample_text": "签到失败，积分不变",
+        },
+        headers=headers,
+    )
+    assert prev_excl.status_code == 200
+    assert prev_excl.json()["matched"] is False
+
+    # 4. Inspect target bot recent messages & buttons
+    insp = client.post(
+        "/api/workflows/inspect-target",
+        json={"account_name": "acc_demo", "target": "@checkin_bot", "limit": 3},
+        headers=headers,
+    )
+    assert insp.status_code == 200
+    insp_data = insp.json()
+    assert insp_data["buttons"] == ["📅 每日签到", "🎁 领取奖励", "查询余额"]
+    assert len(insp_data["messages"]) == 2
+    assert "当前积分：120" in insp_data["messages"][0]["text"]
+
+    # 5. Create workflow with schedule_days + sanitized single-workflow export
+    created = client.post(
+        "/api/workflows",
+        json={
+            "name": "工作日签到",
+            "category": "scheduled",
+            "trigger_mode": "daily",
+            "schedule_time": "08:15",
+            "schedule_days": [0, 1, 2, 3, 4],
+            "target_bot": "@checkin_bot",
+            "account_names": ["secret_acc_1", "secret_acc_2"],
+            "steps": [{"type": "click_button", "button_text": "每日签到"}],
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201
+    wf_created = created.json()
+    assert wf_created["schedule_days"] == [0, 1, 2, 3, 4]
+    assert wf_created["next_run_at"] is not None
+
+    exported = client.get(f"/api/workflows/{wf_created['id']}/export", headers=headers)
+    assert exported.status_code == 200
+    exp_json = exported.json()
+    assert exp_json["account_names"] == ["*"]
+    assert exp_json["schedule_days"] == [0, 1, 2, 3, 4]
+    assert "id" not in exp_json
+    assert "last_run" not in exp_json
+
+    # 6. One-click legacy SignTask migration (scheduled + listen)
+    fake_legacy_tasks = {
+        "old_daily_sign": {
+            "name": "old_daily_sign",
+            "execution_mode": "range",
+            "range_start": "08:00",
+            "range_end": "09:00",
+            "account_names": ["acc_1"],
+            "chats": [
+                {
+                    "chat_id": "@old_bot",
+                    "actions": [
+                        {"action": 1, "text": "/checkin"},
+                        {"action": 3, "text": "立即签到"},
+                        {"action": 5},
+                    ],
+                }
+            ],
+        },
+        "old_kw_listen": {
+            "name": "old_kw_listen",
+            "execution_mode": "listen",
+            "account_names": ["acc_1"],
+            "chats": [
+                {
+                    "chat_id": -100999888,
+                    "actions": [
+                        {
+                            "action": 8,
+                            "keywords": ["抢红包", "口令"],
+                            "exclude_keywords": ["结束"],
+                            "forward_to_chat_id": "me",
+                            "notify_channel": "bark",
+                            "continue_actions": [{"action": 1, "text": "参与"}],
+                        }
+                    ],
+                }
+            ],
+        },
+    }
+
+    class _FakeSignTaskService:
+        def get_task(self, task_name: str, account_name=None, aggregate=False):
+            return fake_legacy_tasks.get(task_name)
+
+    monkeypatch.setattr(st_mod, "get_sign_task_service", lambda: _FakeSignTaskService())
+
+    mig_sched = client.post(
+        "/api/workflows/migrate-legacy",
+        json={"task_name": "old_daily_sign"},
+        headers=headers,
+    )
+    assert mig_sched.status_code == 201
+    ms = mig_sched.json()
+    assert ms["category"] == "scheduled"
+    assert ms["trigger_mode"] == "range"
+    assert ms["target_bot"] == "@old_bot"
+    assert [s["type"] for s in ms["steps"]] == ["send_message", "click_button", "verify_group"]
+
+    mig_mon = client.post(
+        "/api/workflows/migrate-legacy",
+        json={"task_name": "old_kw_listen"},
+        headers=headers,
+    )
+    assert mig_mon.status_code == 201
+    mm = mig_mon.json()
+    assert mm["category"] == "monitor"
+    assert mm["trigger_mode"] == "monitor"
+    assert "抢红包" in mm["monitor_config"]["keywords"]
+    assert "结束" in mm["monitor_config"]["exclude_keywords"]
+    assert [s["type"] for s in mm["steps"]] == ["forward_message", "push_notify", "send_message"]
