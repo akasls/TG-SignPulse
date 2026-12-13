@@ -447,11 +447,13 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
         </div>
 
         <div class="grid grid-cols-7 gap-2 sm:gap-3 items-end h-28 pt-2">
-          <div
+          <button
             v-for="day in dailyStats"
             :key="day.date"
-            class="flex flex-col items-center justify-end h-full gap-1.5 group"
-            :title="`${day.date}: ${locale === 'zh' ? '成功' : 'OK'} ${day.success} / ${locale === 'zh' ? '失败' : 'Fail'} ${day.failed}`"
+            type="button"
+            @click="router.push({ path: '/logs', query: { date: day.date, tab: 'tasks' } })"
+            class="flex flex-col items-center justify-end h-full gap-1.5 group cursor-pointer rounded-xl hover:bg-[var(--tg-subtle)]/70 py-1 transition-colors"
+            :title="`${day.date}: ${locale === 'zh' ? '成功' : 'OK'} ${day.success} / ${locale === 'zh' ? '失败' : 'Fail'} ${day.failed} · ${locale === 'zh' ? '点击查看当日日志' : 'Click to inspect logs'}`"
           >
             <span class="text-[10px] font-mono text-[var(--tg-muted)] tabular-nums">
               {{ day.total > 0 ? day.total : '·' }}
@@ -474,8 +476,8 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
               </div>
               <div v-else class="w-full h-1 rounded-full bg-[var(--tg-border)]/80"></div>
             </div>
-            <span class="text-[10px] font-mono text-[var(--tg-muted)]">{{ day.label }}</span>
-          </div>
+            <span class="text-[10px] font-mono text-[var(--tg-muted)] group-hover:text-[#0088cc] dark:group-hover:text-[#5eb5f7] transition-colors">{{ day.label }}</span>
+          </button>
         </div>
       </div>
 

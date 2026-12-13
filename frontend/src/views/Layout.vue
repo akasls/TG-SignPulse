@@ -34,6 +34,8 @@ const showProfileModal = ref(false)
 const showCommandPalette = ref(false)
 const showShortcutsModal = ref(false)
 const rssMb = ref<number | null>(null)
+const failedWorkflowsCount = ref(0)
+const expiredAccountsCount = ref(0)
 
 const navigation = [
   { id: 'dashboard', name: 'dashboard', icon: LayoutDashboard, labelKey: 'nav.dashboard' },
@@ -80,6 +82,8 @@ onMounted(async () => {
   try {
     const rt = await getRuntimeStatus(token)
     if (typeof rt?.rss_mb === 'number') rssMb.value = rt.rss_mb
+    failedWorkflowsCount.value = Number(rt?.failed_workflows_count || 0)
+    expiredAccountsCount.value = Number(rt?.expired_accounts_count || 0)
   } catch {}
 })
 
@@ -132,7 +136,21 @@ onUnmounted(() => {
             class="w-[18px] h-[18px] shrink-0"
             :stroke-width="route.name === nav.name ? 2 : 1.7"
           />
-          <span>{{ t(nav.labelKey) }}</span>
+          <span class="flex-1 truncate">{{ t(nav.labelKey) }}</span>
+          <span
+            v-if="nav.id === 'tasks' && failedWorkflowsCount > 0"
+            class="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300"
+            :title="locale === 'zh' ? `${failedWorkflowsCount} 条任务最近执行异常` : `${failedWorkflowsCount} failed workflows`"
+          >
+            {{ failedWorkflowsCount }}
+          </span>
+          <span
+            v-else-if="nav.id === 'accounts' && expiredAccountsCount > 0"
+            class="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-400"
+            :title="locale === 'zh' ? `${expiredAccountsCount} 个账号需要重新登录` : `${expiredAccountsCount} expired accounts`"
+          >
+            {{ expiredAccountsCount }}
+          </span>
         </router-link>
       </nav>
 

@@ -594,6 +594,8 @@ export interface RuntimeStatus {
   scheduled_jobs: number;
   uptime_seconds?: number;
   storage_mb?: number;
+  expired_accounts_count?: number;
+  failed_workflows_count?: number;
 }
 
 export interface StorageCategoryStat {

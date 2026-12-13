@@ -3283,3 +3283,74 @@ async def test_workflow_pinning_sorting_and_persistence(tmp_path, monkeypatch):
     assert after_unpin == [w2["id"], w1["id"]]
 
 
+def test_runtime_status_health_badge_counters(tmp_path, monkeypatch):
+    from backend.services import telegram as tg_mod
+    from backend.services import workflows as wf_mod
+
+    wf_service = WorkflowService(ai_tools_factory=lambda: None)
+    wf_dir = tmp_path / "wf_rt_health"
+    wf_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: wf_dir)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    ok_wf = wf_service.create_workflow(
+        name="健康任务",
+        target_bots=["@health_ok_bot"],
+        steps=[{"type": "send_message", "text": "/sign"}],
+    )
+    bad_wf = wf_service.create_workflow(
+        name="异常任务",
+        target_bots=["@health_bad_bot"],
+        steps=[{"type": "send_message", "text": "/sign"}],
+    )
+    now_iso = datetime.now().strftime("%Y-%m-%dT08:05:00+00:00")
+    wf_service._save_history_entry(
+        ok_wf["id"],
+        {
+            "run_id": "ok_1",
+            "state": "finished",
+            "success": True,
+            "total_accounts": 1,
+            "success_count": 1,
+            "failed_count": 0,
+            "started_at": now_iso,
+            "finished_at": now_iso,
+            "account_results": [],
+            "logs": [],
+        },
+    )
+    wf_service._save_history_entry(
+        bad_wf["id"],
+        {
+            "run_id": "bad_1",
+            "state": "finished",
+            "success": False,
+            "total_accounts": 1,
+            "success_count": 0,
+            "failed_count": 1,
+            "started_at": now_iso,
+            "finished_at": now_iso,
+            "account_results": [],
+            "logs": [],
+        },
+    )
+
+    class _FakeTg:
+        def list_accounts(self):
+            return [
+                {"name": "acc_ok", "status": "connected", "needs_relogin": False},
+                {"name": "acc_exp1", "status": "invalid", "needs_relogin": True},
+                {"name": "acc_exp2", "status": "connected", "needs_relogin": True},
+            ]
+
+    monkeypatch.setattr(tg_mod, "get_telegram_service", lambda: _FakeTg())
+
+    client, headers = _FakeAuthFixture.build_client()
+    r = client.get("/api/config/runtime-status", headers=headers)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["failed_workflows_count"] == 1
+    assert data["expired_accounts_count"] == 2
+
+
+

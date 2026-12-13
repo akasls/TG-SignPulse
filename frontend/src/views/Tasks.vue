@@ -117,7 +117,7 @@ const handoffStore = useAutomationHandoffStore()
 
 // Category filter: 'all' | 'scheduled' | 'monitor' | 'workflow'
 const activeCategory = ref<'all' | WorkflowCategory>('all')
-const statusFilter = ref<'all' | 'enabled' | 'paused' | 'failed'>('all')
+const statusFilter = ref<'all' | 'pinned' | 'enabled' | 'paused' | 'failed'>('all')
 const searchQuery = ref('')
 
 const workflows = ref<WorkflowItem[]>([])
@@ -345,6 +345,7 @@ const visibleWorkflows = computed(() => {
       if (activeCategory.value !== 'all' && resolveWorkflowCategory(wf) !== activeCategory.value) {
         return false
       }
+      if (statusFilter.value === 'pinned' && !wf.pinned) return false
       if (statusFilter.value === 'enabled' && wf.enabled === false) return false
       if (statusFilter.value === 'paused' && wf.enabled !== false) return false
       if (statusFilter.value === 'failed') {
@@ -1402,6 +1403,7 @@ const deleteLegacyTaskItem = async (task: any) => {
               <button
                 v-for="sf in [
                   { id: 'all', zh: '全部', en: 'Any' },
+                  { id: 'pinned', zh: '置顶', en: 'Pinned' },
                   { id: 'enabled', zh: '启用', en: 'On' },
                   { id: 'paused', zh: '暂停', en: 'Off' },
                   { id: 'failed', zh: '失败', en: 'Fail' },
@@ -2005,11 +2007,11 @@ const deleteLegacyTaskItem = async (task: any) => {
               <div class="p-2.5 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)]">
                 <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '下次预计执行' : 'Next Run' }}</div>
                 <div
-                  class="text-xs font-semibold font-mono text-[var(--tg-text)] mt-0.5 flex items-center gap-1 truncate"
+                  class="text-[11px] sm:text-xs font-semibold font-mono tabular-nums text-[var(--tg-text)] mt-0.5 flex items-center gap-1"
                   :title="selectedWorkflow.next_run_at || undefined"
                 >
                   <CalendarClock class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" />
-                  <span class="truncate">{{ formatNextRunShort(selectedWorkflow.next_run_at) || (selectedWorkflow.trigger_mode === 'monitor' ? (locale === 'zh' ? '实时触发' : 'Real-time') : '-') }}</span>
+                  <span class="whitespace-nowrap">{{ formatNextRunShort(selectedWorkflow.next_run_at) || (selectedWorkflow.trigger_mode === 'monitor' ? (locale === 'zh' ? '实时触发' : 'Real-time') : '-') }}</span>
                 </div>
               </div>
               <div class="p-2.5 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)]">

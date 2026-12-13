@@ -314,26 +314,30 @@ watch([filterTask, filterAccount, filterDate, filterStatus], () => {
   loadLogs()
 })
 
-const applyTabQuery = () => {
+const applyRouteQuery = () => {
   const qTab = route.query.tab as string | undefined
   if (qTab === 'tasks' || qTab === 'ledger' || qTab === 'login') {
     activeTab.value = qTab
   }
+  const qDate = route.query.date as string | undefined
+  if (qDate && /^\d{4}-\d{2}-\d{2}$/.test(qDate)) {
+    filterDate.value = qDate
+  }
+  const qAccount = route.query.account as string | undefined
+  if (qAccount !== undefined) {
+    filterAccount.value = qAccount
+  }
 }
 
 watch(
-  () => route.query.tab,
+  () => [route.query.tab, route.query.date, route.query.account],
   () => {
-    applyTabQuery()
+    applyRouteQuery()
   }
 )
 
 onMounted(() => {
-  applyTabQuery()
-  const queryAccount = route.query.account as string | undefined
-  if (queryAccount) {
-    filterAccount.value = queryAccount
-  }
+  applyRouteQuery()
   loadAccounts()
   loadLogs()
 })
