@@ -2177,6 +2177,103 @@ class WorkflowService:
 
         raise ValueError(f"不支持的自动修复方案: {patch_id}")
 
+    def import_workflows_batch(
+        self,
+        items: List[Dict[str, Any]],
+        *,
+        conflict_mode: str = "rename",
+    ) -> Dict[str, Any]:
+        """Import one or many workflows with explicit conflict handling (rename | skip | overwrite)."""
+        mode = str(conflict_mode or "rename").strip().lower()
+        if mode not in ("rename", "skip", "overwrite"):
+            raise ValueError("不支持的冲突策略，仅支持 rename / skip / overwrite")
+        if not isinstance(items, list) or not items:
+            raise ValueError("导入列表为空")
+        if len(items) > 100:
+            raise ValueError("单次最多导入 100 条任务")
+
+        existing = self.list_workflows()
+        by_name: Dict[str, Dict[str, Any]] = {str(w.get("name") or "").strip(): w for w in existing}
+        used_names: set[str] = set(by_name.keys())
+
+        imported = 0
+        skipped = 0
+        renamed = 0
+        created_ids: List[str] = []
+        errors: List[str] = []
+
+        for idx, raw in enumerate(items):
+            if not isinstance(raw, dict):
+                errors.append(f"第 {idx + 1} 项不是有效的任务对象")
+                continue
+            raw_name = str(raw.get("name") or f"导入的任务 {idx + 1}").strip()[:100]
+            steps = raw.get("steps")
+            if not isinstance(steps, list) or not steps:
+                errors.append(f"「{raw_name}」缺少有效步骤 (steps)")
+                continue
+
+            conflict = by_name.get(raw_name)
+            try:
+                common_kwargs: Dict[str, Any] = {
+                    "description": str(raw.get("description") or "").strip(),
+                    "category": raw.get("category"),
+                    "account_names": raw.get("account_names") if isinstance(raw.get("account_names"), list) and raw.get("account_names") else ["*"],
+                    "account_interval": str(raw.get("account_interval") or "2-5"),
+                    "target_bot": str(raw.get("target_bot") or ""),
+                    "target_bots": raw.get("target_bots") if isinstance(raw.get("target_bots"), list) else None,
+                    "target_interval": str(raw.get("target_interval") or "2-5"),
+                    "continue_on_target_error": bool(raw.get("continue_on_target_error", True)),
+                    "auto_start_target": bool(raw.get("auto_start_target", False)),
+                    "steps": steps,
+                    "edges": raw.get("edges") if isinstance(raw.get("edges"), list) else [],
+                    "trigger_mode": str(raw.get("trigger_mode") or "manual"),
+                    "schedule_time": str(raw.get("schedule_time") or "08:00"),
+                    "range_start": str(raw.get("range_start") or "08:00"),
+                    "range_end": str(raw.get("range_end") or "09:30"),
+                    "schedule_days": raw.get("schedule_days") if isinstance(raw.get("schedule_days"), list) else [],
+                    "retry_failed_after_minutes": int(raw.get("retry_failed_after_minutes") or 0),
+                    "monitor_config": raw.get("monitor_config") if isinstance(raw.get("monitor_config"), dict) else None,
+                    "enabled": raw.get("enabled", True) is not False,
+                }
+
+                if conflict is not None:
+                    if mode == "skip":
+                        skipped += 1
+                        continue
+                    if mode == "overwrite":
+                        updated = self.update_workflow(conflict["id"], name=raw_name, **common_kwargs)
+                        if updated:
+                            imported += 1
+                            created_ids.append(updated["id"])
+                            by_name[raw_name] = updated
+                        continue
+                    # rename mode: generate unique name
+                    suffix = 1
+                    candidate = f"{raw_name} (导入)"
+                    while candidate in used_names:
+                        suffix += 1
+                        candidate = f"{raw_name} (导入 {suffix})"
+                    final_name = candidate[:100]
+                    renamed += 1
+                else:
+                    final_name = raw_name
+
+                created = self.create_workflow(name=final_name, **common_kwargs)
+                imported += 1
+                created_ids.append(created["id"])
+                used_names.add(final_name)
+                by_name[final_name] = created
+            except Exception as exc:
+                errors.append(f"「{raw_name}」导入失败: {str(exc)}")
+
+        return {
+            "imported": imported,
+            "skipped": skipped,
+            "renamed": renamed,
+            "created_ids": created_ids,
+            "errors": errors,
+        }
+
     async def inspect_target_messages(
         self,
         *,

@@ -3012,3 +3012,87 @@ async def test_global_notify_quiet_hours_prefix_and_validation(tmp_path, monkeyp
     g = client.get("/api/config/settings", headers=headers).json()
     assert g["notify_quiet_hours"] == "23:00-07:00"
     assert g["notify_title_prefix"] == "[Node-A]"
+
+
+@pytest.mark.asyncio
+async def test_workflow_smart_import_batch_conflict_modes(tmp_path, monkeypatch):
+    from backend import scheduler as sched_mod
+    from backend.services import keyword_monitor as km_mod
+    from backend.services import workflows as wf_mod
+
+    wf_service = WorkflowService(ai_tools_factory=lambda: None)
+    wf_dir = tmp_path / "wf_import"
+    wf_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: wf_dir)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    async def _noop(*_a, **_kw):
+        return None
+
+    monkeypatch.setattr(sched_mod, "sync_jobs", _noop)
+    monkeypatch.setattr(km_mod.get_keyword_monitor_service(), "restart_from_tasks", _noop)
+
+    seed = wf_service.create_workflow(
+        name="每日签到A",
+        description="原描述",
+        target_bots=["@seed_bot"],
+        steps=[{"type": "send_message", "text": "/old"}],
+    )
+
+    client, headers = _FakeAuthFixture.build_client()
+
+    payload_items = [
+        {
+            "name": "每日签到A",
+            "description": "新描述",
+            "target_bots": ["@seed_bot"],
+            "steps": [{"type": "send_message", "text": "/new"}],
+        },
+        {
+            "name": "新增任务B",
+            "target_bots": ["@new_bot_b"],
+            "steps": [{"type": "click_button", "button_text": "签到"}],
+        },
+    ]
+
+    # 1. Skip mode: skips duplicate, imports new one
+    r_skip = client.post(
+        "/api/workflows/import-batch",
+        json={"workflows": payload_items, "conflict_mode": "skip"},
+        headers=headers,
+    )
+    assert r_skip.status_code == 200
+    d_skip = r_skip.json()
+    assert d_skip["imported"] == 1
+    assert d_skip["skipped"] == 1
+    assert wf_service.get_workflow(seed["id"])["description"] == "原描述"
+
+    # 2. Rename mode: keeps original and creates renamed copy
+    r_ren = client.post(
+        "/api/workflows/import-batch",
+        json={"workflows": [payload_items[0]], "conflict_mode": "rename"},
+        headers=headers,
+    )
+    assert r_ren.status_code == 200
+    d_ren = r_ren.json()
+    assert d_ren["imported"] == 1
+    assert d_ren["renamed"] == 1
+    all_names = [w["name"] for w in wf_service.list_workflows()]
+    assert "每日签到A (导入)" in all_names
+
+    # 3. Overwrite mode: updates matching workflow in place
+    r_ow = client.post(
+        "/api/workflows/import-batch",
+        json={"workflows": [payload_items[0]], "conflict_mode": "overwrite"},
+        headers=headers,
+    )
+    assert r_ow.status_code == 200
+    assert wf_service.get_workflow(seed["id"])["description"] == "新描述"
+
+    # 4. Invalid conflict_mode rejected with 422
+    r_bad = client.post(
+        "/api/workflows/import-batch",
+        json={"workflows": [payload_items[0]], "conflict_mode": "explode"},
+        headers=headers,
+    )
+    assert r_bad.status_code == 422

@@ -165,6 +165,11 @@ class AutoFixWorkflowRequest(BaseModel):
     patch_id: str = Field(..., min_length=2, max_length=64)
 
 
+class ImportWorkflowsBatchRequest(BaseModel):
+    workflows: List[Dict[str, Any]] = Field(..., min_length=1, max_length=100)
+    conflict_mode: str = Field("rename", description="rename | skip | overwrite")
+
+
 @router.get("")
 def list_workflows(current_user=Depends(get_current_user)):
     return get_workflow_service().list_workflows()
@@ -335,6 +340,24 @@ async def stagger_workflow_schedules(
     if res["updated_count"] > 0:
         await _sync_all_runtime()
     return res
+
+
+@router.post("/import-batch")
+async def import_workflows_batch(
+    payload: ImportWorkflowsBatchRequest,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    try:
+        res = get_workflow_service().import_workflows_batch(
+            payload.workflows,
+            conflict_mode=payload.conflict_mode,
+        )
+        if res["imported"] > 0:
+            await _sync_all_runtime()
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("/batch-action")

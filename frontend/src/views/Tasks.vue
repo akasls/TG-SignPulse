@@ -69,6 +69,7 @@ import {
   retryFailedWorkflowAccounts,
   exportSingleWorkflow,
   batchWorkflowAction,
+  importWorkflowsBatch,
   migrateLegacySignTask,
   aiGenerateWorkflow,
   nlEditWorkflow,
@@ -204,7 +205,61 @@ const exportWorkflowName = ref('')
 const exportJsonText = ref('')
 const showImportModal = ref(false)
 const importJsonText = ref('')
+const importConflictMode = ref<'rename' | 'skip' | 'overwrite'>('rename')
 const importingSingle = ref(false)
+
+const importPreview = computed(() => {
+  const raw = importJsonText.value.trim()
+  if (!raw) return { items: [] as any[], error: '', conflictCount: 0 }
+  let parsed: any
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return {
+      items: [] as any[],
+      error: locale.value === 'zh' ? 'JSON 格式不正确，请检查括号与引号' : 'Invalid JSON syntax',
+      conflictCount: 0,
+    }
+  }
+  let list: any[] = []
+  if (Array.isArray(parsed)) {
+    list = parsed
+  } else if (parsed && Array.isArray(parsed.workflows)) {
+    list = parsed.workflows
+  } else if (parsed && parsed.workflow && typeof parsed.workflow === 'object') {
+    list = [parsed.workflow]
+  } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.steps)) {
+    list = [parsed]
+  }
+  const valid = list.filter((it) => it && typeof it === 'object' && Array.isArray(it.steps) && it.steps.length > 0)
+  if (!valid.length) {
+    return {
+      items: [] as any[],
+      error: locale.value === 'zh' ? '未识别到包含 steps 的有效工作流数据' : 'No valid workflows with steps found',
+      conflictCount: 0,
+    }
+  }
+  const existingNames = new Set(workflows.value.map((w) => (w.name || '').trim()))
+  const mapped = valid.map((it, idx) => {
+    const nm = String(it.name || (locale.value === 'zh' ? `导入的任务 ${idx + 1}` : `Imported ${idx + 1}`)).trim()
+    const targets = Array.isArray(it.target_bots) && it.target_bots.length
+      ? it.target_bots.join(', ')
+      : String(it.target_bot || it.monitor_config?.keywords || '-')
+    return {
+      raw: it,
+      name: nm,
+      stepsCount: it.steps.length,
+      triggerMode: it.trigger_mode || 'daily',
+      targetSummary: targets,
+      hasConflict: existingNames.has(nm),
+    }
+  })
+  return {
+    items: mapped,
+    error: '',
+    conflictCount: mapped.filter((m) => m.hasConflict).length,
+  }
+})
 
 // Natural-language workflow generator modal
 const showAiModal = ref(false)
@@ -1065,51 +1120,36 @@ const handleImportFile = (e: Event) => {
 }
 
 const submitImportSingle = async () => {
-  const raw = importJsonText.value.trim()
-  if (!raw) {
+  const preview = importPreview.value
+  if (!importJsonText.value.trim()) {
     toast.error(locale.value === 'zh' ? '请粘贴任务 JSON 或选择文件' : 'Paste workflow JSON first')
     return
   }
-  let parsed: any
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    toast.error(locale.value === 'zh' ? 'JSON 格式不正确，请检查' : 'Invalid JSON format')
-    return
-  }
-  const item = Array.isArray(parsed) ? parsed[0] : parsed.workflow || parsed
-  if (!item || typeof item !== 'object' || !Array.isArray(item.steps)) {
-    toast.error(locale.value === 'zh' ? '未识别到有效的任务步骤数据 (steps)' : 'Missing valid steps array')
+  if (preview.error || preview.items.length === 0) {
+    toast.error(preview.error || (locale.value === 'zh' ? '未识别到有效的任务步骤数据 (steps)' : 'Missing valid steps array'))
     return
   }
   importingSingle.value = true
   const token = localStorage.getItem('tg-signer-token') || ''
   try {
-    const created = await createWorkflow(token, {
-      name: String(item.name || (locale.value === 'zh' ? '导入的任务' : 'Imported Workflow')),
-      description: String(item.description || ''),
-      category: item.category || (activeCategory.value === 'all' ? 'scheduled' : activeCategory.value),
-      target_bot: String(item.target_bot || ''),
-      target_bots: Array.isArray(item.target_bots) ? item.target_bots : undefined,
-      target_interval: item.target_interval ? String(item.target_interval) : undefined,
-      continue_on_target_error: item.continue_on_target_error !== undefined ? Boolean(item.continue_on_target_error) : undefined,
-      auto_start_target: Boolean(item.auto_start_target),
-      account_names: Array.isArray(item.account_names) && item.account_names.length ? item.account_names : ['*'],
-      account_interval: String(item.account_interval || '2-5'),
-      trigger_mode: item.trigger_mode || 'daily',
-      schedule_time: String(item.schedule_time || '08:00'),
-      range_start: String(item.range_start || '08:00'),
-      range_end: String(item.range_end || '09:30'),
-      schedule_days: Array.isArray(item.schedule_days) ? item.schedule_days : [],
-      enabled: item.enabled !== false,
-      monitor_config: item.monitor_config || undefined,
-      steps: item.steps,
-      edges: Array.isArray(item.edges) ? item.edges : [],
+    const res = await importWorkflowsBatch(token, {
+      workflows: preview.items.map((m) => m.raw),
+      conflict_mode: importConflictMode.value,
     })
     showImportModal.value = false
     importJsonText.value = ''
-    selectedWorkflowId.value = created.id
-    toast.success(locale.value === 'zh' ? `已导入「${created.name}」` : `Imported "${created.name}"`)
+    if (res.created_ids?.length) {
+      selectedWorkflowId.value = res.created_ids[0]
+    }
+    const parts: string[] = []
+    if (res.imported > 0) parts.push(locale.value === 'zh' ? `成功导入 ${res.imported} 条` : `Imported ${res.imported}`)
+    if (res.renamed > 0) parts.push(locale.value === 'zh' ? `重命名 ${res.renamed} 条` : `Renamed ${res.renamed}`)
+    if (res.skipped > 0) parts.push(locale.value === 'zh' ? `跳过 ${res.skipped} 条` : `Skipped ${res.skipped}`)
+    if (res.errors?.length) {
+      toast.error(res.errors[0])
+    } else {
+      toast.success(parts.join(' · ') || (locale.value === 'zh' ? '导入完成' : 'Import complete'))
+    }
     await loadAll()
   } catch (e: any) {
     toast.error(e.message || (locale.value === 'zh' ? '导入失败' : 'Import failed'))
@@ -2441,7 +2481,7 @@ const deleteLegacyTaskItem = async (task: any) => {
     <Modal
       :isOpen="showImportModal"
       @close="showImportModal = false"
-      :title="locale === 'zh' ? '导入单条任务配置' : 'Import Single Workflow'"
+      :title="locale === 'zh' ? '导入任务配置 (JSON)' : 'Import Workflows (JSON)'"
       maxWidthClass="max-w-lg"
     >
       <div class="space-y-3">
@@ -2457,10 +2497,74 @@ const deleteLegacyTaskItem = async (task: any) => {
         </div>
         <textarea
           v-model="importJsonText"
-          rows="10"
-          :placeholder="locale === 'zh' ? '在此粘贴导出的 JSON 内容...' : 'Paste exported workflow JSON here...'"
+          rows="7"
+          :placeholder="locale === 'zh' ? '支持粘贴单条任务 JSON、批量导出的 { workflows: [...] } 或完整备份 JSON...' : 'Paste single workflow, { workflows: [...] }, or backup JSON...'"
           class="w-full p-3 rounded-xl text-[11px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
         ></textarea>
+
+        <!-- Live Import Preview & Conflict Strategy -->
+        <div v-if="importPreview.error" class="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-600 dark:text-rose-400">
+          {{ importPreview.error }}
+        </div>
+        <div
+          v-else-if="importPreview.items.length > 0"
+          class="p-3 rounded-xl bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)] space-y-2.5"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span class="font-semibold text-[var(--tg-text)]">
+              {{ locale === 'zh' ? `已识别 ${importPreview.items.length} 条任务` : `Detected ${importPreview.items.length} workflow(s)` }}
+              <span v-if="importPreview.conflictCount > 0" class="text-amber-600 dark:text-amber-400 font-normal ml-1">
+                ({{ locale === 'zh' ? `${importPreview.conflictCount} 条同名冲突` : `${importPreview.conflictCount} name conflict(s)` }})
+              </span>
+            </span>
+            <div class="flex items-center gap-1">
+              <button
+                v-for="cm in [
+                  { id: 'rename', zh: '重命名保留', en: 'Rename' },
+                  { id: 'skip', zh: '跳过同名', en: 'Skip' },
+                  { id: 'overwrite', zh: '覆盖同名', en: 'Overwrite' },
+                ]"
+                :key="cm.id"
+                type="button"
+                @click="importConflictMode = cm.id as any"
+                class="px-2 py-0.5 rounded-lg text-[11px] border transition-colors"
+                :class="
+                  importConflictMode === cm.id
+                    ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] border-[#0088cc]/40 font-medium'
+                    : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:text-[var(--tg-text)]'
+                "
+              >
+                {{ locale === 'zh' ? cm.zh : cm.en }}
+              </button>
+            </div>
+          </div>
+
+          <div class="max-h-36 overflow-y-auto space-y-1 pr-0.5">
+            <div
+              v-for="(item, idx) in importPreview.items"
+              :key="`imp_${idx}`"
+              class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--tg-surface)] border border-[var(--tg-border)] text-xs"
+            >
+              <div class="min-w-0 flex-1">
+                <div class="font-medium text-[var(--tg-text)] truncate">{{ item.name }}</div>
+                <div class="text-[10px] font-mono text-[var(--tg-muted)] truncate">
+                  {{ item.triggerMode }} · {{ item.stepsCount }} {{ locale === 'zh' ? '步' : 'steps' }} · {{ item.targetSummary }}
+                </div>
+              </div>
+              <span
+                class="px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0"
+                :class="
+                  item.hasConflict
+                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                "
+              >
+                {{ item.hasConflict ? (locale === 'zh' ? '同名冲突' : 'Conflict') : (locale === 'zh' ? '新增' : 'New') }}
+              </span>
+            </div>
+          </div>
+        </div>
+
         <div class="flex items-center justify-end gap-2">
           <button
             type="button"
@@ -2471,11 +2575,15 @@ const deleteLegacyTaskItem = async (task: any) => {
           </button>
           <button
             type="button"
-            :disabled="importingSingle"
+            :disabled="importingSingle || importPreview.items.length === 0"
             @click="submitImportSingle"
             class="px-3.5 py-1.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50"
           >
-            {{ importingSingle ? (locale === 'zh' ? '导入中...' : 'Importing...') : (locale === 'zh' ? '确认导入' : 'Import') }}
+            {{
+              importingSingle
+                ? (locale === 'zh' ? '导入中...' : 'Importing...')
+                : (locale === 'zh' ? `确认导入 (${importPreview.items.length})` : `Import (${importPreview.items.length})`)
+            }}
           </button>
         </div>
       </div>

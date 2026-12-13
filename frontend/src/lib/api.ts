@@ -1577,6 +1577,27 @@ export const batchWorkflowAction = (
     token
   );
 
+export interface ImportWorkflowsBatchResult {
+  imported: number;
+  skipped: number;
+  renamed: number;
+  created_ids: string[];
+  errors: string[];
+}
+
+export const importWorkflowsBatch = (
+  token: string,
+  payload: { workflows: Record<string, any>[]; conflict_mode: "rename" | "skip" | "overwrite" }
+) =>
+  request<ImportWorkflowsBatchResult>(
+    "/workflows/import-batch",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+
 export interface ScheduleHourBucket {
   hour: number;
   label: string;
