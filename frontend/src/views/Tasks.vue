@@ -98,6 +98,7 @@ import WorkflowLogsModal from '../components/workflows/WorkflowLogsModal.vue'
 import TargetChatDrawer from '../components/workflows/TargetChatDrawer.vue'
 import TemplateGalleryModal from '../components/workflows/TemplateGalleryModal.vue'
 import DryRunModal from '../components/workflows/DryRunModal.vue'
+import ScheduleTimelineModal from '../components/workflows/ScheduleTimelineModal.vue'
 import EditTaskModal from '../components/tasks/EditTaskModal.vue'
 import TaskLogsModal from '../components/tasks/TaskLogsModal.vue'
 
@@ -150,6 +151,7 @@ const showTargetDrawer = ref(false)
 const targetDrawerValue = ref('')
 const showTemplateGallery = ref(false)
 const showDryRunModal = ref(false)
+const showScheduleModal = ref(false)
 
 // Legacy Sign Tasks
 const legacyTasks = ref<any[]>([])
@@ -805,6 +807,9 @@ const applyRouteShortcuts = () => {
   } else if (act === 'templates') {
     showTemplateGallery.value = true
     router.replace({ path: '/tasks', query: { ...route.query, action: undefined } })
+  } else if (act === 'schedule') {
+    showScheduleModal.value = true
+    router.replace({ path: '/tasks', query: { ...route.query, action: undefined } })
   }
 }
 
@@ -1263,35 +1268,67 @@ const deleteLegacyTaskItem = async (task: any) => {
           </div>
 
           <!-- Category Pills (All / Scheduled / Monitor / Workflow) -->
-          <div class="flex items-center justify-between gap-1">
-            <div class="flex flex-wrap items-center gap-0.5 min-w-0">
+          <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
+            <button
+              v-for="tab in [
+                { id: 'all', zh: '全部', en: 'All', count: categoryCounts.all },
+                { id: 'scheduled', zh: '定时', en: 'Sched', count: categoryCounts.scheduled },
+                { id: 'monitor', zh: '监控', en: 'Mon', count: categoryCounts.monitor },
+                { id: 'workflow', zh: '工作流', en: 'Flow', count: categoryCounts.workflow },
+              ]"
+              :key="tab.id"
+              type="button"
+              @click="activeCategory = tab.id as any"
+              class="px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors shrink-0"
+              :class="
+                activeCategory === tab.id
+                  ? 'bg-[#e5f3fb] dark:bg-[#2b5278]/80 text-[#0077b5] dark:text-[#e8f4ff]'
+                  : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]'
+              "
+            >
+              {{ locale === 'zh' ? tab.zh : tab.en }}
+              <span class="font-mono text-[10px] opacity-75 ml-0.5">{{ tab.count }}</span>
+            </button>
+          </div>
+
+          <!-- Secondary Status Filter Row + Compact Tools -->
+          <div class="flex items-center justify-between gap-1 text-[11px]">
+            <div class="flex items-center gap-0.5 min-w-0">
               <button
-                v-for="tab in [
-                  { id: 'all', zh: '全部', en: 'All', count: categoryCounts.all },
-                  { id: 'scheduled', zh: '定时', en: 'Sched', count: categoryCounts.scheduled },
-                  { id: 'monitor', zh: '监控', en: 'Mon', count: categoryCounts.monitor },
-                  { id: 'workflow', zh: '工作流', en: 'Flow', count: categoryCounts.workflow },
+                v-for="sf in [
+                  { id: 'all', zh: '全部', en: 'Any' },
+                  { id: 'enabled', zh: '启用', en: 'On' },
+                  { id: 'paused', zh: '暂停', en: 'Off' },
+                  { id: 'failed', zh: '失败', en: 'Fail' },
                 ]"
-                :key="tab.id"
+                :key="sf.id"
                 type="button"
-                @click="activeCategory = tab.id as any"
-                class="px-2 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors"
+                @click="statusFilter = sf.id as any"
+                class="px-1.5 py-0.5 rounded-md whitespace-nowrap transition-colors"
                 :class="
-                  activeCategory === tab.id
-                    ? 'bg-[#e5f3fb] dark:bg-[#2b5278]/80 text-[#0077b5] dark:text-[#e8f4ff]'
-                    : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]'
+                  statusFilter === sf.id
+                    ? 'bg-[var(--tg-subtle)] text-[var(--tg-text)] font-medium border border-[var(--tg-border)]'
+                    : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
                 "
               >
-                {{ locale === 'zh' ? tab.zh : tab.en }}
-                <span class="font-mono text-[10px] opacity-75 ml-0.5">{{ tab.count }}</span>
+                {{ locale === 'zh' ? sf.zh : sf.en }}
               </button>
             </div>
 
             <div class="flex items-center gap-0.5 shrink-0">
               <button
                 type="button"
+                @click="showScheduleModal = true"
+                class="w-6 h-6 rounded-lg flex items-center justify-center text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] hover:bg-[var(--tg-subtle)] transition-colors"
+                :title="locale === 'zh' ? '24h 排程时间轴与错峰' : '24h Schedule Timeline'"
+                :aria-label="locale === 'zh' ? '打开 24h 排程时间轴' : 'Open 24h Schedule Timeline'"
+              >
+                <CalendarClock class="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
                 @click="showTemplateGallery = true"
-                class="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] hover:bg-[var(--tg-subtle)] transition-colors"
+                class="w-6 h-6 rounded-lg flex items-center justify-center text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] hover:bg-[var(--tg-subtle)] transition-colors"
                 :title="locale === 'zh' ? '场景模板库' : 'Template Gallery'"
                 :aria-label="locale === 'zh' ? '打开场景模板库' : 'Open Template Gallery'"
               >
@@ -1300,48 +1337,27 @@ const deleteLegacyTaskItem = async (task: any) => {
               <button
                 type="button"
                 @click="showImportModal = true"
-                class="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
+                class="w-6 h-6 rounded-lg flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
                 :title="locale === 'zh' ? '导入 JSON' : 'Import JSON'"
+                :aria-label="locale === 'zh' ? '导入 JSON' : 'Import JSON'"
               >
                 <Upload class="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
                 @click="batchSelectMode = !batchSelectMode; if (!batchSelectMode) selectedWfIds = []"
-                class="w-7 h-7 rounded-lg flex items-center justify-center transition-colors"
+                class="w-6 h-6 rounded-lg flex items-center justify-center transition-colors"
                 :class="
                   batchSelectMode
                     ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0088cc] dark:text-[#7dd3fc]'
                     : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]'
                 "
                 :title="locale === 'zh' ? '批量管理' : 'Batch Select'"
+                :aria-label="locale === 'zh' ? '批量管理' : 'Batch Select'"
               >
                 <CheckSquare class="w-3.5 h-3.5" />
               </button>
             </div>
-          </div>
-
-          <!-- Secondary Status Filter Row (compact) -->
-          <div class="flex items-center gap-1 text-[11px]">
-            <button
-              v-for="sf in [
-                { id: 'all', zh: '所有状态', en: 'Any' },
-                { id: 'enabled', zh: '已启用', en: 'Active' },
-                { id: 'paused', zh: '已暂停', en: 'Paused' },
-                { id: 'failed', zh: '最近失败', en: 'Failed' },
-              ]"
-              :key="sf.id"
-              type="button"
-              @click="statusFilter = sf.id as any"
-              class="px-2 py-0.5 rounded-md transition-colors"
-              :class="
-                statusFilter === sf.id
-                  ? 'bg-[var(--tg-subtle)] text-[var(--tg-text)] font-medium border border-[var(--tg-border)]'
-                  : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
-              "
-            >
-              {{ locale === 'zh' ? sf.zh : sf.en }}
-            </button>
           </div>
 
           <!-- Batch Operations Strip -->
@@ -2452,6 +2468,14 @@ const deleteLegacyTaskItem = async (task: any) => {
       :workflow="selectedWorkflow"
       :accounts="allAccounts"
       @close="showDryRunModal = false"
+    />
+
+    <!-- 24h Schedule Timeline & Smart Stagger Modal -->
+    <ScheduleTimelineModal
+      :isOpen="showScheduleModal"
+      @close="showScheduleModal = false"
+      @select-workflow="(id) => { selectedWorkflowId = id; mobileDetailOpen = true }"
+      @staggered="loadAll"
     />
 
     <!-- Live Bot Chat Side Drawer -->

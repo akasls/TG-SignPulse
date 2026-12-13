@@ -310,13 +310,22 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
               <CalendarClock class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
               <span>{{ locale === 'zh' ? '即将执行的定时任务' : 'Upcoming Scheduled Runs' }}</span>
             </div>
-            <button
-              type="button"
-              @click="router.push('/tasks')"
-              class="text-xs font-medium text-[#0088cc] dark:text-[#5eb5f7] hover:underline"
-            >
-              {{ locale === 'zh' ? '全部任务 →' : 'All Tasks →' }}
-            </button>
+            <div class="flex items-center gap-2.5">
+              <button
+                type="button"
+                @click="router.push({ path: '/tasks', query: { action: 'schedule' } })"
+                class="text-xs text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] transition-colors"
+              >
+                {{ locale === 'zh' ? '24h 排程与错峰' : '24h Timeline' }}
+              </button>
+              <button
+                type="button"
+                @click="router.push('/tasks')"
+                class="text-xs font-medium text-[#0088cc] dark:text-[#5eb5f7] hover:underline"
+              >
+                {{ locale === 'zh' ? '全部任务 →' : 'All Tasks →' }}
+              </button>
+            </div>
           </div>
           <div v-if="upcomingWorkflows.length === 0" class="text-xs text-[var(--tg-muted)] py-4">
             {{ locale === 'zh' ? '暂无已启用的定时排程' : 'No enabled scheduled tasks' }}

@@ -35,6 +35,8 @@ defineEmits<{
             <button
               type="button"
               @click="$emit('close')"
+              aria-label="关闭"
+              title="关闭"
               class="w-7 h-7 rounded-full flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-black/5 dark:hover:bg-white/10 transition-colors shrink-0"
             >
               <X class="w-4 h-4" />

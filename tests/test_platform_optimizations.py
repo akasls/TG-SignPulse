@@ -2505,3 +2505,93 @@ async def test_workflow_atomic_batch_action_enable_disable_export_delete(tmp_pat
     assert r_del.status_code == 200
     assert r_del.json()["affected"] == 2
     assert wf_service.list_workflows() == []
+
+
+@pytest.mark.asyncio
+async def test_workflow_schedule_overview_conflicts_and_smart_stagger(tmp_path, monkeypatch):
+    from backend import scheduler as sched_mod
+    from backend.services import keyword_monitor as km_mod
+    from backend.services import workflows as wf_mod
+
+    wf_service = WorkflowService(ai_tools_factory=lambda: None)
+    wf_dir = tmp_path / "wf_sched"
+    wf_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: wf_dir)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    async def _noop(*_a, **_kw):
+        return None
+
+    monkeypatch.setattr(sched_mod, "sync_jobs", _noop)
+    monkeypatch.setattr(km_mod.get_keyword_monitor_service(), "restart_from_tasks", _noop)
+
+    client, headers = _FakeAuthFixture.build_client()
+
+    # Create 3 colliding daily tasks at 08:00, 08:00, 08:02 + 1 range task + 1 disabled task
+    w1 = wf_service.create_workflow(
+        name="A_签到1",
+        trigger_mode="daily",
+        schedule_time="08:00",
+        target_bots=["@sched_bot1"],
+        steps=[{"type": "send_message", "text": "/sign"}],
+    )
+    w2 = wf_service.create_workflow(
+        name="B_签到2",
+        trigger_mode="daily",
+        schedule_time="08:00",
+        target_bots=["@sched_bot2"],
+        steps=[{"type": "send_message", "text": "/sign"}],
+    )
+    w3 = wf_service.create_workflow(
+        name="C_签到3",
+        trigger_mode="daily",
+        schedule_time="08:02",
+        target_bots=["@sched_bot3"],
+        steps=[{"type": "send_message", "text": "/sign"}],
+    )
+    wf_service.create_workflow(
+        name="D_随机",
+        trigger_mode="range",
+        range_start="09:00",
+        range_end="10:00",
+        target_bots=["@sched_bot4"],
+        steps=[{"type": "send_message", "text": "/sign"}],
+    )
+    wf_service.create_workflow(
+        name="E_已暂停",
+        trigger_mode="daily",
+        schedule_time="08:00",
+        enabled=False,
+        target_bots=["@sched_bot5"],
+        steps=[{"type": "send_message", "text": "/sign"}],
+    )
+
+    # 1. Overview detects 1 burst conflict cluster at 08:00–08:02 with 3 workflows
+    r_ov = client.get("/api/workflows/schedule-overview", headers=headers)
+    assert r_ov.status_code == 200
+    ov = r_ov.json()
+    assert ov["total_scheduled"] == 4
+    assert ov["daily_count"] == 3
+    assert ov["range_count"] == 1
+    assert ov["peak_hour"] == 8
+    assert ov["peak_count"] == 3
+    assert len(ov["conflicts"]) == 1
+    assert ov["conflicts"][0]["count"] == 3
+
+    # 2. Smart stagger with 10-minute gap spreads them to 08:00, 08:10, 08:20
+    r_stg = client.post(
+        "/api/workflows/stagger-schedules",
+        json={"gap_minutes": 10},
+        headers=headers,
+    )
+    assert r_stg.status_code == 200
+    stg = r_stg.json()
+    assert stg["updated_count"] == 2
+    assert wf_service.get_workflow(w1["id"])["schedule_time"] == "08:00"
+    assert wf_service.get_workflow(w2["id"])["schedule_time"] == "08:10"
+    assert wf_service.get_workflow(w3["id"])["schedule_time"] == "08:20"
+
+    # 3. Conflicts now cleared!
+    r_ov2 = client.get("/api/workflows/schedule-overview", headers=headers)
+    assert r_ov2.status_code == 200
+    assert r_ov2.json()["conflicts"] == []

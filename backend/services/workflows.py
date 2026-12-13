@@ -1644,6 +1644,156 @@ class WorkflowService:
             "items": [],
         }
 
+    @staticmethod
+    def _hhmm_to_minutes(hhmm: str) -> int:
+        raw = str(hhmm or "08:00").strip()
+        parts = raw.split(":")
+        try:
+            h = max(0, min(23, int(parts[0])))
+            m = max(0, min(59, int(parts[1]))) if len(parts) > 1 else 0
+            return h * 60 + m
+        except Exception:
+            return 8 * 60
+
+    @staticmethod
+    def _minutes_to_hhmm(total_minutes: int) -> str:
+        norm = int(total_minutes) % (24 * 60)
+        return f"{norm // 60:02d}:{norm % 60:02d}"
+
+    def get_schedule_overview(self) -> Dict[str, Any]:
+        """Return 24-hour firing distribution and burst-conflict analysis for enabled scheduled workflows."""
+        workflows = self.list_workflows()
+        hours: List[Dict[str, Any]] = [
+            {"hour": h, "label": f"{h:02d}:00", "count": 0, "workflow_ids": []}
+            for h in range(24)
+        ]
+        items: List[Dict[str, Any]] = []
+
+        for wf in workflows:
+            if wf.get("enabled") is False:
+                continue
+            mode = str(wf.get("trigger_mode") or "manual")
+            if mode not in ("daily", "range"):
+                continue
+
+            start_str = str(
+                wf.get("schedule_time") if mode == "daily" else wf.get("range_start") or "08:00"
+            )
+            end_str = str(
+                wf.get("schedule_time") if mode == "daily" else wf.get("range_end") or start_str
+            )
+            start_min = self._hhmm_to_minutes(start_str)
+            end_min = self._hhmm_to_minutes(end_str)
+            start_hour = start_min // 60
+            hours[start_hour]["count"] += 1
+            hours[start_hour]["workflow_ids"].append(wf["id"])
+
+            targets = list(wf.get("target_bots") or [])
+            if not targets and wf.get("target_bot"):
+                targets = [wf["target_bot"]]
+
+            items.append(
+                {
+                    "id": wf["id"],
+                    "name": wf.get("name", ""),
+                    "trigger_mode": mode,
+                    "schedule_time": wf.get("schedule_time", "08:00"),
+                    "range_start": wf.get("range_start", "08:00"),
+                    "range_end": wf.get("range_end", "09:00"),
+                    "schedule_days": list(wf.get("schedule_days") or []),
+                    "next_run_at": wf.get("next_run_at"),
+                    "start_minute": start_min,
+                    "end_minute": end_min,
+                    "hour": start_hour,
+                    "accounts_count": len(wf.get("account_names") or []),
+                    "targets_count": len(targets),
+                }
+            )
+
+        items.sort(key=lambda x: (x["start_minute"], x["name"]))
+
+        # Detect burst clusters: >= 2 daily workflows within a 5-minute window
+        daily_items = [it for it in items if it["trigger_mode"] == "daily"]
+        conflicts: List[Dict[str, Any]] = []
+        idx = 0
+        while idx < len(daily_items):
+            cluster = [daily_items[idx]]
+            anchor = daily_items[idx]["start_minute"]
+            j = idx + 1
+            while j < len(daily_items) and (daily_items[j]["start_minute"] - anchor) < 5:
+                cluster.append(daily_items[j])
+                j += 1
+            if len(cluster) >= 2:
+                conflicts.append(
+                    {
+                        "window": f"{self._minutes_to_hhmm(cluster[0]['start_minute'])}–{self._minutes_to_hhmm(cluster[-1]['start_minute'])}",
+                        "count": len(cluster),
+                        "workflow_ids": [c["id"] for c in cluster],
+                        "workflow_names": [c["name"] for c in cluster],
+                    }
+                )
+            idx = j
+
+        peak_hour = max(hours, key=lambda h: h["count"]) if hours else {"hour": 0, "count": 0}
+        return {
+            "total_scheduled": len(items),
+            "daily_count": len(daily_items),
+            "range_count": len(items) - len(daily_items),
+            "peak_hour": peak_hour["hour"] if peak_hour["count"] > 0 else None,
+            "peak_count": peak_hour["count"],
+            "hours": hours,
+            "conflicts": conflicts,
+            "items": items,
+        }
+
+    def stagger_schedules(self, gap_minutes: int = 5) -> Dict[str, Any]:
+        """Spread colliding enabled daily workflows apart by at least gap_minutes to prevent FloodWait/RAM spikes."""
+        safe_gap = max(2, min(int(gap_minutes or 5), 60))
+        changes: List[Dict[str, Any]] = []
+        now = utc_now_iso()
+
+        with _WORKFLOW_STORE_LOCK:
+            data = self._load_store_unlocked()
+            workflows = list(data.get("workflows", []))
+            daily_entries = [
+                (idx, self._hhmm_to_minutes(str(w.get("schedule_time") or "08:00")))
+                for idx, w in enumerate(workflows)
+                if w.get("enabled") is not False and str(w.get("trigger_mode") or "") == "daily"
+            ]
+            daily_entries.sort(key=lambda pair: (pair[1], str(workflows[pair[0]].get("name") or "")))
+
+            last_assigned: Optional[int] = None
+            for idx, cur_min in daily_entries:
+                wf = workflows[idx]
+                target_min = cur_min
+                if last_assigned is not None and (target_min - last_assigned) < safe_gap:
+                    target_min = last_assigned + safe_gap
+                last_assigned = target_min
+
+                new_hhmm = self._minutes_to_hhmm(target_min)
+                old_hhmm = str(wf.get("schedule_time") or "08:00")
+                if new_hhmm != old_hhmm:
+                    wf["schedule_time"] = new_hhmm
+                    wf["updated_at"] = now
+                    changes.append(
+                        {
+                            "id": wf.get("id", ""),
+                            "name": wf.get("name", ""),
+                            "before": old_hhmm,
+                            "after": new_hhmm,
+                        }
+                    )
+
+            if changes:
+                data["workflows"] = workflows
+                self._save_store_unlocked(data)
+
+        return {
+            "gap_minutes": safe_gap,
+            "updated_count": len(changes),
+            "changes": changes,
+        }
+
     async def inspect_target_messages(
         self,
         *,

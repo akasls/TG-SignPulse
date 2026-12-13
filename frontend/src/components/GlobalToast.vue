@@ -6,7 +6,7 @@ const { toasts } = useToast()
 
 <template>
   <Teleport to="body">
-    <div class="fixed top-16 right-5 z-[200] flex flex-col gap-2 pointer-events-none max-w-sm">
+    <div class="fixed top-4 left-1/2 -translate-x-1/2 z-[200] flex flex-col items-center gap-2 pointer-events-none w-full max-w-md px-3">
       <TransitionGroup
         enter-active-class="transition duration-200 ease-out"
         enter-from-class="opacity-0 translate-y-2 scale-95"

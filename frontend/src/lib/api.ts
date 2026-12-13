@@ -1509,6 +1509,66 @@ export const batchWorkflowAction = (
     token
   );
 
+export interface ScheduleHourBucket {
+  hour: number;
+  label: string;
+  count: number;
+  workflow_ids: string[];
+}
+
+export interface ScheduleConflictCluster {
+  window: string;
+  count: number;
+  workflow_ids: string[];
+  workflow_names: string[];
+}
+
+export interface ScheduleOverviewItem {
+  id: string;
+  name: string;
+  trigger_mode: "daily" | "range" | string;
+  schedule_time: string;
+  range_start: string;
+  range_end: string;
+  schedule_days: number[];
+  next_run_at?: string | null;
+  start_minute: number;
+  end_minute: number;
+  hour: number;
+  accounts_count: number;
+  targets_count: number;
+}
+
+export interface ScheduleOverviewResponse {
+  total_scheduled: number;
+  daily_count: number;
+  range_count: number;
+  peak_hour: number | null;
+  peak_count: number;
+  hours: ScheduleHourBucket[];
+  conflicts: ScheduleConflictCluster[];
+  items: ScheduleOverviewItem[];
+}
+
+export interface StaggerSchedulesResponse {
+  gap_minutes: number;
+  updated_count: number;
+  changes: { id: string; name: string; before: string; after: string }[];
+}
+
+export const getWorkflowScheduleOverview = (token: string) =>
+  request<ScheduleOverviewResponse>("/workflows/schedule-overview", {}, token);
+
+export const staggerWorkflowSchedules = (token: string, gapMinutes: number = 5) =>
+  request<StaggerSchedulesResponse>(
+    "/workflows/stagger-schedules",
+    {
+      method: "POST",
+      body: JSON.stringify({ gap_minutes: gapMinutes }),
+    },
+    token
+  );
+
 export interface AIGenerateWorkflowResult {
   draft: WorkflowItem;
   mode: "ai" | "local" | string;

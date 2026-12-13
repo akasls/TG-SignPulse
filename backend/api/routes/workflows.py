@@ -150,6 +150,10 @@ class WorkflowBatchActionRequest(BaseModel):
     action: str = Field(..., description="enable | disable | delete | export")
 
 
+class StaggerSchedulesRequest(BaseModel):
+    gap_minutes: int = Field(5, ge=2, le=60)
+
+
 @router.get("")
 def list_workflows(current_user=Depends(get_current_user)):
     return get_workflow_service().list_workflows()
@@ -263,6 +267,25 @@ async def ai_generate_workflow(
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/schedule-overview")
+def get_schedule_overview(current_user=Depends(get_current_user)):
+    del current_user
+    return get_workflow_service().get_schedule_overview()
+
+
+@router.post("/stagger-schedules")
+async def stagger_workflow_schedules(
+    payload: Optional[StaggerSchedulesRequest] = Body(default=None),
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    gap = payload.gap_minutes if payload else 5
+    res = get_workflow_service().stagger_schedules(gap_minutes=gap)
+    if res["updated_count"] > 0:
+        await _sync_all_runtime()
+    return res
 
 
 @router.post("/batch-action")
