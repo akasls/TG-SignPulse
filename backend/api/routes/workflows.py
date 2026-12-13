@@ -161,6 +161,10 @@ class CreateMacroRequest(BaseModel):
     steps: List[Dict[str, Any]] = Field(..., min_length=1, max_length=20)
 
 
+class AutoFixWorkflowRequest(BaseModel):
+    patch_id: str = Field(..., min_length=2, max_length=64)
+
+
 @router.get("")
 def list_workflows(current_user=Depends(get_current_user)):
     return get_workflow_service().list_workflows()
@@ -484,6 +488,42 @@ async def nl_edit_workflow(
             raise HTTPException(status_code=404, detail="工作流不存在")
         if payload.apply:
             await _sync_all_runtime()
+        return res
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/{workflow_id}/diagnose")
+def diagnose_workflow(
+    workflow_id: str,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    try:
+        report = get_workflow_service().diagnose_workflow_failures(workflow_id)
+        if not report:
+            raise HTTPException(status_code=404, detail="工作流不存在")
+        return report
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/{workflow_id}/auto-fix")
+async def auto_fix_workflow(
+    workflow_id: str,
+    payload: AutoFixWorkflowRequest,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    try:
+        res = get_workflow_service().apply_workflow_auto_fix(workflow_id, payload.patch_id)
+        if not res:
+            raise HTTPException(status_code=404, detail="工作流不存在")
+        await _sync_all_runtime()
         return res
     except HTTPException:
         raise

@@ -2829,3 +2829,110 @@ async def test_vps_storage_stats_and_safe_cleanup(tmp_path, monkeypatch):
     rt = r_rt.json()
     assert rt["uptime_seconds"] >= 0
     assert rt["storage_mb"] >= 0.0
+
+
+@pytest.mark.asyncio
+async def test_workflow_failure_triage_and_one_click_auto_fix(tmp_path, monkeypatch):
+    from backend import scheduler as sched_mod
+    from backend.services import keyword_monitor as km_mod
+    from backend.services import workflows as wf_mod
+
+    wf_service = WorkflowService(ai_tools_factory=lambda: None)
+    wf_dir = tmp_path / "wf_triage"
+    wf_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: wf_dir)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    async def _noop(*_a, **_kw):
+        return None
+
+    monkeypatch.setattr(sched_mod, "sync_jobs", _noop)
+    monkeypatch.setattr(km_mod.get_keyword_monitor_service(), "restart_from_tasks", _noop)
+
+    wf = wf_service.create_workflow(
+        name="排障测试任务",
+        trigger_mode="daily",
+        schedule_time="08:00",
+        auto_start_target=False,
+        target_bots=["@triage_bot"],
+        steps=[{"type": "click_button", "button_text": "签到", "wait_timeout": 10}],
+    )
+
+    # Seed realistic failure history across multiple root causes
+    hist_path = wf_service._history_file(wf["id"])
+    hist_path.parent.mkdir(parents=True, exist_ok=True)
+    hist_path.write_text(
+        json.dumps(
+            [
+                {
+                    "run_id": "r1",
+                    "success": False,
+                    "account_results": [
+                        {"account_name": "acc_1", "status": "failed", "error": "FloodWait: wait 30 seconds"},
+                        {"account_name": "acc_2", "status": "failed", "error": "未找到按钮「签到」"},
+                        {"account_name": "acc_3", "status": "failed", "error": "请先加入频道后完成人机验证"},
+                        {"account_name": "acc_4", "status": "failed", "error": "Connection timeout via proxy"},
+                    ],
+                }
+            ],
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    client, headers = _FakeAuthFixture.build_client()
+
+    # 1. Diagnose identifies all 4 distinct root causes with 1-click patches
+    r_diag = client.get(f"/api/workflows/{wf['id']}/diagnose", headers=headers)
+    assert r_diag.status_code == 200
+    diag = r_diag.json()
+    assert diag["healthy"] is False
+    codes = {f["code"] for f in diag["findings"]}
+    assert {"flood_wait", "button_not_found", "group_verify_required", "network_proxy"}.issubset(codes)
+
+    # 2. Apply enable_auto_start_and_timeout patch
+    r_f1 = client.post(
+        f"/api/workflows/{wf['id']}/auto-fix",
+        json={"patch_id": "enable_auto_start_and_timeout"},
+        headers=headers,
+    )
+    assert r_f1.status_code == 200
+    wf1 = wf_service.get_workflow(wf["id"])
+    assert wf1["auto_start_target"] is True
+    assert wf1["steps"][0]["wait_timeout"] >= 25
+
+    # 3. Apply insert_auto_join_verify patch -> prepends auto_join_required as first step
+    r_f2 = client.post(
+        f"/api/workflows/{wf['id']}/auto-fix",
+        json={"patch_id": "insert_auto_join_verify"},
+        headers=headers,
+    )
+    assert r_f2.status_code == 200
+    wf2 = wf_service.get_workflow(wf["id"])
+    assert wf2["steps"][0]["type"] == "auto_join_required"
+
+    # 4. Apply increase_intervals + enable_auto_retry patches
+    r_f3 = client.post(
+        f"/api/workflows/{wf['id']}/auto-fix",
+        json={"patch_id": "increase_intervals"},
+        headers=headers,
+    )
+    assert r_f3.status_code == 200
+    r_f4 = client.post(
+        f"/api/workflows/{wf['id']}/auto-fix",
+        json={"patch_id": "enable_auto_retry"},
+        headers=headers,
+    )
+    assert r_f4.status_code == 200
+    wf4 = wf_service.get_workflow(wf["id"])
+    assert wf4["account_interval"] == "5-10"
+    assert wf4["trigger_mode"] == "range"
+    assert wf4["retry_failed_after_minutes"] == 15
+
+    # 5. Unknown patch_id rejected with 422
+    r_bad = client.post(
+        f"/api/workflows/{wf['id']}/auto-fix",
+        json={"patch_id": "magic_unknown"},
+        headers=headers,
+    )
+    assert r_bad.status_code == 422

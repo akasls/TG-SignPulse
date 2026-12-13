@@ -1733,6 +1733,48 @@ export const validateWorkflowHealth = (token: string, workflowId: string) =>
     token
   );
 
+export interface WorkflowFailureFinding {
+  code: string;
+  severity: "high" | "medium" | "low" | "info" | string;
+  title: string;
+  explanation: string;
+  occurrences: number;
+  affected_accounts: string[];
+  sample_error: string;
+  patch_id: string | null;
+  patch_label: string | null;
+  action_hint: "open_accounts" | "open_settings" | "open_dry_run" | null | string;
+}
+
+export interface WorkflowDiagnosisReport {
+  workflow_id: string;
+  analyzed_runs: number;
+  failed_samples: number;
+  healthy: boolean;
+  findings: WorkflowFailureFinding[];
+}
+
+export const diagnoseWorkflowFailures = (token: string, workflowId: string) =>
+  request<WorkflowDiagnosisReport>(
+    `/workflows/${encodeURIComponent(workflowId)}/diagnose`,
+    {},
+    token
+  );
+
+export const applyWorkflowAutoFix = (
+  token: string,
+  workflowId: string,
+  patchId: string
+) =>
+  request<{ ok: boolean; patch_id: string; summary: string; workflow: WorkflowItem }>(
+    `/workflows/${encodeURIComponent(workflowId)}/auto-fix`,
+    {
+      method: "POST",
+      body: JSON.stringify({ patch_id: patchId }),
+    },
+    token
+  );
+
 export const retryFailedWorkflowAccounts = (token: string, workflowId: string) =>
   request<WorkflowRunStatus>(
     `/workflows/${encodeURIComponent(workflowId)}/run/retry-failed`,

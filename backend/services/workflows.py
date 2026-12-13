@@ -1955,6 +1955,228 @@ class WorkflowService:
             atomic_write_json(self._macros_file(), {"macros": next_list}, indent=2)
         return True
 
+    # ============ 智能失败归因诊断与一键修复 (Smart Failure Triage) ============
+
+    def diagnose_workflow_failures(self, workflow_id: str) -> Optional[Dict[str, Any]]:
+        """Analyze recent workflow execution history and emit actionable root-cause findings & 1-click fixes."""
+        wf = self.get_workflow(workflow_id)
+        if not wf:
+            return None
+
+        history = self.get_history(workflow_id, limit=15)
+        failed_samples: List[Dict[str, str]] = []
+        for run in history:
+            for ar in run.get("account_results") or []:
+                if not isinstance(ar, dict):
+                    continue
+                if ar.get("status") == "failed" or ar.get("error"):
+                    failed_samples.append(
+                        {
+                            "account": str(ar.get("account_name") or ""),
+                            "error": str(ar.get("error") or ""),
+                            "reply": str(ar.get("last_reply") or ""),
+                        }
+                    )
+            if run.get("success") is False and not (run.get("account_results") or []):
+                logs_tail = " ".join(str(x) for x in (run.get("logs") or [])[-6:])
+                failed_samples.append({"account": "", "error": logs_tail, "reply": ""})
+
+        buckets: Dict[str, Dict[str, Any]] = {}
+
+        def _hit(code: str, account: str, snippet: str) -> None:
+            b = buckets.setdefault(code, {"count": 0, "accounts": [], "sample": ""})
+            b["count"] += 1
+            if account and account not in b["accounts"]:
+                b["accounts"].append(account)
+            if snippet and not b["sample"]:
+                b["sample"] = snippet[:160]
+
+        for sample in failed_samples:
+            combined = f"{sample['error']} {sample['reply']}".lower()
+            acc = sample["account"]
+            if any(k in combined for k in ("floodwait", "flood_wait", "too many requests", "速率限制", "频繁")):
+                _hit("flood_wait", acc, sample["error"])
+            if any(k in combined for k in ("auth_key", "session_revoked", "unauthorized", "未授权", "登录已失效", "user_deactivated")):
+                _hit("auth_expired", acc, sample["error"])
+            if any(k in combined for k in ("未找到按钮", "button", "找不到按钮", "未匹配按钮")):
+                _hit("button_not_found", acc, sample["error"])
+            if any(k in combined for k in ("加入群", "加入频道", "关注频道", "未加入", "人机验证", "captcha", "验证失败", "verify")):
+                _hit("group_verify_required", acc, sample["error"] or sample["reply"])
+            if any(k in combined for k in ("timeout", "超时", "connection", "proxy", "无法连接", "network", "dns")):
+                _hit("network_proxy", acc, sample["error"])
+            if any(k in combined for k in ("验证结果", "未命中成功", "命中失败关键词", "check_result")):
+                _hit("check_result_mismatch", acc, sample["error"] or sample["reply"])
+
+        findings: List[Dict[str, Any]] = []
+        rule_meta = {
+            "flood_wait": {
+                "severity": "high",
+                "title": "触发 Telegram 速率限制 (FloodWait)",
+                "explanation": "多账号或多步骤请求过于密集。建议拉大账号与目标间隔、为步骤补充随机等待并启用随机时段触发。",
+                "patch_id": "increase_intervals",
+                "patch_label": "一键拉大间隔并随机防风控",
+                "action_hint": None,
+            },
+            "auth_expired": {
+                "severity": "high",
+                "title": "部分账号 Session 已失效或被登出",
+                "explanation": "这些账号在 Telegram 端已失效，请前往「账号管理」重新扫码或导入新 Session String。",
+                "patch_id": None,
+                "patch_label": None,
+                "action_hint": "open_accounts",
+            },
+            "button_not_found": {
+                "severity": "medium",
+                "title": "未找到目标按钮（按钮文字变更或未先发 /start）",
+                "explanation": "机器人回复可能慢于等待超时，或需要重新发送 /start 唤出菜单；也可打开实时对话抽屉点击真实按钮同步。",
+                "patch_id": "enable_auto_start_and_timeout",
+                "patch_label": "一键开启自动 /start 并延长等待至 25s",
+                "action_hint": None,
+            },
+            "group_verify_required": {
+                "severity": "medium",
+                "title": "机器人要求先加入频道/群组或完成入群验证",
+                "explanation": "可在流程最前面自动插入「自动加群并过验证」节点，满足前置条件后再执行签到。",
+                "patch_id": "insert_auto_join_verify",
+                "patch_label": "一键前置「自动加群+过验证」节点",
+                "action_hint": None,
+            },
+            "network_proxy": {
+                "severity": "medium",
+                "title": "网络或代理连接超时",
+                "explanation": "可能是代理波动或 Telegram DC 瞬时抖动。建议开启失败 15 分钟自动重跑并在设置页测试代理连通性。",
+                "patch_id": "enable_auto_retry",
+                "patch_label": "一键开启失败 15 分钟自动重跑",
+                "action_hint": "open_settings",
+            },
+            "check_result_mismatch": {
+                "severity": "low",
+                "title": "验证结果关键词或正则未命中",
+                "explanation": "机器人回复文案可能已微调，建议用「模拟演练」粘贴最新回复测试关键词与提取正则。",
+                "patch_id": None,
+                "patch_label": None,
+                "action_hint": "open_dry_run",
+            },
+        }
+
+        for code in (
+            "auth_expired",
+            "flood_wait",
+            "group_verify_required",
+            "button_not_found",
+            "network_proxy",
+            "check_result_mismatch",
+        ):
+            if code in buckets:
+                meta = rule_meta[code]
+                b = buckets[code]
+                findings.append(
+                    {
+                        "code": code,
+                        "severity": meta["severity"],
+                        "title": meta["title"],
+                        "explanation": meta["explanation"],
+                        "occurrences": b["count"],
+                        "affected_accounts": b["accounts"][:8],
+                        "sample_error": b["sample"],
+                        "patch_id": meta["patch_id"],
+                        "patch_label": meta["patch_label"],
+                        "action_hint": meta["action_hint"],
+                    }
+                )
+
+        # Static resilience advice if no failure findings yet
+        if not findings:
+            if wf.get("trigger_mode") in ("daily", "range") and int(wf.get("retry_failed_after_minutes") or 0) == 0:
+                findings.append(
+                    {
+                        "code": "resilience_retry_tip",
+                        "severity": "info",
+                        "title": "建议为定时任务开启失败自动补跑",
+                        "explanation": "近期无失败记录，开启失败后 15 分钟自动仅重跑失败账号可进一步提升夜间无人值守成功率。",
+                        "occurrences": 0,
+                        "affected_accounts": [],
+                        "sample_error": "",
+                        "patch_id": "enable_auto_retry",
+                        "patch_label": "一键开启 15 分钟失败补跑",
+                        "action_hint": None,
+                    }
+                )
+
+        return {
+            "workflow_id": workflow_id,
+            "analyzed_runs": len(history),
+            "failed_samples": len(failed_samples),
+            "healthy": len(failed_samples) == 0,
+            "findings": findings,
+        }
+
+    def apply_workflow_auto_fix(self, workflow_id: str, patch_id: str) -> Optional[Dict[str, Any]]:
+        """Apply a deterministic, safe 1-click auto-fix patch to a workflow."""
+        wf = self.get_workflow(workflow_id)
+        if not wf:
+            return None
+
+        pid = str(patch_id or "").strip().lower()
+        steps = [dict(s) for s in (wf.get("steps") or [])]
+
+        if pid == "increase_intervals":
+            for s in steps:
+                if not str(s.get("delay_after") or "").strip():
+                    s["delay_after"] = "2-4"
+            update_kwargs: Dict[str, Any] = {
+                "account_interval": "5-10",
+                "target_interval": "4-8",
+                "steps": steps,
+            }
+            if wf.get("trigger_mode") == "daily":
+                start_m = self._hhmm_to_minutes(str(wf.get("schedule_time") or "08:00"))
+                update_kwargs["trigger_mode"] = "range"
+                update_kwargs["range_start"] = self._minutes_to_hhmm(start_m)
+                update_kwargs["range_end"] = self._minutes_to_hhmm(start_m + 30)
+            updated = self.update_workflow(workflow_id, **update_kwargs)
+            return {"ok": True, "patch_id": pid, "summary": "已拉大账号/目标间隔并启用随机等待防风控", "workflow": updated}
+
+        if pid == "enable_auto_start_and_timeout":
+            for s in steps:
+                if s.get("type") == "click_button":
+                    s["wait_timeout"] = max(25, int(s.get("wait_timeout") or 15))
+            updated = self.update_workflow(workflow_id, auto_start_target=True, steps=steps)
+            return {"ok": True, "patch_id": pid, "summary": "已开启自动发送 /start 并将按钮等待延长至 25 秒", "workflow": updated}
+
+        if pid == "insert_auto_join_verify":
+            has_auto_join = any(s.get("type") == "auto_join_required" for s in steps)
+            if not has_auto_join:
+                new_step = normalize_step(
+                    {
+                        "type": "auto_join_required",
+                        "auto_verify_group": True,
+                        "resend_start_after_join": True,
+                        "use_ai_verify": True,
+                    }
+                )
+                steps.insert(0, new_step)
+                # Rebuild linear edges so new node runs first cleanly
+                new_edges = []
+                prev = "trigger"
+                for idx, st in enumerate(steps):
+                    st["x"] = 40 + (idx + 1) * 256
+                    st["y"] = 140
+                    sid = str(st.get("id") or f"n_{idx}")
+                    st["id"] = sid
+                    new_edges.append({"id": f"e_{prev}_{sid}", "source": prev, "target": sid})
+                    prev = sid
+                updated = self.update_workflow(workflow_id, steps=steps, edges=new_edges)
+            else:
+                updated = wf
+            return {"ok": True, "patch_id": pid, "summary": "已在流程最前面插入「自动加群并过验证」节点", "workflow": updated}
+
+        if pid == "enable_auto_retry":
+            updated = self.update_workflow(workflow_id, retry_failed_after_minutes=15)
+            return {"ok": True, "patch_id": pid, "summary": "已开启失败后 15 分钟自动重跑失败账号", "workflow": updated}
+
+        raise ValueError(f"不支持的自动修复方案: {patch_id}")
+
     async def inspect_target_messages(
         self,
         *,

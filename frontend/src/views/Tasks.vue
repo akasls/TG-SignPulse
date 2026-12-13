@@ -51,6 +51,7 @@ import {
   Layers,
   Globe,
   FlaskConical,
+  Wrench,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -63,6 +64,8 @@ import {
   getWorkflowRunStatus,
   getWorkflowHistory,
   validateWorkflowHealth,
+  diagnoseWorkflowFailures,
+  applyWorkflowAutoFix,
   retryFailedWorkflowAccounts,
   exportSingleWorkflow,
   batchWorkflowAction,
@@ -75,6 +78,7 @@ import {
   listAccounts,
   type AIGenerateWorkflowResult,
   type WorkflowCategory,
+  type WorkflowDiagnosisReport,
   type WorkflowHealthReport,
   type WorkflowHistoryItem,
   type WorkflowItem,
@@ -140,6 +144,38 @@ const detailTab = ref<'overview' | 'logs'>('overview')
 const healthReport = ref<WorkflowHealthReport | null>(null)
 const healthChecking = ref(false)
 const retryingFailed = ref(false)
+const diagnosisReport = ref<WorkflowDiagnosisReport | null>(null)
+const diagnosing = ref(false)
+const applyingFixId = ref<string | null>(null)
+
+const handleDiagnoseWorkflow = async (wf: WorkflowItem) => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token || diagnosing.value) return
+  diagnosing.value = true
+  try {
+    diagnosisReport.value = await diagnoseWorkflowFailures(token, wf.id)
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '智能排障失败' : 'Diagnosis failed'))
+  } finally {
+    diagnosing.value = false
+  }
+}
+
+const handleApplyAutoFix = async (wf: WorkflowItem, patchId: string) => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token || applyingFixId.value) return
+  applyingFixId.value = patchId
+  try {
+    const res = await applyWorkflowAutoFix(token, wf.id, patchId)
+    toast.success(res.summary || (locale.value === 'zh' ? '已一键应用修复' : 'Auto-fix applied'))
+    await loadAll()
+    await handleDiagnoseWorkflow(res.workflow || wf)
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '应用修复失败' : 'Auto-fix failed'))
+  } finally {
+    applyingFixId.value = null
+  }
+}
 
 const inlineRunStatus = ref<WorkflowRunStatus | null>(null)
 const inlineHistory = ref<WorkflowHistoryItem[]>([])
@@ -2023,6 +2059,95 @@ const deleteLegacyTaskItem = async (task: any) => {
 
           <!-- ==================== TAB 2: INLINE LOGS & HISTORY ==================== -->
           <div v-else class="flex-1 overflow-y-auto custom-scrollbar p-3.5 sm:p-4 space-y-3">
+            <!-- Smart Failure Triage & 1-Click Auto-Fix Panel -->
+            <div
+              v-if="diagnosisReport && diagnosisReport.workflow_id === selectedWorkflow.id"
+              class="p-3.5 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] space-y-2.5"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 text-xs font-semibold text-[var(--tg-text)]">
+                  <Wrench class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
+                  <span>{{ locale === 'zh' ? '智能排障与一键修复' : 'Smart Failure Triage & Auto-Fix' }}</span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-normal bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)]">
+                    {{ locale === 'zh' ? `已分析 ${diagnosisReport.analyzed_runs} 次运行` : `${diagnosisReport.analyzed_runs} runs` }}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  @click="diagnosisReport = null"
+                  aria-label="关闭诊断面板"
+                  class="p-1 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]"
+                >
+                  <X class="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div
+                v-if="diagnosisReport.findings.length === 0"
+                class="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-700 dark:text-emerald-300"
+              >
+                {{ locale === 'zh' ? '近期运行记录健康，未发现异常失败模式。' : 'Recent runs look healthy with no failure patterns detected.' }}
+              </div>
+
+              <div v-else class="space-y-2">
+                <div
+                  v-for="f in diagnosisReport.findings"
+                  :key="f.code"
+                  class="p-3 rounded-xl border flex flex-wrap items-start justify-between gap-3"
+                  :class="{
+                    'bg-rose-500/8 border-rose-500/25': f.severity === 'high',
+                    'bg-amber-500/8 border-amber-500/25': f.severity === 'medium',
+                    'bg-[var(--tg-subtle)] border-[var(--tg-border)]': f.severity !== 'high' && f.severity !== 'medium',
+                  }"
+                >
+                  <div class="min-w-0 flex-1 space-y-1">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span class="text-xs font-semibold text-[var(--tg-text)]">{{ f.title }}</span>
+                      <span
+                        v-if="f.occurrences > 0"
+                        class="px-1.5 py-0.5 rounded-md text-[10px] font-mono bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)]"
+                      >
+                        ×{{ f.occurrences }}
+                      </span>
+                    </div>
+                    <p class="text-[11px] text-[var(--tg-muted)] leading-relaxed">{{ f.explanation }}</p>
+                    <div v-if="f.affected_accounts.length" class="text-[10px] font-mono text-[var(--tg-muted)]">
+                      {{ locale === 'zh' ? '受影响账号：' : 'Accounts: ' }}{{ f.affected_accounts.join(', ') }}
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button
+                      v-if="f.patch_id && f.patch_label"
+                      type="button"
+                      @click="handleApplyAutoFix(selectedWorkflow, f.patch_id)"
+                      :disabled="applyingFixId === f.patch_id"
+                      class="px-3 py-1.5 rounded-xl text-xs font-medium tg-accent-btn inline-flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <Loader2 v-if="applyingFixId === f.patch_id" class="w-3 h-3 animate-spin" />
+                      <Sparkles v-else class="w-3 h-3" />
+                      <span>{{ f.patch_label }}</span>
+                    </button>
+                    <button
+                      v-else-if="f.action_hint === 'open_accounts'"
+                      type="button"
+                      @click="router.push('/accounts')"
+                      class="px-3 py-1.5 rounded-xl text-xs bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc]"
+                    >
+                      {{ locale === 'zh' ? '前往账号管理 →' : 'Accounts →' }}
+                    </button>
+                    <button
+                      v-else-if="f.action_hint === 'open_dry_run'"
+                      type="button"
+                      @click="showDryRunModal = true"
+                      class="px-3 py-1.5 rounded-xl text-xs bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc]"
+                    >
+                      {{ locale === 'zh' ? '打开模拟演练 →' : 'Dry-Run →' }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <!-- Live / Latest Run Status Card -->
             <div class="p-3.5 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
@@ -2074,6 +2199,16 @@ const deleteLegacyTaskItem = async (task: any) => {
                   >
                     <RotateCcw class="w-3 h-3" />
                     <span>{{ locale === 'zh' ? '重跑失败账号' : 'Retry Failed' }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    @click="handleDiagnoseWorkflow(selectedWorkflow)"
+                    :disabled="diagnosing"
+                    class="h-7 px-2.5 rounded-lg text-[11px] font-medium bg-[var(--tg-subtle)] text-[#0088cc] dark:text-[#5eb5f7] border border-[var(--tg-border)] hover:border-[#0088cc] inline-flex items-center gap-1 disabled:opacity-50"
+                  >
+                    <Loader2 v-if="diagnosing" class="w-3 h-3 animate-spin" />
+                    <Wrench v-else class="w-3 h-3" />
+                    <span>{{ locale === 'zh' ? '智能排障' : 'Diagnose' }}</span>
                   </button>
                   <button
                     type="button"
