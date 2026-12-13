@@ -16,6 +16,10 @@ import {
   CheckCheck,
   Upload,
   Search,
+  CheckSquare,
+  Tag,
+  Globe,
+  AlertTriangle,
 } from 'lucide-vue-next'
 import {
   listAccounts,
@@ -23,6 +27,10 @@ import {
   checkAccountsStatus,
   exportAccountSessionString,
   importAccountSessionString,
+  batchUpdateAccountTags,
+  batchUpdateAccountProxy,
+  getAccountsDiagnostics,
+  type AccountDiagnosticItem,
 } from '../lib/api'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
@@ -50,6 +58,102 @@ const batchChecking = ref(false)
 const searchQuery = ref('')
 const statusFilter = ref<'all' | 'active' | 'error'>('all')
 const tagFilter = ref<string>('')
+const diagnosticsMap = ref<Record<string, AccountDiagnosticItem>>({})
+
+// Multi-select batch management (Tags & Proxy)
+const batchSelectMode = ref(false)
+const selectedAccounts = ref<string[]>([])
+const showBatchTagModal = ref(false)
+const batchTagInput = ref('')
+const batchTagMode = ref<'add' | 'set' | 'remove'>('add')
+const batchTagLoading = ref(false)
+
+const showBatchProxyModal = ref(false)
+const batchProxyInput = ref('')
+const batchProxyLoading = ref(false)
+
+const toggleSelectAccount = (name: string) => {
+  if (selectedAccounts.value.includes(name)) {
+    selectedAccounts.value = selectedAccounts.value.filter((x) => x !== name)
+  } else {
+    selectedAccounts.value = [...selectedAccounts.value, name]
+  }
+}
+
+const toggleSelectAllAccounts = () => {
+  const vis = filteredAccounts.value.map((a) => a.name)
+  if (vis.length > 0 && vis.every((n) => selectedAccounts.value.includes(n))) {
+    selectedAccounts.value = selectedAccounts.value.filter((n) => !vis.includes(n))
+  } else {
+    selectedAccounts.value = Array.from(new Set([...selectedAccounts.value, ...vis]))
+  }
+}
+
+const handleApplyBatchTags = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token || !selectedAccounts.value.length || batchTagLoading.value) return
+  const tags = batchTagInput.value
+    .split(/[,，\s]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (!tags.length && batchTagMode.value !== 'set') {
+    toast.error(locale.value === 'zh' ? '请至少输入一个标签名' : 'Enter at least one tag')
+    return
+  }
+  batchTagLoading.value = true
+  try {
+    const res = await batchUpdateAccountTags(token, {
+      account_names: selectedAccounts.value,
+      tags,
+      mode: batchTagMode.value,
+    })
+    toast.success(
+      locale.value === 'zh'
+        ? `已批量更新 ${res.updated} 个账号分组标签`
+        : `Updated tags on ${res.updated} account(s)`
+    )
+    showBatchTagModal.value = false
+    batchTagInput.value = ''
+    await loadAccounts()
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '批量更新标签失败' : 'Failed to update tags'))
+  } finally {
+    batchTagLoading.value = false
+  }
+}
+
+const handleApplyBatchProxy = async (clearProxy = false) => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token || !selectedAccounts.value.length || batchProxyLoading.value) return
+  const proxyVal = clearProxy ? null : batchProxyInput.value.trim() || null
+  if (!clearProxy && !proxyVal) {
+    toast.error(locale.value === 'zh' ? '请填写代理地址或点击清除代理' : 'Enter a proxy URL or clear it')
+    return
+  }
+  batchProxyLoading.value = true
+  try {
+    const res = await batchUpdateAccountProxy(token, {
+      account_names: selectedAccounts.value,
+      proxy: proxyVal,
+    })
+    toast.success(
+      locale.value === 'zh'
+        ? clearProxy
+          ? `已清除 ${res.updated} 个账号的独立代理`
+          : `已为 ${res.updated} 个账号批量设置代理`
+        : clearProxy
+          ? `Cleared proxy on ${res.updated} account(s)`
+          : `Updated proxy on ${res.updated} account(s)`
+    )
+    showBatchProxyModal.value = false
+    batchProxyInput.value = ''
+    await loadAccounts()
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '批量设置代理失败' : 'Failed to update proxy'))
+  } finally {
+    batchProxyLoading.value = false
+  }
+}
 
 const availableTags = computed(() => {
   const set = new Set<string>()
@@ -111,7 +215,11 @@ const loadAccounts = async () => {
   if (!token) return
 
   try {
-    const res = await listAccounts(token)
+    const [res, diagRes] = await Promise.all([
+      listAccounts(token),
+      getAccountsDiagnostics(token).catch(() => ({})),
+    ])
+    diagnosticsMap.value = diagRes || {}
     revokeAvatarUrls()
     avatarAbortController = new AbortController()
     const signal = avatarAbortController.signal
@@ -409,6 +517,20 @@ const goTasks = (name: string) => {
         <button
           v-if="accounts.length > 0"
           type="button"
+          @click="batchSelectMode = !batchSelectMode; if (!batchSelectMode) selectedAccounts = []"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs border transition-colors"
+          :class="
+            batchSelectMode
+              ? 'border-[#0088cc] bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] font-medium'
+              : 'border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc]'
+          "
+        >
+          <CheckSquare class="w-3.5 h-3.5" />
+          <span>{{ locale === 'zh' ? '批量分组/代理' : 'Batch Manage' }}</span>
+        </button>
+        <button
+          v-if="accounts.length > 0"
+          type="button"
           @click="handleBatchCheckAll"
           :disabled="batchChecking"
           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors disabled:opacity-50"
@@ -423,6 +545,38 @@ const goTasks = (name: string) => {
         >
           <Upload class="w-3.5 h-3.5" />
           <span>{{ locale === 'zh' ? '导入 Session' : 'Import Session' }}</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Batch Management Strip -->
+    <div
+      v-if="batchSelectMode && accounts.length > 0"
+      class="mb-4 px-3.5 py-2.5 rounded-2xl tg-panel flex flex-wrap items-center justify-between gap-2 text-xs"
+    >
+      <div class="flex items-center gap-3">
+        <button type="button" @click="toggleSelectAllAccounts" class="font-medium text-[#0088cc] dark:text-[#5eb5f7] hover:underline">
+          {{ locale === 'zh' ? `全选可见 (${selectedAccounts.length}/${filteredAccounts.length})` : `Select Visible (${selectedAccounts.length}/${filteredAccounts.length})` }}
+        </button>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          :disabled="!selectedAccounts.length"
+          @click="showBatchTagModal = true"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] disabled:opacity-45"
+        >
+          <Tag class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7]" />
+          <span>{{ locale === 'zh' ? '批量标签' : 'Batch Tags' }}</span>
+        </button>
+        <button
+          type="button"
+          :disabled="!selectedAccounts.length"
+          @click="showBatchProxyModal = true"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] disabled:opacity-45"
+        >
+          <Globe class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7]" />
+          <span>{{ locale === 'zh' ? '批量代理' : 'Batch Proxy' }}</span>
         </button>
       </div>
     </div>
@@ -444,10 +598,23 @@ const goTasks = (name: string) => {
     <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4 pb-20">
       <div
         v-for="acc in filteredAccounts" :key="acc.id"
+        @click="batchSelectMode ? toggleSelectAccount(acc.name) : undefined"
         class="group relative flex flex-col p-5 rounded-2xl tg-panel hover:border-[#0088cc]/50 dark:hover:border-[#5eb5f7]/50 transition-colors"
+        :class="[
+          batchSelectMode ? 'cursor-pointer' : '',
+          batchSelectMode && selectedAccounts.includes(acc.name) ? 'ring-2 ring-[#0088cc] dark:ring-[#5eb5f7]' : '',
+        ]"
       >
-        <div class="flex justify-between items-start mb-4">
-          <div class="flex items-center gap-3 truncate max-w-[70%]">
+        <div class="flex justify-between items-start mb-3">
+          <div class="flex items-center gap-3 truncate max-w-[72%]">
+            <input
+              v-if="batchSelectMode"
+              type="checkbox"
+              :checked="selectedAccounts.includes(acc.name)"
+              @click.stop
+              @change="toggleSelectAccount(acc.name)"
+              class="w-4 h-4 accent-[#0088cc] dark:accent-[#5eb5f7] shrink-0"
+            />
             <div class="w-10 h-10 shrink-0 rounded-full bg-[#e5f3fb] dark:bg-[#233245] flex items-center justify-center text-xs text-[#0077b5] dark:text-[#7dd3fc] font-semibold font-mono border border-[var(--tg-border)] overflow-hidden">
               <img 
                 v-if="acc.avatarUrl" 
@@ -486,6 +653,42 @@ const goTasks = (name: string) => {
               }"
             ></div>
           </div>
+        </div>
+
+        <!-- Account Diagnostics Metrics Strip -->
+        <div
+          v-if="diagnosticsMap[acc.name]"
+          class="flex flex-wrap items-center gap-1.5 mb-3 text-[10px] font-mono"
+        >
+          <span class="px-2 py-0.5 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)]">
+            {{ locale === 'zh' ? `任务 ${diagnosticsMap[acc.name].bound_workflows}` : `Tasks ${diagnosticsMap[acc.name].bound_workflows}` }}
+          </span>
+          <span
+            v-if="diagnosticsMap[acc.name].success_rate !== null"
+            class="px-2 py-0.5 rounded-md border"
+            :class="
+              (diagnosticsMap[acc.name].success_rate ?? 0) >= 80
+                ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-700 dark:text-emerald-400'
+                : 'bg-amber-500/10 border-amber-500/20 text-amber-700 dark:text-amber-300'
+            "
+          >
+            {{ locale === 'zh' ? `7日 ${diagnosticsMap[acc.name].success_rate}%` : `7d ${diagnosticsMap[acc.name].success_rate}%` }}
+          </span>
+          <span
+            v-if="diagnosticsMap[acc.name].has_proxy"
+            :title="diagnosticsMap[acc.name].proxy_label"
+            class="px-2 py-0.5 rounded-md bg-[#e5f3fb]/70 dark:bg-[#2b5278]/50 text-[#0077b5] dark:text-[#7dd3fc] truncate max-w-[140px]"
+          >
+            {{ diagnosticsMap[acc.name].proxy_label || 'Proxy' }}
+          </span>
+          <span
+            v-if="diagnosticsMap[acc.name].warnings?.length"
+            :title="diagnosticsMap[acc.name].warnings.join(' · ')"
+            class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/12 text-amber-700 dark:text-amber-300 font-sans"
+          >
+            <AlertTriangle class="w-2.5 h-2.5 shrink-0" />
+            <span class="truncate max-w-[110px]">{{ diagnosticsMap[acc.name].warnings[0] }}</span>
+          </span>
         </div>
 
         <!-- Account Tags Strip -->
@@ -609,6 +812,74 @@ const goTasks = (name: string) => {
         <button @click="copyExportedSession" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium tg-accent-btn">
           <Copy class="w-3.5 h-3.5" />
           <span>{{ locale === 'zh' ? '复制' : 'Copy' }}</span>
+        </button>
+      </template>
+    </Modal>
+
+    <!-- Batch Tag Modal -->
+    <Modal :isOpen="showBatchTagModal" @close="showBatchTagModal = false" :title="locale === 'zh' ? `批量编辑分组标签（已选 ${selectedAccounts.length} 个）` : `Batch Tags (${selectedAccounts.length})`">
+      <div class="space-y-4">
+        <div class="grid grid-cols-3 gap-1.5">
+          <button
+            v-for="m in [
+              { id: 'add', zh: '追加标签', en: 'Add' },
+              { id: 'set', zh: '覆盖替换', en: 'Replace' },
+              { id: 'remove', zh: '移除标签', en: 'Remove' },
+            ]"
+            :key="m.id"
+            type="button"
+            @click="batchTagMode = m.id as any"
+            class="py-1.5 rounded-xl text-xs border transition-colors"
+            :class="
+              batchTagMode === m.id
+                ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] border-[#0088cc]/40 font-medium'
+                : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)]'
+            "
+          >
+            {{ locale === 'zh' ? m.zh : m.en }}
+          </button>
+        </div>
+        <div class="space-y-1.5">
+          <label class="text-xs text-[var(--tg-muted)] block">{{ locale === 'zh' ? '标签名（逗号或空格分隔，用于任务 @tag:分组 绑定）' : 'Tags (comma or space separated)' }}</label>
+          <input
+            v-model="batchTagInput"
+            type="text"
+            placeholder="主号, Emby, 抽奖"
+            class="w-full px-3 py-2 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+          />
+        </div>
+      </div>
+      <template #footer>
+        <button @click="showBatchTagModal = false" class="px-4 py-2 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)]">{{ t('common.cancel') }}</button>
+        <button @click="handleApplyBatchTags" :disabled="batchTagLoading" class="px-4 py-2 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">
+          {{ batchTagLoading ? (locale === 'zh' ? '应用中...' : 'Saving...') : (locale === 'zh' ? '确认应用' : 'Apply') }}
+        </button>
+      </template>
+    </Modal>
+
+    <!-- Batch Proxy Modal -->
+    <Modal :isOpen="showBatchProxyModal" @close="showBatchProxyModal = false" :title="locale === 'zh' ? `批量配置独立代理（已选 ${selectedAccounts.length} 个）` : `Batch Proxy (${selectedAccounts.length})`">
+      <div class="space-y-3">
+        <div class="space-y-1.5">
+          <label class="text-xs text-[var(--tg-muted)] block">{{ locale === 'zh' ? '代理地址（socks5 / http / https）' : 'Proxy URL (socks5 / http / https)' }}</label>
+          <input
+            v-model="batchProxyInput"
+            type="text"
+            placeholder="socks5://127.0.0.1:1080"
+            class="w-full px-3 py-2 rounded-xl text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+          />
+        </div>
+        <p class="text-[11px] text-[var(--tg-muted)]">
+          {{ locale === 'zh' ? '可为选中的多个账号统一绑定独立代理，或点击「清除独立代理」恢复使用全局代理。' : 'Assign one proxy to all selected accounts, or clear to fall back to the global proxy.' }}
+        </p>
+      </div>
+      <template #footer>
+        <button @click="handleApplyBatchProxy(true)" :disabled="batchProxyLoading" class="px-3 py-2 rounded-xl text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 disabled:opacity-50">
+          {{ locale === 'zh' ? '清除独立代理' : 'Clear Proxy' }}
+        </button>
+        <button @click="showBatchProxyModal = false" class="px-3 py-2 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)]">{{ t('common.cancel') }}</button>
+        <button @click="handleApplyBatchProxy(false)" :disabled="batchProxyLoading" class="px-4 py-2 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">
+          {{ batchProxyLoading ? (locale === 'zh' ? '应用中...' : 'Saving...') : (locale === 'zh' ? '应用代理' : 'Apply Proxy') }}
         </button>
       </template>
     </Modal>

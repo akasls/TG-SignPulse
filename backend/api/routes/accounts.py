@@ -191,6 +191,24 @@ class AccountBatchTagsRequest(BaseModel):
     mode: str = "add"  # add | set | remove
 
 
+class AccountBatchProxyRequest(BaseModel):
+    account_names: list[str]
+    proxy: Optional[str] = None
+
+
+class AccountDiagnosticItem(BaseModel):
+    account_name: str
+    bound_workflows: int = 0
+    recent_runs: int = 0
+    recent_success: int = 0
+    recent_failed: int = 0
+    success_rate: Optional[int] = None
+    has_proxy: bool = False
+    proxy_label: str = ""
+    session_size_kb: float = 0.0
+    warnings: list[str] = []
+
+
 class AccountUpdateResponse(BaseModel):
     """更新账号响应"""
 
@@ -918,6 +936,152 @@ def batch_update_account_tags(
 
     service.list_accounts(force_refresh=True)
     return {"ok": True, "updated": updated_count}
+
+
+@router.post("/batch-proxy")
+def batch_update_account_proxy(
+    payload: AccountBatchProxyRequest,
+    current_user: User = Depends(get_current_user),
+):
+    del current_user
+    from urllib.parse import urlparse
+    from backend.utils.tg_session import set_account_profile
+
+    clean_proxy = (payload.proxy or "").strip() or None
+    if clean_proxy:
+        parsed = urlparse(clean_proxy)
+        scheme = (parsed.scheme or "").lower()
+        if scheme not in ("http", "https", "socks5", "socks5h", "socks4") or not parsed.hostname:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="代理格式无效，仅支持 http / https / socks5 / socks4://host:port",
+            )
+
+    service = get_telegram_service()
+    existing_names = {a.get("name") for a in service.list_accounts(force_refresh=True)}
+    updated_count = 0
+    for raw_name in payload.account_names or []:
+        try:
+            acc_name = validate_storage_name(raw_name, field_name="account_name")
+        except ValueError:
+            continue
+        if acc_name not in existing_names:
+            continue
+        set_account_profile(acc_name, proxy=clean_proxy or "")
+        updated_count += 1
+
+    service.list_accounts(force_refresh=True)
+    return {"ok": True, "updated": updated_count}
+
+
+@router.get("/diagnostics", response_model=dict[str, AccountDiagnosticItem])
+def get_accounts_diagnostics(current_user: User = Depends(get_current_user)):
+    """Lightweight zero-network per-account diagnostics (bound tasks, 7-day success rate, proxy, session size)."""
+    del current_user
+    from datetime import datetime, timedelta
+    from urllib.parse import urlparse
+    from backend.services.sign_tasks import get_sign_task_service
+    from backend.services.workflows import get_workflow_service
+
+    service = get_telegram_service()
+    accounts = service.list_accounts()
+    workflows = []
+    try:
+        workflows = get_workflow_service().list_workflows()
+    except Exception:
+        workflows = []
+
+    cutoff_iso = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
+    recent_logs: list[dict] = []
+    try:
+        recent_logs.extend(get_workflow_service().get_unified_history_logs(limit=600) or [])
+    except Exception:
+        pass
+    try:
+        recent_logs.extend(get_sign_task_service().get_filtered_history_logs(limit=600) or [])
+    except Exception:
+        pass
+
+    runs_by_acc: dict[str, dict[str, int]] = {}
+    for entry in recent_logs:
+        acc = str(entry.get("account_name") or "").strip()
+        ts = str(entry.get("time") or "")[:10]
+        if not acc or (ts and ts < cutoff_iso):
+            continue
+        bucket = runs_by_acc.setdefault(acc, {"ok": 0, "fail": 0})
+        if bool(entry.get("success", False)):
+            bucket["ok"] += 1
+        else:
+            bucket["fail"] += 1
+
+    result: dict[str, AccountDiagnosticItem] = {}
+    for acc in accounts:
+        name = str(acc.get("name") or "")
+        if not name:
+            continue
+        acc_tags_low = {str(t).strip().lower() for t in (acc.get("tags") or []) if str(t).strip()}
+
+        # Count bound workflows (direct, wildcard "*", or @tag:<tag>)
+        bound = 0
+        for wf in workflows:
+            if wf.get("enabled") is False:
+                continue
+            bindings = wf.get("account_names") or []
+            matched = False
+            for b in bindings:
+                bs = str(b or "").strip()
+                if bs == "*" or bs == name:
+                    matched = True
+                    break
+                if bs.lower().startswith("@tag:") and bs[5:].strip().lower() in acc_tags_low:
+                    matched = True
+                    break
+            if matched:
+                bound += 1
+
+        stats = runs_by_acc.get(name) or {"ok": 0, "fail": 0}
+        total_runs = stats["ok"] + stats["fail"]
+        rate = int(round((stats["ok"] / total_runs) * 100)) if total_runs > 0 else None
+
+        raw_proxy = str(acc.get("proxy") or "").strip()
+        proxy_label = ""
+        if raw_proxy:
+            try:
+                p = urlparse(raw_proxy)
+                proxy_label = f"{p.scheme}://{p.hostname}:{p.port}" if p.port else f"{p.scheme}://{p.hostname}"
+            except Exception:
+                proxy_label = "proxy"
+
+        size_kb = 0.0
+        try:
+            sess_path = service.sessions_dir / f"{name}.session"
+            if sess_path.exists():
+                size_kb = round(sess_path.stat().st_size / 1024.0, 1)
+        except Exception:
+            pass
+
+        warnings: list[str] = []
+        if acc.get("needs_relogin") or acc.get("status") == "invalid":
+            warnings.append("登录已失效需重登")
+        if total_runs >= 3 and rate is not None and rate < 60:
+            warnings.append(f"近 7 天成功率偏低 ({rate}%)")
+        if bound == 0:
+            warnings.append("暂未绑定启用任务")
+
+        result[name] = AccountDiagnosticItem(
+            account_name=name,
+            bound_workflows=bound,
+            recent_runs=total_runs,
+            recent_success=stats["ok"],
+            recent_failed=stats["fail"],
+            success_rate=rate,
+            has_proxy=bool(raw_proxy),
+            proxy_label=proxy_label,
+            session_size_kb=size_kb,
+            warnings=warnings,
+        )
+
+    return result
 
 
 @router.post("/logs/clear", response_model=ClearAccountLogsResponse)

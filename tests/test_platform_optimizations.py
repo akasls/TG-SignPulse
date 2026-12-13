@@ -2595,3 +2595,105 @@ async def test_workflow_schedule_overview_conflicts_and_smart_stagger(tmp_path, 
     r_ov2 = client.get("/api/workflows/schedule-overview", headers=headers)
     assert r_ov2.status_code == 200
     assert r_ov2.json()["conflicts"] == []
+
+
+@pytest.mark.asyncio
+async def test_accounts_batch_proxy_and_diagnostics_matrix(tmp_path, monkeypatch):
+    from backend.api.routes import accounts as acc_route_mod
+    from backend.services import sign_tasks as st_mod
+    from backend.services import telegram as tg_mod
+    from backend.services import workflows as wf_mod
+    from backend.utils import tg_session as tgs_mod
+
+    store_file = tmp_path / "account_store.json"
+    sessions_dir = tmp_path / "sessions"
+    sessions_dir.mkdir(parents=True, exist_ok=True)
+    (sessions_dir / "diag_a.session").write_bytes(b"x" * 2048)
+    (sessions_dir / "diag_b.session").write_bytes(b"y" * 1024)
+
+    monkeypatch.setattr(tgs_mod, "_account_store_path", lambda: store_file)
+    tgs_mod.set_account_profile("diag_a", tags=["Emby"])
+    tgs_mod.set_account_profile("diag_b", tags=[])
+
+    class _FakeTgService:
+        def __init__(self):
+            self.sessions_dir = sessions_dir
+
+        def list_accounts(self, force_refresh=False):
+            del force_refresh
+            pa = tgs_mod.get_account_profile("diag_a")
+            pb = tgs_mod.get_account_profile("diag_b")
+            return [
+                {"name": "diag_a", "tags": pa.get("tags", []), "proxy": pa.get("proxy"), "status": "connected", "needs_relogin": False},
+                {"name": "diag_b", "tags": pb.get("tags", []), "proxy": pb.get("proxy"), "status": "invalid", "needs_relogin": True},
+            ]
+
+    fake_tg = _FakeTgService()
+    monkeypatch.setattr(tg_mod, "get_telegram_service", lambda: fake_tg)
+    monkeypatch.setattr(acc_route_mod, "get_telegram_service", lambda: fake_tg)
+
+    wf_service = WorkflowService(ai_tools_factory=lambda: None)
+    wf_dir = tmp_path / "wf_diag"
+    wf_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: wf_dir)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    wf_service.create_workflow(
+        name="Emby分组签到",
+        account_names=["@tag:Emby"],
+        target_bots=["@emby_diag_bot"],
+        steps=[{"type": "click_button", "button_text": "签到"}],
+    )
+
+    class _FakeSignLogs:
+        def get_filtered_history_logs(self, **_kw):
+            return [
+                {"account_name": "diag_a", "success": True, "time": "2026-12-13T08:00:00"},
+                {"account_name": "diag_a", "success": True, "time": "2026-12-12T08:00:00"},
+            ]
+
+    monkeypatch.setattr(st_mod, "get_sign_task_service", lambda: _FakeSignLogs())
+
+    client, headers = _FakeAuthFixture.build_client()
+
+    # 1. Batch proxy update rejects invalid scheme
+    r_bad = client.post(
+        "/api/accounts/batch-proxy",
+        json={"account_names": ["diag_a"], "proxy": "ftp://1.2.3.4:21"},
+        headers=headers,
+    )
+    assert r_bad.status_code == 400
+
+    # 2. Batch proxy apply with auth credentials (masked in diagnostics!)
+    r_ok = client.post(
+        "/api/accounts/batch-proxy",
+        json={"account_names": ["diag_a", "diag_b"], "proxy": "socks5://user:pass@127.0.0.1:1080"},
+        headers=headers,
+    )
+    assert r_ok.status_code == 200
+    assert r_ok.json()["updated"] == 2
+
+    # 3. Diagnostics matrix accurately reflects @tag bound workflows, masked proxy, 7d rate, session size & warnings
+    r_diag = client.get("/api/accounts/diagnostics", headers=headers)
+    assert r_diag.status_code == 200
+    diag = r_diag.json()
+    assert diag["diag_a"]["bound_workflows"] == 1
+    assert diag["diag_a"]["success_rate"] == 100
+    assert diag["diag_a"]["has_proxy"] is True
+    assert "user:pass" not in diag["diag_a"]["proxy_label"]
+    assert diag["diag_a"]["proxy_label"] == "socks5://127.0.0.1:1080"
+    assert diag["diag_a"]["session_size_kb"] == 2.0
+    assert diag["diag_a"]["warnings"] == []
+
+    assert diag["diag_b"]["bound_workflows"] == 0
+    assert "登录已失效需重登" in diag["diag_b"]["warnings"]
+    assert "暂未绑定启用任务" in diag["diag_b"]["warnings"]
+
+    # 4. Clear proxy cleanly
+    r_clr = client.post(
+        "/api/accounts/batch-proxy",
+        json={"account_names": ["diag_b"], "proxy": None},
+        headers=headers,
+    )
+    assert r_clr.status_code == 200
+    assert client.get("/api/accounts/diagnostics", headers=headers).json()["diag_b"]["has_proxy"] is False

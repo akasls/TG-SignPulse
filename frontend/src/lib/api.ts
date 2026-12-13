@@ -269,6 +269,31 @@ export const batchUpdateAccountTags = (
     body: JSON.stringify(payload),
   }, token);
 
+export const batchUpdateAccountProxy = (
+  token: string,
+  payload: { account_names: string[]; proxy: string | null }
+) =>
+  request<{ ok: boolean; updated: number }>("/accounts/batch-proxy", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }, token);
+
+export interface AccountDiagnosticItem {
+  account_name: string;
+  bound_workflows: number;
+  recent_runs: number;
+  recent_success: number;
+  recent_failed: number;
+  success_rate: number | null;
+  has_proxy: boolean;
+  proxy_label: string;
+  session_size_kb: number;
+  warnings: string[];
+}
+
+export const getAccountsDiagnostics = (token: string) =>
+  request<Record<string, AccountDiagnosticItem>>("/accounts/diagnostics", {}, token);
+
 export const startQrLogin = (token: string, data: QrLoginStartRequest) =>
   request<QrLoginStartResponse>("/accounts/qr/start", {
     method: "POST",
