@@ -402,7 +402,7 @@ const timeQuickPresets = [
   { label: '21:00', mode: 'daily' as const, time: '21:00' },
 ]
 
-const templateVarChips = [
+const baseMonitorVarChips = [
   { labelZh: '+关键词', labelEn: '+keyword', token: '{keyword}' },
   { labelZh: '+提取值', labelEn: '+group1', token: '{group1}' },
   { labelZh: '+原文', labelEn: '+text', token: '{text}' },
@@ -411,11 +411,94 @@ const templateVarChips = [
   { labelZh: '+链接', labelEn: '+url', token: '{url}' },
 ]
 
+const baseScheduledVarChips = [
+  { labelZh: '+账号', labelEn: '+account', token: '{account}' },
+  { labelZh: '+目标', labelEn: '+target', token: '{target}' },
+  { labelZh: '+提取值', labelEn: '+extracted', token: '{extracted}' },
+  { labelZh: '+最新回复', labelEn: '+last_reply', token: '{last_reply}' },
+]
+
+const templateVarChips = computed(() => {
+  const base = isMonitorMode.value ? [...baseMonitorVarChips] : [...baseScheduledVarChips]
+  const seen = new Set(base.map((b) => b.token))
+  for (const n of nodes.value) {
+    const varName = String(n.save_as || '').trim().replace(/[^A-Za-z0-9_]/g, '')
+    if (varName) {
+      const token = `{${varName}}`
+      if (!seen.has(token)) {
+        seen.add(token)
+        base.unshift({ labelZh: `+${token}`, labelEn: `+${token}`, token })
+      }
+    }
+  }
+  return base
+})
+
 const regexQuickPresets = [
-  { labelZh: '积分数字', labelEn: 'Points', pattern: '积分[:：\\s]*(\\d+)' },
+  { labelZh: '积分数字', labelEn: 'Points', pattern: '积分[:：\\s]*(\\d+(?:\\.\\d+)?)' },
   { labelZh: '余额小数', labelEn: 'Balance', pattern: '余额[:：\\s]*([\\d.]+)' },
+  { labelZh: '流量 GB/MB', labelEn: 'Traffic', pattern: '(\\d+(?:\\.\\d+)?\\s*(?:GB|MB|TB))' },
   { labelZh: '兑换码/口令', labelEn: 'Code', pattern: '(?:兑换码|口令|卡密)[:：\\s]*([A-Za-z0-9_-]+)' },
 ]
+
+const checkResultSampleText = ref('签到成功！今日获得积分：18.5，当前余额 240.00，流量 5.2GB')
+
+const checkResultLivePreview = computed(() => {
+  const node = selectedNode.value
+  if (!node || node.type !== 'check_result') return null
+  const text = checkResultSampleText.value || ''
+  if (!text.trim()) return null
+
+  const splitKws = (raw?: string) =>
+    String(raw || '')
+      .split(/[\r\n,，]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+
+  const failKws = splitKws(node.failure_keywords)
+  const okKws = splitKws(node.success_keywords)
+  const low = text.toLowerCase()
+
+  const hitFail = failKws.find((k) => low.includes(k.toLowerCase())) || null
+  const hitOk = okKws.find((k) => low.includes(k.toLowerCase())) || null
+
+  let verdict: 'pass' | 'fail' | 'neutral' = 'neutral'
+  let verdictText = locale.value === 'zh' ? '未命中成功或失败关键词' : 'No keyword matched'
+  if (hitFail) {
+    verdict = 'fail'
+    verdictText = locale.value === 'zh' ? `命中失败词「${hitFail}」` : `Matched failure "${hitFail}"`
+  } else if (hitOk) {
+    verdict = 'pass'
+    verdictText = locale.value === 'zh' ? `命中成功词「${hitOk}」` : `Matched success "${hitOk}"`
+  } else if (okKws.length === 0) {
+    verdict = 'pass'
+    verdictText = locale.value === 'zh' ? '未命中失败词，视为通过' : 'No failure hit (pass)'
+  }
+
+  let extracted: string | null = null
+  let regexError: string | null = null
+  const pattern = String(node.extract_regex || '').trim()
+  if (pattern) {
+    try {
+      const re = new RegExp(pattern, 'i')
+      const m = text.match(re)
+      if (m) {
+        extracted = m[1] !== undefined ? m[1] : m[0]
+      }
+    } catch (err: any) {
+      regexError = err?.message || 'Invalid RegExp'
+    }
+  }
+
+  const varName = String(node.save_as || '').trim().replace(/[^A-Za-z0-9_]/g, '')
+  return {
+    verdict,
+    verdictText,
+    extracted,
+    regexError,
+    varToken: varName ? `{${varName}}` : '{extracted}',
+  }
+})
 
 const isMonitorMode = computed(() => triggerMode.value === 'monitor' || category.value === 'monitor')
 
@@ -2818,7 +2901,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     <button
                       type="button"
                       @click="openChatPicker('listen_chats', { multi: true, title: locale === 'zh' ? '选择要监听的群组/频道' : 'Pick Chats to Monitor' })"
-                      class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900"
+                      class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] border border-[var(--tg-border)] hover:border-[#0088cc] bg-[var(--tg-surface)] transition-colors"
                     >
                       <ListChecks class="w-3 h-3" />
                       <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
@@ -2846,7 +2929,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                       :key="`mon_rp_${rp.labelEn}`"
                       type="button"
                       @click="monitorConfig.keywords = rp.pattern"
-                      class="px-1.5 py-0.5 text-[10px] font-mono border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 hover:border-gray-500"
+                      class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-[#0088cc] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] transition-colors"
                     >
                       {{ locale === 'zh' ? rp.labelZh : rp.labelEn }}
                     </button>
@@ -3197,7 +3280,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
         <!-- Step Node Inspector -->
         <template v-else-if="selectedNode">
-          <div class="flex items-center justify-between px-4 h-12 border-b border-gray-200 dark:border-gray-800/60 bg-gray-50/70 dark:bg-gray-950/50 shrink-0">
+          <div class="flex items-center justify-between px-4 h-12 border-b border-[var(--tg-border)] bg-[var(--tg-subtle)]/70 shrink-0">
             <div class="flex items-center gap-2 min-w-0">
               <component :is="getMeta(selectedNode.type).icon" class="w-4 h-4 shrink-0 text-gray-700 dark:text-gray-300" />
               <span class="text-xs font-semibold text-gray-900 dark:text-gray-100 truncate">
@@ -3315,7 +3398,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                       <button
                         type="button"
                         @click="openChatPicker('node_target', { title: locale === 'zh' ? '选择本步目标会话' : 'Pick Step Target' })"
-                        class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500"
+                        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] border border-[var(--tg-border)] hover:border-[#0088cc] bg-[var(--tg-surface)] transition-colors"
                       >
                         <ListChecks class="w-2.5 h-2.5" /> {{ locale === 'zh' ? '选会话' : 'Pick' }}
                       </button>
@@ -3346,7 +3429,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     :key="chip.token"
                     type="button"
                     @click="appendVarToSelectedField('text', chip.token)"
-                    class="px-1.5 py-0.5 text-[10px] font-mono border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 hover:border-gray-500"
+                    class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-[#0088cc] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] transition-colors"
                   >
                     {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
                   </button>
@@ -3371,7 +3454,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                       <button
                         type="button"
                         @click="openChatPicker('node_target', { allowMe: true, title: locale === 'zh' ? '选择本步目标会话' : 'Pick Step Target' })"
-                        class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500"
+                        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] border border-[var(--tg-border)] hover:border-[#0088cc] bg-[var(--tg-surface)] transition-colors"
                       >
                         <ListChecks class="w-2.5 h-2.5" /> {{ locale === 'zh' ? '选会话' : 'Pick' }}
                       </button>
@@ -3388,7 +3471,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- 3. verify_group (Smart Verify: Bot Check-in + Group Join + Mini App) -->
             <template v-else-if="selectedNode.type === 'verify_group'">
-              <p class="text-[11px] text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 p-2.5 leading-relaxed">
+              <p class="text-[11px] text-[var(--tg-muted)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] rounded-xl p-2.5 leading-relaxed">
                 {{ t('workflows.canvas.autoVerifyDesc') }}
               </p>
 
@@ -3461,7 +3544,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   <button
                     type="button"
                     @click="openChatPicker('node_targets', { multi: true, title: locale === 'zh' ? '选择群组 / 频道' : 'Pick Chats' })"
-                    class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900"
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] border border-[var(--tg-border)] hover:border-[#0088cc] bg-[var(--tg-surface)] transition-colors"
                   >
                     <ListChecks class="w-3 h-3" />
                     <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
@@ -3521,7 +3604,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- 5. check_result (Result Verification) -->
             <template v-else-if="selectedNode.type === 'check_result'">
-              <p class="text-[11px] text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 p-2.5 leading-relaxed">
+              <p class="text-[11px] text-[var(--tg-muted)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] rounded-xl p-2.5 leading-relaxed">
                 {{ t('workflows.field.checkResultHint') }}
               </p>
 
@@ -3586,7 +3669,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               </div>
 
               <div class="space-y-1.5">
-                <label class="text-xs font-medium text-gray-600 dark:text-gray-400">
+                <label class="text-xs font-medium text-[var(--tg-muted)]">
                   {{ locale === 'zh' ? '结果提取正则（可选）' : 'Extract Regex (Optional)' }}
                 </label>
                 <input
@@ -3600,7 +3683,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     :key="rp.pattern"
                     type="button"
                     @click="selectedNode.extract_regex = rp.pattern; isDirty = true"
-                    class="px-1.5 py-0.5 text-[10px] border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 hover:border-gray-500"
+                    class="px-2 py-0.5 rounded-lg text-[10px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-[#0088cc] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] transition-colors"
                   >
                     +{{ locale === 'zh' ? rp.labelZh : rp.labelEn }}
                   </button>
@@ -3614,6 +3697,51 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   placeholder="points"
                   class="w-full h-9 px-2.5 text-xs font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
                 />
+              </div>
+
+              <!-- Zero-Network Live Regex & Keyword Workbench -->
+              <div class="p-3 rounded-xl bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)] space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[11px] font-semibold text-[var(--tg-text)]">
+                    {{ locale === 'zh' ? '实时关键词与正则提取测试' : 'Live Keyword & Regex Tester' }}
+                  </span>
+                  <span
+                    v-if="checkResultLivePreview"
+                    class="px-2 py-0.5 rounded-full text-[10px] font-medium"
+                    :class="
+                      checkResultLivePreview.verdict === 'pass'
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : checkResultLivePreview.verdict === 'fail'
+                          ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    "
+                  >
+                    {{ checkResultLivePreview.verdictText }}
+                  </span>
+                </div>
+                <textarea
+                  v-model="checkResultSampleText"
+                  rows="2"
+                  :placeholder="locale === 'zh' ? '粘贴任意机器人回复文本，实时验证上方规则...' : 'Paste sample bot reply to test rules live...'"
+                  class="w-full p-2 text-[11px] font-mono rounded-xl border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+                ></textarea>
+                <div v-if="checkResultLivePreview" class="text-[11px] flex flex-wrap items-center gap-1.5">
+                  <span v-if="checkResultLivePreview.regexError" class="text-rose-600 dark:text-rose-400 font-mono">
+                    {{ locale === 'zh' ? '正则语法错误：' : 'Regex error: ' }}{{ checkResultLivePreview.regexError }}
+                  </span>
+                  <template v-else-if="selectedNode.extract_regex">
+                    <span class="text-[var(--tg-muted)]">{{ locale === 'zh' ? '提取预览：' : 'Extracted:' }}</span>
+                    <span
+                      v-if="checkResultLivePreview.extracted !== null"
+                      class="px-2 py-0.5 rounded-lg font-mono bg-[#e5f3fb] dark:bg-[#2b5278]/80 text-[#0077b5] dark:text-[#7dd3fc]"
+                    >
+                      {{ checkResultLivePreview.varToken }} = {{ checkResultLivePreview.extracted }}
+                    </span>
+                    <span v-else class="text-amber-600 dark:text-amber-400">
+                      {{ locale === 'zh' ? '当前正则未匹配到内容' : 'Regex did not match sample' }}
+                    </span>
+                  </template>
+                </div>
               </div>
 
               <details class="pt-2 border-t border-gray-100 dark:border-gray-800/60">
@@ -3635,7 +3763,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                       <button
                         type="button"
                         @click="openChatPicker('node_target', { title: locale === 'zh' ? '选择本步目标会话' : 'Pick Step Target' })"
-                        class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500"
+                        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] border border-[var(--tg-border)] hover:border-[#0088cc] bg-[var(--tg-surface)] transition-colors"
                       >
                         <ListChecks class="w-2.5 h-2.5" /> {{ locale === 'zh' ? '选会话' : 'Pick' }}
                       </button>
@@ -3758,7 +3886,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- 6. forward_message -->
             <template v-else-if="selectedNode.type === 'forward_message'">
-              <p class="text-[11px] text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 p-2.5 leading-relaxed">
+              <p class="text-[11px] text-[var(--tg-muted)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] rounded-xl p-2.5 leading-relaxed">
                 {{ locale === 'zh' ? '将监控命中消息（或工作流最新回复）转发或无来源复制到目标会话，填 me 可直接存进「收藏夹」。' : 'Forward or copy the matched message to any chat/channel, or use "me" for Saved Messages.' }}
               </p>
               <div class="space-y-1.5">
@@ -3767,7 +3895,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   <button
                     type="button"
                     @click="openChatPicker('node_target_chat', { allowMe: true, title: locale === 'zh' ? '选择转发目标会话' : 'Pick Forward Target' })"
-                    class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900"
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] border border-[var(--tg-border)] hover:border-[#0088cc] bg-[var(--tg-surface)] transition-colors"
                   >
                     <ListChecks class="w-3 h-3" />
                     <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
@@ -3802,7 +3930,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     :key="chip.token"
                     type="button"
                     @click="appendVarToSelectedField('copy_prefix', chip.token)"
-                    class="px-1.5 py-0.5 text-[10px] font-mono border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 hover:border-gray-500"
+                    class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-[#0088cc] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] transition-colors"
                   >
                     {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
                   </button>
@@ -3812,7 +3940,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- 7. push_notify -->
             <template v-else-if="selectedNode.type === 'push_notify'">
-              <p class="text-[11px] text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 p-2.5 leading-relaxed">
+              <p class="text-[11px] text-[var(--tg-muted)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] rounded-xl p-2.5 leading-relaxed">
                 {{ locale === 'zh' ? '使用系统设置中的推送渠道发送通知，点击下方变量标签可一键插入正文。' : 'Push alert via configured notification channel. Click variable chips to insert.' }}
               </p>
               <div class="space-y-1.5">
@@ -3847,7 +3975,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     :key="chip.token"
                     type="button"
                     @click="appendVarToSelectedField('body', chip.token)"
-                    class="px-1.5 py-0.5 text-[10px] font-mono border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 hover:border-gray-500"
+                    class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-[#0088cc] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] transition-colors"
                   >
                     {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
                   </button>
@@ -3861,7 +3989,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- 8. reply_message -->
             <template v-else-if="selectedNode.type === 'reply_message'">
-              <p class="text-[11px] text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 p-2.5 leading-relaxed">
+              <p class="text-[11px] text-[var(--tg-muted)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] rounded-xl p-2.5 leading-relaxed">
                 {{ locale === 'zh' ? '在触发群组/会话内立即回复或跟发口令，可点选下方变量标签插入。' : 'Reply immediately in the triggered chat. Click variable chips to insert.' }}
               </p>
               <div class="space-y-1.5">
@@ -3878,7 +4006,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     :key="chip.token"
                     type="button"
                     @click="appendVarToSelectedField('text', chip.token)"
-                    class="px-1.5 py-0.5 text-[10px] font-mono border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 hover:border-gray-500"
+                    class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-[#0088cc] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] transition-colors"
                   >
                     {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
                   </button>
@@ -3892,7 +4020,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- 9. ai_reply -->
             <template v-else-if="selectedNode.type === 'ai_reply'">
-              <p class="text-[11px] text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 p-2.5 leading-relaxed">
+              <p class="text-[11px] text-[var(--tg-muted)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] rounded-xl p-2.5 leading-relaxed">
                 {{ locale === 'zh' ? '调用系统设置中的 AI 模型总结、提取信息或生成回复，并按下方选择自动推送、转发或直接回复。' : 'Use configured AI model to summarize, extract, or draft a reply.' }}
               </p>
               <div class="space-y-1.5">
@@ -3908,7 +4036,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     :key="chip.token"
                     type="button"
                     @click="appendVarToSelectedField('prompt', chip.token)"
-                    class="px-1.5 py-0.5 text-[10px] font-mono border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 hover:border-gray-500"
+                    class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-[#0088cc] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] transition-colors"
                   >
                     {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
                   </button>
@@ -3931,7 +4059,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   <button
                     type="button"
                     @click="openChatPicker('node_target_chat', { allowMe: true, title: locale === 'zh' ? '选择 AI 发送目标会话' : 'Pick AI Output Chat' })"
-                    class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900"
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] border border-[var(--tg-border)] hover:border-[#0088cc] bg-[var(--tg-surface)] transition-colors"
                   >
                     <ListChecks class="w-3 h-3" />
                     <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
@@ -3951,7 +4079,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- 10. condition (Branch / Early Stop) -->
             <template v-else-if="selectedNode.type === 'condition'">
-              <p class="text-[11px] text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 p-2.5 leading-relaxed">
+              <p class="text-[11px] text-[var(--tg-muted)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] rounded-xl p-2.5 leading-relaxed">
                 {{ locale === 'zh' ? '根据触发消息或机器人最新回复的文字，决定继续执行还是直接跳过后续节点（例如检测到「今日已签到」直接成功结束）。' : 'Decide whether to continue or stop early based on message/reply keywords.' }}
               </p>
               <div class="space-y-1.5">
@@ -3988,7 +4116,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- 11. switch_target (Multi-Bot / Multi-Group Chaining) -->
             <template v-else-if="selectedNode.type === 'switch_target'">
-              <p class="text-[11px] text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 p-2.5 leading-relaxed">
+              <p class="text-[11px] text-[var(--tg-muted)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] rounded-xl p-2.5 leading-relaxed">
                 {{ locale === 'zh' ? '执行到这里后，把后续所有节点的默认目标切换为新的机器人、群组或频道（例如先在 @bot_a 签到，再切到 @bot_b 领奖励）。' : 'Switches the active bot, group, or channel for all subsequent nodes.' }}
               </p>
               <div class="space-y-1.5">
@@ -3999,7 +4127,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   <button
                     type="button"
                     @click="openChatPicker('node_switch_target', { allowMe: true, title: locale === 'zh' ? '选择要切换的目标会话' : 'Pick Target to Switch To' })"
-                    class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-500 bg-white dark:bg-gray-900"
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] border border-[var(--tg-border)] hover:border-[#0088cc] bg-[var(--tg-surface)] transition-colors"
                   >
                     <ListChecks class="w-3 h-3" />
                     <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
