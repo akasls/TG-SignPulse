@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -14,6 +15,7 @@ from backend.services.config import get_config_service
 from backend.utils.storage import is_writable_dir
 
 router = APIRouter()
+_PROCESS_START_MONOTONIC = time.monotonic()
 
 
 def _clear_sign_task_cache() -> None:
@@ -434,6 +436,39 @@ class RuntimeStatusResponse(BaseModel):
     active_monitor_workflows: int = 0
     active_workflow_runs: int = 0
     scheduled_jobs: int = 0
+    uptime_seconds: int = 0
+    storage_mb: float = 0.0
+
+
+class StorageCategoryStat(BaseModel):
+    key: str
+    label: str
+    bytes: int = 0
+    file_count: int = 0
+
+
+class StorageStatsResponse(BaseModel):
+    workdir: str
+    total_bytes: int = 0
+    total_mb: float = 0.0
+    file_count: int = 0
+    reclaimable_bytes: int = 0
+    categories: list[StorageCategoryStat] = []
+
+
+class StorageCleanupRequest(BaseModel):
+    clear_cache: bool = True
+    trim_history_days: Optional[int] = None
+    vacuum_db: bool = True
+
+
+class StorageCleanupResponse(BaseModel):
+    ok: bool
+    freed_bytes: int = 0
+    removed_files: int = 0
+    pruned_entries: int = 0
+    vacuumed: bool = False
+    stats: StorageStatsResponse
 
 
 class RuntimeReleaseResponse(BaseModel):
@@ -677,6 +712,211 @@ def _collect_runtime_status() -> RuntimeStatusResponse:
         active_monitor_workflows=active_monitors,
         active_workflow_runs=active_runs,
         scheduled_jobs=scheduled_jobs,
+        uptime_seconds=max(0, int(time.monotonic() - _PROCESS_START_MONOTONIC)),
+        storage_mb=_collect_storage_stats().total_mb,
+    )
+
+
+def _collect_storage_stats() -> StorageStatsResponse:
+    """Scan active workdir & sessions dir with bounded traversal for lightweight VPS visibility."""
+    from pathlib import Path
+
+    cfg_svc = get_config_service()
+    workdir = Path(cfg_svc.workdir)
+    roots: list[Path] = []
+    seen_roots: set[str] = set()
+    for cand in [workdir, workdir.parent / "sessions"]:
+        try:
+            r = cand.resolve()
+            key = str(r).lower()
+            if r.exists() and r.is_dir() and key not in seen_roots:
+                # Skip if already inside another scanned root
+                if any(str(r).lower().startswith(existing + "\\") or str(r).lower().startswith(existing + "/") for existing in seen_roots):
+                    continue
+                seen_roots.add(key)
+                roots.append(r)
+        except Exception:
+            continue
+
+    buckets: dict[str, dict[str, int]] = {
+        "sessions": {"bytes": 0, "count": 0},
+        "logs_history": {"bytes": 0, "count": 0},
+        "backups": {"bytes": 0, "count": 0},
+        "cache": {"bytes": 0, "count": 0},
+        "configs_db": {"bytes": 0, "count": 0},
+    }
+    labels = {
+        "sessions": "账号 Session",
+        "logs_history": "执行日志与历史",
+        "backups": "配置快照备份",
+        "cache": "头像与临时缓存",
+        "configs_db": "数据库与配置",
+    }
+
+    total_bytes = 0
+    file_count = 0
+    reclaimable = 0
+    max_files = 4000
+
+    for root in roots:
+        for path in root.rglob("*"):
+            if file_count >= max_files:
+                break
+            try:
+                if not path.is_file():
+                    continue
+                size = int(path.stat().st_size)
+            except OSError:
+                continue
+
+            total_bytes += size
+            file_count += 1
+            name_low = path.name.lower()
+            parts_low = [p.lower() for p in path.parts]
+
+            if name_low.endswith((".session", ".session-journal", ".session-wal", ".session-shm")):
+                cat = "sessions"
+            elif "backups" in parts_low:
+                cat = "backups"
+            elif "avatar" in parts_low or "cache" in parts_low or name_low.endswith((".tmp", ".bak")):
+                cat = "cache"
+                reclaimable += size
+            elif (
+                "history" in parts_low
+                or name_low.endswith(".log")
+                or "record" in name_low
+                or "history" in name_low
+            ):
+                cat = "logs_history"
+            else:
+                cat = "configs_db"
+
+            buckets[cat]["bytes"] += size
+            buckets[cat]["count"] += 1
+
+    categories = [
+        StorageCategoryStat(
+            key=k,
+            label=labels[k],
+            bytes=buckets[k]["bytes"],
+            file_count=buckets[k]["count"],
+        )
+        for k in ("sessions", "logs_history", "backups", "cache", "configs_db")
+    ]
+    return StorageStatsResponse(
+        workdir=str(workdir),
+        total_bytes=total_bytes,
+        total_mb=round(total_bytes / (1024.0 * 1024.0), 2),
+        file_count=file_count,
+        reclaimable_bytes=reclaimable,
+        categories=categories,
+    )
+
+
+@router.get("/storage-stats", response_model=StorageStatsResponse)
+def get_storage_stats(current_user: User = Depends(get_current_user)):
+    del current_user
+    return _collect_storage_stats()
+
+
+@router.post("/storage-cleanup", response_model=StorageCleanupResponse)
+def run_storage_cleanup(
+    payload: Optional[StorageCleanupRequest] = None,
+    current_user: User = Depends(get_current_user),
+):
+    del current_user
+    from datetime import datetime, timedelta
+    from pathlib import Path
+
+    req = payload or StorageCleanupRequest()
+    before_stats = _collect_storage_stats()
+    removed_files = 0
+    pruned_entries = 0
+    vacuumed = False
+
+    workdir = Path(get_config_service().workdir)
+
+    # 1. Clear safe cache/tmp files (never touch .session, .db, active configs)
+    if req.clear_cache and workdir.exists():
+        for path in list(workdir.rglob("*")):
+            try:
+                if not path.is_file():
+                    continue
+                name_low = path.name.lower()
+                parts_low = [p.lower() for p in path.parts]
+                if name_low.endswith((".session", ".db", ".sqlite", ".sqlite3")):
+                    continue
+                is_cache = (
+                    "avatars" in parts_low
+                    or "avatar_cache" in parts_low
+                    or "cache" in parts_low
+                    or name_low.endswith((".tmp", ".bak"))
+                )
+                if is_cache:
+                    path.unlink()
+                    removed_files += 1
+            except OSError:
+                continue
+
+    # 2. Optionally prune workflow history entries older than trim_history_days
+    if req.trim_history_days is not None:
+        keep_days = max(1, min(int(req.trim_history_days), 365))
+        cutoff = (datetime.now() - timedelta(days=keep_days)).isoformat()
+        try:
+            from backend.services.workflows import get_workflow_service
+            from tg_signer.utils import atomic_write_json
+
+            wf_svc = get_workflow_service()
+            hist_dir = wf_svc._workflows_dir() / "history"
+            if hist_dir.exists():
+                for hp in hist_dir.glob("*.json"):
+                    try:
+                        with open(hp, "r", encoding="utf-8") as f:
+                            rows = json.load(f)
+                        if not isinstance(rows, list):
+                            continue
+                        kept = [
+                            r
+                            for r in rows
+                            if str((r or {}).get("finished_at") or (r or {}).get("started_at") or "") >= cutoff
+                        ]
+                        diff = len(rows) - len(kept)
+                        if diff > 0:
+                            atomic_write_json(hp, kept, indent=2)
+                            pruned_entries += diff
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+
+    # 3. SQLite VACUUM + process memory trim
+    if req.vacuum_db:
+        try:
+            from sqlalchemy import text
+            from backend.core.database import engine
+
+            with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                conn.execute(text("VACUUM"))
+            vacuumed = True
+        except Exception:
+            vacuumed = False
+
+    try:
+        from backend.utils.memory import trim_memory
+
+        trim_memory()
+    except Exception:
+        pass
+
+    after_stats = _collect_storage_stats()
+    freed = max(0, before_stats.total_bytes - after_stats.total_bytes)
+    return StorageCleanupResponse(
+        ok=True,
+        freed_bytes=freed,
+        removed_files=removed_files,
+        pruned_entries=pruned_entries,
+        vacuumed=vacuumed,
+        stats=after_stats,
     )
 
 

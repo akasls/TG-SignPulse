@@ -18,9 +18,12 @@ import {
   createConfigSnapshot,
   restoreConfigSnapshot,
   deleteConfigSnapshot,
+  getStorageStats,
+  runStorageCleanup,
   type ConfigSnapshotItem,
+  type StorageStatsResponse,
 } from '../lib/api'
-import { History, RotateCcw, Trash2, Archive } from 'lucide-vue-next'
+import { History, RotateCcw, Trash2, Archive, HardDrive, Sparkles } from 'lucide-vue-next'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
@@ -77,6 +80,58 @@ const snapshotsLoading = ref(false)
 const snapshotCreating = ref(false)
 const snapshotRestoringId = ref<string | null>(null)
 const snapshotLabel = ref('')
+
+const storageStats = ref<StorageStatsResponse | null>(null)
+const storageCleaning = ref(false)
+
+const loadStorageStats = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  try {
+    storageStats.value = await getStorageStats(token)
+  } catch (e) {
+    console.error('Failed to load storage stats', e)
+  }
+}
+
+const handleStorageCleanup = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token || storageCleaning.value) return
+  storageCleaning.value = true
+  try {
+    const res = await runStorageCleanup(token, {
+      clear_cache: true,
+      trim_history_days: settings.value.logDays || 30,
+      vacuum_db: true,
+    })
+    storageStats.value = res.stats
+    const freedKb = (res.freed_bytes / 1024).toFixed(1)
+    showToast(
+      locale.value === 'zh'
+        ? `瘦身完成：清理缓存 ${res.removed_files} 项、过期日志 ${res.pruned_entries} 条，释放 ${freedKb} KB`
+        : `Cleanup done: ${res.removed_files} cache file(s), ${res.pruned_entries} log(s), freed ${freedKb} KB`
+    )
+  } catch (e: any) {
+    showToast(e.message || (locale.value === 'zh' ? '存储瘦身失败' : 'Storage cleanup failed'), true)
+  } finally {
+    storageCleaning.value = false
+  }
+}
+
+const storageBarColor = (key: string) => {
+  switch (key) {
+    case 'sessions':
+      return 'bg-[#0088cc] dark:bg-[#5eb5f7]'
+    case 'logs_history':
+      return 'bg-emerald-500'
+    case 'backups':
+      return 'bg-amber-500'
+    case 'cache':
+      return 'bg-rose-400'
+    default:
+      return 'bg-slate-400 dark:bg-slate-500'
+  }
+}
 
 const loadSnapshots = async () => {
   const token = localStorage.getItem('tg-signer-token') || ''
@@ -218,7 +273,7 @@ const loadAllSettings = async () => {
 }
 
 onMounted(async () => {
-  await Promise.all([loadAllSettings(), loadSnapshots()])
+  await Promise.all([loadAllSettings(), loadSnapshots(), loadStorageStats()])
 })
 
 const saveSettings = async () => {
@@ -810,6 +865,66 @@ const handleImport = async (e: Event) => {
                 >
                   <Trash2 class="w-3.5 h-3.5" />
                 </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- VPS 存储空间分析与一键瘦身 -->
+        <div
+          v-if="storageStats"
+          class="pt-5 border-t border-[var(--tg-border)] space-y-3"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <HardDrive class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
+              <div>
+                <h3 class="text-xs font-semibold text-[var(--tg-text)]">
+                  {{ locale === 'zh' ? 'VPS 存储空间占用与一键瘦身' : 'VPS Storage Footprint & Cleanup' }}
+                </h3>
+                <p class="text-[11px] text-[var(--tg-muted)] font-mono">
+                  {{ locale === 'zh' ? `总计 ${storageStats.total_mb} MB（${storageStats.file_count} 个文件）` : `Total ${storageStats.total_mb} MB (${storageStats.file_count} files)` }}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              @click="handleStorageCleanup"
+              :disabled="storageCleaning"
+              class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] transition-colors disabled:opacity-50"
+            >
+              <Sparkles class="w-3.5 h-3.5" />
+              <span>{{ storageCleaning ? (locale === 'zh' ? '瘦身中...' : 'Cleaning...') : (locale === 'zh' ? '清理缓存并压缩数据库' : 'Clean Cache & Vacuum DB') }}</span>
+            </button>
+          </div>
+
+          <!-- Segmented Bar -->
+          <div class="h-2.5 w-full rounded-full overflow-hidden bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex">
+            <div
+              v-for="cat in storageStats.categories"
+              :key="cat.key"
+              v-show="cat.bytes > 0"
+              :title="`${cat.label}: ${formatBytes(cat.bytes)} (${cat.file_count})`"
+              :class="storageBarColor(cat.key)"
+              :style="{ width: `${Math.max(2, (cat.bytes / Math.max(storageStats.total_bytes, 1)) * 100)}%` }"
+              class="h-full transition-all"
+            />
+          </div>
+
+          <!-- Breakdown Chips -->
+          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            <div
+              v-for="cat in storageStats.categories"
+              :key="cat.key"
+              class="px-2.5 py-2 rounded-xl bg-[var(--tg-subtle)]/70 border border-[var(--tg-border)] flex flex-col gap-0.5"
+            >
+              <div class="flex items-center gap-1.5 text-[11px] text-[var(--tg-muted)]">
+                <span class="w-2 h-2 rounded-full shrink-0" :class="storageBarColor(cat.key)" />
+                <span class="truncate">{{ cat.label }}</span>
+              </div>
+              <div class="text-xs font-semibold font-mono text-[var(--tg-text)]">
+                {{ formatBytes(cat.bytes) }}
+                <span class="text-[10px] font-normal text-[var(--tg-muted)]">({{ cat.file_count }})</span>
               </div>
             </div>
           </div>

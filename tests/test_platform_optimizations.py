@@ -2750,3 +2750,82 @@ async def test_workflow_action_macros_crud_and_builtin_protection(tmp_path, monk
     r_del = client.delete(f"/api/workflows/macros/{created['id']}", headers=headers)
     assert r_del.status_code == 200
     assert all(m["id"] != created["id"] for m in client.get("/api/workflows/macros", headers=headers).json())
+
+
+@pytest.mark.asyncio
+async def test_vps_storage_stats_and_safe_cleanup(tmp_path, monkeypatch):
+    from backend.services import config as cfg_mod
+    from backend.services import workflows as wf_mod
+
+    cfg_service = cfg_mod.ConfigService()
+    workdir = tmp_path / "vps_workdir"
+    workdir.mkdir(parents=True, exist_ok=True)
+    cfg_service.workdir = workdir
+    cfg_service.signs_dir = workdir / "signs"
+    cfg_service.monitors_dir = workdir / "monitors"
+    cfg_service.signs_dir.mkdir(parents=True, exist_ok=True)
+    cfg_service.monitors_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(cfg_mod, "_config_service", cfg_service)
+
+    wf_service = WorkflowService(ai_tools_factory=lambda: None)
+    wf_dir = workdir / "workflows"
+    wf_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: wf_dir)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    # Seed protected session, cache file, and old/new workflow history
+    sess_file = workdir / "acc_keep.session"
+    sess_file.write_bytes(b"S" * 4096)
+    cache_dir = workdir / "cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    tmp_cache = cache_dir / "avatar_old.jpg"
+    tmp_cache.write_bytes(b"C" * 8192)
+
+    hist_dir = wf_dir / "history"
+    hist_dir.mkdir(parents=True, exist_ok=True)
+    (hist_dir / "wf_demo.json").write_text(
+        json.dumps(
+            [
+                {"finished_at": "2020-01-01T00:00:00", "success": True},
+                {"finished_at": "2099-01-01T00:00:00", "success": True},
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    client, headers = _FakeAuthFixture.build_client()
+
+    # 1. Storage stats report all categories accurately
+    r_stats = client.get("/api/config/storage-stats", headers=headers)
+    assert r_stats.status_code == 200
+    st = r_stats.json()
+    assert st["total_bytes"] >= 12288
+    assert st["reclaimable_bytes"] >= 8192
+    cats = {c["key"]: c for c in st["categories"]}
+    assert cats["sessions"]["bytes"] == 4096
+    assert cats["cache"]["bytes"] == 8192
+
+    # 2. Safe cleanup removes cache & old history, NEVER deletes .session
+    r_clean = client.post(
+        "/api/config/storage-cleanup",
+        json={"clear_cache": True, "trim_history_days": 30, "vacuum_db": False},
+        headers=headers,
+    )
+    assert r_clean.status_code == 200
+    cl = r_clean.json()
+    assert cl["ok"] is True
+    assert cl["removed_files"] >= 1
+    assert cl["pruned_entries"] == 1
+    assert cl["freed_bytes"] >= 8192
+    assert sess_file.exists()
+    assert not tmp_cache.exists()
+    remaining_hist = json.loads((hist_dir / "wf_demo.json").read_text(encoding="utf-8"))
+    assert len(remaining_hist) == 1
+    assert remaining_hist[0]["finished_at"].startswith("2099")
+
+    # 3. Runtime status exposes uptime_seconds & storage_mb
+    r_rt = client.get("/api/config/runtime-status", headers=headers)
+    assert r_rt.status_code == 200
+    rt = r_rt.json()
+    assert rt["uptime_seconds"] >= 0
+    assert rt["storage_mb"] >= 0.0

@@ -140,6 +140,16 @@ const loadDashboardData = async () => {
   }
 }
 
+const formatUptime = (seconds?: number) => {
+  const s = Math.max(0, Math.floor(seconds || 0))
+  const d = Math.floor(s / 86400)
+  const h = Math.floor((s % 86400) / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  if (d > 0) return locale.value === 'zh' ? `${d}天${h}小时` : `${d}d ${h}h`
+  if (h > 0) return locale.value === 'zh' ? `${h}小时${m}分` : `${h}h ${m}m`
+  return locale.value === 'zh' ? `${Math.max(1, m)}分钟` : `${Math.max(1, m)}m`
+}
+
 const handleReleaseMemory = async () => {
   const token = localStorage.getItem('tg-signer-token') || ''
   if (!token || releasingMemory.value) return
@@ -263,10 +273,25 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
           v-if="runtimeStatus"
           class="p-4 sm:p-5 rounded-2xl tg-panel flex flex-col justify-between gap-3.5"
         >
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2 text-xs font-semibold text-[var(--tg-text)]">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2 text-xs font-semibold text-[var(--tg-text)]">
               <Cpu class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
               <span>{{ locale === 'zh' ? 'VPS 轻量运行状态' : 'VPS Runtime Status' }}</span>
+              <span
+                v-if="runtimeStatus.uptime_seconds !== undefined"
+                class="px-2 py-0.5 rounded-full text-[10px] font-mono font-normal bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)]"
+              >
+                {{ locale === 'zh' ? '已运行' : 'Up' }} {{ formatUptime(runtimeStatus.uptime_seconds) }}
+              </span>
+              <button
+                v-if="runtimeStatus.storage_mb !== undefined"
+                type="button"
+                @click="router.push('/settings')"
+                class="px-2 py-0.5 rounded-full text-[10px] font-mono font-normal bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:border-[#0088cc] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] transition-colors"
+                :title="locale === 'zh' ? '前往系统设置查看存储占用与瘦身清理' : 'Open storage analyzer in Settings'"
+              >
+                {{ locale === 'zh' ? '磁盘' : 'Disk' }} {{ runtimeStatus.storage_mb }} MB
+              </button>
             </div>
             <button
               type="button"

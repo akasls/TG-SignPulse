@@ -590,10 +590,51 @@ export interface RuntimeStatus {
   active_monitor_workflows: number;
   active_workflow_runs: number;
   scheduled_jobs: number;
+  uptime_seconds?: number;
+  storage_mb?: number;
+}
+
+export interface StorageCategoryStat {
+  key: string;
+  label: string;
+  bytes: number;
+  file_count: number;
+}
+
+export interface StorageStatsResponse {
+  workdir: string;
+  total_bytes: number;
+  total_mb: number;
+  file_count: number;
+  reclaimable_bytes: number;
+  categories: StorageCategoryStat[];
 }
 
 export const getRuntimeStatus = (token: string) =>
   request<RuntimeStatus>("/config/runtime-status", {}, token);
+
+export const getStorageStats = (token: string) =>
+  request<StorageStatsResponse>("/config/storage-stats", {}, token);
+
+export const runStorageCleanup = (
+  token: string,
+  payload?: { clear_cache?: boolean; trim_history_days?: number | null; vacuum_db?: boolean }
+) =>
+  request<{
+    ok: boolean;
+    freed_bytes: number;
+    removed_files: number;
+    pruned_entries: number;
+    vacuumed: boolean;
+    stats: StorageStatsResponse;
+  }>(
+    "/config/storage-cleanup",
+    {
+      method: "POST",
+      body: JSON.stringify(payload || { clear_cache: true, vacuum_db: true }),
+    },
+    token
+  );
 
 export const releaseRuntimeResources = (token: string) =>
   request<{
