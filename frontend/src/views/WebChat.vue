@@ -379,6 +379,70 @@ const applySnippet = (snp: WebChatSnippet, sendNow = false) => {
   nextTick(() => composerInput.value?.focus())
 }
 
+const slashSuggestions = computed(() => {
+  const raw = draftText.value.trim()
+  if (!raw.startsWith('/') || raw.includes(' ') || editingMsg.value) return []
+  const q = raw.toLowerCase()
+  return snippets.value
+    .filter(
+      (s) =>
+        s.text.toLowerCase().startsWith(q) ||
+        s.label.toLowerCase().includes(q.slice(1))
+    )
+    .slice(0, 6)
+})
+
+const exportConversationMarkdown = () => {
+  if (!activeDialog.value || messages.value.length === 0) {
+    toast.info(locale.value === 'zh' ? '当前会话暂无可导出的已加载消息' : 'No loaded messages to export')
+    return
+  }
+  const title = activeTopic.value ? `${activeDialog.value.title} / #${activeTopic.value.title}` : activeDialog.value.title
+  const lines: string[] = [
+    `# ${title}`,
+    `- Account: \`${selectedAccount.value}\``,
+    `- Chat ID: \`${activeDialog.value.chat_id}\``,
+    `- Exported: ${new Date().toLocaleString(locale.value === 'zh' ? 'zh-CN' : 'en-US', { hour12: false })}`,
+    `- Messages: ${messages.value.length}`,
+    '',
+    '---',
+    '',
+  ]
+  for (const m of messages.value) {
+    const who = m.is_outgoing ? (selectedAccount.value || 'Me') : (m.sender_name || activeDialog.value.title || 'Peer')
+    const ts = m.date ? new Date(m.date).toLocaleString(locale.value === 'zh' ? 'zh-CN' : 'en-US', { hour12: false }) : ''
+    lines.push(`### ${who} ${ts ? `(${ts})` : ''}`)
+    if (m.reply_to?.text) {
+      lines.push(`> ${m.reply_to.text.replace(/\n+/g, ' ')}`)
+    }
+    if (m.media_type) {
+      lines.push(`*[Media: ${m.media_type}${m.media_info?.file_name ? ` - ${m.media_info.file_name}` : ''}]*`)
+    }
+    if (m.text) {
+      lines.push(m.text)
+    }
+    if (m.inline_buttons?.length) {
+      const btnText = m.inline_buttons
+        .flat()
+        .map((b) => `[${b.text}]`)
+        .join(' ')
+      if (btnText) lines.push(`Buttons: ${btnText}`)
+    }
+    lines.push('')
+  }
+  const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  const safeTitle = (activeDialog.value.username || String(activeDialog.value.chat_id)).replace(/[^a-zA-Z0-9_-]/g, '_')
+  a.href = url
+  a.download = `tg-chat-${safeTitle}-${new Date().toISOString().slice(0, 10)}.md`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
+  toast.success(locale.value === 'zh' ? `已导出 ${messages.value.length} 条聊天记录 (.md)` : `Exported ${messages.value.length} messages`)
+}
+
 const openAppendToWorkflowModal = async () => {
   if (recordedSteps.value.length === 0) {
     toast.info(locale.value === 'zh' ? '请先录制至少一个步骤' : 'Record at least one step first')
@@ -1854,38 +1918,38 @@ onUnmounted(() => {
     <div v-else class="flex-1 flex overflow-hidden min-h-0">
       <!-- Left Pane: Forum Topics View OR Folders + Dialogs List -->
       <aside
-        class="w-full md:w-72 lg:w-80 shrink-0 border-r border-gray-200 dark:border-gray-800/60 flex flex-col bg-gray-50/40 dark:bg-gray-950/30 min-h-0"
+        class="w-full md:w-72 lg:w-80 shrink-0 border-r border-[var(--tg-border)] flex flex-col bg-[var(--tg-surface)] min-h-0"
         :class="showMobileChatPane ? 'hidden md:flex' : 'flex'"
       >
         <!-- ===== Forum Topics Sub-List Mode ===== -->
         <template v-if="activeForumDialog">
-          <div class="flex items-center gap-2 px-3 h-12 border-b border-gray-200 dark:border-gray-800/60 bg-white/80 dark:bg-gray-900/80 shrink-0">
+          <div class="flex items-center gap-2 px-3 h-12 border-b border-[var(--tg-border)] bg-[var(--tg-surface)] shrink-0">
             <button
               type="button"
               @click="exitForumTopics"
-              class="inline-flex items-center gap-1 px-1.5 py-1 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors shrink-0"
+              class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors shrink-0"
             >
               <ArrowLeft class="w-3.5 h-3.5" />
               <span>{{ t('chat.topicsBack') }}</span>
             </button>
-            <div class="h-4 w-px bg-gray-200 dark:bg-gray-800 shrink-0"></div>
+            <div class="h-4 w-px bg-[var(--tg-border)] shrink-0"></div>
             <div class="min-w-0 flex-1">
-              <div class="text-xs font-medium text-gray-900 dark:text-gray-100 truncate">{{ activeForumDialog.title }}</div>
+              <div class="text-xs font-medium text-[var(--tg-text)] truncate">{{ activeForumDialog.title }}</div>
             </div>
             <button
               type="button"
               @click="openForumTopics(activeForumDialog)"
-              class="p-1 text-gray-400 hover:text-gray-900 dark:hover:text-gray-100"
+              class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
             >
               <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': loadingTopics }" />
             </button>
           </div>
 
-          <div class="flex-1 overflow-y-auto custom-scrollbar divide-y divide-gray-100 dark:divide-gray-800/50">
+          <div class="flex-1 overflow-y-auto custom-scrollbar divide-y divide-[var(--tg-border)]/60">
             <div v-if="loadingTopics" class="flex items-center justify-center py-14">
-              <Loader2 class="w-5 h-5 animate-spin text-gray-400" />
+              <Loader2 class="w-5 h-5 animate-spin text-[var(--tg-muted)]" />
             </div>
-            <div v-else-if="forumTopics.length === 0" class="px-4 py-12 text-center text-xs text-gray-400">
+            <div v-else-if="forumTopics.length === 0" class="px-4 py-12 text-center text-xs text-[var(--tg-muted)]">
               {{ t('chat.noTopics') }}
             </div>
             <button
@@ -1893,25 +1957,25 @@ onUnmounted(() => {
               :key="topic.id"
               type="button"
               @click="selectTopic(topic)"
-              class="w-full text-left px-3 py-2.5 flex items-center gap-2.5 hover:bg-gray-100/80 dark:hover:bg-gray-800/60 transition-colors"
-              :class="activeTopic?.id === topic.id ? 'bg-gray-100 dark:bg-gray-800/80' : ''"
+              class="w-full text-left px-3 py-2.5 flex items-center gap-2.5 hover:bg-[var(--tg-subtle)] transition-colors"
+              :class="activeTopic?.id === topic.id ? 'bg-[#e5f3fb]/85 dark:bg-[#2b5278]/65' : ''"
             >
-              <div class="w-8 h-8 shrink-0 flex items-center justify-center bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300">
+              <div class="w-8 h-8 rounded-full shrink-0 flex items-center justify-center bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[#0088cc] dark:text-[#5eb5f7]">
                 <Hash class="w-3.5 h-3.5" />
               </div>
               <div class="min-w-0 flex-1">
                 <div class="flex items-center justify-between gap-1.5">
                   <div class="flex items-center gap-1 min-w-0">
-                    <span class="text-xs font-medium text-gray-900 dark:text-gray-100 truncate">{{ topic.title }}</span>
-                    <Lock v-if="topic.is_closed" class="w-3 h-3 text-gray-400 shrink-0" />
+                    <span class="text-xs font-medium text-[var(--tg-text)] truncate">{{ topic.title }}</span>
+                    <Lock v-if="topic.is_closed" class="w-3 h-3 text-[var(--tg-muted)] shrink-0" />
                   </div>
-                  <span class="text-[10px] font-mono text-gray-400 shrink-0">{{ formatTime(topic.last_message_date) }}</span>
+                  <span class="text-[10px] font-mono text-[var(--tg-muted)] shrink-0">{{ formatTime(topic.last_message_date) }}</span>
                 </div>
                 <div class="flex items-center justify-between gap-1.5 mt-0.5">
-                  <span class="text-[11px] text-gray-500 truncate">{{ topic.last_message || `#${topic.id}` }}</span>
+                  <span class="text-[11px] text-[var(--tg-muted)] truncate">{{ topic.last_message || `#${topic.id}` }}</span>
                   <span
                     v-if="topic.unread_count > 0"
-                    class="px-1.5 py-0 text-[10px] font-mono font-semibold bg-emerald-500 text-white rounded-full shrink-0"
+                    class="px-1.5 py-0 text-[10px] font-mono font-semibold bg-[#0088cc] dark:bg-[#5eb5f7] text-white dark:text-[#0e1621] rounded-full shrink-0"
                   >
                     {{ topic.unread_count > 99 ? '99+' : topic.unread_count }}
                   </span>
@@ -2016,11 +2080,11 @@ onUnmounted(() => {
           </div>
 
           <!-- Dialog Rows -->
-          <div class="flex-1 overflow-y-auto custom-scrollbar divide-y divide-gray-100 dark:divide-gray-800/50">
+          <div class="flex-1 overflow-y-auto custom-scrollbar divide-y divide-[var(--tg-border)]/60">
             <div v-if="loadingDialogs && currentDialogs.length === 0" class="flex items-center justify-center py-14">
-              <Loader2 class="w-5 h-5 animate-spin text-gray-400" />
+              <Loader2 class="w-5 h-5 animate-spin text-[var(--tg-muted)]" />
             </div>
-            <div v-else-if="filteredDialogs.length === 0" class="px-4 py-12 text-center text-xs text-gray-400">
+            <div v-else-if="filteredDialogs.length === 0" class="px-4 py-12 text-center text-xs text-[var(--tg-muted)]">
               {{ t('chat.emptyDialogs') }}
             </div>
             <div
@@ -2028,8 +2092,8 @@ onUnmounted(() => {
               :key="d.chat_id"
               @click="selectDialog(d)"
               @contextmenu="openDialogContextMenu(d, $event)"
-              class="group w-full text-left px-3 py-2.5 flex items-center gap-2.5 hover:bg-gray-100/80 dark:hover:bg-gray-800/60 transition-colors cursor-pointer"
-              :class="activeDialog?.chat_id === d.chat_id ? 'bg-gray-100 dark:bg-gray-800/80' : ''"
+              class="group w-full text-left px-3 py-2.5 flex items-center gap-2.5 hover:bg-[var(--tg-subtle)] transition-colors cursor-pointer"
+              :class="activeDialog?.chat_id === d.chat_id ? 'bg-[#e5f3fb]/90 dark:bg-[#2b5278]/65' : ''"
             >
               <!-- Lazy Chat Avatar (Telegram Native Circle) -->
               <div class="w-10 h-10 shrink-0 rounded-full overflow-hidden bg-[#e5f3fb] dark:bg-[#233245] border border-[var(--tg-border)] flex items-center justify-center text-[#0077b5] dark:text-[#7dd3fc] font-semibold text-xs">
@@ -2047,38 +2111,38 @@ onUnmounted(() => {
               <div class="min-w-0 flex-1">
                 <div class="flex items-center justify-between gap-1.5">
                   <div class="flex items-center gap-1 min-w-0">
-                    <span class="text-xs font-medium text-gray-900 dark:text-gray-100 truncate">{{ d.title }}</span>
+                    <span class="text-xs font-medium text-[var(--tg-text)] truncate">{{ d.title }}</span>
                     <span
                       v-if="d.is_forum"
-                      class="inline-flex items-center px-1 py-0 text-[10px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 border border-gray-200 dark:border-gray-700 shrink-0"
+                      class="inline-flex items-center px-1.5 py-0 rounded-md text-[10px] font-mono bg-[var(--tg-subtle)] text-[var(--tg-muted)] border border-[var(--tg-border)] shrink-0"
                     >
                       #
                     </span>
                   </div>
-                  <span class="text-[10px] font-mono text-gray-400 shrink-0">{{ formatTime(d.last_message_date) }}</span>
+                  <span class="text-[10px] font-mono text-[var(--tg-muted)] shrink-0">{{ formatTime(d.last_message_date) }}</span>
                 </div>
                 <div class="flex items-center justify-between gap-1.5 mt-0.5">
-                  <span class="text-[11px] text-gray-500 truncate">{{ d.last_message || (d.username ? `@${d.username}` : d.type) }}</span>
+                  <span class="text-[11px] text-[var(--tg-muted)] truncate">{{ d.last_message || (d.username ? `@${d.username}` : d.type) }}</span>
                   <div class="flex items-center gap-1 shrink-0">
                     <button
                       v-if="d.unread_count > 0"
                       type="button"
                       @click.stop="handleMarkDialogRead(d, true)"
-                      class="hidden group-hover:inline-flex p-0.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"
+                      class="hidden group-hover:inline-flex p-0.5 text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7]"
                       :title="t('chat.markRead')"
                     >
                       <CheckCheck class="w-3.5 h-3.5" />
                     </button>
                     <span
                       v-if="d.unread_count > 0"
-                      class="px-1.5 py-0 text-[10px] font-mono bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950"
+                      class="px-1.5 py-0 rounded-full text-[10px] font-mono font-semibold bg-[#0088cc] dark:bg-[#5eb5f7] text-white dark:text-[#0e1621]"
                     >
                       {{ d.unread_count > 99 ? '99+' : d.unread_count }}
                     </span>
                     <button
                       type="button"
                       @click.stop="openDialogContextMenu(d, $event)"
-                      class="p-0.5 text-gray-400 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:text-gray-800 dark:hover:text-gray-200 transition-opacity"
+                      class="p-0.5 text-[var(--tg-muted)] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[var(--tg-text)] transition-opacity"
                     >
                       <MoreVertical class="w-3.5 h-3.5" />
                     </button>
@@ -2092,7 +2156,7 @@ onUnmounted(() => {
                 type="button"
                 @click="loadMoreDialogs"
                 :disabled="loadingDialogs"
-                class="w-full py-1.5 text-[11px] text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 bg-white dark:bg-gray-900 border border-dashed border-gray-300 dark:border-gray-700 transition-colors disabled:opacity-50"
+                class="w-full py-1.5 rounded-xl text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-dashed border-[var(--tg-border)] hover:border-[#0088cc] transition-colors disabled:opacity-50"
               >
                 {{ loadingDialogs ? t('common.loading') : t('chat.loadMoreDialogs') }}
               </button>
@@ -2106,23 +2170,25 @@ onUnmounted(() => {
         @dragover="handleChatDragOver"
         @dragleave="handleChatDragLeave"
         @drop="handleChatDrop"
-        class="relative flex-1 flex flex-col min-w-0 min-h-0 bg-white dark:bg-gray-900"
+        class="relative flex-1 flex flex-col min-w-0 min-h-0 bg-[var(--tg-chat-wall)]"
         :class="showMobileChatPane ? 'flex' : 'hidden md:flex'"
       >
         <!-- Drag & Drop Upload Overlay -->
         <div
           v-if="isDraggingFile"
-          class="absolute inset-2 z-50 border-2 border-dashed border-gray-900 dark:border-gray-100 bg-white/90 dark:bg-gray-950/90 flex items-center justify-center pointer-events-none"
+          class="absolute inset-2 z-50 rounded-2xl border-2 border-dashed border-[#0088cc] dark:border-[#5eb5f7] bg-[var(--tg-surface)]/92 flex items-center justify-center pointer-events-none"
         >
-          <span class="text-xs font-medium text-gray-900 dark:text-gray-100">
+          <span class="text-xs font-medium text-[#0088cc] dark:text-[#5eb5f7]">
             {{ locale === 'zh' ? '松开鼠标即可发送图片或文件（≤10MB）' : 'Drop photo or file to send (<=10MB)' }}
           </span>
         </div>
         <!-- Empty Selection Placeholder -->
         <div v-if="!activeDialog" class="flex-1 flex flex-col items-center justify-center p-6 text-center">
-          <MessageSquare class="w-10 h-10 text-gray-300 dark:text-gray-700 mb-3" stroke-width="1.3" />
-          <p class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t('chat.pickDialogTitle') }}</p>
-          <p class="text-xs text-gray-500 max-w-sm mt-1.5 leading-relaxed">{{ t('chat.pickDialogHint') }}</p>
+          <div class="w-12 h-12 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] flex items-center justify-center mb-3 text-[#0088cc] dark:text-[#5eb5f7]">
+            <MessageSquare class="w-5 h-5" stroke-width="1.5" />
+          </div>
+          <p class="text-sm font-medium text-[var(--tg-text)]">{{ t('chat.pickDialogTitle') }}</p>
+          <p class="text-xs text-[var(--tg-muted)] max-w-sm mt-1.5 leading-relaxed">{{ t('chat.pickDialogHint') }}</p>
         </div>
 
         <!-- Forum Group Opened Without Topic Selected Yet (Desktop Hint) -->
@@ -2130,26 +2196,26 @@ onUnmounted(() => {
           v-else-if="activeDialog.is_forum && !activeTopic && !isCurrentArchivedChat"
           class="flex-1 flex flex-col items-center justify-center p-6 text-center"
         >
-          <div class="w-12 h-12 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center mb-3 text-gray-500">
+          <div class="w-12 h-12 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] flex items-center justify-center mb-3 text-[#0088cc] dark:text-[#5eb5f7]">
             <Hash class="w-5 h-5" />
           </div>
-          <p class="text-sm font-medium text-gray-800 dark:text-gray-200">{{ t('chat.pickTopicTitle') }}</p>
-          <p class="text-xs text-gray-500 max-w-sm mt-1.5 leading-relaxed">{{ t('chat.pickTopicHint') }}</p>
+          <p class="text-sm font-medium text-[var(--tg-text)]">{{ t('chat.pickTopicTitle') }}</p>
+          <p class="text-xs text-[var(--tg-muted)] max-w-sm mt-1.5 leading-relaxed">{{ t('chat.pickTopicHint') }}</p>
         </div>
 
         <template v-else>
           <!-- Chat Header with Avatar, Topic Badge & Client Actions -->
-          <div class="flex items-center justify-between gap-2 px-3 sm:px-4 h-12 border-b border-gray-200 dark:border-gray-800/60 bg-gray-50/50 dark:bg-gray-950/40 shrink-0">
+          <div class="flex items-center justify-between gap-2 px-3 sm:px-4 h-12 border-b border-[var(--tg-border)] bg-[var(--tg-surface)] shrink-0">
             <div class="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
                 @click="handleMobileBack"
-                class="md:hidden p-1.5 -ml-1 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"
+                class="md:hidden p-1.5 -ml-1 rounded-xl text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]"
                 :title="t('chat.backToList')"
               >
                 <ArrowLeft class="w-4 h-4" />
               </button>
-              <div class="w-8 h-8 shrink-0 rounded-sm overflow-hidden bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center text-gray-600 dark:text-gray-300 text-xs font-medium">
+              <div class="w-8 h-8 shrink-0 rounded-full overflow-hidden bg-[#e5f3fb] dark:bg-[#233245] border border-[var(--tg-border)] flex items-center justify-center text-[#0077b5] dark:text-[#7dd3fc] text-xs font-semibold">
                 <img
                   v-if="activeDialog.photo_file_id && avatarUrls[activeDialog.photo_file_id]"
                   :src="avatarUrls[activeDialog.photo_file_id]"
@@ -2160,17 +2226,17 @@ onUnmounted(() => {
               </div>
               <div class="min-w-0">
                 <div class="flex items-center gap-1.5">
-                  <span class="text-xs sm:text-sm font-medium text-gray-900 dark:text-gray-100 truncate">
+                  <span class="text-xs sm:text-sm font-semibold text-[var(--tg-text)] truncate">
                     {{ activeTopic ? `# ${activeTopic.title}` : activeDialog.title }}
                   </span>
                   <span
                     v-if="isCurrentArchivedChat"
-                    class="px-1.5 py-0 text-[10px] bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 border border-gray-200 dark:border-gray-700 shrink-0"
+                    class="px-1.5 py-0 rounded-md text-[10px] bg-[var(--tg-subtle)] text-[var(--tg-muted)] border border-[var(--tg-border)] shrink-0"
                   >
                     {{ t('chat.folderArchived') }}
                   </span>
                 </div>
-                <div class="text-[10px] font-mono text-gray-400 truncate">
+                <div class="text-[10px] font-mono text-[var(--tg-muted)] truncate">
                   {{ activeTopic ? activeDialog.title : (activeDialog.username ? `@${activeDialog.username}` : `ID: ${activeDialog.chat_id}`) }}
                 </div>
               </div>
@@ -2198,9 +2264,20 @@ onUnmounted(() => {
               </button>
 
               <button
+                v-if="messages.length > 0"
+                type="button"
+                @click="exportConversationMarkdown"
+                class="p-1.5 rounded-xl text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] hover:bg-[var(--tg-subtle)] transition-colors"
+                :title="locale === 'zh' ? '导出当前聊天记录为 Markdown' : 'Export chat transcript (.md)'"
+                :aria-label="locale === 'zh' ? '导出当前聊天记录' : 'Export chat transcript'"
+              >
+                <Download class="w-3.5 h-3.5" />
+              </button>
+
+              <button
                 type="button"
                 @click="handleToggleArchiveDialog(activeDialog)"
-                class="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                class="p-1.5 rounded-xl text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
                 :title="isCurrentArchivedChat ? t('chat.unarchiveChat') : t('chat.archiveChat')"
               >
                 <ArchiveRestore v-if="isCurrentArchivedChat" class="w-3.5 h-3.5" />
@@ -2210,7 +2287,7 @@ onUnmounted(() => {
               <button
                 type="button"
                 @click="isCurrentArchivedChat && !archivedHistoryLoaded ? loadArchivedHistoryOnce() : pollNewMessages(true)"
-                class="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                class="p-1.5 rounded-xl text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
                 :title="t('chat.refresh')"
               >
                 <RefreshCw class="w-3.5 h-3.5" />
@@ -2221,29 +2298,29 @@ onUnmounted(() => {
           <!-- Archived Guard -->
           <div
             v-if="isCurrentArchivedChat && !archivedHistoryLoaded"
-            class="flex-1 flex flex-col items-center justify-center p-6 text-center bg-gray-50/40 dark:bg-gray-950/40"
+            class="flex-1 flex flex-col items-center justify-center p-6 text-center bg-[var(--tg-chat-wall)]"
           >
-            <div class="w-12 h-12 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center mb-3 text-gray-500">
+            <div class="w-12 h-12 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] flex items-center justify-center mb-3 text-[var(--tg-muted)]">
               <Archive class="w-5 h-5" />
             </div>
-            <p class="text-xs sm:text-sm font-medium text-gray-900 dark:text-gray-100 mb-1">
+            <p class="text-xs sm:text-sm font-medium text-[var(--tg-text)] mb-1">
               {{ t('chat.archivedNoReadTitle') }}
             </p>
-            <p class="text-xs text-gray-500 max-w-sm leading-relaxed mb-4">
+            <p class="text-xs text-[var(--tg-muted)] max-w-sm leading-relaxed mb-4">
               {{ t('chat.archivedNoReadDesc') }}
             </p>
             <div class="flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
                 @click="loadArchivedHistoryOnce"
-                class="px-3.5 py-1.5 text-xs font-medium border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-200 hover:border-gray-500 transition-colors"
+                class="px-3.5 py-1.5 rounded-xl text-xs font-medium tg-accent-btn"
               >
                 {{ t('chat.archivedLoadOnce') }}
               </button>
               <button
                 type="button"
                 @click="handleMarkDialogRead(activeDialog, true)"
-                class="inline-flex items-center gap-1 px-3 py-1.5 text-xs border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 hover:border-gray-500 transition-colors"
+                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
               >
                 <CheckCheck class="w-3.5 h-3.5" />
                 <span>{{ t('chat.markRead') }}</span>
@@ -2255,14 +2332,14 @@ onUnmounted(() => {
           <div
             v-else
             ref="messagesContainer"
-            class="flex-1 overflow-y-auto px-3 sm:px-5 py-4 space-y-3 bg-gray-50/40 dark:bg-gray-950/40 custom-scrollbar"
+            class="flex-1 overflow-y-auto px-3 sm:px-5 py-4 space-y-3 bg-[var(--tg-chat-wall)] custom-scrollbar"
           >
             <div v-if="hasMoreMessages" class="flex justify-center pb-1">
               <button
                 type="button"
                 @click="loadOlderMessages"
                 :disabled="loadingOlder"
-                class="px-3 py-1 text-[11px] text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 transition-colors disabled:opacity-50"
+                class="px-3.5 py-1 rounded-full text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-surface)] border border-[var(--tg-border)] hover:border-[#0088cc] transition-colors disabled:opacity-50"
               >
                 {{ loadingOlder ? t('common.loading') : t('chat.loadMore') }}
               </button>
@@ -2314,7 +2391,7 @@ onUnmounted(() => {
                       v-if="activeDialog && mediaPreviewUrls[`${activeDialog.chat_id}:${msg.id}`]"
                       :src="mediaPreviewUrls[`${activeDialog.chat_id}:${msg.id}`]"
                       :alt="msg.media_info?.file_name || 'image'"
-                      class="max-w-full max-h-64 object-contain border border-gray-200 dark:border-gray-700 bg-black/5"
+                      class="max-w-full max-h-64 rounded-xl object-contain border border-[var(--tg-border)] bg-black/5"
                     />
                     <div class="inline-flex items-center gap-1.5 flex-wrap">
                       <button
@@ -2322,11 +2399,11 @@ onUnmounted(() => {
                         type="button"
                         @click="handleLoadOrDownloadMedia(msg, false)"
                         :disabled="loadingMediaKey === `${activeDialog?.chat_id}:${msg.id}`"
-                        class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono border transition-colors"
+                        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-mono border transition-colors"
                         :class="
                           msg.is_outgoing
-                            ? 'bg-white/10 border-white/20 text-gray-200 hover:bg-white/20 dark:bg-black/10 dark:border-black/20 dark:text-gray-700'
-                            : 'bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-gray-400'
+                            ? 'bg-white/15 border-white/25 text-white hover:bg-white/25'
+                            : 'bg-[var(--tg-subtle)] border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc]'
                         "
                       >
                         <Loader2 v-if="loadingMediaKey === `${activeDialog?.chat_id}:${msg.id}`" class="w-3 h-3 animate-spin" />
@@ -2337,11 +2414,11 @@ onUnmounted(() => {
                       </button>
                       <span
                         v-else
-                        class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono border"
+                        class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg text-[10px] font-mono border"
                         :class="
                           msg.is_outgoing
-                            ? 'bg-white/10 border-white/20 text-gray-200 dark:bg-black/10 dark:border-black/20 dark:text-gray-700'
-                            : 'bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300'
+                            ? 'bg-white/15 border-white/25 text-white'
+                            : 'bg-[var(--tg-subtle)] border-[var(--tg-border)] text-[var(--tg-muted)]'
                         "
                       >
                         <ImageIcon v-if="msg.media_type === 'photo' || msg.media_type === 'gif'" class="w-3 h-3" />
@@ -2400,7 +2477,7 @@ onUnmounted(() => {
                       type="button"
                       @click="handleInlineButtonClick(msg, btn)"
                       :disabled="clickingBtnKey === `${msg.id}:${btn.callback_data}`"
-                      class="flex-1 min-w-[72px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] font-medium bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-200 border border-gray-300 dark:border-gray-700 hover:border-gray-900 dark:hover:border-gray-300 transition-colors disabled:opacity-50"
+                      class="flex-1 min-w-[72px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-medium bg-[var(--tg-surface)] text-[var(--tg-text)] border border-[var(--tg-border)] hover:border-[#0088cc] dark:hover:border-[#5eb5f7] hover:text-[#0088cc] dark:hover:text-[#7dd3fc] transition-colors disabled:opacity-50"
                     >
                       <Loader2 v-if="clickingBtnKey === `${msg.id}:${btn.callback_data}`" class="w-3 h-3 animate-spin" />
                       <span class="truncate">{{ btn.text }}</span>
@@ -2427,7 +2504,7 @@ onUnmounted(() => {
           <!-- Bot Reply Keyboard Bar -->
           <div
             v-if="latestReplyKeyboard.length > 0 && (!isCurrentArchivedChat || archivedHistoryLoaded)"
-            class="px-3 py-2 border-t border-gray-200 dark:border-gray-800/60 bg-gray-50/70 dark:bg-gray-950/60 space-y-1.5 max-h-32 overflow-y-auto shrink-0"
+            class="px-3 py-2 border-t border-[var(--tg-border)] bg-[var(--tg-subtle)] space-y-1.5 max-h-32 overflow-y-auto shrink-0"
           >
             <div v-for="(row, rIdx) in latestReplyKeyboard" :key="rIdx" class="flex gap-1.5">
               <button
@@ -2436,7 +2513,7 @@ onUnmounted(() => {
                 type="button"
                 @click="handleSendOrEdit(label)"
                 :disabled="sending"
-                class="flex-1 px-2 py-1.5 text-xs bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 hover:border-gray-500 text-gray-800 dark:text-gray-200 truncate transition-colors"
+                class="flex-1 px-2 py-1.5 rounded-xl text-xs bg-[var(--tg-surface)] border border-[var(--tg-border)] hover:border-[#0088cc] text-[var(--tg-text)] truncate transition-colors"
               >
                 {{ label }}
               </button>
@@ -2446,14 +2523,14 @@ onUnmounted(() => {
           <!-- Edit Mode Banner -->
           <div
             v-if="editingMsg"
-            class="flex items-center justify-between gap-2 px-3 py-1.5 bg-amber-50/90 dark:bg-amber-950/40 border-t border-amber-200 dark:border-amber-800/50 text-xs shrink-0"
+            class="flex items-center justify-between gap-2 px-3 py-1.5 bg-amber-500/10 border-t border-amber-500/25 text-xs shrink-0"
           >
             <div class="flex items-center gap-1.5 min-w-0">
               <Pencil class="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
               <span class="text-amber-700 dark:text-amber-300 font-medium shrink-0">{{ t('chat.editingMsg') }}:</span>
-              <span class="text-gray-700 dark:text-gray-300 truncate">{{ editingMsg.text }}</span>
+              <span class="text-[var(--tg-text)] truncate">{{ editingMsg.text }}</span>
             </div>
-            <button type="button" @click="cancelComposeMode" class="text-gray-500 hover:text-gray-900 dark:hover:text-gray-100">
+            <button type="button" @click="cancelComposeMode" class="text-[var(--tg-muted)] hover:text-[var(--tg-text)]">
               <X class="w-3.5 h-3.5" />
             </button>
           </div>
@@ -2461,16 +2538,38 @@ onUnmounted(() => {
           <!-- Reply Banner -->
           <div
             v-else-if="replyToMsg"
-            class="flex items-center justify-between gap-2 px-3 py-1.5 bg-gray-100/80 dark:bg-gray-800/60 border-t border-gray-200 dark:border-gray-800 text-xs shrink-0"
+            class="flex items-center justify-between gap-2 px-3 py-1.5 bg-[var(--tg-subtle)] border-t border-[var(--tg-border)] text-xs shrink-0"
           >
             <div class="flex items-center gap-1.5 min-w-0">
-              <Reply class="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-              <span class="text-gray-500 shrink-0">{{ t('chat.replyingTo') }}:</span>
-              <span class="text-gray-800 dark:text-gray-200 truncate">{{ replyToMsg.text || `[${replyToMsg.media_type}]` }}</span>
+              <Reply class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7] shrink-0" />
+              <span class="text-[var(--tg-muted)] shrink-0">{{ t('chat.replyingTo') }}:</span>
+              <span class="text-[var(--tg-text)] truncate">{{ replyToMsg.text || `[${replyToMsg.media_type}]` }}</span>
             </div>
-            <button type="button" @click="replyToMsg = null" class="text-gray-400 hover:text-gray-900 dark:hover:text-gray-100">
+            <button type="button" @click="replyToMsg = null" class="text-[var(--tg-muted)] hover:text-[var(--tg-text)]">
               <X class="w-3.5 h-3.5" />
             </button>
+          </div>
+
+          <!-- Slash Command Auto-Suggest Popover -->
+          <div
+            v-if="slashSuggestions.length > 0"
+            class="px-3 py-1.5 border-t border-[var(--tg-border)] bg-[var(--tg-surface)] space-y-1 shrink-0"
+          >
+            <div class="text-[10px] text-[var(--tg-muted)]">
+              {{ locale === 'zh' ? '快捷指令联想（点击填入）' : 'Slash command suggestions' }}
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                v-for="s in slashSuggestions"
+                :key="`slash_${s.id}`"
+                type="button"
+                @click="applySnippet(s, false)"
+                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs bg-[#e5f3fb]/80 dark:bg-[#2b5278]/70 text-[#0077b5] dark:text-[#e8f4ff] hover:opacity-90 transition-opacity"
+              >
+                <span class="font-mono font-semibold">{{ s.text }}</span>
+                <span class="text-[10px] opacity-75">{{ s.label }}</span>
+              </button>
+            </div>
           </div>
 
           <!-- Quick Snippets Bar above Composer -->
@@ -2546,22 +2645,22 @@ onUnmounted(() => {
     <div
       v-if="msgMenu"
       @click.stop
-      class="fixed z-[120] w-40 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-xl py-1 text-xs"
+      class="fixed z-[120] w-44 rounded-xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl py-1 text-xs overflow-hidden"
       :style="{ left: `${msgMenu.x}px`, top: `${msgMenu.y}px` }"
     >
       <button
         type="button"
         @click="startReplyMessage(msgMenu.msg)"
-        class="w-full px-3 py-2 text-left flex items-center gap-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]"
       >
-        <Reply class="w-3.5 h-3.5 text-gray-400" />
+        <Reply class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
         <span>{{ t('chat.reply') }}</span>
       </button>
       <button
         v-if="msgMenu.msg.is_outgoing && msgMenu.msg.text"
         type="button"
         @click="startEditMessage(msgMenu.msg)"
-        class="w-full px-3 py-2 text-left flex items-center gap-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]"
       >
         <Pencil class="w-3.5 h-3.5 text-amber-500" />
         <span>{{ t('chat.edit') }}</span>
@@ -2570,17 +2669,17 @@ onUnmounted(() => {
         v-if="msgMenu.msg.text"
         type="button"
         @click="copyMessageText(msgMenu.msg)"
-        class="w-full px-3 py-2 text-left flex items-center gap-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]"
       >
-        <Copy class="w-3.5 h-3.5 text-gray-400" />
+        <Copy class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
         <span>{{ t('chat.copy') }}</span>
       </button>
       <button
         type="button"
         @click="openForwardModal(msgMenu.msg)"
-        class="w-full px-3 py-2 text-left flex items-center gap-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]"
       >
-        <Forward class="w-3.5 h-3.5 text-gray-400" />
+        <Forward class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
         <span>{{ locale === 'zh' ? '转发' : 'Forward' }}</span>
       </button>
       <button
@@ -2591,11 +2690,11 @@ onUnmounted(() => {
         <Workflow class="w-3.5 h-3.5" />
         <span>{{ locale === 'zh' ? '以此消息建任务' : 'Create Task' }}</span>
       </button>
-      <div class="my-1 border-t border-gray-100 dark:border-gray-800"></div>
+      <div class="my-1 border-t border-[var(--tg-border)]"></div>
       <button
         type="button"
         @click="handleDeleteMessage(msgMenu.msg)"
-        class="w-full px-3 py-2 text-left flex items-center gap-2 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
       >
         <Trash2 class="w-3.5 h-3.5" />
         <span>{{ t('chat.delete') }}</span>
@@ -2606,13 +2705,13 @@ onUnmounted(() => {
     <div
       v-if="dialogMenu"
       @click.stop
-      class="fixed z-[120] w-44 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-xl py-1 text-xs"
+      class="fixed z-[120] w-44 rounded-xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl py-1 text-xs overflow-hidden"
       :style="{ left: `${dialogMenu.x}px`, top: `${dialogMenu.y}px` }"
     >
       <button
         type="button"
         @click="handleMarkDialogRead(dialogMenu.dialog, true)"
-        class="w-full px-3 py-2 text-left flex items-center gap-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]"
       >
         <MailOpen class="w-3.5 h-3.5 text-emerald-500" />
         <span>{{ t('chat.markRead') }}</span>
@@ -2620,44 +2719,44 @@ onUnmounted(() => {
       <button
         type="button"
         @click="handleMarkDialogRead(dialogMenu.dialog, false)"
-        class="w-full px-3 py-2 text-left flex items-center gap-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]"
       >
-        <Mail class="w-3.5 h-3.5 text-gray-400" />
+        <Mail class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
         <span>{{ t('chat.markUnread') }}</span>
       </button>
       <button
         type="button"
         @click="handleTogglePinDialog(dialogMenu.dialog)"
-        class="w-full px-3 py-2 text-left flex items-center gap-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]"
       >
-        <Pin class="w-3.5 h-3.5 text-gray-400" />
+        <Pin class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
         <span>{{ dialogMenu.dialog.is_pinned ? (locale === 'zh' ? '取消置顶' : 'Unpin') : (locale === 'zh' ? '置顶对话' : 'Pin') }}</span>
       </button>
       <button
         type="button"
         @click="handleToggleMuteDialog(dialogMenu.dialog)"
-        class="w-full px-3 py-2 text-left flex items-center gap-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]"
       >
-        <Bell v-if="mutedChatIds[dialogMenu.dialog.chat_id]" class="w-3.5 h-3.5 text-gray-400" />
-        <BellOff v-else class="w-3.5 h-3.5 text-gray-400" />
+        <Bell v-if="mutedChatIds[dialogMenu.dialog.chat_id]" class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
+        <BellOff v-else class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
         <span>{{ mutedChatIds[dialogMenu.dialog.chat_id] ? (locale === 'zh' ? '取消静音' : 'Unmute') : (locale === 'zh' ? '静音通知' : 'Mute') }}</span>
       </button>
-      <div class="my-1 border-t border-gray-100 dark:border-gray-800"></div>
+      <div class="my-1 border-t border-[var(--tg-border)]"></div>
       <button
         type="button"
         @click="handleToggleArchiveDialog(dialogMenu.dialog)"
-        class="w-full px-3 py-2 text-left flex items-center gap-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+        class="w-full px-3 py-2 text-left flex items-center gap-2 text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]"
       >
-        <ArchiveRestore v-if="dialogMenu.dialog.is_archived || activeTab === 'archived'" class="w-3.5 h-3.5 text-gray-500" />
-        <Archive v-else class="w-3.5 h-3.5 text-gray-500" />
+        <ArchiveRestore v-if="dialogMenu.dialog.is_archived || activeTab === 'archived'" class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
+        <Archive v-else class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
         <span>{{ dialogMenu.dialog.is_archived || activeTab === 'archived' ? t('chat.unarchiveChat') : t('chat.archiveChat') }}</span>
       </button>
     </div>
 
     <!-- Forward Message Modal -->
     <Modal :isOpen="showForwardModal" @close="showForwardModal = false" :title="locale === 'zh' ? '转发消息至' : 'Forward Message To'">
-      <div class="space-y-2 max-h-72 overflow-y-auto divide-y divide-gray-100 dark:divide-gray-800">
-        <div v-if="currentDialogs.length === 0" class="py-6 text-center text-xs text-gray-400">
+      <div class="space-y-1 max-h-72 overflow-y-auto divide-y divide-[var(--tg-border)]">
+        <div v-if="currentDialogs.length === 0" class="py-6 text-center text-xs text-[var(--tg-muted)]">
           {{ locale === 'zh' ? '当前列表无可选会话' : 'No loaded dialogs' }}
         </div>
         <button
@@ -2666,10 +2765,10 @@ onUnmounted(() => {
           type="button"
           :disabled="forwardingLoading"
           @click="handleForwardTo(d.chat_id)"
-          class="w-full px-2.5 py-2 text-left flex items-center justify-between gap-2 text-xs hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors disabled:opacity-50"
+          class="w-full px-3 py-2 rounded-xl text-left flex items-center justify-between gap-2 text-xs hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-50"
         >
-          <span class="font-medium text-gray-900 dark:text-gray-100 truncate">{{ d.title }}</span>
-          <span class="text-[10px] font-mono text-gray-400 shrink-0">{{ d.username ? `@${d.username}` : d.chat_id }}</span>
+          <span class="font-medium text-[var(--tg-text)] truncate">{{ d.title }}</span>
+          <span class="text-[10px] font-mono text-[var(--tg-muted)] shrink-0">{{ d.username ? `@${d.username}` : d.chat_id }}</span>
         </button>
       </div>
     </Modal>
@@ -2681,24 +2780,24 @@ onUnmounted(() => {
       :title="`${locale === 'zh' ? '远程消息搜索' : 'Search Results'}: ${searchQuery}`"
     >
       <div v-if="searchingRemote" class="flex items-center justify-center py-10">
-        <Loader2 class="w-5 h-5 animate-spin text-gray-400" />
+        <Loader2 class="w-5 h-5 animate-spin text-[var(--tg-muted)]" />
       </div>
-      <div v-else-if="remoteSearchResults.length === 0" class="py-8 text-center text-xs text-gray-400">
+      <div v-else-if="remoteSearchResults.length === 0" class="py-8 text-center text-xs text-[var(--tg-muted)]">
         {{ locale === 'zh' ? '未搜索到匹配消息' : 'No matching messages found' }}
       </div>
-      <div v-else class="space-y-1 max-h-80 overflow-y-auto divide-y divide-gray-100 dark:divide-gray-800">
+      <div v-else class="space-y-1 max-h-80 overflow-y-auto divide-y divide-[var(--tg-border)]">
         <button
           v-for="item in remoteSearchResults"
           :key="`sr_${item.chat_id}_${item.id}`"
           type="button"
           @click="jumpToSearchResult(item)"
-          class="w-full px-2.5 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors space-y-0.5"
+          class="w-full px-3 py-2 rounded-xl text-left hover:bg-[var(--tg-subtle)] transition-colors space-y-0.5"
         >
           <div class="flex items-center justify-between gap-2">
-            <span class="text-xs font-medium text-gray-900 dark:text-gray-100 truncate">{{ item.chat_title || item.sender_name || item.chat_id }}</span>
-            <span class="text-[10px] font-mono text-gray-400 shrink-0">{{ formatTime(item.date) }}</span>
+            <span class="text-xs font-medium text-[var(--tg-text)] truncate">{{ item.chat_title || item.sender_name || item.chat_id }}</span>
+            <span class="text-[10px] font-mono text-[var(--tg-muted)] shrink-0">{{ formatTime(item.date) }}</span>
           </div>
-          <div class="text-xs text-gray-600 dark:text-gray-400 truncate">{{ item.text || `[${item.media_type}]` }}</div>
+          <div class="text-xs text-[var(--tg-muted)] truncate">{{ item.text || `[${item.media_type}]` }}</div>
         </button>
       </div>
     </Modal>
