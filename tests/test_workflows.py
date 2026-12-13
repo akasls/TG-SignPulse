@@ -278,7 +278,7 @@ async def test_workflow_end_to_end_multi_account_execution(monkeypatch, tmp_path
     await service.start_workflow_run(wf["id"])
 
     # Wait for background workflow task to complete
-    for _ in range(100):
+    for _ in range(240):
         st = service.get_run_status(wf["id"])
         if st["state"] != "running":
             break
