@@ -37,11 +37,13 @@ import {
   ArrowRightLeft,
   MessageSquare,
   Globe,
+  Blocks,
 } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
 import MultiSelect from '../MultiSelect.vue'
 import ChatPickerModal from './ChatPickerModal.vue'
 import TargetChatDrawer from './TargetChatDrawer.vue'
+import MacrosLibraryModal from './MacrosLibraryModal.vue'
 import { useAutomationHandoffStore } from '../../stores/automationHandoff'
 import {
   createWorkflow,
@@ -54,6 +56,7 @@ import {
   type WorkflowEdge,
   type WorkflowInspectTargetResult,
   type WorkflowItem,
+  type WorkflowMacroItem,
   type WorkflowMonitorConfig,
   type WorkflowStep,
   type WorkflowStepType,
@@ -188,6 +191,47 @@ const handleOpenFullChatFromDrawer = (payload: { target: string; account?: strin
     handoffStore.openTargetInWebChat(payload.target, payload.account)
   }
   router.push('/chat')
+}
+
+const showMacrosModal = ref(false)
+
+const handleInsertMacro = (macro: WorkflowMacroItem) => {
+  const macroSteps = macro.steps || []
+  if (!macroSteps.length) return
+  pushUndoSnapshot()
+  let prevId = orderedNodes.value.length > 0 ? orderedNodes.value[orderedNodes.value.length - 1].id : 'trigger'
+  let lastCreatedId = ''
+  const baseOffset = nodes.value.length
+
+  macroSteps.forEach((rawStep, idx) => {
+    const stepId = makeId()
+    const created: WorkflowStep = {
+      ...rawStep,
+      id: stepId,
+      enabled: rawStep.enabled !== false,
+      delay_after: rawStep.delay_after || '',
+      retry_count: rawStep.retry_count ?? 0,
+      on_error: rawStep.on_error || 'stop',
+      x: 40 + (baseOffset + idx + 1) * COL_GAP,
+      y: 140,
+    }
+    nodes.value.push(created)
+    edges.value.push({ id: `e_${prevId}_${stepId}`, source: prevId, target: stepId })
+    prevId = stepId
+    lastCreatedId = stepId
+  })
+
+  if (lastCreatedId) {
+    selectedNodeId.value = lastCreatedId
+  }
+  isDirty.value = true
+  autoLayout()
+  requestAnimationFrame(fitView)
+  toast.success(
+    locale.value === 'zh'
+      ? `已追加动作宏「${macro.name}」（+${macroSteps.length} 步）`
+      : `Appended macro "${macro.name}" (+${macroSteps.length} steps)`
+  )
 }
 
 const applyGeneratedDraftToCanvas = (draft: WorkflowItem, summary?: string) => {
@@ -1935,6 +1979,16 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         >
           <Undo2 class="w-3.5 h-3.5" />
           <span class="hidden lg:inline">{{ locale === 'zh' ? '撤销' : 'Undo' }}</span>
+        </button>
+
+        <button
+          type="button"
+          @click="showMacrosModal = true"
+          class="inline-flex items-center gap-1 h-8 sm:h-9 px-2.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
+          :title="locale === 'zh' ? '插入或保存可复用动作宏（节点组）' : 'Insert or save reusable action macros'"
+        >
+          <Blocks class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7]" />
+          <span class="hidden sm:inline">{{ locale === 'zh' ? '动作宏' : 'Macros' }}</span>
         </button>
 
         <button
@@ -4019,6 +4073,15 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
       :title="chatPicker.title"
       @close="chatPicker.isOpen = false"
       @select="handleChatPicked"
+    />
+
+    <!-- Reusable Action Macros Plugin Modal -->
+    <MacrosLibraryModal
+      :isOpen="showMacrosModal"
+      :currentSteps="orderedNodes"
+      :currentCategory="category"
+      @close="showMacrosModal = false"
+      @insert-macro="handleInsertMacro"
     />
 
     <!-- Live Bot Chat Side Drawer (WebChat ↔ Canvas Orchestration) -->

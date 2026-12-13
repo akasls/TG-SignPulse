@@ -2697,3 +2697,56 @@ async def test_accounts_batch_proxy_and_diagnostics_matrix(tmp_path, monkeypatch
     )
     assert r_clr.status_code == 200
     assert client.get("/api/accounts/diagnostics", headers=headers).json()["diag_b"]["has_proxy"] is False
+
+
+@pytest.mark.asyncio
+async def test_workflow_action_macros_crud_and_builtin_protection(tmp_path, monkeypatch):
+    from backend.services import workflows as wf_mod
+
+    wf_service = WorkflowService(ai_tools_factory=lambda: None)
+    wf_dir = tmp_path / "wf_macros"
+    wf_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: wf_dir)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    client, headers = _FakeAuthFixture.build_client()
+
+    # 1. Built-in macros returned by default
+    r_init = client.get("/api/workflows/macros", headers=headers)
+    assert r_init.status_code == 200
+    builtins = r_init.json()
+    assert len(builtins) >= 4
+    assert all(m["builtin"] is True for m in builtins)
+
+    # 2. Cannot delete built-in macro
+    r_prot = client.delete(f"/api/workflows/macros/{builtins[0]['id']}", headers=headers)
+    assert r_prot.status_code == 400
+
+    # 3. Create custom macro with validated/normalized steps
+    r_add = client.post(
+        "/api/workflows/macros",
+        json={
+            "name": "我的签到套餐",
+            "description": "点按钮并提取积分",
+            "category": "scheduled",
+            "steps": [
+                {"type": "click_button", "button_text": "每日签到"},
+                {"type": "check_result", "success_keywords": "成功", "extract_regex": r"(\d+)", "save_as": "score"},
+            ],
+        },
+        headers=headers,
+    )
+    assert r_add.status_code == 201
+    created = r_add.json()
+    assert created["builtin"] is False
+    assert created["name"] == "我的签到套餐"
+    assert len(created["steps"]) == 2
+
+    # 4. Persisted in list
+    r_list = client.get("/api/workflows/macros", headers=headers)
+    assert any(m["id"] == created["id"] for m in r_list.json())
+
+    # 5. Delete custom macro cleanly
+    r_del = client.delete(f"/api/workflows/macros/{created['id']}", headers=headers)
+    assert r_del.status_code == 200
+    assert all(m["id"] != created["id"] for m in client.get("/api/workflows/macros", headers=headers).json())

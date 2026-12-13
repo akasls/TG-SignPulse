@@ -154,6 +154,13 @@ class StaggerSchedulesRequest(BaseModel):
     gap_minutes: int = Field(5, ge=2, le=60)
 
 
+class CreateMacroRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
+    description: str = Field("", max_length=200)
+    category: str = Field("workflow")
+    steps: List[Dict[str, Any]] = Field(..., min_length=1, max_length=20)
+
+
 @router.get("")
 def list_workflows(current_user=Depends(get_current_user)):
     return get_workflow_service().list_workflows()
@@ -267,6 +274,44 @@ async def ai_generate_workflow(
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/macros")
+def list_workflow_macros(current_user=Depends(get_current_user)):
+    del current_user
+    return get_workflow_service().list_macros()
+
+
+@router.post("/macros", status_code=status.HTTP_201_CREATED)
+def create_workflow_macro(
+    payload: CreateMacroRequest,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    try:
+        return get_workflow_service().create_macro(
+            name=payload.name,
+            description=payload.description,
+            category=payload.category,
+            steps=payload.steps,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.delete("/macros/{macro_id}")
+def delete_workflow_macro(
+    macro_id: str,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    try:
+        ok = get_workflow_service().delete_macro(macro_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="动作宏不存在")
+        return {"ok": True, "id": macro_id}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/schedule-overview")

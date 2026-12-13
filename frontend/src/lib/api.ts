@@ -1594,6 +1594,44 @@ export const staggerWorkflowSchedules = (token: string, gapMinutes: number = 5) 
     token
   );
 
+export interface WorkflowMacroItem {
+  id: string;
+  name: string;
+  description: string;
+  category: WorkflowCategory | string;
+  builtin: boolean;
+  steps: WorkflowStep[];
+  created_at?: string;
+}
+
+export const listWorkflowMacros = (token: string) =>
+  request<WorkflowMacroItem[]>("/workflows/macros", {}, token);
+
+export const createWorkflowMacro = (
+  token: string,
+  payload: {
+    name: string;
+    description?: string;
+    category?: WorkflowCategory | string;
+    steps: WorkflowStep[];
+  }
+) =>
+  request<WorkflowMacroItem>(
+    "/workflows/macros",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+
+export const deleteWorkflowMacro = (token: string, macroId: string) =>
+  request<{ ok: boolean; id: string }>(
+    `/workflows/macros/${encodeURIComponent(macroId)}`,
+    { method: "DELETE" },
+    token
+  );
+
 export interface AIGenerateWorkflowResult {
   draft: WorkflowItem;
   mode: "ai" | "local" | string;

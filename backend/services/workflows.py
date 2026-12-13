@@ -1794,6 +1794,167 @@ class WorkflowService:
             "changes": changes,
         }
 
+    # ============ 可复用动作宏 / 节点组插件 (Action Macros) ============
+
+    @staticmethod
+    def _builtin_macros() -> List[Dict[str, Any]]:
+        return [
+            {
+                "id": "builtin_checkin_points",
+                "name": "标准签到 + 积分提取",
+                "description": "点击签到按钮并校验回复关键词，自动正则提取积分记入账本",
+                "category": "scheduled",
+                "builtin": True,
+                "steps": [
+                    {"type": "click_button", "button_text": "签到", "wait_timeout": 15, "optional": False},
+                    {
+                        "type": "check_result",
+                        "success_keywords": "签到成功, 已签到, 获得",
+                        "failure_keywords": "失败, 错误",
+                        "extract_regex": r"(\d+(?:\.\d+)?)\s*(?:积分|分|币|GB|MB)",
+                        "save_as": "pts",
+                        "wait_timeout": 8,
+                    },
+                ],
+            },
+            {
+                "id": "builtin_join_verify_checkin",
+                "name": "自动加群过验证 + 回归签到",
+                "description": "自动识别机器人要求加入的频道/群组，完成验证后点击签到",
+                "category": "workflow",
+                "builtin": True,
+                "steps": [
+                    {"type": "auto_join_required", "auto_verify_group": True, "resend_start_after_join": True, "use_ai_verify": True},
+                    {"type": "click_button", "button_text": "签到", "wait_timeout": 15, "optional": False},
+                    {"type": "check_result", "success_keywords": "成功, 已签到", "failure_keywords": "失败", "wait_timeout": 8},
+                ],
+            },
+            {
+                "id": "builtin_monitor_forward_notify",
+                "name": "监控命中转发 + 推送通知",
+                "description": "将监控命中的消息转发至收藏夹 (me) 并立即推送系统告警",
+                "category": "monitor",
+                "builtin": True,
+                "steps": [
+                    {"type": "forward_message", "target_chat": "me", "mode": "forward"},
+                    {
+                        "type": "push_notify",
+                        "channel": "default",
+                        "title": "TG-SignPulse 关键词命中",
+                        "body": "关键词「{keyword}」\n来源：{chat_title}\n内容：{text}",
+                        "include_url": True,
+                    },
+                ],
+            },
+            {
+                "id": "builtin_webhook_report",
+                "name": "提取结果 + Webhook 上报",
+                "description": "从回复中提取关键数值并通过安全 HTTP POST 上报到外部接口",
+                "category": "workflow",
+                "builtin": True,
+                "steps": [
+                    {
+                        "type": "check_result",
+                        "success_keywords": "成功, 积分, 余额",
+                        "extract_regex": r"(\d+(?:\.\d+)?)",
+                        "save_as": "metric",
+                        "wait_timeout": 8,
+                    },
+                    {
+                        "type": "http_request",
+                        "method": "POST",
+                        "url": "https://example.com/webhook",
+                        "body": '{"account": "{account}", "metric": "{metric}"}',
+                        "timeout": 10,
+                        "expect_status": "2xx",
+                    },
+                ],
+            },
+        ]
+
+    def _macros_file(self) -> Path:
+        return self._workflows_dir() / "macros.json"
+
+    def _load_custom_macros_unlocked(self) -> List[Dict[str, Any]]:
+        path = self._macros_file()
+        if not path.exists():
+            return []
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, list):
+                return [item for item in raw if isinstance(item, dict)]
+            if isinstance(raw, dict) and isinstance(raw.get("macros"), list):
+                return [item for item in raw["macros"] if isinstance(item, dict)]
+        except Exception:
+            pass
+        return []
+
+    def list_macros(self) -> List[Dict[str, Any]]:
+        with _WORKFLOW_STORE_LOCK:
+            custom = self._load_custom_macros_unlocked()
+        return [*custom, *self._builtin_macros()]
+
+    def create_macro(
+        self,
+        *,
+        name: str,
+        description: str = "",
+        category: str = "workflow",
+        steps: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        clean_name = str(name or "").strip()[:60]
+        if not clean_name:
+            raise ValueError("动作宏名称不能为空")
+        if not isinstance(steps, list) or not steps:
+            raise ValueError("动作宏至少需要包含 1 个步骤节点")
+        if len(steps) > 20:
+            raise ValueError("单个动作宏最多包含 20 个节点")
+
+        normalized_steps: List[Dict[str, Any]] = []
+        for step in steps:
+            ns = normalize_step(step)
+            ns.pop("id", None)
+            ns.pop("x", None)
+            ns.pop("y", None)
+            normalized_steps.append(ns)
+
+        cat = str(category or "workflow").strip().lower()
+        if cat not in ("scheduled", "monitor", "workflow"):
+            cat = "workflow"
+
+        macro = {
+            "id": f"macro_{uuid.uuid4().hex[:10]}",
+            "name": clean_name,
+            "description": str(description or "").strip()[:200],
+            "category": cat,
+            "builtin": False,
+            "steps": normalized_steps,
+            "created_at": utc_now_iso(),
+        }
+
+        with _WORKFLOW_STORE_LOCK:
+            custom = self._load_custom_macros_unlocked()
+            if len(custom) >= 50:
+                raise ValueError("自定义动作宏已达上限 (50)，请先清理不用的宏")
+            custom.insert(0, macro)
+            self._workflows_dir().mkdir(parents=True, exist_ok=True)
+            atomic_write_json(self._macros_file(), {"macros": custom}, indent=2)
+
+        return macro
+
+    def delete_macro(self, macro_id: str) -> bool:
+        sid = validate_storage_name(macro_id, field_name="macro_id")
+        if sid.startswith("builtin_"):
+            raise ValueError("内置动作宏不可删除")
+        with _WORKFLOW_STORE_LOCK:
+            custom = self._load_custom_macros_unlocked()
+            next_list = [m for m in custom if str(m.get("id") or "") != sid]
+            if len(next_list) == len(custom):
+                return False
+            atomic_write_json(self._macros_file(), {"macros": next_list}, indent=2)
+        return True
+
     async def inspect_target_messages(
         self,
         *,
