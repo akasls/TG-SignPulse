@@ -17,6 +17,10 @@ import {
   Trash2,
   CornerDownLeft,
   X,
+  CalendarClock,
+  Upload,
+  Coins,
+  Keyboard,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -35,6 +39,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'open'): void
+  (e: 'open-shortcuts'): void
 }>()
 
 const router = useRouter()
@@ -47,7 +52,6 @@ const activeIndex = ref(0)
 const inputRef = ref<HTMLInputElement | null>(null)
 const workflows = ref<WorkflowItem[]>([])
 const accounts = ref<string[]>([])
-const loadedOnce = ref(false)
 
 interface PaletteItem {
   id: string
@@ -68,7 +72,6 @@ const loadDynamicItems = async () => {
     ])
     workflows.value = Array.isArray(wfRes) ? wfRes : []
     accounts.value = (accRes.accounts || []).map((a) => a.name)
-    loadedOnce.value = true
   } catch {}
 }
 
@@ -98,6 +101,46 @@ const allItems = computed<PaletteItem[]>(() => {
       icon: Layers,
       run: () => {
         router.push({ path: '/tasks', query: { action: 'templates' } })
+      },
+    },
+    {
+      id: 'act_schedule',
+      group: actGroup,
+      title: zh ? '24h 排程时间轴与智能错峰' : '24h Schedule Timeline & Smart Stagger',
+      subtitle: zh ? '可视化排查扎堆定时任务并一键错峰防风控' : 'Inspect hourly bursts & auto-stagger',
+      icon: CalendarClock,
+      run: () => {
+        router.push({ path: '/tasks', query: { action: 'schedule' } })
+      },
+    },
+    {
+      id: 'act_import',
+      group: actGroup,
+      title: zh ? '批量导入工作流 JSON' : 'Import Workflows JSON',
+      subtitle: zh ? '支持单条或批量导出包导入与冲突处理' : 'Import single or batch workflow JSON',
+      icon: Upload,
+      run: () => {
+        router.push({ path: '/tasks', query: { action: 'import' } })
+      },
+    },
+    {
+      id: 'act_ledger',
+      group: actGroup,
+      title: zh ? '查看积分与收益账本' : 'Open Points & Streak Ledger',
+      subtitle: zh ? '按账号/任务统计连签天数、积分趋势与 CSV 导出' : 'Track streaks, points & export CSV',
+      icon: Coins,
+      run: () => {
+        router.push({ path: '/logs', query: { tab: 'ledger' } })
+      },
+    },
+    {
+      id: 'act_shortcuts',
+      group: actGroup,
+      title: zh ? '查看键盘快捷键指南 (?)' : 'Keyboard Shortcuts Cheat Sheet (?)',
+      subtitle: zh ? '全局、工作流画布与网页聊天效率快捷键' : 'Global, Canvas & WebChat shortcuts',
+      icon: Keyboard,
+      run: () => {
+        emit('open-shortcuts')
       },
     },
     {
@@ -242,6 +285,7 @@ watch(
       loadDynamicItems()
       await nextTick()
       inputRef.value?.focus()
+      requestAnimationFrame(() => inputRef.value?.focus())
     }
   }
 )

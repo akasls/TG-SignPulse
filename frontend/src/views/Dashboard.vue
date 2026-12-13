@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { AlertTriangle, BarChart3, CalendarClock, Cpu, Layers, MessageSquare, Radio, RefreshCw, Sparkles, Trash2, Users } from 'lucide-vue-next'
+import { AlertTriangle, BarChart3, CalendarClock, Cpu, Layers, MessageSquare, Radio, RefreshCw, Sparkles, Stethoscope, Trash2, Users } from 'lucide-vue-next'
 import {
   listAccounts,
   listSignTasks,
@@ -38,6 +38,7 @@ const stats = ref([
 const logs = ref<any[]>([])
 const dailyStats = ref<DailyLogStatItem[]>([])
 const expiredAccounts = ref<string[]>([])
+const failedWorkflows = ref<WorkflowItem[]>([])
 const upcomingWorkflows = ref<WorkflowItem[]>([])
 const runtimeStatus = ref<RuntimeStatus | null>(null)
 const pageLoading = ref(true)
@@ -112,6 +113,14 @@ const loadDashboardData = async () => {
   }
 
   const wfList = Array.isArray(workflowsRes) ? workflowsRes : []
+  failedWorkflows.value = wfList
+    .filter((w) => {
+      const lr = w.last_run
+      if (!lr) return false
+      if (lr.state === 'running' || lr.state === 'cancelled') return false
+      return (lr.failed_count || 0) > 0 || lr.success === false
+    })
+    .slice(0, 4)
   upcomingWorkflows.value = wfList
     .filter((w) => w.enabled !== false && Boolean(w.next_run_at))
     .sort((a, b) => String(a.next_run_at || '').localeCompare(String(b.next_run_at || '')))
@@ -204,6 +213,41 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
           class="px-3 py-1.5 rounded-xl text-xs font-medium bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition-colors"
         >
           {{ locale === 'zh' ? '前往重新登录' : 'Fix in Accounts' }}
+        </button>
+      </div>
+
+      <!-- Failed Workflows Quick Triage Banner -->
+      <div
+        v-if="failedWorkflows.length > 0"
+        class="p-3.5 rounded-2xl bg-[var(--tg-surface)] border border-amber-500/35 flex flex-wrap items-center justify-between gap-3"
+      >
+        <div class="flex flex-wrap items-center gap-2 text-xs text-amber-700 dark:text-amber-300 min-w-0">
+          <Stethoscope class="w-4 h-4 shrink-0 text-amber-500" />
+          <span class="font-medium">
+            {{
+              locale === 'zh'
+                ? `最近有 ${failedWorkflows.length} 条任务执行异常：`
+                : `${failedWorkflows.length} workflow(s) reported recent failures:`
+            }}
+          </span>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              v-for="wf in failedWorkflows"
+              :key="wf.id"
+              type="button"
+              @click="router.push({ path: '/tasks', query: { wf: wf.id, tab: 'logs' } })"
+              class="px-2 py-0.5 rounded-full text-[11px] bg-amber-500/12 text-amber-700 dark:text-amber-300 border border-amber-500/25 hover:bg-amber-500/20 transition-colors"
+            >
+              {{ wf.name }}
+            </button>
+          </div>
+        </div>
+        <button
+          type="button"
+          @click="router.push({ path: '/tasks', query: { wf: failedWorkflows[0].id, tab: 'logs' } })"
+          class="px-3 py-1.5 rounded-xl text-xs font-medium bg-amber-500/12 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 transition-colors shrink-0"
+        >
+          {{ locale === 'zh' ? '前往智能排障 →' : 'Open Triage →' }}
         </button>
       </div>
 

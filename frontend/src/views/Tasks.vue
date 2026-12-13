@@ -891,6 +891,11 @@ const applyRouteShortcuts = () => {
     selectedWorkflowId.value = wfParam
     mobileDetailOpen.value = true
   }
+  const tabParam = route.query.tab as string | undefined
+  if (tabParam === 'logs' || tabParam === 'overview') {
+    detailTab.value = tabParam
+    router.replace({ path: '/tasks', query: { ...route.query, tab: undefined } })
+  }
   const act = route.query.action as string | undefined
   if (act === 'ai') {
     openAiGenerator()
@@ -900,6 +905,9 @@ const applyRouteShortcuts = () => {
     router.replace({ path: '/tasks', query: { ...route.query, action: undefined } })
   } else if (act === 'schedule') {
     showScheduleModal.value = true
+    router.replace({ path: '/tasks', query: { ...route.query, action: undefined } })
+  } else if (act === 'import') {
+    showImportModal.value = true
     router.replace({ path: '/tasks', query: { ...route.query, action: undefined } })
   }
 }
@@ -923,7 +931,7 @@ onMounted(async () => {
 })
 
 watch(
-  () => [route.query.wf, route.query.action],
+  () => [route.query.wf, route.query.action, route.query.tab],
   () => {
     applyRouteShortcuts()
   }

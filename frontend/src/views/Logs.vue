@@ -314,7 +314,22 @@ watch([filterTask, filterAccount, filterDate, filterStatus], () => {
   loadLogs()
 })
 
+const applyTabQuery = () => {
+  const qTab = route.query.tab as string | undefined
+  if (qTab === 'tasks' || qTab === 'ledger' || qTab === 'login') {
+    activeTab.value = qTab
+  }
+}
+
+watch(
+  () => route.query.tab,
+  () => {
+    applyTabQuery()
+  }
+)
+
 onMounted(() => {
+  applyTabQuery()
   const queryAccount = route.query.account as string | undefined
   if (queryAccount) {
     filterAccount.value = queryAccount

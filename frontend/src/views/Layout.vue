@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   LayoutDashboard,
@@ -16,12 +16,14 @@ import {
   Menu,
   Cpu,
   Search,
+  Keyboard,
 } from 'lucide-vue-next'
 import { useTheme } from '../composables/useTheme'
 import { useI18n } from '../composables/useI18n'
 import { getRuntimeStatus } from '../lib/api'
 import BrandLogo from '../components/BrandLogo.vue'
 import CommandPalette from '../components/CommandPalette.vue'
+import ShortcutsHelpModal from '../components/ShortcutsHelpModal.vue'
 import UserProfileModal from '../components/settings/UserProfileModal.vue'
 
 const route = useRoute()
@@ -30,6 +32,7 @@ const { toggleLanguage, t, locale } = useI18n()
 const isMobileMenuOpen = ref(false)
 const showProfileModal = ref(false)
 const showCommandPalette = ref(false)
+const showShortcutsModal = ref(false)
 const rssMb = ref<number | null>(null)
 
 const navigation = [
@@ -57,13 +60,31 @@ const handleNavClick = () => {
   isMobileMenuOpen.value = false
 }
 
+const handleGlobalShortcutKey = (e: KeyboardEvent) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return
+  if (e.key !== '?') return
+  const target = e.target as HTMLElement | null
+  const tag = target?.tagName?.toLowerCase() || ''
+  if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+    return
+  }
+  if (showCommandPalette.value) return
+  e.preventDefault()
+  showShortcutsModal.value = !showShortcutsModal.value
+}
+
 onMounted(async () => {
+  window.addEventListener('keydown', handleGlobalShortcutKey)
   const token = localStorage.getItem('tg-signer-token') || ''
   if (!token) return
   try {
     const rt = await getRuntimeStatus(token)
     if (typeof rt?.rss_mb === 'number') rssMb.value = rt.rss_mb
   } catch {}
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleGlobalShortcutKey)
 })
 </script>
 
@@ -169,6 +190,15 @@ onMounted(async () => {
           </button>
           <button
             type="button"
+            @click="showShortcutsModal = true"
+            class="w-8 h-8 rounded-xl flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
+            :title="locale === 'zh' ? '键盘快捷键指南 (?)' : 'Keyboard Shortcuts (?)'"
+            :aria-label="locale === 'zh' ? '键盘快捷键指南' : 'Keyboard Shortcuts'"
+          >
+            <Keyboard class="w-4 h-4" />
+          </button>
+          <button
+            type="button"
             @click="openGithub"
             class="w-8 h-8 rounded-xl flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
             title="GitHub"
@@ -215,6 +245,11 @@ onMounted(async () => {
         :isOpen="showCommandPalette"
         @open="showCommandPalette = true"
         @close="showCommandPalette = false"
+        @open-shortcuts="showShortcutsModal = true"
+      />
+      <ShortcutsHelpModal
+        :isOpen="showShortcutsModal"
+        @close="showShortcutsModal = false"
       />
     </main>
   </div>
