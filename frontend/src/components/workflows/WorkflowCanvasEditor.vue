@@ -30,6 +30,7 @@ import {
   Bell,
   Reply,
   Undo2,
+  Redo2,
   ListChecks,
   Eye,
   Loader2,
@@ -129,6 +130,7 @@ const errorMsg = ref('')
 const isDirty = ref(false)
 const hydrating = ref(true)
 const undoStack = ref<Array<{ nodes: WorkflowStep[]; edges: WorkflowEdge[] }>>([])
+const redoStack = ref<Array<{ nodes: WorkflowStep[]; edges: WorkflowEdge[] }>>([])
 
 const chatPicker = ref<{
   isOpen: boolean
@@ -466,19 +468,41 @@ const pushUndoSnapshot = () => {
     edges: JSON.parse(JSON.stringify(edges.value)),
   }
   undoStack.value.push(snap)
-  if (undoStack.value.length > 20) undoStack.value.shift()
+  if (undoStack.value.length > 25) undoStack.value.shift()
+  redoStack.value = []
   isDirty.value = true
 }
 
 const handleUndo = () => {
   const prev = undoStack.value.pop()
   if (!prev) return
+  redoStack.value.push({
+    nodes: JSON.parse(JSON.stringify(nodes.value)),
+    edges: JSON.parse(JSON.stringify(edges.value)),
+  })
+  if (redoStack.value.length > 25) redoStack.value.shift()
   nodes.value = prev.nodes
   edges.value = prev.edges
   if (selectedNodeId.value && selectedNodeId.value !== 'trigger' && !nodes.value.some((n) => n.id === selectedNodeId.value)) {
     selectedNodeId.value = null
   }
   toast.info(locale.value === 'zh' ? '已撤销上一步操作' : 'Undone')
+}
+
+const handleRedo = () => {
+  const next = redoStack.value.pop()
+  if (!next) return
+  undoStack.value.push({
+    nodes: JSON.parse(JSON.stringify(nodes.value)),
+    edges: JSON.parse(JSON.stringify(edges.value)),
+  })
+  if (undoStack.value.length > 25) undoStack.value.shift()
+  nodes.value = next.nodes
+  edges.value = next.edges
+  if (selectedNodeId.value && selectedNodeId.value !== 'trigger' && !nodes.value.some((n) => n.id === selectedNodeId.value)) {
+    selectedNodeId.value = null
+  }
+  toast.info(locale.value === 'zh' ? '已重做操作' : 'Redone')
 }
 
 const openChatPicker = (
@@ -808,100 +832,103 @@ interface NodeMeta {
   hintEn: string
 }
 
+const NODE_ACCENT_BAR = 'bg-[#0088cc] dark:bg-[#5eb5f7]'
+const NODE_ICON_CLS = 'rounded-xl text-[#0088cc] dark:text-[#5eb5f7] bg-[var(--tg-subtle)] border border-[var(--tg-border)]'
+
 const allNodeMetas: NodeMeta[] = [
   {
     type: 'click_button',
     icon: MousePointerClick,
-    colorBar: 'bg-gray-900 dark:bg-gray-200',
-    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    colorBar: NODE_ACCENT_BAR,
+    iconClass: NODE_ICON_CLS,
     hintZh: '点击机器人内联按钮或回复菜单',
     hintEn: 'Click bot inline or menu button',
   },
   {
     type: 'send_message',
     icon: Send,
-    colorBar: 'bg-gray-900 dark:bg-gray-200',
-    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    colorBar: NODE_ACCENT_BAR,
+    iconClass: NODE_ICON_CLS,
     hintZh: '发送 /start、/checkin 或任意消息（支持变量）',
     hintEn: 'Send /start, /checkin or any text',
   },
   {
     type: 'forward_message',
     icon: Forward,
-    colorBar: 'bg-gray-900 dark:bg-gray-200',
-    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    colorBar: NODE_ACCENT_BAR,
+    iconClass: NODE_ICON_CLS,
     hintZh: '将命中消息或最新回复转发/复制到目标群、频道或 me 收藏夹',
     hintEn: 'Forward or copy message to target chat or Saved Messages (me)',
   },
   {
     type: 'push_notify',
     icon: Bell,
-    colorBar: 'bg-gray-900 dark:bg-gray-200',
-    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    colorBar: NODE_ACCENT_BAR,
+    iconClass: NODE_ICON_CLS,
     hintZh: '推送到 Telegram Bot / Bark / Webhook 通知中心',
     hintEn: 'Push alert via Telegram Bot, Bark, or Webhook',
   },
   {
     type: 'reply_message',
     icon: Reply,
-    colorBar: 'bg-gray-900 dark:bg-gray-200',
-    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    colorBar: NODE_ACCENT_BAR,
+    iconClass: NODE_ICON_CLS,
     hintZh: '在当前会话直接回复触发消息（支持抢口令/跟发变量）',
     hintEn: 'Quickly reply to triggered message in current chat',
   },
   {
     type: 'ai_reply',
     icon: Sparkles,
-    colorBar: 'bg-gray-900 dark:bg-gray-200',
-    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    colorBar: NODE_ACCENT_BAR,
+    iconClass: NODE_ICON_CLS,
     hintZh: '调用 AI 总结/提取信息或智能生成回复并转发/推送',
     hintEn: 'Process message with AI to reply, forward, or push',
   },
   {
     type: 'verify_group',
     icon: ShieldCheck,
-    colorBar: 'bg-gray-900 dark:bg-gray-200',
-    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    colorBar: NODE_ACCENT_BAR,
+    iconClass: NODE_ICON_CLS,
     hintZh: '自动过机器人签到验证及入群验证(AI/算术/按钮/小程序)',
     hintEn: 'Auto-solve bot check-in & group verification',
   },
   {
     type: 'join_chat',
     icon: UserPlus,
-    colorBar: 'bg-gray-900 dark:bg-gray-200',
-    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    colorBar: NODE_ACCENT_BAR,
+    iconClass: NODE_ICON_CLS,
     hintZh: '加指定或机器人要求的群/频道，精准点自己验证消息与小程序',
     hintEn: 'Join groups/channels & pass own verification',
   },
   {
     type: 'check_result',
     icon: CheckCircle2,
-    colorBar: 'bg-gray-900 dark:bg-gray-200',
-    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    colorBar: NODE_ACCENT_BAR,
+    iconClass: NODE_ICON_CLS,
     hintZh: '检查回复关键词判断任务成功还是失败，并可正则提取积分',
     hintEn: 'Verify reply keywords & extract values via regex',
   },
   {
     type: 'condition',
     icon: GitBranch,
-    colorBar: 'bg-gray-900 dark:bg-gray-200',
-    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    colorBar: NODE_ACCENT_BAR,
+    iconClass: NODE_ICON_CLS,
     hintZh: '按上一步回复关键词决定继续执行或跳过后续（如已签到直接结束）',
     hintEn: 'Continue or stop early based on reply/message keywords',
   },
   {
     type: 'switch_target',
     icon: ArrowRightLeft,
-    colorBar: 'bg-gray-900 dark:bg-gray-200',
-    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    colorBar: NODE_ACCENT_BAR,
+    iconClass: NODE_ICON_CLS,
     hintZh: '切换到另一个机器人、群组或频道，后续节点自动针对新目标执行',
     hintEn: 'Switch to another bot, group, or channel for subsequent steps',
   },
   {
     type: 'http_request',
     icon: Globe,
-    colorBar: 'bg-gray-900 dark:bg-gray-200',
-    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    colorBar: NODE_ACCENT_BAR,
+    iconClass: NODE_ICON_CLS,
     hintZh: '请求外部 HTTP/Webhook API（支持传递变量、解析 JSON 路径并传给后续节点）',
     hintEn: 'Call external HTTP/Webhook API and extract JSON/regex variables',
   },
@@ -919,24 +946,24 @@ const legacyNodeMeta: Record<string, NodeMeta> = {
   start_bot: {
     type: 'start_bot',
     icon: Bot,
-    colorBar: 'bg-gray-700 dark:bg-gray-400',
-    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    colorBar: NODE_ACCENT_BAR,
+    iconClass: NODE_ICON_CLS,
     hintZh: '启动机器人',
     hintEn: 'Open bot',
   },
   auto_join_required: {
     type: 'auto_join_required',
     icon: Sparkles,
-    colorBar: 'bg-gray-700 dark:bg-gray-400',
-    iconClass: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    colorBar: NODE_ACCENT_BAR,
+    iconClass: NODE_ICON_CLS,
     hintZh: '自动加群并验证',
     hintEn: 'Auto join required chats',
   },
   wait: {
     type: 'wait',
     icon: Clock,
-    colorBar: 'bg-gray-400',
-    iconClass: 'text-gray-600 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700',
+    colorBar: 'bg-[var(--tg-muted)]',
+    iconClass: NODE_ICON_CLS,
     hintZh: '等待延迟',
     hintEn: 'Wait seconds',
   },
@@ -1326,6 +1353,7 @@ const initCanvas = async () => {
     selectedNodeId.value = window.innerWidth >= 1024 ? 'trigger' : null
   }
   undoStack.value = []
+  redoStack.value = []
   inspectResult.value = null
   monitorTestResult.value = null
   await nextTick()
@@ -1337,7 +1365,22 @@ const initCanvas = async () => {
 const handleEditorKeydown = (e: KeyboardEvent) => {
   const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase()
   const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select'
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !isTyping) {
+  const mod = e.ctrlKey || e.metaKey
+  const key = e.key.toLowerCase()
+
+  if (mod && key === 's') {
+    e.preventDefault()
+    if (!saving.value) submit(false)
+    return
+  }
+  if (mod && (key === 'y' || (key === 'z' && e.shiftKey)) && !isTyping) {
+    if (redoStack.value.length > 0) {
+      e.preventDefault()
+      handleRedo()
+    }
+    return
+  }
+  if (mod && key === 'z' && !e.shiftKey && !isTyping) {
     if (undoStack.value.length > 0) {
       e.preventDefault()
       handleUndo()
@@ -1347,7 +1390,6 @@ const handleEditorKeydown = (e: KeyboardEvent) => {
   if ((e.key === 'Delete' || e.key === 'Backspace') && !isTyping) {
     if (selectedNodeId.value && selectedNodeId.value !== 'trigger') {
       e.preventDefault()
-      pushUndoSnapshot()
       deleteNode(selectedNodeId.value)
     }
   }
@@ -1969,17 +2011,29 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         />
       </div>
 
-      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
-        <button
-          v-if="undoStack.length > 0"
-          type="button"
-          @click="handleUndo"
-          class="inline-flex items-center gap-1 h-8 sm:h-9 px-2.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
-          :title="locale === 'zh' ? '撤销 (Ctrl+Z)' : 'Undo (Ctrl+Z)'"
-        >
-          <Undo2 class="w-3.5 h-3.5" />
-          <span class="hidden lg:inline">{{ locale === 'zh' ? '撤销' : 'Undo' }}</span>
-        </button>
+      <div class="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 shrink-0 ml-auto max-w-full">
+        <div v-if="undoStack.length > 0 || redoStack.length > 0" class="flex items-center gap-1">
+          <button
+            type="button"
+            @click="handleUndo"
+            :disabled="undoStack.length === 0"
+            class="inline-flex items-center gap-1 h-8 sm:h-9 px-2 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors disabled:opacity-35"
+            :title="locale === 'zh' ? '撤销 (Ctrl+Z)' : 'Undo (Ctrl+Z)'"
+            :aria-label="locale === 'zh' ? '撤销' : 'Undo'"
+          >
+            <Undo2 class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            @click="handleRedo"
+            :disabled="redoStack.length === 0"
+            class="inline-flex items-center gap-1 h-8 sm:h-9 px-2 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors disabled:opacity-35"
+            :title="locale === 'zh' ? '重做 (Ctrl+Y)' : 'Redo (Ctrl+Y)'"
+            :aria-label="locale === 'zh' ? '重做' : 'Redo'"
+          >
+            <Redo2 class="w-3.5 h-3.5" />
+          </button>
+        </div>
 
         <button
           type="button"
@@ -2087,18 +2141,18 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         <button
           type="button"
           @click="selectedNodeId = 'trigger'"
-          class="w-full max-w-md text-left bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border border-gray-800 dark:border-gray-200 p-3.5 shadow-xs flex items-center gap-3 transition-all"
-          :class="selectedNodeId === 'trigger' ? 'ring-2 ring-emerald-500' : ''"
+          class="w-full max-w-md text-left rounded-2xl bg-[#0088cc] dark:bg-[#2b5278] text-white border border-[#0077b5] dark:border-[#3c6d9c] p-3.5 shadow-sm flex items-center gap-3 transition-all"
+          :class="selectedNodeId === 'trigger' ? 'ring-2 ring-[#5eb5f7]' : ''"
         >
-          <div class="w-9 h-9 bg-emerald-500/20 text-emerald-400 dark:text-emerald-600 flex items-center justify-center shrink-0">
+          <div class="w-9 h-9 rounded-xl bg-white/15 text-white flex items-center justify-center shrink-0">
             <component :is="triggerIcon" class="w-4 h-4" />
           </div>
           <div class="min-w-0 flex-1">
             <div class="flex items-center justify-between gap-2">
               <span class="text-xs font-semibold truncate">{{ triggerTargetDisplay }}</span>
-              <span class="text-[10px] font-mono opacity-80 shrink-0">{{ triggerScheduleLabel }}</span>
+              <span class="text-[10px] font-mono opacity-85 shrink-0">{{ triggerScheduleLabel }}</span>
             </div>
-            <div class="text-[11px] opacity-75 font-mono truncate mt-0.5">
+            <div class="text-[11px] opacity-80 font-mono truncate mt-0.5">
               {{ triggerAccountSummary }}{{ autoStartTarget ? ' · /start' : '' }}
             </div>
           </div>
@@ -2108,31 +2162,31 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         <template v-for="(node, idx) in orderedNodes" :key="`m_${node.id}`">
           <!-- Vertical Wire + Insert (+) -->
           <div class="flex flex-col items-center my-0.5">
-            <div class="w-px h-3.5 bg-gray-300 dark:bg-gray-700"></div>
+            <div class="w-px h-3.5 bg-[var(--tg-border-strong)]"></div>
             <button
               type="button"
               @click="mobileInsertIndex = mobileInsertIndex === idx ? null : idx"
-              class="w-6 h-6 rounded-full bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-700 text-gray-500 hover:text-gray-900 dark:hover:text-white flex items-center justify-center shadow-xs"
+              class="w-6 h-6 rounded-full bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[#0088cc] hover:border-[#0088cc] flex items-center justify-center shadow-xs"
               :title="t('workflows.canvas.insertNode')"
             >
               <Plus class="w-3 h-3" />
             </button>
-            <div class="w-px h-3.5 bg-gray-300 dark:bg-gray-700"></div>
+            <div class="w-px h-3.5 bg-[var(--tg-border-strong)]"></div>
           </div>
 
           <!-- Inline Insert Picker for Mobile -->
           <div
             v-if="mobileInsertIndex === idx"
-            class="w-full max-w-md mb-2 p-2 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-md grid grid-cols-2 gap-1.5"
+            class="w-full max-w-md mb-2 p-2 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-lg grid grid-cols-2 gap-1.5"
           >
             <button
               v-for="item in nodePalette"
               :key="`mins_${idx}_${item.type}`"
               type="button"
               @click="mobileInsertAt(idx, item.type)"
-              class="flex items-center gap-1.5 px-2.5 py-2 text-xs text-gray-800 dark:text-gray-200 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 hover:border-gray-400"
+              class="flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[#0088cc]"
             >
-              <component :is="item.icon" class="w-3.5 h-3.5 shrink-0 text-gray-500" />
+              <component :is="item.icon" class="w-3.5 h-3.5 shrink-0 text-[#0088cc] dark:text-[#5eb5f7]" />
               <span class="truncate">{{ t(`workflows.step.${item.type}`) }}</span>
             </button>
           </div>
@@ -2141,13 +2195,13 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           <div class="w-full max-w-md">
             <div
               @click="selectedNodeId = node.id"
-              class="relative bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-3 pl-4 flex items-center gap-3 shadow-xs active:scale-[0.99] transition-all cursor-pointer"
+              class="relative rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] p-3 pl-4 flex items-center gap-3 shadow-xs active:scale-[0.99] transition-all cursor-pointer"
               :class="[
-                selectedNodeId === node.id ? 'ring-2 ring-gray-900 dark:ring-gray-100 border-transparent' : '',
+                selectedNodeId === node.id ? 'ring-2 ring-[#0088cc] dark:ring-[#5eb5f7] border-transparent' : '',
                 !node.enabled ? 'opacity-50' : '',
               ]"
             >
-              <div class="absolute left-0 top-0 bottom-0 w-1" :class="getMeta(node.type).colorBar"></div>
+              <div class="absolute left-0 top-2.5 bottom-2.5 w-1 rounded-r-full" :class="getMeta(node.type).colorBar"></div>
 
               <div class="w-9 h-9 flex items-center justify-center shrink-0" :class="getMeta(node.type).iconClass">
                 <component :is="getMeta(node.type).icon" class="w-4 h-4" />
@@ -2155,8 +2209,8 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-1.5">
-                  <span class="text-[10px] font-mono text-gray-400">#{{ idx + 1 }}</span>
-                  <span class="text-xs font-medium text-gray-900 dark:text-gray-100 truncate">
+                  <span class="text-[10px] font-mono text-[var(--tg-muted)]">#{{ idx + 1 }}</span>
+                  <span class="text-xs font-medium text-[var(--tg-text)] truncate">
                     {{ t(`workflows.step.${node.type}`) }}
                   </span>
                   <span
@@ -2165,7 +2219,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   ></span>
                   <span
                     v-if="nodeTargetBadge(node)"
-                    class="px-1 py-0 text-[9px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 truncate max-w-[90px]"
+                    class="px-1.5 py-0 rounded-md text-[9px] font-mono bg-[var(--tg-subtle)] text-[#0088cc] dark:text-[#5eb5f7] border border-[var(--tg-border)] truncate max-w-[90px]"
                     :title="effectiveTargetByNodeId[node.id]"
                   >
                     {{ nodeTargetBadge(node) }}
@@ -2173,7 +2227,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 </div>
                 <div
                   class="text-[11px] truncate mt-0.5 font-mono"
-                  :class="getNodeSummary(node).needsConfig ? 'text-amber-600 dark:text-amber-400' : 'text-gray-500'"
+                  :class="getNodeSummary(node).needsConfig ? 'text-amber-600 dark:text-amber-400' : 'text-[var(--tg-muted)]'"
                 >
                   {{ getNodeSummary(node).text }}
                 </div>
@@ -2185,7 +2239,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   type="button"
                   :disabled="idx === 0"
                   @click="moveStepOrder(idx, -1)"
-                  class="p-1.5 text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 disabled:opacity-25"
+                  class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] disabled:opacity-25"
                 >
                   <ArrowUp class="w-3.5 h-3.5" />
                 </button>
@@ -2193,14 +2247,14 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   type="button"
                   :disabled="idx === orderedNodes.length - 1"
                   @click="moveStepOrder(idx, 1)"
-                  class="p-1.5 text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 disabled:opacity-25"
+                  class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] disabled:opacity-25"
                 >
                   <ArrowDown class="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
                   @click="deleteNode(node.id)"
-                  class="p-1.5 text-gray-400 hover:text-rose-500"
+                  class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-rose-500"
                 >
                   <Trash2 class="w-3.5 h-3.5" />
                 </button>
@@ -2212,11 +2266,11 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               <button
                 type="button"
                 @click="selectedNodeId = node.id"
-                class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono border transition-colors"
+                class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono border transition-colors"
                 :class="
                   node.delay_after
-                    ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/50'
-                    : 'bg-white/80 dark:bg-gray-900/80 text-gray-400 border-dashed border-gray-300 dark:border-gray-700 hover:text-gray-700'
+                    ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                    : 'bg-[var(--tg-surface)]/90 text-[var(--tg-muted)] border-dashed border-[var(--tg-border)] hover:text-[var(--tg-text)]'
                 "
               >
                 <Clock class="w-2.5 h-2.5" />
@@ -2229,9 +2283,9 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         <!-- Mobile Quick Starter Scenarios (shown only on empty canvas) -->
         <div
           v-if="orderedNodes.length === 0"
-          class="w-full max-w-md mt-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-3 space-y-2"
+          class="w-full max-w-md mt-3 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] p-3 space-y-2"
         >
-          <div class="text-[11px] font-medium text-gray-500">
+          <div class="text-[11px] font-medium text-[var(--tg-muted)]">
             {{ locale === 'zh' ? '快捷起手式（点一下自动铺好节点）' : 'Quick Starters' }}
           </div>
           <div class="grid grid-cols-1 gap-1.5">
@@ -2240,19 +2294,19 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               :key="`m_sc_${sc.id}`"
               type="button"
               @click="applyStarterScenario(sc)"
-              class="text-left p-2.5 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 hover:border-gray-500 transition-colors"
+              class="text-left p-2.5 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[#0088cc] transition-colors"
             >
-              <div class="text-xs font-medium text-gray-900 dark:text-gray-100">{{ locale === 'zh' ? sc.titleZh : sc.titleEn }}</div>
-              <div class="text-[11px] text-gray-500 mt-0.5">{{ locale === 'zh' ? sc.descZh : sc.descEn }}</div>
+              <div class="text-xs font-medium text-[var(--tg-text)]">{{ locale === 'zh' ? sc.titleZh : sc.titleEn }}</div>
+              <div class="text-[11px] text-[var(--tg-muted)] mt-0.5">{{ locale === 'zh' ? sc.descZh : sc.descEn }}</div>
             </button>
           </div>
         </div>
 
-        <!-- Bottom Connector into Mobile 5-Node Add Grid -->
-        <div class="w-px h-5 bg-gray-300 dark:bg-gray-700 my-1"></div>
+        <!-- Bottom Connector into Mobile Add Grid -->
+        <div class="w-px h-5 bg-[var(--tg-border-strong)] my-1"></div>
 
-        <div class="w-full max-w-md bg-white dark:bg-gray-900 border border-dashed border-gray-300 dark:border-gray-700 p-3 space-y-2">
-          <div class="text-[11px] font-medium text-gray-500 flex items-center gap-1">
+        <div class="w-full max-w-md rounded-2xl bg-[var(--tg-surface)] border border-dashed border-[var(--tg-border)] p-3 space-y-2">
+          <div class="text-[11px] font-medium text-[var(--tg-muted)] flex items-center gap-1">
             <Plus class="w-3.5 h-3.5" />
             <span>{{ t('workflows.addStep') }}</span>
           </div>
@@ -2262,12 +2316,12 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               :key="`m_add_${item.type}`"
               type="button"
               @click="quickAppendStep(item.type)"
-              class="flex items-center gap-2 p-2.5 text-left bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 hover:border-gray-500 transition-colors"
+              class="flex items-center gap-2 p-2.5 rounded-xl text-left bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[#0088cc] transition-colors"
             >
               <div class="w-7 h-7 flex items-center justify-center shrink-0" :class="item.iconClass">
                 <component :is="item.icon" class="w-3.5 h-3.5" />
               </div>
-              <span class="text-xs font-medium text-gray-800 dark:text-gray-200 truncate">
+              <span class="text-xs font-medium text-[var(--tg-text)] truncate">
                 {{ t(`workflows.step.${item.type}`) }}
               </span>
             </button>
@@ -2457,12 +2511,12 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             </div>
 
             <!-- Quick Hover Actions -->
-            <div class="hidden group-hover:flex items-center gap-0.5 absolute -top-2.5 right-1.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 px-0.5 py-0.5 shadow-xs">
+            <div class="hidden group-hover:flex items-center gap-0.5 absolute -top-3 right-1.5 rounded-lg bg-[var(--tg-surface)] border border-[var(--tg-border)] px-1 py-0.5 shadow-sm">
               <button
                 type="button"
                 @pointerdown.stop
                 @click.stop="node.enabled = !node.enabled"
-                class="p-0.5 text-gray-400 hover:text-emerald-500"
+                class="p-0.5 text-[var(--tg-muted)] hover:text-emerald-500"
                 :title="node.enabled ? t('workflows.disableStep') : t('workflows.enableStep')"
               >
                 <Power class="w-3 h-3" />
@@ -2471,7 +2525,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 type="button"
                 @pointerdown.stop
                 @click.stop="deleteNode(node.id)"
-                class="p-0.5 text-gray-400 hover:text-rose-500"
+                class="p-0.5 text-[var(--tg-muted)] hover:text-rose-500"
                 :title="t('workflows.delete')"
               >
                 <Trash2 class="w-3 h-3" />
@@ -2483,11 +2537,11 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               type="button"
               @pointerdown.stop
               @click.stop="selectedNodeId = node.id"
-              class="absolute -bottom-5 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono border whitespace-nowrap transition-opacity"
+              class="absolute -bottom-5 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono border whitespace-nowrap transition-opacity"
               :class="
                 node.delay_after
-                  ? 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-300 dark:border-gray-700 opacity-100'
-                  : 'bg-white/90 dark:bg-gray-900/90 text-gray-400 border-dashed border-gray-300 dark:border-gray-700 opacity-0 group-hover:opacity-100 hover:text-gray-700'
+                  ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/30 opacity-100'
+                  : 'bg-[var(--tg-surface)]/95 text-[var(--tg-muted)] border-dashed border-[var(--tg-border)] opacity-0 group-hover:opacity-100 hover:text-[var(--tg-text)]'
               "
             >
               <Clock class="w-2.5 h-2.5" />
@@ -2498,7 +2552,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             <button
               type="button"
               @pointerdown="startConnect(node.id, $event)"
-              class="absolute -right-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-white dark:bg-gray-900 border-2 border-gray-400 dark:border-gray-500 hover:border-emerald-500 hover:bg-emerald-500 hover:scale-125 transition-all cursor-crosshair"
+              class="absolute -right-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-[var(--tg-surface)] border-2 border-[#0088cc]/70 dark:border-[#5eb5f7]/70 hover:border-emerald-500 hover:bg-emerald-500 hover:scale-125 transition-all cursor-crosshair"
               title="拖拽连线到下一步"
             />
           </div>
@@ -2510,7 +2564,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             type="button"
             @pointerdown.stop
             @click="openAppendPicker(leafId, $event)"
-            class="absolute -translate-y-1/2 w-8 h-8 flex items-center justify-center bg-white dark:bg-gray-900 border border-dashed border-gray-400 dark:border-gray-600 text-gray-500 hover:text-gray-900 dark:hover:text-white hover:border-solid hover:border-gray-900 dark:hover:border-gray-200 shadow-xs transition-all z-20"
+            class="absolute -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center bg-[var(--tg-surface)] border border-dashed border-[var(--tg-border-strong)] text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] hover:border-solid hover:border-[#0088cc] dark:hover:border-[#5eb5f7] shadow-xs transition-all z-20"
             :style="{
               left: `${getNodeBox(leafId).x + getNodeBox(leafId).w + 42}px`,
               top: `${getNodeBox(leafId).y + getNodeBox(leafId).h / 2}px`,
@@ -2520,35 +2574,37 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             <Plus class="w-4 h-4" />
           </button>
 
-          <!-- Floating Node Picker Popover (5 Nodes Only) -->
+          <!-- Floating Node Picker Popover -->
           <div
             v-if="pickerContext"
             @pointerdown.stop
-            class="absolute z-40 w-68 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-xl py-1.5"
+            class="absolute z-40 w-72 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl py-1.5 overflow-hidden"
             :style="{ left: `${pickerContext.x}px`, top: `${pickerContext.y}px` }"
           >
-            <div class="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 border-b border-gray-100 dark:border-gray-800">
+            <div class="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--tg-muted)] border-b border-[var(--tg-border)]">
               {{ t('workflows.canvas.addNode') }}
             </div>
-            <button
-              v-for="item in nodePalette"
-              :key="item.type"
-              type="button"
-              @click="selectNodeTypeFromPicker(item.type)"
-              class="w-full text-left px-3 py-2 flex items-start gap-2.5 hover:bg-gray-50 dark:hover:bg-gray-800/70 transition-colors"
-            >
-              <div class="w-7 h-7 flex items-center justify-center shrink-0 mt-0.5" :class="item.iconClass">
-                <component :is="item.icon" class="w-3.5 h-3.5" />
-              </div>
-              <div class="min-w-0">
-                <div class="text-xs font-medium text-gray-900 dark:text-gray-100">
-                  {{ t(`workflows.step.${item.type}`) }}
+            <div class="max-h-72 overflow-y-auto">
+              <button
+                v-for="item in nodePalette"
+                :key="item.type"
+                type="button"
+                @click="selectNodeTypeFromPicker(item.type)"
+                class="w-full text-left px-3 py-2 flex items-start gap-2.5 hover:bg-[var(--tg-subtle)] transition-colors"
+              >
+                <div class="w-7 h-7 flex items-center justify-center shrink-0 mt-0.5" :class="item.iconClass">
+                  <component :is="item.icon" class="w-3.5 h-3.5" />
                 </div>
-                <div class="text-[10px] text-gray-500 leading-snug mt-0.5">
-                  {{ locale === 'zh' ? item.hintZh : item.hintEn }}
+                <div class="min-w-0">
+                  <div class="text-xs font-medium text-[var(--tg-text)]">
+                    {{ t(`workflows.step.${item.type}`) }}
+                  </div>
+                  <div class="text-[10px] text-[var(--tg-muted)] leading-snug mt-0.5">
+                    {{ locale === 'zh' ? item.hintZh : item.hintEn }}
+                  </div>
                 </div>
-              </div>
-            </button>
+              </button>
+            </div>
           </div>
         </div>
 
