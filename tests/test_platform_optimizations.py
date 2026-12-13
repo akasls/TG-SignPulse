@@ -2936,3 +2936,79 @@ async def test_workflow_failure_triage_and_one_click_auto_fix(tmp_path, monkeypa
         headers=headers,
     )
     assert r_bad.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_global_notify_quiet_hours_prefix_and_validation(tmp_path, monkeypatch):
+    from datetime import datetime
+    from backend.services import config as cfg_mod
+    from backend.services import push_notifications as push_mod
+
+    # 1. Pure overnight & daytime quiet-hours evaluation
+    assert push_mod.is_within_quiet_hours("23:00-07:00", datetime(2026, 12, 13, 23, 30)) is True
+    assert push_mod.is_within_quiet_hours("23:00-07:00", datetime(2026, 12, 13, 6, 45)) is True
+    assert push_mod.is_within_quiet_hours("23:00-07:00", datetime(2026, 12, 13, 12, 0)) is False
+    assert push_mod.is_within_quiet_hours("01:00-06:00", datetime(2026, 12, 13, 3, 15)) is True
+    assert push_mod.is_within_quiet_hours("01:00-06:00", datetime(2026, 12, 13, 8, 0)) is False
+
+    # 2. send_system_notification applies prefix & respects quiet hours when requested
+    sent_messages: list[str] = []
+
+    async def _fake_tg_send(*, bot_token, chat_id, text, message_thread_id=None):
+        del bot_token, chat_id, message_thread_id
+        sent_messages.append(text)
+
+    monkeypatch.setattr(push_mod, "send_telegram_bot_message", _fake_tg_send)
+    monkeypatch.setattr(push_mod, "is_within_quiet_hours", lambda qh, now_dt=None: bool(qh))
+
+    base_settings = {
+        "notify_channel": "telegram",
+        "telegram_bot_token": "123:abc",
+        "telegram_bot_chat_id": "999",
+        "notify_title_prefix": "[VPS-SG]",
+        "notify_quiet_hours": "23:00-07:00",
+    }
+
+    suppressed = await push_mod.send_system_notification(
+        base_settings,
+        title="告警",
+        body="详情",
+        respect_quiet_hours=True,
+    )
+    assert suppressed is False
+    assert sent_messages == []
+
+    # Test push ignores quiet hours and applies prefix
+    delivered = await push_mod.send_test_notification(base_settings)
+    assert delivered is True
+    assert len(sent_messages) == 1
+    assert sent_messages[0].startswith("[VPS-SG] TG-SignPulse 测试通知")
+
+    # 3. API validation persists valid quiet_hours & rejects malformed input
+    cfg_service = cfg_mod.ConfigService()
+    cfg_dir = tmp_path / "cfg_qh"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    cfg_service.workdir = cfg_dir
+    cfg_service.signs_dir = cfg_dir / "signs"
+    cfg_service.monitors_dir = cfg_dir / "monitors"
+    cfg_service.signs_dir.mkdir(parents=True, exist_ok=True)
+    cfg_service.monitors_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(cfg_mod, "_config_service", cfg_service)
+
+    client, headers = _FakeAuthFixture.build_client()
+    r_bad_qh = client.post(
+        "/api/config/settings",
+        json={"notify_quiet_hours": "25:99-bad"},
+        headers=headers,
+    )
+    assert r_bad_qh.status_code == 400
+
+    r_ok_qh = client.post(
+        "/api/config/settings",
+        json={"notify_quiet_hours": "23:00-07:00", "notify_title_prefix": "[Node-A]"},
+        headers=headers,
+    )
+    assert r_ok_qh.status_code == 200
+    g = client.get("/api/config/settings", headers=headers).json()
+    assert g["notify_quiet_hours"] == "23:00-07:00"
+    assert g["notify_title_prefix"] == "[Node-A]"

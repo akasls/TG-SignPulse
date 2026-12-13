@@ -388,6 +388,8 @@ class GlobalSettingsRequest(BaseModel):
     notify_channel: Optional[str] = None
     notify_bark_url: Optional[str] = None
     notify_webhook_url: Optional[str] = None
+    notify_quiet_hours: Optional[str] = None
+    notify_title_prefix: Optional[str] = None
     daily_digest_enabled: bool = False
     daily_digest_time: Optional[str] = None
     account_health_check_enabled: bool = False
@@ -412,6 +414,8 @@ class GlobalSettingsResponse(BaseModel):
     notify_channel: str = "telegram"
     notify_bark_url: Optional[str] = None
     notify_webhook_url: Optional[str] = None
+    notify_quiet_hours: str = ""
+    notify_title_prefix: str = ""
     daily_digest_enabled: bool = False
     daily_digest_time: str = "22:00"
     account_health_check_enabled: bool = False
@@ -541,6 +545,12 @@ async def save_global_settings(
             if ch not in ("telegram", "bark", "webhook"):
                 raise ValueError("不支持的推送渠道")
             settings["notify_channel"] = ch
+        if "notify_quiet_hours" in fields_set:
+            from backend.services.push_notifications import normalize_quiet_hours
+
+            settings["notify_quiet_hours"] = normalize_quiet_hours(request.notify_quiet_hours)
+        if "notify_title_prefix" in fields_set:
+            settings["notify_title_prefix"] = str(request.notify_title_prefix or "").strip()[:40]
         if "web_chat_dialog_limit" in fields_set and request.web_chat_dialog_limit is not None:
             settings["web_chat_dialog_limit"] = max(5, min(int(request.web_chat_dialog_limit), 80))
         if "web_chat_message_limit" in fields_set and request.web_chat_message_limit is not None:

@@ -47,6 +47,8 @@ const settings = ref({
   notifyChannel: 'telegram',
   notifyBarkUrl: '',
   notifyWebhookUrl: '',
+  notifyQuietHours: '',
+  notifyTitlePrefix: '',
   botToken: '',
   botChatId: '',
   botThreadId: '',
@@ -249,6 +251,8 @@ const loadAllSettings = async () => {
     settings.value.notifyChannel = res.notify_channel || 'telegram'
     settings.value.notifyBarkUrl = res.notify_bark_url || ''
     settings.value.notifyWebhookUrl = res.notify_webhook_url || ''
+    settings.value.notifyQuietHours = res.notify_quiet_hours || ''
+    settings.value.notifyTitlePrefix = res.notify_title_prefix || ''
     settings.value.botToken = res.telegram_bot_token || ''
     settings.value.botChatId = res.telegram_bot_chat_id || ''
     settings.value.botThreadId = res.telegram_bot_message_thread_id ? String(res.telegram_bot_message_thread_id) : ''
@@ -315,6 +319,8 @@ const saveBotSettings = async () => {
       notify_channel: settings.value.notifyChannel || 'telegram',
       notify_bark_url: settings.value.notifyBarkUrl || null,
       notify_webhook_url: settings.value.notifyWebhookUrl || null,
+      notify_quiet_hours: settings.value.notifyQuietHours.trim(),
+      notify_title_prefix: settings.value.notifyTitlePrefix.trim(),
       telegram_bot_token: settings.value.botToken || null,
       telegram_bot_chat_id: settings.value.botChatId || null,
       telegram_bot_message_thread_id: settings.value.botThreadId ? parseInt(settings.value.botThreadId) : null,
@@ -739,6 +745,66 @@ const handleImport = async (e: Event) => {
                 />
               </div>
             </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 items-end">
+              <div class="space-y-1.5">
+                <label class="text-xs text-[var(--tg-muted)] block">
+                  {{ locale === 'zh' ? '通知标题前缀（多机识别）' : 'Alert Title Prefix' }}
+                </label>
+                <input
+                  v-model="settings.notifyTitlePrefix"
+                  type="text"
+                  maxlength="40"
+                  placeholder="[VPS-SG]"
+                  class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-xs font-mono outline-none focus:border-[#0088cc]"
+                />
+              </div>
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <label class="text-xs text-[var(--tg-muted)] block">
+                    {{ locale === 'zh' ? '夜间免打扰时段' : 'Global Quiet Hours' }}
+                  </label>
+                  <div class="flex items-center gap-1">
+                    <button
+                      type="button"
+                      @click="settings.notifyQuietHours = '23:00-07:00'"
+                      class="px-1.5 py-0.5 rounded-md text-[10px] font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:border-[#0088cc] hover:text-[#0088cc]"
+                    >
+                      23-07
+                    </button>
+                    <button
+                      type="button"
+                      @click="settings.notifyQuietHours = ''"
+                      class="px-1.5 py-0.5 rounded-md text-[10px] bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:border-[#0088cc]"
+                    >
+                      {{ locale === 'zh' ? '关' : 'Off' }}
+                    </button>
+                  </div>
+                </div>
+                <input
+                  v-model="settings.notifyQuietHours"
+                  type="text"
+                  placeholder="23:00-07:00"
+                  class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-xs font-mono outline-none focus:border-[#0088cc]"
+                />
+              </div>
+            </div>
+
+            <!-- Live Push Notification Preview Bubble -->
+            <div class="p-3 rounded-xl bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)] space-y-1">
+              <div class="flex items-center justify-between gap-2 text-[10px] text-[var(--tg-muted)]">
+                <span>{{ locale === 'zh' ? '推送样式实时预览' : 'Live Alert Preview' }}</span>
+                <span class="font-mono">
+                  {{ settings.notifyChannel.toUpperCase() }}{{ settings.notifyQuietHours ? ` · 静默 ${settings.notifyQuietHours}` : '' }}
+                </span>
+              </div>
+              <div class="text-xs font-semibold text-[var(--tg-text)] truncate">
+                {{ settings.notifyTitlePrefix.trim() ? `${settings.notifyTitlePrefix.trim()} ` : '' }}TG-SignPulse 工作流执行失败
+              </div>
+              <div class="text-[11px] text-[var(--tg-muted)] font-mono">
+                工作流: Emby 每日签到 · 失败账号: 1/3
+              </div>
+            </div>
+
             <div class="pt-2">
               <button @click="saveBotSettings" :disabled="botLoading" class="w-full py-2.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">{{ botLoading ? t('settings.saving') : t('settings.saveChanges') }}</button>
             </div>

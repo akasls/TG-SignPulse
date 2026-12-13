@@ -1,12 +1,45 @@
 from __future__ import annotations
 
 import logging
+import re
+from datetime import datetime
 from typing import Any, Dict, Optional
 from urllib.parse import quote
 
 import httpx
 
 from backend.utils.url_safety import is_safe_outbound_url
+
+_QUIET_HOURS_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)\s*-\s*([01]\d|2[0-3]):([0-5]\d)$")
+
+
+def normalize_quiet_hours(raw: Any) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    m = _QUIET_HOURS_RE.match(text)
+    if not m:
+        raise ValueError("免打扰时段格式无效，应为 HH:MM-HH:MM（例如 23:00-07:00）")
+    return f"{m.group(1)}:{m.group(2)}-{m.group(3)}:{m.group(4)}"
+
+
+def is_within_quiet_hours(quiet_hours: Any, now_dt: Optional[datetime] = None) -> bool:
+    """Return True if local time falls inside HH:MM-HH:MM (supports overnight wraparound)."""
+    text = str(quiet_hours or "").strip()
+    if not text:
+        return False
+    m = _QUIET_HOURS_RE.match(text)
+    if not m:
+        return False
+    start_min = int(m.group(1)) * 60 + int(m.group(2))
+    end_min = int(m.group(3)) * 60 + int(m.group(4))
+    if start_min == end_min:
+        return False
+    now = now_dt or datetime.now()
+    cur_min = now.hour * 60 + now.minute
+    if start_min < end_min:
+        return start_min <= cur_min < end_min
+    return cur_min >= start_min or cur_min < end_min
 
 logger = logging.getLogger("backend.push_notifications")
 
@@ -130,8 +163,21 @@ async def send_system_notification(
     body: str,
     url: str = "",
     channel_override: Optional[str] = None,
+    respect_quiet_hours: bool = False,
 ) -> bool:
     """Unified notification sender supporting Telegram Bot, Bark, and custom Webhook."""
+    if respect_quiet_hours and is_within_quiet_hours(settings.get("notify_quiet_hours")):
+        logger.info(
+            "Notification suppressed during global quiet hours (%s): %s",
+            settings.get("notify_quiet_hours"),
+            title,
+        )
+        return False
+
+    prefix = str(settings.get("notify_title_prefix") or "").strip()[:40]
+    if prefix and not title.startswith(prefix):
+        title = f"{prefix} {title}"
+
     channel = (
         channel_override
         or settings.get("notify_channel")
@@ -237,6 +283,7 @@ async def send_workflow_failure_notification(
             settings,
             title="TG-SignPulse 工作流执行失败",
             body="\n".join(lines),
+            respect_quiet_hours=True,
         )
     except Exception as exc:
         logger.warning("Workflow failure notification skipped/failed: %s", exc)

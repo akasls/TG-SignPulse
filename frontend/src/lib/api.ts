@@ -576,6 +576,8 @@ export interface GlobalSettings {
   notify_channel?: "telegram" | "bark" | "webhook" | string | null;
   notify_bark_url?: string | null;
   notify_webhook_url?: string | null;
+  notify_quiet_hours?: string | null;
+  notify_title_prefix?: string | null;
   daily_digest_enabled?: boolean;
   daily_digest_time?: string | null;
   account_health_check_enabled?: boolean;
