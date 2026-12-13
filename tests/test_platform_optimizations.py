@@ -3810,6 +3810,11 @@ def test_security_performance_and_workflow_logic_hardening(tmp_path, monkeypatch
     assert "camera=()" in (r_health.headers.get("permissions-policy") or "")
     assert r_health.headers.get("cross-origin-opener-policy") == "same-origin"
 
+    # Unknown /api/* routes return JSON 404 instead of SPA index.html
+    r_missing_api = client.get("/api/does-not-exist-endpoint")
+    assert r_missing_api.status_code == 404
+    assert r_missing_api.json().get("detail") == "Not Found"
+
     # Disable src -> valid webhook must return 409 Conflict
     wf_service.update_workflow(src["id"], enabled=False)
     r_disabled = client.post(f"/api/workflows/webhook/{src['id']}/{src['webhook_secret']}", json={"k": "v"})

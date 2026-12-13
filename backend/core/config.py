@@ -91,6 +91,10 @@ def get_default_secret_key(env: Optional[Mapping[str, str]] = None) -> str:
     generated = secrets.token_urlsafe(48)
     try:
         secret_file.write_text(generated, encoding="utf-8")
+        try:
+            os.chmod(secret_file, 0o600)
+        except OSError:
+            pass
     except OSError:
         pass
     return generated

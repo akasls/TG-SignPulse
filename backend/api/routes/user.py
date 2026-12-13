@@ -267,7 +267,11 @@ def get_totp_qrcode(
         img.save(img_io, "PNG")
         img_io.seek(0)
 
-    return StreamingResponse(img_io, media_type="image/png")
+    return StreamingResponse(
+        img_io,
+        media_type="image/png",
+        headers={"Cache-Control": "no-store, private", "Pragma": "no-cache"},
+    )
 
 
 @router.post("/totp/enable", response_model=EnableTOTPResponse)

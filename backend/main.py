@@ -11,7 +11,7 @@ from urllib.parse import urlsplit, urlunsplit
 from fastapi import FastAPI, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 # Monkeypatch sqlite3.connect to increase default timeout
@@ -245,6 +245,10 @@ async def serve_spa(full_path: str):
     SPA fallback: 对于所有非 API 路由，返回 index.html
     这样刷新页面时不会 404
     """
+    cleaned_path = full_path.lstrip("/")
+    if cleaned_path == "api" or cleaned_path.startswith("api/"):
+        return JSONResponse({"detail": "Not Found"}, status_code=status.HTTP_404_NOT_FOUND)
+
     # 检查是否是静态文件请求（严格防御路径穿越）
     if web_dir.exists():
         try:
