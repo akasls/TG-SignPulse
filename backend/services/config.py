@@ -646,6 +646,10 @@ class ConfigService:
             "notify_channel": "telegram",
             "notify_bark_url": None,
             "notify_webhook_url": None,
+            "daily_digest_enabled": False,
+            "daily_digest_time": "22:00",
+            "account_health_check_enabled": False,
+            "account_health_check_time": "07:30",
         }
 
         if not config_file.exists():

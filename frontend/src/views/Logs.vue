@@ -1,14 +1,29 @@
 <script setup lang="ts">
 import { ref, onMounted, watch, computed } from 'vue'
-import { useRoute } from 'vue-router'
-import { getTaskHistoryLogs, getTaskHistoryLogDetail, getLoginAuditLogs, listAccounts } from '../lib/api'
+import { useRoute, useRouter } from 'vue-router'
+import { RefreshCw, Trash2, ArrowUpRight } from 'lucide-vue-next'
+import {
+  getTaskHistoryLogs,
+  getTaskHistoryLogDetail,
+  clearTaskHistoryLogs,
+  deleteTaskHistoryLog,
+  getLoginAuditLogs,
+  clearLoginAuditLogs,
+  deleteLoginAuditLog,
+  listAccounts,
+} from '../lib/api'
 import { useI18n } from '../composables/useI18n'
+import { useToast } from '../composables/useToast'
+import { useConfirm } from '../composables/useConfirm'
 import Modal from '../components/Modal.vue'
 import CustomSelect from '../components/CustomSelect.vue'
 import DatePicker from '../components/DatePicker.vue'
 
 const { locale, t } = useI18n()
 const route = useRoute()
+const router = useRouter()
+const toast = useToast()
+const { ask } = useConfirm()
 
 const translateLoginDetail = (detail: string | null | undefined, success: boolean): string => {
   if (!detail) return success ? t('logs.loginSuccess') : t('logs.loginFailed')
@@ -89,7 +104,7 @@ const loadTaskLogs = async () => {
       account: l.account_name,
       task: l.task_name,
       status: l.success ? 'success' : 'error',
-      text: l.success ? `${t('logs.taskPrefix')}${l.task_name} ${t('logs.success')}` : `${t('logs.taskPrefix')}${l.task_name} ${t('logs.failed')}`,
+      text: l.bot_message || (l.message && l.message !== 'Task succeeded' && l.message !== 'Task failed' ? l.message : (l.success ? `${t('logs.taskPrefix')}${l.task_name} ${t('logs.success')}` : `${t('logs.taskPrefix')}${l.task_name} ${t('logs.failed')}`)),
       flow_line_count: l.flow_line_count || 0
     }))
   } catch (e) {
@@ -157,6 +172,59 @@ const openLogDetail = async (log: any) => {
   }
 }
 
+const handleClearLogs = async () => {
+  const isTasks = activeTab.value === 'tasks'
+  const msg = isTasks
+    ? (locale.value === 'zh' ? '确定要清空全部任务执行日志吗？此操作不可恢复。' : 'Clear all task history logs?')
+    : (locale.value === 'zh' ? '确定要清空全部登录审计日志吗？此操作不可恢复。' : 'Clear all login audit logs?')
+  if (!(await ask({ message: msg, danger: true }))) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  try {
+    const res = isTasks ? await clearTaskHistoryLogs(token) : await clearLoginAuditLogs(token)
+    toast.success(
+      locale.value === 'zh'
+        ? `已清理 ${res.cleared ?? 0} 条日志`
+        : `Cleared ${res.cleared ?? 0} log entries`
+    )
+    await loadLogs()
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '清理失败' : 'Clear failed'))
+  }
+}
+
+const handleDeleteTaskLog = async (log: any, e: MouseEvent) => {
+  e.stopPropagation()
+  const token = localStorage.getItem('tg-signer-token') || ''
+  try {
+    await deleteTaskHistoryLog(token, {
+      account_name: log.account,
+      task_name: log.task,
+      created_at: log.created_at,
+    })
+    toast.success(locale.value === 'zh' ? '已删除该条日志' : 'Log deleted')
+    await loadLogs()
+  } catch (err: any) {
+    toast.error(err.message || (locale.value === 'zh' ? '删除失败' : 'Delete failed'))
+  }
+}
+
+const handleDeleteLoginLog = async (logId: number) => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  try {
+    await deleteLoginAuditLog(token, logId)
+    toast.success(locale.value === 'zh' ? '已删除该条日志' : 'Log deleted')
+    await loadLogs()
+  } catch (err: any) {
+    toast.error(err.message || (locale.value === 'zh' ? '删除失败' : 'Delete failed'))
+  }
+}
+
+const goToTaskPage = () => {
+  selectedLog.value = null
+  logDetail.value = null
+  router.push('/tasks')
+}
+
 watch(activeTab, () => {
   loadLogs()
 })
@@ -177,22 +245,42 @@ onMounted(() => {
 
 <template>
   <div class="flex flex-col h-full">
-    <!-- Tabs -->
-    <div class="flex gap-6 mb-4 border-b border-gray-200 dark:border-gray-800">
-      <button 
-        @click="activeTab = 'tasks'"
-        class="pb-2 text-sm font-medium transition-colors border-b-2"
-        :class="activeTab === 'tasks' ? 'border-gray-900 dark:border-gray-100 text-gray-900 dark:text-gray-100' : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'"
-      >
-        {{ t('logs.taskLogs') }}
-      </button>
-      <button 
-        @click="activeTab = 'login'"
-        class="pb-2 text-sm font-medium transition-colors border-b-2"
-        :class="activeTab === 'login' ? 'border-gray-900 dark:border-gray-100 text-gray-900 dark:text-gray-100' : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'"
-      >
-        {{ t('logs.auditLogs') }}
-      </button>
+    <!-- Tabs + Actions -->
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-4 border-b border-gray-200 dark:border-gray-800">
+      <div class="flex gap-6">
+        <button 
+          @click="activeTab = 'tasks'"
+          class="pb-2 text-sm font-medium transition-colors border-b-2"
+          :class="activeTab === 'tasks' ? 'border-gray-900 dark:border-gray-100 text-gray-900 dark:text-gray-100' : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'"
+        >
+          {{ t('logs.taskLogs') }}
+        </button>
+        <button 
+          @click="activeTab = 'login'"
+          class="pb-2 text-sm font-medium transition-colors border-b-2"
+          :class="activeTab === 'login' ? 'border-gray-900 dark:border-gray-100 text-gray-900 dark:text-gray-100' : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'"
+        >
+          {{ t('logs.auditLogs') }}
+        </button>
+      </div>
+      <div class="flex items-center gap-1.5 mb-1.5">
+        <button
+          type="button"
+          @click="loadLogs"
+          class="inline-flex items-center gap-1 px-2.5 py-1 text-xs text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-800 hover:border-gray-400 bg-white dark:bg-gray-900"
+        >
+          <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': pageLoading }" />
+          <span>{{ locale === 'zh' ? '刷新' : 'Refresh' }}</span>
+        </button>
+        <button
+          type="button"
+          @click="handleClearLogs"
+          class="inline-flex items-center gap-1 px-2.5 py-1 text-xs text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-800 hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-400 bg-white dark:bg-gray-900"
+        >
+          <Trash2 class="w-3.5 h-3.5" />
+          <span>{{ locale === 'zh' ? '清空日志' : 'Clear' }}</span>
+        </button>
+      </div>
     </div>
 
     <!-- Filters -->
@@ -223,7 +311,7 @@ onMounted(() => {
         <div class="overflow-x-auto">
           <div v-for="log in logs" :key="log.id" 
             @click="openLogDetail(log)"
-            class="flex items-center gap-4 hover:bg-gray-50 dark:hover:bg-gray-800/30 px-2 py-1.5 transition-colors cursor-pointer whitespace-nowrap min-w-max">
+            class="group flex items-center gap-4 hover:bg-gray-50 dark:hover:bg-gray-800/30 px-2 py-1.5 transition-colors cursor-pointer whitespace-nowrap min-w-max">
             <span class="text-gray-500 dark:text-gray-600 shrink-0 w-[140px]">{{ log.time }}</span>
             <span class="text-gray-700 dark:text-gray-400 shrink-0 w-24 truncate">{{ log.account }}</span>
             <span class="text-gray-600 dark:text-gray-500 shrink-0 w-28 truncate">{{ log.task }}</span>
@@ -232,7 +320,7 @@ onMounted(() => {
               <div v-else-if="log.status === 'error'" class="w-1.5 h-1.5 rounded-full bg-rose-500"></div>
             </div>
             <span 
-              class="truncate max-w-[300px]"
+              class="truncate max-w-[360px] flex-1"
               :class="{
                 'text-gray-800 dark:text-gray-300': log.status === 'success',
                 'text-rose-600 dark:text-rose-400/90': log.status === 'error',
@@ -240,12 +328,20 @@ onMounted(() => {
             >
               {{ log.text }}
             </span>
+            <button
+              type="button"
+              @click="handleDeleteTaskLog(log, $event)"
+              class="opacity-0 group-hover:opacity-100 p-1 text-gray-400 hover:text-rose-500 transition-opacity shrink-0"
+              :title="locale === 'zh' ? '删除该条记录' : 'Delete'"
+            >
+              <Trash2 class="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
       </div>
       
       <div v-else class="font-mono text-xs space-y-2">
-        <div v-for="log in loginLogs" :key="log.id" class="flex items-start gap-4 hover:bg-gray-50 dark:hover:bg-gray-800/30 px-2 py-1.5 -mx-2 transition-colors">
+        <div v-for="log in loginLogs" :key="log.id" class="group flex items-start gap-4 hover:bg-gray-50 dark:hover:bg-gray-800/30 px-2 py-1.5 -mx-2 transition-colors">
           <span class="text-gray-500 dark:text-gray-600 shrink-0">{{ log.time }}</span>
           <span class="text-gray-700 dark:text-gray-400 shrink-0 w-24 truncate">{{ log.username }}</span>
           <span class="text-gray-500 dark:text-gray-500 shrink-0 w-32 truncate">{{ log.ip }}</span>
@@ -256,7 +352,7 @@ onMounted(() => {
           </div>
 
           <span 
-            class="truncate"
+            class="truncate flex-1"
             :class="{
               'text-gray-800 dark:text-gray-300': log.status === 'success',
               'text-rose-600 dark:text-rose-400/90': log.status === 'error'
@@ -264,6 +360,14 @@ onMounted(() => {
           >
             {{ log.text }}
           </span>
+          <button
+            type="button"
+            @click="handleDeleteLoginLog(log.id)"
+            class="opacity-0 group-hover:opacity-100 p-1 text-gray-400 hover:text-rose-500 transition-opacity shrink-0"
+            :title="locale === 'zh' ? '删除该条记录' : 'Delete'"
+          >
+            <Trash2 class="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
     </div>
@@ -271,9 +375,20 @@ onMounted(() => {
     <!-- Log Detail Modal -->
     <Modal :isOpen="!!selectedLog" @close="selectedLog = null; logDetail = null" :title="t('logs.detailTitle')">
       <div v-if="selectedLog" class="space-y-3 text-sm">
-        <div class="flex items-center gap-3">
-          <div class="w-2 h-2 rounded-full" :class="selectedLog.status === 'success' ? 'bg-emerald-500' : 'bg-rose-500'"></div>
-          <span class="font-medium text-gray-900 dark:text-gray-100">{{ selectedLog.status === 'success' ? t('logs.execSuccess') : t('logs.execFailed') }}</span>
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <div class="w-2 h-2 rounded-full" :class="selectedLog.status === 'success' ? 'bg-emerald-500' : 'bg-rose-500'"></div>
+            <span class="font-medium text-gray-900 dark:text-gray-100">{{ selectedLog.status === 'success' ? t('logs.execSuccess') : t('logs.execFailed') }}</span>
+          </div>
+          <button
+            v-if="selectedLog.status === 'error'"
+            type="button"
+            @click="goToTaskPage"
+            class="inline-flex items-center gap-1 px-2 py-1 text-xs border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-gray-500"
+          >
+            <span>{{ locale === 'zh' ? '去任务页排查' : 'Open Tasks' }}</span>
+            <ArrowUpRight class="w-3 h-3" />
+          </button>
         </div>
         <div class="grid grid-cols-2 gap-3 text-xs">
           <div><span class="text-gray-500">{{ t('logs.time') }}</span><span class="text-gray-900 dark:text-gray-200">{{ selectedLog.time }}</span></div>

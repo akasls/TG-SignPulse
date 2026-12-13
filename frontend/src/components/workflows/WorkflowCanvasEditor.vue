@@ -66,7 +66,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'back'): void
-  (e: 'saved', wf: WorkflowItem, runAfter: boolean): void
+  (e: 'saved', wf: WorkflowItem, runAfter: boolean, testAccounts?: string[]): void
 }>()
 
 // Desktop node geometry
@@ -130,6 +130,7 @@ const monitorTestResult = ref<{ matched: boolean; match_info?: { keyword: string
 
 const inspectLoading = ref(false)
 const inspectResult = ref<WorkflowInspectTargetResult | null>(null)
+const showTestRunMenu = ref(false)
 
 const weekdayOptions = [
   { id: 0, zh: '一', en: 'Mon' },
@@ -1414,7 +1415,8 @@ const selectTriggerMode = (mode: WorkflowTriggerMode) => {
   else category.value = 'workflow'
 }
 
-const submit = async (runAfter: boolean) => {
+const submit = async (runAfter: boolean, testAccounts?: string[]) => {
+  showTestRunMenu.value = false
   errorMsg.value = ''
   const ordered = getOrderedNodes()
   if (ordered.length === 0) {
@@ -1491,7 +1493,7 @@ const submit = async (runAfter: boolean) => {
       : await createWorkflow(token, payload)
     isDirty.value = false
     toast.success(props.workflow ? t('workflows.updated') : t('workflows.created'))
-    emit('saved', saved, triggerMode.value === 'monitor' ? false : runAfter)
+    emit('saved', saved, triggerMode.value === 'monitor' ? false : runAfter, testAccounts)
   } catch (e: any) {
     errorMsg.value = e.message || t('taskModal.saveFailed')
     toast.error(errorMsg.value)
@@ -1555,6 +1557,39 @@ const submit = async (runAfter: boolean) => {
           <Save class="w-3.5 h-3.5" />
           <span>{{ saving ? t('workflows.saving') : t('common.save') }}</span>
         </button>
+
+        <!-- Single-Account Safe Test Run Dropdown -->
+        <div v-if="triggerMode !== 'monitor' && accounts.length > 0" class="relative">
+          <button
+            type="button"
+            @click.stop="showTestRunMenu = !showTestRunMenu"
+            :disabled="saving"
+            class="inline-flex items-center gap-1 h-8 sm:h-9 px-2.5 text-xs font-medium border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors disabled:opacity-50"
+            :title="locale === 'zh' ? '只用 1 个测试账号保存并试跑，不影响其他账号' : 'Save & test with a single account'"
+          >
+            <Play class="w-3 h-3" />
+            <span class="hidden sm:inline">{{ locale === 'zh' ? '单号试跑' : 'Test 1' }}</span>
+          </button>
+          <div
+            v-if="showTestRunMenu"
+            class="absolute right-0 top-full mt-1 z-50 min-w-[168px] bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-lg py-1"
+          >
+            <div class="px-3 py-1 text-[10px] text-gray-400 border-b border-gray-100 dark:border-gray-800">
+              {{ locale === 'zh' ? '选 1 个账号试跑' : 'Pick 1 account to test' }}
+            </div>
+            <div class="max-h-48 overflow-y-auto">
+              <button
+                v-for="acc in accounts"
+                :key="acc"
+                type="button"
+                @click="submit(true, [acc])"
+                class="w-full text-left px-3 py-1.5 text-xs font-mono text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 truncate"
+              >
+                {{ acc }}
+              </button>
+            </div>
+          </div>
+        </div>
 
         <button
           type="button"

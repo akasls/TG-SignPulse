@@ -347,12 +347,12 @@ const doRunWorkflow = async (wf: WorkflowItem, accountNames?: string[]) => {
   }
 }
 
-const handleSaved = async (wf: WorkflowItem, runAfter: boolean) => {
+const handleSaved = async (wf: WorkflowItem, runAfter: boolean, testAccounts?: string[]) => {
   showCanvasEditor.value = false
   activeCategory.value = resolveWorkflowCategory(wf)
   await loadAll()
   if (runAfter && wf.trigger_mode !== 'monitor') {
-    await doRunWorkflow(wf)
+    await doRunWorkflow(wf, testAccounts && testAccounts.length ? testAccounts : undefined)
   }
 }
 

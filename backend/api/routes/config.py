@@ -386,6 +386,10 @@ class GlobalSettingsRequest(BaseModel):
     notify_channel: Optional[str] = None
     notify_bark_url: Optional[str] = None
     notify_webhook_url: Optional[str] = None
+    daily_digest_enabled: bool = False
+    daily_digest_time: Optional[str] = None
+    account_health_check_enabled: bool = False
+    account_health_check_time: Optional[str] = None
 
 
 class GlobalSettingsResponse(BaseModel):
@@ -406,6 +410,37 @@ class GlobalSettingsResponse(BaseModel):
     notify_channel: str = "telegram"
     notify_bark_url: Optional[str] = None
     notify_webhook_url: Optional[str] = None
+    daily_digest_enabled: bool = False
+    daily_digest_time: str = "22:00"
+    account_health_check_enabled: bool = False
+    account_health_check_time: str = "07:30"
+
+
+class ProxyTestRequest(BaseModel):
+    proxy: Optional[str] = None
+
+
+class ProxyTestResponse(BaseModel):
+    ok: bool
+    latency_ms: Optional[int] = None
+    message: str
+
+
+class RuntimeStatusResponse(BaseModel):
+    rss_mb: float
+    web_chat_connected: bool
+    web_chat_active_account: Optional[str] = None
+    web_chat_idle_seconds: int = 0
+    active_monitor_workflows: int = 0
+    active_workflow_runs: int = 0
+    scheduled_jobs: int = 0
+
+
+class RuntimeReleaseResponse(BaseModel):
+    ok: bool
+    before_rss_mb: float
+    after_rss_mb: float
+    status: RuntimeStatusResponse
 
 
 class TestPushRequest(BaseModel):
@@ -454,10 +489,18 @@ async def save_global_settings(
             "telegram_bot_message_thread_id",
             "notify_bark_url",
             "notify_webhook_url",
+            "daily_digest_enabled",
+            "daily_digest_time",
+            "account_health_check_enabled",
+            "account_health_check_time",
         )
         for field_name in direct_fields:
             if field_name in fields_set:
                 settings[field_name] = getattr(request, field_name)
+        if "daily_digest_time" in settings and settings["daily_digest_time"] is not None:
+            settings["daily_digest_time"] = str(settings["daily_digest_time"]).strip() or "22:00"
+        if "account_health_check_time" in settings and settings["account_health_check_time"] is not None:
+            settings["account_health_check_time"] = str(settings["account_health_check_time"]).strip() or "07:30"
         if "notify_channel" in fields_set and request.notify_channel is not None:
             ch = str(request.notify_channel).strip().lower()
             if ch not in ("telegram", "bark", "webhook"):
@@ -471,6 +514,18 @@ async def save_global_settings(
             settings["web_chat_idle_ttl_seconds"] = max(15, min(int(request.web_chat_idle_ttl_seconds), 1800))
 
         get_config_service().save_global_settings(settings)
+        if fields_set & {
+            "daily_digest_enabled",
+            "daily_digest_time",
+            "account_health_check_enabled",
+            "account_health_check_time",
+        }:
+            try:
+                from backend.scheduler import sync_jobs
+
+                await sync_jobs()
+            except Exception:
+                pass
         return AIConfigSaveResponse(success=True, message="Global settings saved")
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -511,6 +566,218 @@ async def test_push_notification(
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"测试推送失败: {str(e)}",
+        )
+
+
+def _get_process_rss_mb() -> float:
+    """Read current process RSS memory in MB using native OS APIs (zero extra deps)."""
+    import os
+    import sys
+
+    try:
+        if os.path.exists("/proc/self/status"):
+            with open("/proc/self/status", "r", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("VmRSS:"):
+                        kb = int(line.split()[1])
+                        return round(kb / 1024.0, 1)
+    except Exception:
+        pass
+
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            class _PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+                _fields_ = [
+                    ("cb", ctypes.c_ulong),
+                    ("PageFaultCount", ctypes.c_ulong),
+                    ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t),
+                ]
+
+            counters = _PROCESS_MEMORY_COUNTERS()
+            counters.cb = ctypes.sizeof(_PROCESS_MEMORY_COUNTERS)
+            handle = ctypes.windll.kernel32.GetCurrentProcess()
+            if ctypes.windll.psapi.GetProcessMemoryInfo(
+                handle, ctypes.byref(counters), counters.cb
+            ):
+                return round(counters.WorkingSetSize / (1024.0 * 1024.0), 1)
+        except Exception:
+            pass
+
+    try:
+        import resource
+
+        usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        divisor = (1024.0 * 1024.0) if sys.platform == "darwin" else 1024.0
+        return round(usage / divisor, 1)
+    except Exception:
+        return 0.0
+
+
+def _collect_runtime_status() -> RuntimeStatusResponse:
+    wc_status = {"connected": False, "active_account": None, "idle_seconds": 0}
+    try:
+        from backend.services.web_chat import get_web_chat_service
+
+        wc_status = get_web_chat_service().get_status()
+    except Exception:
+        pass
+
+    active_monitors = 0
+    try:
+        from backend.services.keyword_monitor import get_keyword_monitor_service
+
+        km = get_keyword_monitor_service()
+        active_monitors = len(getattr(km, "_active_workflow_ids", set()) or set())
+    except Exception:
+        pass
+
+    active_runs = 0
+    try:
+        from backend.services.workflows import get_workflow_service
+
+        wf_svc = get_workflow_service()
+        active_runs = sum(
+            1 for t in (getattr(wf_svc, "_active_tasks", {}) or {}).values() if not t.done()
+        )
+    except Exception:
+        pass
+
+    scheduled_jobs = 0
+    try:
+        from backend.scheduler import scheduler as _sched
+
+        if _sched is not None:
+            scheduled_jobs = len(_sched.get_jobs())
+    except Exception:
+        pass
+
+    return RuntimeStatusResponse(
+        rss_mb=_get_process_rss_mb(),
+        web_chat_connected=bool(wc_status.get("connected")),
+        web_chat_active_account=wc_status.get("active_account"),
+        web_chat_idle_seconds=int(wc_status.get("idle_seconds") or 0),
+        active_monitor_workflows=active_monitors,
+        active_workflow_runs=active_runs,
+        scheduled_jobs=scheduled_jobs,
+    )
+
+
+@router.get("/runtime-status", response_model=RuntimeStatusResponse)
+def get_runtime_status(current_user: User = Depends(get_current_user)):
+    del current_user
+    return _collect_runtime_status()
+
+
+@router.post("/runtime-release", response_model=RuntimeReleaseResponse)
+async def release_runtime_resources(current_user: User = Depends(get_current_user)):
+    del current_user
+    before = _get_process_rss_mb()
+    try:
+        from backend.services.web_chat import get_web_chat_service
+
+        await get_web_chat_service().disconnect()
+    except Exception:
+        pass
+    try:
+        from backend.utils.memory import trim_memory
+
+        trim_memory()
+    except Exception:
+        pass
+    after_status = _collect_runtime_status()
+    return RuntimeReleaseResponse(
+        ok=True,
+        before_rss_mb=before,
+        after_rss_mb=after_status.rss_mb,
+        status=after_status,
+    )
+
+
+@router.post("/proxy/test", response_model=ProxyTestResponse)
+async def test_proxy_connectivity(
+    request: Optional[ProxyTestRequest] = None,
+    current_user: User = Depends(get_current_user),
+):
+    del current_user
+    import asyncio
+    import time
+    from urllib.parse import urlparse
+
+    raw_proxy = (
+        (request.proxy if request and request.proxy is not None else None)
+        or get_config_service().get_global_settings().get("global_proxy")
+        or ""
+    ).strip()
+    if not raw_proxy:
+        return ProxyTestResponse(ok=False, message="请先填写代理地址（如 socks5://127.0.0.1:1080）")
+
+    parsed = urlparse(raw_proxy)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https", "socks5", "socks5h", "socks4"):
+        return ProxyTestResponse(
+            ok=False,
+            message=f"不支持的代理协议「{scheme or '空'}」，仅支持 http / https / socks5 / socks4",
+        )
+    host = parsed.hostname
+    port = parsed.port or (1080 if scheme.startswith("socks") else 8080)
+    if not host:
+        return ProxyTestResponse(ok=False, message="代理主机地址格式无效")
+
+    start = time.monotonic()
+    try:
+        reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=6.0)
+        try:
+            if scheme in ("socks5", "socks5h"):
+                writer.write(b"\x05\x02\x00\x02")
+                await asyncio.wait_for(writer.drain(), timeout=3.0)
+                reply = await asyncio.wait_for(reader.readexactly(2), timeout=3.0)
+                if reply[0] != 5:
+                    return ProxyTestResponse(ok=False, message="目标端口已连通，但未返回标准 SOCKS5 握手响应")
+        finally:
+            writer.close()
+            try:
+                await asyncio.wait_for(writer.wait_closed(), timeout=1.0)
+            except Exception:
+                pass
+        latency_ms = max(1, int((time.monotonic() - start) * 1000))
+        return ProxyTestResponse(
+            ok=True,
+            latency_ms=latency_ms,
+            message=f"代理 {scheme}://{host}:{port} 连通正常（{latency_ms}ms）",
+        )
+    except asyncio.TimeoutError:
+        return ProxyTestResponse(ok=False, message=f"连接代理 {host}:{port} 超时（>6s）")
+    except OSError as exc:
+        return ProxyTestResponse(ok=False, message=f"无法连接代理 {host}:{port}: {exc}")
+
+
+@router.post("/digest/send", response_model=AIConfigSaveResponse)
+async def trigger_daily_digest(current_user: User = Depends(get_current_user)):
+    del current_user
+    try:
+        from backend.services.push_notifications import send_daily_digest
+
+        settings = get_config_service().get_global_settings()
+        res = await send_daily_digest(settings, force=True)
+        return AIConfigSaveResponse(
+            success=True,
+            message=f"已发送 {res.get('date')} 每日汇总（成功 {res.get('success', 0)} / 失败 {res.get('failed', 0)}）",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"发送每日汇总失败: {str(exc)}",
         )
 
 

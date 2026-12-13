@@ -1690,6 +1690,76 @@ class WorkflowService:
                 return item
         return None
 
+    def delete_unified_history_log(
+        self,
+        *,
+        account_name: str,
+        task_name: str,
+        created_at: str,
+    ) -> bool:
+        """Delete a single account record (or entire run if last account) from workflow history JSON."""
+        target_time = str(created_at or "").strip()
+        target_acc = str(account_name or "").strip()
+        target_task = str(task_name or "").strip()
+        if not target_time or not target_task:
+            return False
+        hist_dir = self._history_dir()
+        if not hist_dir.exists():
+            return False
+        name_map = self._workflow_name_map()
+        for path in hist_dir.glob("*.json"):
+            wf_id = path.stem
+            wf_name = name_map.get(wf_id) or wf_id
+            if wf_name != target_task and wf_id != target_task:
+                continue
+            try:
+                entries = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(entries, list):
+                    continue
+            except Exception:
+                continue
+            changed = False
+            new_entries: List[Dict[str, Any]] = []
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                entry_time = str(entry.get("finished_at") or entry.get("started_at") or "").strip()
+                if entry_time != target_time:
+                    new_entries.append(entry)
+                    continue
+                acc_results = entry.get("account_results") or []
+                if isinstance(acc_results, list) and acc_results:
+                    kept = [
+                        r
+                        for r in acc_results
+                        if not (isinstance(r, dict) and str(r.get("account_name") or "") == target_acc)
+                    ]
+                    if len(kept) != len(acc_results):
+                        changed = True
+                        if kept:
+                            updated = dict(entry)
+                            updated["account_results"] = kept
+                            updated["total_accounts"] = len(kept)
+                            updated["success_count"] = sum(
+                                1 for r in kept if isinstance(r, dict) and r.get("status") == "success"
+                            )
+                            updated["failed_count"] = sum(
+                                1 for r in kept if isinstance(r, dict) and r.get("status") == "failed"
+                            )
+                            new_entries.append(updated)
+                        continue
+                else:
+                    changed = True
+                    continue
+                new_entries.append(entry)
+            if changed:
+                try:
+                    atomic_write_json(path, new_entries, indent=2)
+                    return True
+                except Exception:
+                    return False
+        return False
+
     def _resolve_execution_accounts(
         self,
         workflow: Dict[str, Any],

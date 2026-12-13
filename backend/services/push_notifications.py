@@ -262,3 +262,157 @@ async def send_login_notification(
         )
     except Exception as exc:
         logger.warning("Login notification skipped/failed: %s", exc)
+
+
+async def send_daily_digest(
+    settings: Dict[str, Any],
+    *,
+    date_str: Optional[str] = None,
+    force: bool = False,
+) -> Dict[str, Any]:
+    """Build and send a compact daily summary of task/workflow runs."""
+    from datetime import datetime
+
+    if not force and not settings.get("daily_digest_enabled"):
+        return {"sent": False, "skipped": True, "reason": "disabled"}
+
+    target_date = (date_str or datetime.now().strftime("%Y-%m-%d")).strip()[:10]
+    entries: list[Dict[str, Any]] = []
+    try:
+        from backend.services.sign_tasks import get_sign_task_service
+
+        entries.extend(
+            get_sign_task_service().get_filtered_history_logs(date=target_date, limit=500)
+        )
+    except Exception:
+        pass
+    try:
+        from backend.services.workflows import get_workflow_service
+
+        entries.extend(
+            get_workflow_service().get_unified_history_logs(date=target_date, limit=500)
+        )
+    except Exception:
+        pass
+
+    total = len(entries)
+    success_items = [e for e in entries if bool(e.get("success"))]
+    failed_items = [e for e in entries if not bool(e.get("success"))]
+
+    lines = [
+        f"日期: {target_date}",
+        f"总执行: {total} 次（成功 {len(success_items)} / 失败 {len(failed_items)}）",
+    ]
+
+    extracted_lines: list[str] = []
+    for item in success_items:
+        msg = str(item.get("message") or "").strip()
+        last_reply = str(item.get("last_target_message") or "").strip()
+        snippet = last_reply or msg
+        if snippet and snippet not in ("Task succeeded", "执行成功"):
+            acc = item.get("account_name") or "-"
+            task = item.get("task_name") or "-"
+            extracted_lines.append(f"• {task} ({acc}): {snippet[:60]}")
+        if len(extracted_lines) >= 10:
+            break
+    if extracted_lines:
+        lines.append("\n关键结果:")
+        lines.extend(extracted_lines)
+
+    if failed_items:
+        lines.append("\n失败清单:")
+        for item in failed_items[:8]:
+            acc = item.get("account_name") or "-"
+            task = item.get("task_name") or "-"
+            err = str(item.get("message") or "执行失败")[:80]
+            lines.append(f"✗ {task} ({acc}): {err}")
+        if len(failed_items) > 8:
+            lines.append(f"... 其余 {len(failed_items) - 8} 条失败")
+
+    if total == 0:
+        lines.append("\n今日暂无任务执行记录。")
+
+    body = "\n".join(lines)
+    await send_system_notification(
+        settings,
+        title=f"TG-SignPulse 每日汇总 ({target_date})",
+        body=body,
+    )
+    return {
+        "sent": True,
+        "date": target_date,
+        "total": total,
+        "success": len(success_items),
+        "failed": len(failed_items),
+    }
+
+
+async def run_account_health_check_and_alert(
+    settings: Dict[str, Any],
+    *,
+    force_notify_ok: bool = False,
+) -> Dict[str, Any]:
+    """Sequentially verify all accounts and push an alert if any session expired."""
+    import asyncio
+
+    from backend.services.telegram import get_telegram_service
+    from backend.utils.memory import trim_memory
+
+    tg_service = get_telegram_service()
+    accounts = [str(a.get("name") or "").strip() for a in tg_service.list_accounts()]
+    accounts = [a for a in accounts if a]
+
+    ok_accounts: list[str] = []
+    bad_accounts: list[Dict[str, str]] = []
+    for idx, acc in enumerate(accounts):
+        try:
+            res = await tg_service.check_account_status(acc, timeout_seconds=10.0)
+            if res.get("ok"):
+                ok_accounts.append(acc)
+            else:
+                bad_accounts.append(
+                    {
+                        "account_name": acc,
+                        "message": str(res.get("message") or "登录态已失效"),
+                    }
+                )
+        except Exception as exc:
+            bad_accounts.append({"account_name": acc, "message": str(exc) or "检测异常"})
+        if idx < len(accounts) - 1:
+            await asyncio.sleep(0.3)
+
+    trim_memory()
+
+    alert_sent = False
+    if bad_accounts:
+        lines = [f"共巡检 {len(accounts)} 个账号，以下 {len(bad_accounts)} 个异常/失效："]
+        for b in bad_accounts[:12]:
+            lines.append(f"- {b['account_name']}: {b['message'][:120]}")
+        lines.append("\n请尽快进入后台「账号管理」重新登录，避免定时任务漏签。")
+        try:
+            await send_system_notification(
+                settings,
+                title="TG-SignPulse 账号失效告警",
+                body="\n".join(lines),
+            )
+            alert_sent = True
+        except Exception as exc:
+            logger.warning("Account health alert skipped/failed: %s", exc)
+    elif force_notify_ok and accounts:
+        try:
+            await send_system_notification(
+                settings,
+                title="TG-SignPulse 账号巡检正常",
+                body=f"全部 {len(accounts)} 个账号会话状态正常。",
+            )
+            alert_sent = True
+        except Exception as exc:
+            logger.warning("Account health ok notification skipped/failed: %s", exc)
+
+    return {
+        "total": len(accounts),
+        "ok": len(ok_accounts),
+        "failed": len(bad_accounts),
+        "bad_accounts": bad_accounts,
+        "alert_sent": alert_sent,
+    }

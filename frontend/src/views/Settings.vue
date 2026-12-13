@@ -1,6 +1,20 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { getGlobalSettings, saveGlobalSettings, testPushNotification, getTelegramConfig, saveTelegramConfig, resetTelegramConfig, getAIConfig, saveAIConfig, testAIConnection, exportAllConfigs, importAllConfigs } from '../lib/api'
+import {
+  getGlobalSettings,
+  saveGlobalSettings,
+  testPushNotification,
+  testProxyConnectivity,
+  triggerDailyDigest,
+  getTelegramConfig,
+  saveTelegramConfig,
+  resetTelegramConfig,
+  getAIConfig,
+  saveAIConfig,
+  testAIConnection,
+  exportAllConfigs,
+  importAllConfigs,
+} from '../lib/api'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
@@ -26,7 +40,11 @@ const settings = ref({
   notifyWebhookUrl: '',
   botToken: '',
   botChatId: '',
-  botThreadId: ''
+  botThreadId: '',
+  dailyDigestEnabled: false,
+  dailyDigestTime: '22:00',
+  accountHealthCheckEnabled: false,
+  accountHealthCheckTime: '07:30',
 })
 
 const tgConfig = ref({
@@ -45,6 +63,8 @@ const tgLoading = ref(false)
 const aiLoading = ref(false)
 const dataLoading = ref(false)
 const pushTesting = ref(false)
+const proxyTesting = ref(false)
+const digestSending = ref(false)
 
 const showToast = (msg: string, isError = false) => {
   if (isError) toast.error(msg)
@@ -78,6 +98,10 @@ onMounted(async () => {
     settings.value.botToken = res.telegram_bot_token || ''
     settings.value.botChatId = res.telegram_bot_chat_id || ''
     settings.value.botThreadId = res.telegram_bot_message_thread_id ? String(res.telegram_bot_message_thread_id) : ''
+    settings.value.dailyDigestEnabled = Boolean(res.daily_digest_enabled)
+    settings.value.dailyDigestTime = res.daily_digest_time || '22:00'
+    settings.value.accountHealthCheckEnabled = Boolean(res.account_health_check_enabled)
+    settings.value.accountHealthCheckTime = res.account_health_check_time || '07:30'
 
     if (tgRes && tgRes.is_custom) {
       tgConfig.value.api_id = tgRes.api_id
@@ -136,12 +160,44 @@ const saveBotSettings = async () => {
       telegram_bot_token: settings.value.botToken || null,
       telegram_bot_chat_id: settings.value.botChatId || null,
       telegram_bot_message_thread_id: settings.value.botThreadId ? parseInt(settings.value.botThreadId) : null,
+      daily_digest_enabled: settings.value.dailyDigestEnabled,
+      daily_digest_time: settings.value.dailyDigestTime || '22:00',
+      account_health_check_enabled: settings.value.accountHealthCheckEnabled,
+      account_health_check_time: settings.value.accountHealthCheckTime || '07:30',
     })
     showToast(t('settings.saveSuccess'))
   } catch (e: any) {
     showToast(e.message || t('settings.saveFailed'), true)
   } finally {
     botLoading.value = false
+  }
+}
+
+const handleTestProxy = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  proxyTesting.value = true
+  try {
+    const res = await testProxyConnectivity(token, settings.value.proxy.trim() || null)
+    showToast(res.message, !res.ok)
+  } catch (e: any) {
+    showToast(e.message || (locale.value === 'zh' ? '代理连通性测试失败' : 'Proxy test failed'), true)
+  } finally {
+    proxyTesting.value = false
+  }
+}
+
+const handleTriggerDigest = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  digestSending.value = true
+  try {
+    const res = await triggerDailyDigest(token)
+    showToast(res.message || (locale.value === 'zh' ? '今日汇总已推送' : 'Daily digest sent'))
+  } catch (e: any) {
+    showToast(e.message || (locale.value === 'zh' ? '推送每日汇总失败' : 'Failed to send digest'), true)
+  } finally {
+    digestSending.value = false
   }
 }
 
@@ -206,7 +262,7 @@ const saveAiConfig = async () => {
     })
     showToast(t('settings.aiConfigSaved'))
   } catch (e: any) {
-    showToast(e.message || t('settings.saveFailed'))
+    showToast(e.message || t('settings.saveFailed'), true)
   } finally {
     aiLoading.value = false
   }
@@ -217,9 +273,13 @@ const testAi = async () => {
   aiLoading.value = true
   try {
     const res = await testAIConnection(token)
-    showToast(res.message || t('settings.testSuccess'))
+    if (res && res.success === false) {
+      showToast(res.message || t('settings.testFailed'), true)
+    } else {
+      showToast(res.message || t('settings.testSuccess'))
+    }
   } catch (e: any) {
-    showToast(e.message || t('settings.testFailed'))
+    showToast(e.message || t('settings.testFailed'), true)
   } finally {
     aiLoading.value = false
   }
@@ -241,7 +301,7 @@ const handleExport = async () => {
     URL.revokeObjectURL(url)
     showToast(t('settings.exportSuccess'))
   } catch (e: any) {
-    showToast(e.message || t('settings.exportFailed'))
+    showToast(e.message || t('settings.exportFailed'), true)
   } finally {
     dataLoading.value = false
   }
@@ -260,7 +320,7 @@ const handleImport = async (e: Event) => {
       await importAllConfigs(token, jsonStr, true)
       showToast(t('settings.importSuccess'))
     } catch (err: any) {
-      showToast(err.message || t('settings.importFailed'))
+      showToast(err.message || t('settings.importFailed'), true)
     } finally {
       dataLoading.value = false
     }
@@ -294,7 +354,17 @@ const handleImport = async (e: Event) => {
               <input v-model="settings.dataDir" type="text" placeholder="/data" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800 placeholder:text-gray-400">
             </div>
             <div class="space-y-1.5">
-              <label class="text-xs text-gray-500 block">{{ t('settings.proxy') }}</label>
+              <div class="flex items-center justify-between gap-2">
+                <label class="text-xs text-gray-500 block">{{ t('settings.proxy') }}</label>
+                <button
+                  type="button"
+                  @click="handleTestProxy"
+                  :disabled="proxyTesting || !settings.proxy.trim()"
+                  class="px-2 py-0.5 text-[11px] border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-gray-500 disabled:opacity-40"
+                >
+                  {{ proxyTesting ? (locale === 'zh' ? '测试中...' : 'Testing...') : (locale === 'zh' ? '测试连通性' : 'Test Proxy') }}
+                </button>
+              </div>
               <input v-model="settings.proxy" type="text" placeholder="socks5://127.0.0.1:1080" class="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-transparent text-gray-900 dark:text-gray-200 px-3 py-2 text-sm outline-none transition-colors focus:bg-white dark:focus:bg-gray-800 placeholder:text-gray-400">
             </div>
             <div class="space-y-1.5">
@@ -466,6 +536,47 @@ const handleImport = async (e: Event) => {
                 <input v-model="settings.botTaskFailure" type="checkbox" class="w-4 h-4 text-gray-900 dark:text-gray-100 bg-gray-100 border-gray-300 rounded focus:ring-0 dark:bg-gray-800 dark:border-gray-600">
                 <span class="text-sm text-gray-700 dark:text-gray-300 group-hover:text-gray-900 dark:group-hover:text-gray-100 transition-colors">{{ t('settings.taskFailNotify') }}</span>
               </label>
+            </div>
+
+            <!-- Scheduled Daily Digest & Account Health Check -->
+            <div class="pt-3 border-t border-gray-100 dark:border-gray-800/60 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input v-model="settings.dailyDigestEnabled" type="checkbox" class="w-4 h-4 accent-gray-900 dark:accent-gray-100">
+                  <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
+                    {{ locale === 'zh' ? '每日签到汇总日报（不刷屏总结当日成功/失败与积分）' : 'Daily Digest Summary' }}
+                  </span>
+                </label>
+                <div class="flex items-center gap-1.5">
+                  <input
+                    v-model="settings.dailyDigestTime"
+                    type="time"
+                    class="h-7 px-2 text-xs font-mono border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none"
+                  />
+                  <button
+                    type="button"
+                    @click="handleTriggerDigest"
+                    :disabled="digestSending"
+                    class="h-7 px-2 text-[11px] border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-gray-500 disabled:opacity-50"
+                  >
+                    {{ digestSending ? (locale === 'zh' ? '发送中...' : 'Sending...') : (locale === 'zh' ? '立即发一次' : 'Send Now') }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input v-model="settings.accountHealthCheckEnabled" type="checkbox" class="w-4 h-4 accent-gray-900 dark:accent-gray-100">
+                  <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
+                    {{ locale === 'zh' ? '账号 Session 每日轻巡检（检测到掉线立即推送告警）' : 'Daily Account Session Health Check' }}
+                  </span>
+                </label>
+                <input
+                  v-model="settings.accountHealthCheckTime"
+                  type="time"
+                  class="h-7 px-2 text-xs font-mono border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 outline-none"
+                />
+              </div>
             </div>
             <div class="pt-2">
               <button @click="saveBotSettings" :disabled="botLoading" class="w-full py-2 text-sm bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white transition-colors disabled:opacity-50">{{ botLoading ? t('settings.saving') : t('settings.saveChanges') }}</button>

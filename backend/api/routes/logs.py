@@ -273,6 +273,17 @@ def delete_task_log(
         created_at=created_at,
     )
     if not deleted:
+        try:
+            from backend.services.workflows import get_workflow_service
+
+            deleted = get_workflow_service().delete_unified_history_log(
+                account_name=account_name,
+                task_name=task_name,
+                created_at=created_at,
+            )
+        except Exception:
+            deleted = False
+    if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="TASK_LOG_NOT_FOUND")
 
     return DeleteLogResponse(success=True, message="Task log deleted")

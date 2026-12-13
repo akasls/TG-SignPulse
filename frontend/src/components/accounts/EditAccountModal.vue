@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import Modal from '../Modal.vue'
-import { updateAccount } from '../../lib/api'
+import { updateAccount, testProxyConnectivity } from '../../lib/api'
 import { useI18n } from '../../composables/useI18n'
+import { useToast } from '../../composables/useToast'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const toast = useToast()
 
 const props = defineProps<{ 
   isOpen: boolean
@@ -19,7 +21,27 @@ const form = ref({
   proxy: ''
 })
 const loading = ref(false)
+const testingProxy = ref(false)
 const error = ref('')
+
+const handleTestProxy = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  if (!form.value.proxy.trim()) {
+    toast.info(locale.value === 'zh' ? '请先输入账号代理地址' : 'Enter proxy URL first')
+    return
+  }
+  testingProxy.value = true
+  try {
+    const res = await testProxyConnectivity(token, form.value.proxy.trim())
+    if (res.ok) toast.success(res.message)
+    else toast.error(res.message)
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '代理测试失败' : 'Proxy test failed'))
+  } finally {
+    testingProxy.value = false
+  }
+}
 
 watch(() => props.isOpen, (val) => {
   if (val && props.account) {
@@ -82,7 +104,17 @@ const handleSave = async () => {
       </div>
 
       <div class="space-y-1.5">
-        <label class="text-xs text-gray-500 block">{{ t('editAccount.proxyLabel') }}</label>
+        <div class="flex items-center justify-between gap-2">
+          <label class="text-xs text-gray-500 block">{{ t('editAccount.proxyLabel') }}</label>
+          <button
+            type="button"
+            @click="handleTestProxy"
+            :disabled="testingProxy || !form.proxy.trim()"
+            class="px-2 py-0.5 text-[11px] border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-gray-500 disabled:opacity-40"
+          >
+            {{ testingProxy ? (locale === 'zh' ? '测试中...' : 'Testing...') : (locale === 'zh' ? '测试连通性' : 'Test Proxy') }}
+          </button>
+        </div>
         <input 
           v-model="form.proxy"
           type="text" 

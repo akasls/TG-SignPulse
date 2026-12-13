@@ -190,16 +190,60 @@ async def _job_run_workflow(workflow_id: str) -> None:
         trim_memory()
 
 
+async def _job_daily_digest() -> None:
+    """每日定时汇总日报推送"""
+    import logging
+
+    logger = logging.getLogger("backend.scheduler")
+    try:
+        from backend.services.config import get_config_service
+        from backend.services.push_notifications import send_daily_digest
+
+        settings = get_config_service().get_global_settings()
+        if not settings.get("daily_digest_enabled"):
+            return
+        await send_daily_digest(settings, force=False)
+    except Exception as exc:
+        logger.warning("Scheduler: 每日汇总日报推送失败: %s", exc)
+    finally:
+        trim_memory()
+
+
+async def _job_account_health_check() -> None:
+    """每日账号 Session 轻巡检与失效告警"""
+    import logging
+
+    logger = logging.getLogger("backend.scheduler")
+    try:
+        from backend.services.config import get_config_service
+        from backend.services.push_notifications import run_account_health_check_and_alert
+
+        settings = get_config_service().get_global_settings()
+        if not settings.get("account_health_check_enabled"):
+            return
+        await run_account_health_check_and_alert(settings)
+    except Exception as exc:
+        logger.warning("Scheduler: 账号定时巡检失败: %s", exc)
+    finally:
+        trim_memory()
+
+
 async def _job_maintenance() -> None:
     """每日维护任务：清理旧日志等"""
     db: Session = get_session_local()()
     try:
+        from backend.services.config import get_config_service
         from backend.services.sign_tasks import get_sign_task_service
         from backend.services.tasks import cleanup_old_logs
 
-        # 清理数据库任务日志
-        count = cleanup_old_logs(db, days=3)
-        print(f"Maintenance: 已清理 {count} 条数据库任务日志")
+        retention_days = max(
+            1,
+            int(get_config_service().get_global_settings().get("log_retention_days") or 7),
+        )
+
+        # 清理数据库任务日志（遵循系统设置的保留天数）
+        count = cleanup_old_logs(db, days=retention_days)
+        print(f"Maintenance: 已清理 {count} 条数据库任务日志 (保留 {retention_days} 天)")
 
         # 清理签到任务日志
         sign_service = get_sign_task_service()
@@ -207,12 +251,8 @@ async def _job_maintenance() -> None:
 
         # 清理工作流历史日志
         try:
-            from backend.services.config import get_config_service
             from backend.services.workflows import get_workflow_service
 
-            retention_days = int(
-                get_config_service().get_global_settings().get("log_retention_days") or 7
-            )
             wf_removed = get_workflow_service().cleanup_old_runs(retention_days)
             if wf_removed:
                 print(f"Maintenance: 已清理 {wf_removed} 条过期工作流历史记录")
@@ -242,7 +282,10 @@ async def sync_jobs() -> None:
         existing_ids = {
             job.id
             for job in scheduler.get_jobs()
-            if job.id.startswith("db-") or job.id.startswith("sign-") or job.id.startswith("wf-")
+            if job.id.startswith("db-")
+            or job.id.startswith("sign-")
+            or job.id.startswith("wf-")
+            or job.id.startswith("sys-")
         }
         desired_ids = set()
 
@@ -359,6 +402,43 @@ async def sync_jobs() -> None:
                     print(f"Error scheduling workflow {wf_id}: {exc}")
         except Exception as exc:
             print(f"Error syncing workflow jobs: {exc}")
+
+        # 4. 同步系统级可选定时任务（每日汇总日报 & 账号轻巡检）
+        try:
+            from backend.services.config import get_config_service
+
+            global_cfg = get_config_service().get_global_settings()
+            if global_cfg.get("daily_digest_enabled"):
+                digest_time = str(global_cfg.get("daily_digest_time") or "22:00").strip() or "22:00"
+                job_id = "sys-daily-digest"
+                desired_ids.add(job_id)
+                trigger = create_cron_trigger(digest_time)
+                if job_id in existing_ids:
+                    scheduler.reschedule_job(job_id, trigger=trigger)
+                else:
+                    scheduler.add_job(
+                        _job_daily_digest,
+                        trigger=trigger,
+                        id=job_id,
+                        replace_existing=True,
+                    )
+
+            if global_cfg.get("account_health_check_enabled"):
+                check_time = str(global_cfg.get("account_health_check_time") or "07:30").strip() or "07:30"
+                job_id = "sys-account-health"
+                desired_ids.add(job_id)
+                trigger = create_cron_trigger(check_time)
+                if job_id in existing_ids:
+                    scheduler.reschedule_job(job_id, trigger=trigger)
+                else:
+                    scheduler.add_job(
+                        _job_account_health_check,
+                        trigger=trigger,
+                        id=job_id,
+                        replace_existing=True,
+                    )
+        except Exception as exc:
+            print(f"Error syncing system optional jobs: {exc}")
 
         # remove obsolete jobs
         for job_id in existing_ids - desired_ids:

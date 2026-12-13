@@ -540,7 +540,49 @@ export interface GlobalSettings {
   notify_channel?: "telegram" | "bark" | "webhook" | string | null;
   notify_bark_url?: string | null;
   notify_webhook_url?: string | null;
+  daily_digest_enabled?: boolean;
+  daily_digest_time?: string | null;
+  account_health_check_enabled?: boolean;
+  account_health_check_time?: string | null;
 }
+
+export interface RuntimeStatus {
+  rss_mb: number;
+  web_chat_connected: boolean;
+  web_chat_active_account: string | null;
+  web_chat_idle_seconds: number;
+  active_monitor_workflows: number;
+  active_workflow_runs: number;
+  scheduled_jobs: number;
+}
+
+export const getRuntimeStatus = (token: string) =>
+  request<RuntimeStatus>("/config/runtime-status", {}, token);
+
+export const releaseRuntimeResources = (token: string) =>
+  request<{
+    ok: boolean;
+    before_rss_mb: number;
+    after_rss_mb: number;
+    status: RuntimeStatus;
+  }>("/config/runtime-release", { method: "POST" }, token);
+
+export const testProxyConnectivity = (token: string, proxy?: string | null) =>
+  request<{ ok: boolean; latency_ms?: number | null; message: string }>(
+    "/config/proxy/test",
+    {
+      method: "POST",
+      body: JSON.stringify({ proxy: proxy || null }),
+    },
+    token
+  );
+
+export const triggerDailyDigest = (token: string) =>
+  request<{ success: boolean; message: string }>(
+    "/config/digest/send",
+    { method: "POST" },
+    token
+  );
 
 export const getGlobalSettings = (token: string) =>
   request<GlobalSettings>("/config/settings", {}, token);

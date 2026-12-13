@@ -885,3 +885,152 @@ def test_beginner_orchestration_features(tmp_path, monkeypatch):
     assert "抢红包" in mm["monitor_config"]["keywords"]
     assert "结束" in mm["monitor_config"]["exclude_keywords"]
     assert [s["type"] for s in mm["steps"]] == ["forward_message", "push_notify", "send_message"]
+
+
+@pytest.mark.asyncio
+async def test_runtime_proxy_digest_health_and_workflow_log_delete(tmp_path, monkeypatch):
+    import socket
+    from backend.services import config as cfg_mod
+    from backend.services import push_notifications as push_mod
+    from backend.services import telegram as tg_mod
+    from backend.services import workflows as wf_mod
+
+    # 1. Isolate ConfigService & WorkflowService
+    cfg_service = cfg_mod.ConfigService()
+    cfg_dir = tmp_path / "cfg"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    cfg_service.workdir = cfg_dir
+    monkeypatch.setattr(cfg_mod, "_config_service", cfg_service)
+
+    wf_service = WorkflowService()
+    monkeypatch.setattr(wf_service, "_workflows_dir", lambda: (tmp_path / "workflows"))
+    (tmp_path / "workflows").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_service)
+
+    client, headers = _FakeAuthFixture.build_client()
+
+    # 2. Save digest + health check settings
+    save_res = client.post(
+        "/api/config/settings",
+        json={
+            "daily_digest_enabled": True,
+            "daily_digest_time": "21:30",
+            "account_health_check_enabled": True,
+            "account_health_check_time": "07:15",
+        },
+        headers=headers,
+    )
+    assert save_res.status_code == 200
+    got_cfg = client.get("/api/config/settings", headers=headers).json()
+    assert got_cfg["daily_digest_enabled"] is True
+    assert got_cfg["daily_digest_time"] == "21:30"
+    assert got_cfg["account_health_check_enabled"] is True
+    assert got_cfg["account_health_check_time"] == "07:15"
+
+    # 3. Runtime status & manual release
+    rt = client.get("/api/config/runtime-status", headers=headers)
+    assert rt.status_code == 200
+    assert rt.json()["rss_mb"] >= 0
+    rel = client.post("/api/config/runtime-release", headers=headers)
+    assert rel.status_code == 200
+    assert rel.json()["ok"] is True
+
+    # 4. Proxy connectivity test (invalid scheme + real local TCP listener)
+    bad_proxy = client.post(
+        "/api/config/proxy/test",
+        json={"proxy": "ftp://127.0.0.1:21"},
+        headers=headers,
+    )
+    assert bad_proxy.status_code == 200
+    assert bad_proxy.json()["ok"] is False
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(1)
+    port = sock.getsockname()[1]
+    try:
+        ok_proxy = client.post(
+            "/api/config/proxy/test",
+            json={"proxy": f"http://127.0.0.1:{port}"},
+            headers=headers,
+        )
+        assert ok_proxy.status_code == 200
+        assert ok_proxy.json()["ok"] is True
+        assert ok_proxy.json()["latency_ms"] >= 1
+    finally:
+        sock.close()
+
+    # 5. Seed a workflow history entry -> test daily digest & DELETE /api/logs/tasks/item
+    wf_obj = wf_service.create_workflow(
+        name="每日积分任务",
+        category="scheduled",
+        trigger_mode="daily",
+        steps=[{"type": "send_message", "text": "/sign"}],
+    )
+    today_iso = datetime.now().strftime("%Y-%m-%dT08:05:00+00:00")
+    wf_service._save_history_entry(
+        wf_obj["id"],
+        {
+            "run_id": "run_001",
+            "state": "finished",
+            "success": True,
+            "total_accounts": 1,
+            "success_count": 1,
+            "failed_count": 0,
+            "started_at": today_iso,
+            "finished_at": today_iso,
+            "account_results": [
+                {
+                    "account_name": "acc_1",
+                    "status": "success",
+                    "steps_completed": 1,
+                    "steps_total": 1,
+                    "error": "",
+                    "extracted": "积分: 888",
+                }
+            ],
+            "logs": ["[acc_1] 签到成功，积分: 888"],
+        },
+    )
+
+    pushes: list[dict[str, Any]] = []
+
+    async def _fake_push(settings, *, title, body, url="", channel_override=None):
+        pushes.append({"title": title, "body": body})
+        return True
+
+    monkeypatch.setattr(push_mod, "send_system_notification", _fake_push)
+
+    digest_res = client.post("/api/config/digest/send", headers=headers)
+    assert digest_res.status_code == 200
+    assert len(pushes) == 1
+    assert "每日汇总" in pushes[0]["title"]
+    assert "每日积分任务" in pushes[0]["body"]
+
+    # Delete single workflow history log via unified route
+    del_res = client.delete(
+        "/api/logs/tasks/item",
+        params={"account_name": "acc_1", "task_name": "每日积分任务", "created_at": today_iso},
+        headers=headers,
+    )
+    assert del_res.status_code == 200
+    assert wf_service.get_unified_history_logs(account_name="acc_1", limit=10) == []
+
+    # 6. Scheduled account health check & expired alert
+    class _FakeTgSvc:
+        def list_accounts(self):
+            return [{"name": "ok_acc"}, {"name": "dead_acc"}]
+
+        async def check_account_status(self, name: str, timeout_seconds: float = 10.0):
+            if name == "ok_acc":
+                return {"ok": True, "status": "connected", "message": "ok"}
+            return {"ok": False, "status": "invalid", "message": "AUTH_KEY_UNREGISTERED"}
+
+    monkeypatch.setattr(tg_mod, "get_telegram_service", lambda: _FakeTgSvc())
+    hc = await push_mod.run_account_health_check_and_alert({})
+    assert hc["total"] == 2
+    assert hc["ok"] == 1
+    assert hc["failed"] == 1
+    assert hc["alert_sent"] is True
+    assert "账号失效告警" in pushes[-1]["title"]
+    assert "dead_acc" in pushes[-1]["body"]

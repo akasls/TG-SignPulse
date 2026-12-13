@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   Play,
@@ -15,6 +15,7 @@ import {
   Copy,
   CheckCheck,
   Upload,
+  Search,
 } from 'lucide-vue-next'
 import {
   listAccounts,
@@ -46,6 +47,22 @@ const editingAccount = ref<any>(null)
 
 const checkingAccount = ref('')
 const batchChecking = ref(false)
+const searchQuery = ref('')
+const statusFilter = ref<'all' | 'active' | 'error'>('all')
+
+const filteredAccounts = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  return accounts.value.filter((acc) => {
+    if (statusFilter.value === 'active' && acc.status !== 'active') return false
+    if (statusFilter.value === 'error' && acc.status !== 'error') return false
+    if (!q) return true
+    return (
+      String(acc.name || '').toLowerCase().includes(q) ||
+      String(acc.remark || '').toLowerCase().includes(q) ||
+      String(acc.raw?.proxy || '').toLowerCase().includes(q)
+    )
+  })
+})
 
 // Session String Import / Export Modals
 const showImportModal = ref(false)
@@ -302,8 +319,38 @@ const goTasks = (name: string) => {
   <div class="relative min-h-[80vh]">
     <!-- Top Compact Toolbar -->
     <div v-if="!pageLoading" class="flex flex-wrap items-center justify-between gap-2 mb-4">
-      <div class="text-xs font-mono text-gray-500">
-        {{ locale === 'zh' ? `共 ${accounts.length} 个账号` : `${accounts.length} accounts` }}
+      <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
+        <div v-if="accounts.length > 0" class="relative flex-1 min-w-[160px] max-w-xs">
+          <Search class="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            v-model="searchQuery"
+            :placeholder="locale === 'zh' ? '搜索账号名或备注...' : 'Search account or remark...'"
+            class="w-full h-8 pl-8 pr-2.5 text-xs border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 outline-none focus:border-gray-400"
+          />
+        </div>
+        <div v-if="accounts.length > 0" class="flex items-center gap-1">
+          <button
+            v-for="sf in [
+              { id: 'all', zh: '全部', en: 'All' },
+              { id: 'active', zh: '正常', en: 'Active' },
+              { id: 'error', zh: '异常', en: 'Error' },
+            ]"
+            :key="sf.id"
+            type="button"
+            @click="statusFilter = sf.id as any"
+            class="px-2 py-1 text-[11px] border transition-colors"
+            :class="
+              statusFilter === sf.id
+                ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-950 border-gray-900 dark:border-gray-100'
+                : 'bg-white dark:bg-gray-900 text-gray-500 border-gray-200 dark:border-gray-800 hover:border-gray-400'
+            "
+          >
+            {{ locale === 'zh' ? sf.zh : sf.en }}
+          </button>
+        </div>
+        <div class="text-xs font-mono text-gray-500">
+          {{ locale === 'zh' ? `${filteredAccounts.length}/${accounts.length}` : `${filteredAccounts.length}/${accounts.length}` }}
+        </div>
       </div>
       <div class="flex items-center gap-2">
         <button
@@ -343,7 +390,7 @@ const goTasks = (name: string) => {
 
     <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4 pb-20">
       <div 
-        v-for="acc in accounts" :key="acc.id"
+        v-for="acc in filteredAccounts" :key="acc.id"
         class="group relative flex flex-col p-5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/60 hover:border-gray-300 dark:hover:border-gray-700 transition-colors"
       >
         <div class="flex justify-between items-start mb-4">
