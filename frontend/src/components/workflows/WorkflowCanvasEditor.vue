@@ -2252,27 +2252,27 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           </div>
         </div>
 
-        <!-- Bottom Quick-Add Dock + Zoom -->
+        <!-- Bottom Quick-Add Dock + Zoom (Single-row adaptive across all desktop/tablet widths) -->
         <div
           @pointerdown.stop
-          class="absolute bottom-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none"
+          class="absolute bottom-3 left-3 right-3 z-30 flex items-center justify-between gap-2 pointer-events-none"
         >
-          <div class="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-2xl bg-[var(--tg-surface)]/95 backdrop-blur-md border border-[var(--tg-border)] px-3 py-2 shadow-md">
-            <span class="text-[11px] text-[var(--tg-muted)] mr-1">{{ t('workflows.addStep') }}:</span>
+          <div class="pointer-events-auto flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar rounded-xl bg-[var(--tg-surface)]/95 backdrop-blur-md border border-[var(--tg-border)] px-2.5 py-1.5 shadow-md">
+            <span class="text-[11px] text-[var(--tg-muted)] mr-0.5 shrink-0 whitespace-nowrap">{{ t('workflows.addStep') }}:</span>
             <button
               v-for="item in nodePalette"
               :key="`dock_${item.type}`"
               type="button"
               @click="quickAppendStep(item.type)"
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[#0088cc] dark:hover:border-[#5eb5f7] transition-colors"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[#0088cc] dark:hover:border-[#5eb5f7] transition-colors shrink-0 whitespace-nowrap"
               :title="locale === 'zh' ? item.hintZh : item.hintEn"
             >
-              <component :is="item.icon" class="w-3 h-3 text-[#0088cc] dark:text-[#5eb5f7]" />
+              <component :is="item.icon" class="w-3 h-3 text-[#0088cc] dark:text-[#5eb5f7] shrink-0" />
               <span>{{ t(`workflows.step.${item.type}`) }}</span>
             </button>
           </div>
 
-          <div class="pointer-events-auto flex items-center rounded-xl bg-[var(--tg-surface)]/95 backdrop-blur-md border border-[var(--tg-border)] shadow-sm text-xs">
+          <div class="pointer-events-auto shrink-0 flex items-center rounded-xl bg-[var(--tg-surface)]/95 backdrop-blur-md border border-[var(--tg-border)] shadow-sm text-xs">
             <button
               type="button"
               @click="zoom = Math.max(0.5, Number((zoom - 0.1).toFixed(2)))"

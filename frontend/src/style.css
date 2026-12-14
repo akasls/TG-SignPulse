@@ -3,32 +3,32 @@
 
 :root {
   color-scheme: light;
-  --tg-bg: #eef3f8;
+  --tg-bg: #f5f7fa;
   --tg-surface: #ffffff;
-  --tg-subtle: #f4f7fa;
-  --tg-border: #e2eaf2;
-  --tg-border-strong: #cdd9e6;
-  --tg-text: #131b24;
+  --tg-subtle: #f1f4f8;
+  --tg-border: #e3e8ef;
+  --tg-border-strong: #cdd5e0;
+  --tg-text: #111827;
   --tg-muted: #64748b;
   --tg-accent: #0088cc;
-  --tg-accent-hover: #0077b5;
-  --tg-accent-soft: rgba(0, 136, 204, 0.1);
-  --tg-canvas-dot: rgba(100, 116, 139, 0.22);
+  --tg-accent-hover: #0074ad;
+  --tg-accent-soft: rgba(0, 136, 204, 0.09);
+  --tg-canvas-dot: rgba(100, 116, 139, 0.2);
 }
 
 .dark {
   color-scheme: dark;
-  --tg-bg: #0e1621;
-  --tg-surface: #17212b;
-  --tg-subtle: #1f2c3a;
-  --tg-border: #243447;
-  --tg-border-strong: #31465e;
+  --tg-bg: #0d131a;
+  --tg-surface: #151e28;
+  --tg-subtle: #1c2734;
+  --tg-border: #253344;
+  --tg-border-strong: #324459;
   --tg-text: #f1f5f9;
-  --tg-muted: #8ba0b5;
-  --tg-accent: #5eb5f7;
-  --tg-accent-hover: #3ba4f4;
-  --tg-accent-soft: rgba(94, 181, 247, 0.14);
-  --tg-canvas-dot: rgba(139, 160, 181, 0.18);
+  --tg-muted: #8ea1b5;
+  --tg-accent: #38a3f1;
+  --tg-accent-hover: #53b2f6;
+  --tg-accent-soft: rgba(56, 163, 241, 0.14);
+  --tg-canvas-dot: rgba(142, 161, 181, 0.17);
 }
 
 body {
@@ -36,6 +36,7 @@ body {
   color: var(--tg-text);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 /* Custom Scrollbar */
@@ -47,20 +48,20 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.45);
+  background: rgba(148, 163, 184, 0.4);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.65);
+  background: rgba(100, 116, 139, 0.62);
 }
 .dark ::-webkit-scrollbar-thumb {
-  background: rgba(94, 129, 163, 0.35);
+  background: rgba(94, 129, 163, 0.32);
 }
 .dark ::-webkit-scrollbar-thumb:hover {
-  background: rgba(94, 129, 163, 0.6);
+  background: rgba(94, 129, 163, 0.56);
 }
 
-/* Reusable Telegram-Native Surface Primitives */
+/* Clean Editorial Surface Primitives */
 .tg-panel {
   background-color: var(--tg-surface);
   border: 1px solid var(--tg-border);
@@ -68,7 +69,7 @@ body {
 }
 
 .dark .tg-panel {
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
 }
 
 .tg-subtle-box {
@@ -79,13 +80,13 @@ body {
 .tg-accent-btn {
   background-color: var(--tg-accent);
   color: #ffffff;
-  transition: background-color 150ms ease, transform 120ms ease;
+  transition: background-color 140ms ease, box-shadow 140ms ease, opacity 140ms ease;
 }
 .tg-accent-btn:hover:not(:disabled) {
   background-color: var(--tg-accent-hover);
 }
 .dark .tg-accent-btn {
-  color: #0b1929;
+  color: #081523;
 }
 
 .canvas-grid {
@@ -102,16 +103,16 @@ body {
   display: none;
 }
 
-/* Native select dark mode */
+/* Native select dark mode fallback */
 select option {
   background: #ffffff;
-  color: #131b24;
+  color: #111827;
 }
 .dark select option {
-  background: #17212b;
+  background: #151e28;
   color: #f1f5f9;
 }
 .dark select optgroup {
-  background: #17212b;
-  color: #8ba0b5;
+  background: #151e28;
+  color: #8ea1b5;
 }

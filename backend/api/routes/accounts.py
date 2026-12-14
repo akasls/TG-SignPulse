@@ -654,22 +654,11 @@ def export_account_session(
     account_name: str,
     current_user: User = Depends(get_current_user),
 ):
-    """导出指定账号的 Pyrogram Session String"""
-    del current_user
-    try:
-        account_name = validate_storage_name(account_name, field_name="account_name")
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-
-    session_str = get_telegram_service().export_account_session_string(account_name)
-    if not session_str:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="未找到该账号的 Session String（可能尚未生成或账号不存在）",
-        )
-    return SessionStringExportResponse(
-        account_name=account_name,
-        session_string=session_str,
+    """出于安全策略，永久禁止通过 API 导出账号 Session String"""
+    del account_name, current_user
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="出于安全策略，系统已禁止导出账号凭据信息",
     )
 
 

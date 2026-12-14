@@ -277,17 +277,15 @@ class ConfigService:
         except (json.JSONDecodeError, KeyError):
             return False
 
-    def export_all_configs(self) -> str:
+    def export_all_configs(self, include_secrets: bool = False) -> str:
         """
-        导出所有配置
-        Returns:
-            包含所有配置的 JSON 字符串
+        导出所有配置（默认脱敏，不包含任何账号凭据、API 密钥或 Webhook 密钥）
         """
         all_configs = {
             "signs": {},
             "monitors": {},
             "workflows": [],
-            "settings": {}, # 新增 settings 字段
+            "settings": {},
         }
 
         # 导出所有签到任务
@@ -345,15 +343,43 @@ class ConfigService:
         try:
             from backend.services.workflows import get_workflow_service
 
-            all_configs["workflows"] = get_workflow_service().export_workflows()
+            workflows_export = get_workflow_service().export_workflows()
+            if not include_secrets and isinstance(workflows_export, list):
+                scrubbed_wfs = []
+                for wf in workflows_export:
+                    if isinstance(wf, dict):
+                        item = dict(wf)
+                        item.pop("webhook_secret", None)
+                        scrubbed_wfs.append(item)
+                workflows_export = scrubbed_wfs
+            all_configs["workflows"] = workflows_export
         except Exception:
             all_configs["workflows"] = []
 
-        # 导出设置 (新增)
+        # 导出设置（对外导出默认移除所有敏感凭据与密钥）
+        global_cfg = dict(self.get_global_settings() or {})
+        ai_cfg = dict(self.get_ai_config() or {})
+        tg_cfg = dict(self.get_telegram_config() or {})
+        if not include_secrets:
+            for secret_key in (
+                "telegram_bot_token",
+                "notify_bark_url",
+                "notify_webhook_url",
+                "global_proxy",
+            ):
+                if secret_key in global_cfg:
+                    global_cfg[secret_key] = ""
+            if "api_key" in ai_cfg:
+                ai_cfg["api_key"] = ""
+            if "api_hash" in tg_cfg:
+                tg_cfg["api_hash"] = ""
+            if "api_id" in tg_cfg:
+                tg_cfg["api_id"] = ""
+
         all_configs["settings"] = {
-            "global": self.get_global_settings(),
-            "ai": self.get_ai_config(),
-            "telegram": self.get_telegram_config(),
+            "global": global_cfg,
+            "ai": ai_cfg,
+            "telegram": tg_cfg,
         }
 
         return json.dumps(all_configs, ensure_ascii=False, indent=2)
@@ -879,7 +905,7 @@ class ConfigService:
         snapshot_id = f"snap_{now.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
         clean_label = str(label or "").strip()[:80]
 
-        raw_export = self.export_all_configs()
+        raw_export = self.export_all_configs(include_secrets=True)
         payload = json.loads(raw_export)
         workflows_count = len(payload.get("workflows") or []) if isinstance(payload.get("workflows"), list) else 0
         sign_tasks_count = len(payload.get("signs") or {}) if isinstance(payload.get("signs"), dict) else 0

@@ -151,7 +151,7 @@ app = FastAPI(
 )
 app.state.ready = False
 
-app.add_middleware(GZipMiddleware, minimum_size=1000)
+app.add_middleware(GZipMiddleware, minimum_size=500)
 
 
 
@@ -183,6 +183,8 @@ class _SecurityHeadersMiddleware:
             await self.app(scope, receive, send)
             return
 
+        is_api = (scope.get("path") or "").startswith("/api/")
+
         async def _send_with_headers(message):
             if message["type"] == "http.response.start":
                 headers = list(message.get("headers") or [])
@@ -190,6 +192,8 @@ class _SecurityHeadersMiddleware:
                 for key, val in self._EXTRA_HEADERS:
                     if key not in existing_keys:
                         headers.append((key, val))
+                if is_api and b"cache-control" not in existing_keys:
+                    headers.append((b"cache-control", b"no-store, private"))
                 message = {**message, "headers": headers}
             await send(message)
 

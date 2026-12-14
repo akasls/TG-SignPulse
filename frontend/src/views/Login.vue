@@ -61,8 +61,8 @@ const openGithub = () => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-[var(--tg-bg)] flex flex-col items-center justify-center p-4">
-    <div class="w-full max-w-sm px-7 py-9 rounded-2xl tg-panel shadow-xl">
+  <div class="min-h-screen canvas-grid flex flex-col items-center justify-center p-4">
+    <div class="w-full max-w-sm px-7 py-8 rounded-2xl tg-panel shadow-lg">
       <div class="mb-7 text-center">
         <BrandLogo size="lg" class="mx-auto mb-3.5" />
         <h1 class="text-lg font-semibold text-[var(--tg-text)] tracking-tight">TG-SignPulse</h1>

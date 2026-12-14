@@ -317,10 +317,10 @@ def test_session_string_import_and_export_roundtrip(tmp_path, monkeypatch):
     assert imp.json()["account"]["name"] == "imported_acc"
     assert tg_service.account_exists("imported_acc") is True
 
-    # Export returns exact session string
+    # Security invariant: exporting account session strings via API is permanently forbidden
     exp = client.get("/api/accounts/imported_acc/session-string", headers=headers)
-    assert exp.status_code == 200
-    assert exp.json()["session_string"] == fake_session
+    assert exp.status_code == 403
+    assert fake_session not in exp.text
 
 
 class _FakeMediaWebChatClient:

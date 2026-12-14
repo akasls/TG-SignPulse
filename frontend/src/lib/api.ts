@@ -2,9 +2,20 @@ import type { Task, TaskLog, TokenResponse } from "./types";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "/api";
 
-// Coalesce concurrent identical GET requests (e.g. multiple components mounting at once)
-// while keeping every sequential call fresh (entry is removed immediately on settle).
+// Coalesce concurrent identical GET requests and keep a tiny 3s read cache for
+// static metadata routes (auto-cleared on any mutating request) for snappy tab switches.
 const inFlightGetRequests = new Map<string, Promise<any>>();
+const shortReadCache = new Map<string, { exp: number; data: any }>();
+const CACHEABLE_READ_PATHS = new Set([
+  "/accounts",
+  "/workflows",
+  "/config/settings",
+  "/config/telegram",
+  "/config/ai",
+  "/dashboard/runtime-status",
+  "/web-chat/snippets",
+]);
+const SHORT_READ_TTL_MS = 3000;
 
 const toRecord = (headers?: HeadersInit): Record<string, string> => {
   if (!headers) return {};
@@ -96,18 +107,34 @@ async function request<T>(
   token?: string | null
 ): Promise<T> {
   const method = (options.method || "GET").toUpperCase();
+  if (method !== "GET") {
+    shortReadCache.clear();
+  }
   const canDedupe = method === "GET" && !options.signal && !options.body;
   if (!canDedupe) {
     return executeRequest<T>(path, options, token);
   }
   const key = `${path}::${token || ""}`;
+  if (CACHEABLE_READ_PATHS.has(path)) {
+    const cached = shortReadCache.get(key);
+    if (cached && cached.exp > Date.now()) {
+      return structuredClone(cached.data) as T;
+    }
+  }
   const existing = inFlightGetRequests.get(key);
   if (existing) {
     return existing as Promise<T>;
   }
-  const promise = executeRequest<T>(path, options, token).finally(() => {
-    inFlightGetRequests.delete(key);
-  });
+  const promise = executeRequest<T>(path, options, token)
+    .then((data) => {
+      if (CACHEABLE_READ_PATHS.has(path)) {
+        shortReadCache.set(key, { exp: Date.now() + SHORT_READ_TTL_MS, data });
+      }
+      return data;
+    })
+    .finally(() => {
+      inFlightGetRequests.delete(key);
+    });
   inFlightGetRequests.set(key, promise);
   return promise;
 }
@@ -341,13 +368,6 @@ export const submitQrPassword = (token: string, data: QrLoginPasswordRequest) =>
     method: "POST",
     body: JSON.stringify(data),
   }, token);
-
-export const exportAccountSessionString = (token: string, accountName: string) =>
-  request<{ account_name: string; session_string: string }>(
-    `/accounts/${encodeURIComponent(accountName)}/session-string`,
-    {},
-    token
-  );
 
 export const importAccountSessionString = (
   token: string,

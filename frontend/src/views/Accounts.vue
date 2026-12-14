@@ -11,8 +11,6 @@ import {
   Phone,
   Zap,
   MessageSquare,
-  KeyRound,
-  Copy,
   CheckCheck,
   Upload,
   Search,
@@ -21,12 +19,12 @@ import {
   Globe,
   AlertTriangle,
   SlidersHorizontal,
+  ShieldCheck,
 } from 'lucide-vue-next'
 import {
   listAccounts,
   deleteAccount,
   checkAccountsStatus,
-  exportAccountSessionString,
   importAccountSessionString,
   batchUpdateAccountTags,
   batchUpdateAccountProxy,
@@ -231,7 +229,7 @@ const filteredAccounts = computed(() => {
   })
 })
 
-// Session String Import / Export Modals
+// Session String Import Modal (Export intentionally disabled for account security)
 const showImportModal = ref(false)
 const importLoading = ref(false)
 const importForm = ref({
@@ -241,9 +239,6 @@ const importForm = ref({
   proxy: '',
   overwrite: false,
 })
-
-const showExportModal = ref(false)
-const exportedSession = ref<{ account_name: string; session_string: string } | null>(null)
 
 let avatarAbortController: AbortController | null = null
 
@@ -405,27 +400,6 @@ const handleBatchCheckAll = async () => {
   }
 }
 
-const handleExportSession = async (name: string) => {
-  const token = localStorage.getItem('tg-signer-token') || ''
-  try {
-    const res = await exportAccountSessionString(token, name)
-    exportedSession.value = res
-    showExportModal.value = true
-  } catch (e: any) {
-    toast.error(e.message || (locale.value === 'zh' ? '导出 Session 失败' : 'Failed to export session'))
-  }
-}
-
-const copyExportedSession = async () => {
-  if (!exportedSession.value?.session_string) return
-  try {
-    await navigator.clipboard.writeText(exportedSession.value.session_string)
-    toast.success(locale.value === 'zh' ? '已复制 Session String' : 'Copied Session String')
-  } catch {
-    toast.error(locale.value === 'zh' ? '复制失败，请手动选中复制' : 'Copy failed')
-  }
-}
-
 const openImportSessionModal = () => {
   showAddMenu.value = false
   importForm.value = {
@@ -499,76 +473,29 @@ const goTasks = (name: string) => {
 </script>
 
 <template>
-  <div class="relative min-h-[80vh]">
-    <!-- Top Compact Toolbar -->
-    <div v-if="!pageLoading" class="flex flex-wrap items-center justify-between gap-2 mb-4">
-      <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
-        <div v-if="accounts.length > 0" class="relative flex-1 min-w-[160px] max-w-xs">
-          <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            v-model="searchQuery"
-            :placeholder="locale === 'zh' ? '搜索账号名或备注...' : 'Search account or remark...'"
-            class="w-full h-9 pl-8 pr-3 rounded-full text-xs border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
-          />
-        </div>
-        <div v-if="accounts.length > 0" class="flex items-center gap-1">
-          <button
-            v-for="sf in [
-              { id: 'all', zh: '全部', en: 'All' },
-              { id: 'active', zh: '正常', en: 'Active' },
-              { id: 'error', zh: '异常', en: 'Error' },
-            ]"
-            :key="sf.id"
-            type="button"
-            @click="statusFilter = sf.id as any"
-            class="px-3 py-1 rounded-full text-xs transition-colors"
-            :class="
-              statusFilter === sf.id
-                ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] font-medium'
-                : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border border-[var(--tg-border)] hover:text-[var(--tg-text)]'
-            "
-          >
-            {{ locale === 'zh' ? sf.zh : sf.en }}
-          </button>
-        </div>
-        <div v-if="availableTags.length > 0" class="flex flex-wrap items-center gap-1">
-          <button
-            type="button"
-            @click="tagFilter = ''"
-            class="px-2.5 py-1 rounded-full text-[11px] transition-colors"
-            :class="
-              tagFilter === ''
-                ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] font-medium'
-                : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border border-[var(--tg-border)] hover:text-[var(--tg-text)]'
-            "
-          >
-            {{ locale === 'zh' ? '全部分组' : 'All Tags' }}
-          </button>
-          <button
-            v-for="tg in availableTags"
-            :key="tg"
-            type="button"
-            @click="tagFilter = tagFilter === tg ? '' : tg"
-            class="px-2.5 py-1 rounded-full text-[11px] transition-colors"
-            :class="
-              tagFilter === tg
-                ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] font-medium'
-                : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border border-[var(--tg-border)] hover:text-[var(--tg-text)]'
-            "
-          >
-            #{{ tg }}
-          </button>
-        </div>
-        <div class="text-xs font-mono text-[var(--tg-muted)]">
-          {{ locale === 'zh' ? `${filteredAccounts.length}/${accounts.length}` : `${filteredAccounts.length}/${accounts.length}` }}
+  <div class="relative max-w-6xl mx-auto min-h-[80vh]">
+    <!-- Clean Editorial Page Header -->
+    <div v-if="!pageLoading" class="flex flex-wrap items-end justify-between gap-3 mb-5">
+      <div>
+        <h1 class="text-lg font-semibold tracking-tight text-[var(--tg-text)]">
+          {{ locale === 'zh' ? 'Telegram 账号' : 'Telegram Accounts' }}
+        </h1>
+        <div class="flex flex-wrap items-center gap-2 mt-1 text-xs text-[var(--tg-muted)]">
+          <span>{{ locale === 'zh' ? `共 ${accounts.length} 个已登录账号` : `${accounts.length} connected accounts` }}</span>
+          <span class="opacity-40">·</span>
+          <span class="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+            <ShieldCheck class="w-3.5 h-3.5" />
+            <span>{{ locale === 'zh' ? '凭据仅存本机，禁止导出' : 'Credentials local-only, export blocked' }}</span>
+          </span>
         </div>
       </div>
-      <div class="flex items-center gap-2">
+
+      <div class="flex flex-wrap items-center gap-2">
         <button
           v-if="accounts.length > 0"
           type="button"
           @click="batchSelectMode = !batchSelectMode; if (!batchSelectMode) selectedAccounts = []"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs border transition-colors"
+          class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs border transition-colors"
           :class="
             batchSelectMode
               ? 'border-[#0088cc] bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] font-medium'
@@ -576,52 +503,104 @@ const goTasks = (name: string) => {
           "
         >
           <CheckSquare class="w-3.5 h-3.5" />
-          <span>{{ locale === 'zh' ? '批量分组/代理' : 'Batch Manage' }}</span>
+          <span class="hidden sm:inline">{{ locale === 'zh' ? '批量管理' : 'Batch' }}</span>
         </button>
         <button
           v-if="accounts.length > 0"
           type="button"
           @click="handleBatchCheckAll"
           :disabled="batchChecking"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors disabled:opacity-50"
+          class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors disabled:opacity-50"
         >
           <CheckCheck class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7]" :class="{ 'animate-pulse': batchChecking }" />
-          <span>{{ batchChecking ? (locale === 'zh' ? '检测中...' : 'Checking...') : (locale === 'zh' ? '一键检测全部' : 'Check All') }}</span>
-        </button>
-        <button
-          type="button"
-          @click="openImportSessionModal"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
-        >
-          <Upload class="w-3.5 h-3.5" />
-          <span>{{ locale === 'zh' ? '导入 Session' : 'Import Session' }}</span>
+          <span>{{ batchChecking ? (locale === 'zh' ? '检测中...' : 'Checking...') : (locale === 'zh' ? '检测状态' : 'Check All') }}</span>
         </button>
         <div class="relative">
           <button
             type="button"
             @click="showAddMenu = !showAddMenu"
-            class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium tg-accent-btn"
+            class="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-xs font-medium tg-accent-btn"
           >
             <Plus class="w-3.5 h-3.5 transition-transform duration-150" :class="{ 'rotate-45': showAddMenu }" />
             <span>{{ locale === 'zh' ? '添加账号' : 'Add Account' }}</span>
           </button>
           <transition enter-active-class="transition duration-150 ease-out" enter-from-class="opacity-0 scale-95" enter-to-class="opacity-100 scale-100" leave-active-class="transition duration-100 ease-in" leave-from-class="opacity-100 scale-100" leave-to-class="opacity-0 scale-95">
-            <div v-if="showAddMenu" class="absolute right-0 mt-2 w-48 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl p-1.5 z-50 flex flex-col gap-1">
-              <button type="button" @click="openAddModal('qr')" class="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors text-left">
+            <div v-if="showAddMenu" class="absolute right-0 mt-2 w-48 rounded-xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl p-1.5 z-50 flex flex-col gap-0.5">
+              <button type="button" @click="openAddModal('qr')" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors text-left">
                 <QrCode class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
                 <span>{{ t('accounts.qrLogin') }}</span>
               </button>
-              <button type="button" @click="openAddModal('code')" class="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors text-left">
+              <button type="button" @click="openAddModal('code')" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors text-left">
                 <Phone class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
                 <span>{{ t('accounts.codeLogin') }}</span>
               </button>
-              <button type="button" @click="showAddMenu = false; openImportSessionModal()" class="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors text-left">
+              <button type="button" @click="showAddMenu = false; openImportSessionModal()" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors text-left">
                 <Upload class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
-                <span>{{ locale === 'zh' ? 'Session String 导入' : 'Import Session String' }}</span>
+                <span>{{ locale === 'zh' ? 'Session 导入' : 'Import Session' }}</span>
               </button>
             </div>
           </transition>
         </div>
+      </div>
+    </div>
+
+    <!-- Search & Filter Bar -->
+    <div v-if="!pageLoading && accounts.length > 0" class="flex flex-wrap items-center gap-2 mb-4">
+      <div class="relative flex-1 min-w-[180px] max-w-xs">
+        <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          v-model="searchQuery"
+          :placeholder="locale === 'zh' ? '搜索账号名或备注...' : 'Search account or remark...'"
+          class="w-full h-8 pl-8 pr-3 rounded-lg text-xs border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
+        />
+      </div>
+      <div class="flex items-center gap-1">
+        <button
+          v-for="sf in [
+            { id: 'all', zh: '全部', en: 'All' },
+            { id: 'active', zh: '正常', en: 'Active' },
+            { id: 'error', zh: '异常', en: 'Error' },
+          ]"
+          :key="sf.id"
+          type="button"
+          @click="statusFilter = sf.id as any"
+          class="px-2.5 py-1 rounded-lg text-xs transition-colors"
+          :class="
+            statusFilter === sf.id
+              ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] font-medium'
+              : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border border-[var(--tg-border)] hover:text-[var(--tg-text)]'
+          "
+        >
+          {{ locale === 'zh' ? sf.zh : sf.en }}
+        </button>
+      </div>
+      <div v-if="availableTags.length > 0" class="flex flex-wrap items-center gap-1">
+        <button
+          type="button"
+          @click="tagFilter = ''"
+          class="px-2.5 py-1 rounded-lg text-[11px] transition-colors"
+          :class="
+            tagFilter === ''
+              ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] font-medium'
+              : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border border-[var(--tg-border)] hover:text-[var(--tg-text)]'
+          "
+        >
+          {{ locale === 'zh' ? '全部分组' : 'All Tags' }}
+        </button>
+        <button
+          v-for="tg in availableTags"
+          :key="tg"
+          type="button"
+          @click="tagFilter = tagFilter === tg ? '' : tg"
+          class="px-2.5 py-1 rounded-lg text-[11px] transition-colors"
+          :class="
+            tagFilter === tg
+              ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] font-medium'
+              : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border border-[var(--tg-border)] hover:text-[var(--tg-text)]'
+          "
+        >
+          #{{ tg }}
+        </button>
       </div>
     </div>
 
@@ -807,10 +786,6 @@ const goTasks = (name: string) => {
                 <SlidersHorizontal class="w-3 h-3" />
                 <span>{{ locale === 'zh' ? '变量' : 'Vars' }}{{ Object.keys(acc.raw?.vars || {}).length > 0 ? ` (${Object.keys(acc.raw?.vars || {}).length})` : '' }}</span>
               </button>
-              <button @click="handleExportSession(acc.name)" class="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="locale === 'zh' ? '导出 Session String' : 'Export Session'">
-                <KeyRound class="w-3 h-3" />
-                <span>Session</span>
-              </button>
             </div>
             <div class="flex items-center gap-0.5">
               <button @click="openEdit(acc.raw)" class="p-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="t('accounts.edit')" :aria-label="t('accounts.edit')">
@@ -855,23 +830,6 @@ const goTasks = (name: string) => {
         <button @click="showImportModal = false" class="px-4 py-2 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)]">{{ t('common.cancel') }}</button>
         <button @click="handleImportSession" :disabled="importLoading" class="px-4 py-2 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">
           {{ importLoading ? (locale === 'zh' ? '导入中...' : 'Importing...') : (locale === 'zh' ? '确认导入' : 'Import') }}
-        </button>
-      </template>
-    </Modal>
-
-    <!-- Export Session String Modal -->
-    <Modal :isOpen="showExportModal" @close="showExportModal = false" :title="`${exportedSession?.account_name || ''} · Session String`">
-      <div v-if="exportedSession" class="space-y-3">
-        <p class="text-xs text-[var(--tg-muted)]">
-          {{ locale === 'zh' ? '请妥善保管该 Session String，持有它即可直接登录对应 Telegram 账号。' : 'Keep this Session String secret. Anyone with it can access this Telegram account.' }}
-        </p>
-        <textarea readonly :value="exportedSession.session_string" rows="5" class="w-full p-2.5 rounded-xl text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] break-all outline-none"></textarea>
-      </div>
-      <template #footer>
-        <button @click="showExportModal = false" class="px-4 py-2 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)]">{{ t('common.close') }}</button>
-        <button @click="copyExportedSession" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium tg-accent-btn">
-          <Copy class="w-3.5 h-3.5" />
-          <span>{{ locale === 'zh' ? '复制' : 'Copy' }}</span>
         </button>
       </template>
     </Modal>
