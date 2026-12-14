@@ -3843,6 +3843,54 @@ def test_security_performance_and_workflow_logic_hardening(tmp_path, monkeypatch
     eng.dispose()
 
 
+def test_storage_vacuum_wal_checkpoint_and_sse_headers(tmp_path, monkeypatch):
+    """Verify SQLite WAL checkpoint + VACUUM actually executes (fixing broken engine import) and SSE sets anti-buffer headers."""
+    from pathlib import Path
+    from sqlalchemy import create_engine
+    from backend.api.routes import config as cfg_route
+    from backend.api.routes import events as events_route
+    from backend.core import database as db_mod
+    from backend.core.database import Base
+
+    # 1. Verify jose & pyotp are NOT shadowed by root stubs
+    import jose
+    import pyotp
+
+    repo_root = Path(__file__).resolve().parent.parent
+    assert not str(Path(jose.__file__).resolve()).startswith(str(repo_root))
+    assert not str(Path(pyotp.__file__).resolve()).startswith(str(repo_root))
+
+    # 2. Verify storage cleanup vacuum_db=True actually succeeds against real SQLite engine
+    db_file = tmp_path / "wal_test.db"
+    eng = create_engine(f"sqlite:///{db_file}")
+    Base.metadata.create_all(bind=eng)
+    monkeypatch.setattr(db_mod, "get_engine", lambda: eng)
+
+    class _FakeCfgSvc:
+        workdir = tmp_path
+
+    monkeypatch.setattr(cfg_route, "get_config_service", lambda: _FakeCfgSvc())
+    client, headers = _FakeAuthFixture.build_client()
+    r = client.post(
+        "/api/config/storage-cleanup",
+        json={"clear_cache": False, "prune_history": False, "vacuum_db": True},
+        headers=headers,
+    )
+    assert r.status_code == 200
+    assert r.json()["vacuumed"] is True
+    eng.dispose()
+
+    # 3. Verify SSE route configures proxy anti-buffering headers and checks disconnect
+    import inspect
+
+    src_code = inspect.getsource(events_route.logs_events)
+    assert "X-Accel-Buffering" in src_code
+    assert "no-cache" in src_code
+    stream_code = inspect.getsource(events_route._logs_event_stream)
+    assert "is_disconnected" in stream_code
+
+
+
 
 
 

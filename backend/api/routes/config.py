@@ -957,13 +957,14 @@ def run_storage_cleanup(
         except Exception:
             pass
 
-    # 3. SQLite VACUUM + process memory trim
+    # 3. SQLite WAL checkpoint + VACUUM + process memory trim
     if req.vacuum_db:
         try:
             from sqlalchemy import text
-            from backend.core.database import engine
+            from backend.core.database import get_engine
 
-            with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            with get_engine().connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE)"))
                 conn.execute(text("VACUUM"))
             vacuumed = True
         except Exception:

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tg-signer"
 dynamic = ["version"]
-description = "AI Vibe Coding learning project - full-stack tech demo (Vue 3 + FastAPI + APScheduler + OpenAI SDK). Archived, no longer maintained."
+description = "Lightweight visual Telegram automation workflow studio & Web console (Vue 3 + FastAPI + APScheduler)."
 authors = [
     { name = "Amchii", email = "finethankuandyou@gmail.com" }
 ]
@@ -51,8 +51,8 @@ speedup = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/amchii/tg-signer"
-Repository = "https://github.com/amchii/tg-signer"
+Homepage = "https://github.com/akasls/TG-SignPulse"
+Repository = "https://github.com/akasls/TG-SignPulse"
 
 [project.scripts]
 tg-signer = "tg_signer.__main__:signer"

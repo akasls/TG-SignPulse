@@ -1,81 +1,80 @@
 <h1 align="center">TG-SignPulse</h1>
 
 <p align="center">
-  <strong>⚠️ This project is archived and no longer maintained ⚠️</strong>
+  Lightweight, low-RAM Telegram automation workflow studio & Web console built with Vue 3 and FastAPI.
 </p>
 
 <p align="center">
-  <a href="README_ZH.md">中文说明</a>
+  <a href="README_ZH.md">中文文档</a> ·
+  <a href="#key-features">Features</a> ·
+  <a href="#quick-start-docker-compose">Quick Start</a> ·
+  <a href="#environment-variables">Environment</a> ·
+  <a href="#security--low-ram-design">Security</a>
 </p>
 
 ---
 
-## About
+## Key Features
 
-TG-SignPulse is an **AI Vibe Coding learning project** created to explore and practice the integration of the following technology stacks:
-
-- Frontend/backend separation architecture (Vue 3 + FastAPI)
-- Modern Python async programming patterns
-- AI/LLM API integration (OpenAI-compatible interface calls)
-- Task scheduling system design (APScheduler)
-- Web authentication (JWT + TOTP 2FA)
-
-This project was built as a hands-on exercise during the author's exploration of AI-assisted programming (Vibe Coding). It demonstrates how AI coding tools can be applied in a full-stack project. The codebase was primarily generated with AI assistance, serving as a showcase of AI-driven development workflows.
+- **Visual Workflow Canvas**: Supports scheduled daily runs, random time windows, fixed intervals (5–1440 min with quiet hours), multi-slot daily times (`08:00, 12:30, 21:00`), real-time keyword monitoring, and signed inbound webhooks.
+- **Rich Automation Steps**: Send messages, click inline/reply buttons, auto-verify group joins (button/PM/math/AI vision), True/False dual-branch conditions, multi-target chaining (`switch_target`), outbound HTTP requests, regex extraction & variable templates, and AI summaries/replies.
+- **AI Natural-Language Authoring & Safety Tools**: Generate or edit workflows from plain language, browse built-in templates & reusable macros, run pre-flight health validation, simulate workflows via Dry-Run, and auto-diagnose failures.
+- **Multi-Account & Custom Variables**: QR/SMS/Session String login, account group tags (`@tag:group`), per-account proxies with connectivity matrix, per-account KV variables (`{var.key}`), circuit-breaker auto-pause, and fatal auth-revocation early abort.
+- **Lightweight WebChat**: Single-slot low-RAM Telegram web client with configurable fetch limits & idle auto-release, folders/archive, forum topics, search/pin/forward/edit/delete/mark-read, and one-click "Create Monitor from Message" & "Copy Chat ID" handoffs.
+- **Multi-Channel Push & Optional Control Bot**: Fan-out notifications across Telegram Bot, Bark, and 7 native Webhook presets (Custom JSON, ServerChan, PushPlus, ntfy, WeCom, Feishu, DingTalk) with alert cooldown deduplication, plus an opt-in Telegram Control Bot (`0` RAM when disabled).
 
 ---
 
-## Project Status
+## Quick Start (Docker Compose)
 
-> 🚫 **This project is discontinued and will not receive further updates.**
->
-> - No pre-built images or distributions of any kind are provided
-> - No new Issues or Pull Requests will be accepted
-> - The code is available solely for technical learning reference
+```bash
+git clone https://github.com/akasls/TG-SignPulse.git
+cd TG-SignPulse
+cp .env.example .env
+# Adjust PORT / CORS / security env vars in .env if needed
+docker compose up -d
+```
 
----
+Open `http://<your-server-ip>:8080`, change the default admin password immediately, and enable **TOTP 2FA**.
 
-## Tech Stack
+### Local Development
 
-Technologies used in this project, for learning reference:
+```bash
+# Backend
+pip install -e ".[speedup]"
+uvicorn backend.main:app --host 127.0.0.1 --port 8080 --reload
 
-| Layer | Technology |
-|-------|-----------|
-| Frontend | Vue 3, Vue Router, Pinia, Tailwind CSS 4, Vite |
-| Backend | FastAPI, Uvicorn, SQLAlchemy, SQLite, APScheduler |
-| Auth | JWT, TOTP 2FA, bcrypt |
-| AI Integration | OpenAI SDK (API call examples) |
-| Third-party API | Pyrogram (Telegram MTProto protocol study) |
-
----
-
-## Learning Highlights
-
-This project can serve as a reference for:
-
-1. **Full-stack project structure** — Organizing a frontend/backend separated application
-2. **Async Python** — Practical use of FastAPI + asyncio
-3. **Task scheduling** — Integrating APScheduler in a web application
-4. **AI API calls** — Wrapping and using OpenAI-compatible interfaces
-5. **Authentication system** — Implementing JWT + 2FA
-6. **State management** — Using Pinia with Vue 3
+# Frontend
+cd frontend
+npm ci
+npm run build
+```
 
 ---
 
-## Disclaimer
+## Environment Variables
 
-- This project is intended solely for AI programming technique learning and exchange; it does not encourage or support any form of automation abuse
-- The author is not responsible for any consequences arising from the use of this code
-- No technical support or deployment services are provided
-- Third-party API calls in the code are included only as technical examples; users must comply with the relevant terms of service on their own
+| Variable | Default | Description |
+|---|---|---|
+| `PORT` | `8080` | HTTP listen port |
+| `TZ` | `Asia/Shanghai` | Timezone for schedules and logs |
+| `APP_DATA_DIR` | `/data` | Persistent data directory (SQLite, sessions, workflows, logs) |
+| `APP_SECRET_KEY` | auto-generated | JWT signing key (auto-persisted with `0600` perms if empty) |
+| `APP_CORS_ALLOW_ORIGINS` | `http://localhost:8080,http://127.0.0.1:8080` | Allowed CORS origins (comma-separated) |
+| `APP_TRUST_PROXY_HEADERS` | `false` | Set `true` behind Nginx/Caddy/Cloudflare reverse proxies |
+| `APP_BLOCK_PRIVATE_WEBHOOKS` | `false` | Set `true` to block loopback/RFC1918 targets in outbound hooks |
+| `APP_EMERGENCY_RESET_KEY` | empty | Optional emergency key for API TOTP reset (CLI-only when empty) |
 
 ---
 
-## Acknowledgements
+## Security & Low-RAM Design
 
-The Telegram protocol interaction portion of this project references [tg-signer](https://github.com/amchii/tg-signer) by [amchii](https://github.com/amchii).
+- **Defense-in-Depth**: Authenticated API & WebSocket endpoints, login & webhook brute-force rate limiting, password-fingerprint JWT revocation, SSRF defense (cloud metadata & obfuscated IPs), ReDoS regex guard, path traversal protection, and non-root Docker runtime with graceful `SIGTERM` handling.
+- **VPS-Friendly Footprint**: SQLite WAL with indexed run history & checkpointing, `mtime`-based workflow/history caching, async chunk-split frontend bundles, and idle-evicted WebChat sessions (`mem_limit: 512m`).
 
 ---
 
-## License
+## Credits & License
 
-[BSD-3-Clause](LICENSE)
+- Telegram MTProto integration originally inspired by [tg-signer](https://github.com/amchii/tg-signer).
+- Licensed under [BSD-3-Clause](LICENSE). Intended for personal, compliant workflow automation and learning.

@@ -5,7 +5,7 @@ import json
 import time
 from typing import AsyncGenerator, Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 
 from backend.core.auth import get_current_user
@@ -16,9 +16,11 @@ router = APIRouter()
 
 
 async def _logs_event_stream(
+    request: Request,
     current_user,
     since_id: Optional[int] = None,
 ) -> AsyncGenerator[bytes, None]:
+    del current_user
     if since_id is not None:
         last_id = since_id
     else:
@@ -34,6 +36,9 @@ async def _logs_event_stream(
     last_heartbeat = time.monotonic()
     try:
         while True:
+            if await request.is_disconnected():
+                break
+
             # Use a fresh session for each poll to avoid holding connections open
             session_local = get_session_local()
             db = session_local()
@@ -70,14 +75,20 @@ async def _logs_event_stream(
 
 @router.get("/logs")
 async def logs_events(
+    request: Request,
     since_id: Optional[int] = Query(None),
     current_user=Depends(get_current_user),
 ):
     async def event_generator():
-        async for chunk in _logs_event_stream(current_user, since_id=since_id):
+        async for chunk in _logs_event_stream(request, current_user, since_id=since_id):
             yield chunk
 
     return StreamingResponse(
         event_generator(),
         media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )

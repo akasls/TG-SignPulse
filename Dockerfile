@@ -33,7 +33,7 @@ RUN python -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir ".[speedup]"
 
 # ==========================================
-# Stage 3: Minimal Production Runtime (No build-essential)
+# Stage 3: Minimal Production Runtime (Non-Root, Graceful SIGTERM)
 # ==========================================
 FROM python:3.12-slim-bookworm
 
@@ -49,22 +49,26 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     tzdata \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 1000 appuser \
+    && useradd --uid 1000 --gid 1000 --shell /usr/sbin/nologin --create-home appuser \
+    && mkdir -p /data /web \
+    && chown -R appuser:appuser /app /data /web
 
-COPY --from=backend-builder /opt/venv /opt/venv
-COPY backend/ ./backend/
-COPY tg_signer/ ./tg_signer/
-COPY tools/ ./tools/
-COPY --from=frontend-builder /app/frontend/dist /web
+COPY --from=backend-builder --chown=appuser:appuser /opt/venv /opt/venv
+COPY --chown=appuser:appuser backend/ ./backend/
+COPY --chown=appuser:appuser tg_signer/ ./tg_signer/
+COPY --chown=appuser:appuser tools/ ./tools/
+COPY --from=frontend-builder --chown=appuser:appuser /app/frontend/dist /web
 
-RUN mkdir -p /data
+USER appuser
 
 EXPOSE 8080
-EXPOSE 3000
 
 VOLUME ["/data"]
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
   CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.getenv(\"PORT\", \"8080\")}/healthz').read()"
 
-CMD ["sh", "-c", "uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8080}"]
+# Use exec so uvicorn becomes PID 1 and handles SIGTERM gracefully (flushing scheduler & Telegram clients)
+CMD ["sh", "-c", "exec uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8080} --proxy-headers"]

@@ -1,81 +1,82 @@
 <h1 align="center">TG-SignPulse</h1>
 
 <p align="center">
-  <strong>⚠️ 本项目已归档，不再维护 ⚠️</strong>
+  轻量、低内存、面向小白与多账号用户的 Telegram 自动化工作流与 Web 控制台
 </p>
 
 <p align="center">
-  <a href="README.md">English</a>
+  <a href="README.md">English</a> ·
+  <a href="#核心功能">核心功能</a> ·
+  <a href="#快速部署docker-compose">快速部署</a> ·
+  <a href="#环境变量说明">环境变量</a> ·
+  <a href="#安全与低配-vps-优化">安全特性</a>
 </p>
 
 ---
 
-## 项目说明
+## 核心功能
 
-TG-SignPulse 是一个 **AI Vibe Coding 技术学习项目**，用于探索和实践以下技术栈的整合方式：
-
-- 前后端分离架构（Vue 3 + FastAPI）
-- 现代 Python 异步编程模式
-- AI/LLM API 集成（OpenAI 兼容接口调用）
-- 任务调度系统设计（APScheduler）
-- Web 认证方案（JWT + TOTP 2FA）
-
-本项目是作者在学习 AI 辅助编程（Vibe Coding）过程中的练手作品，旨在通过一个完整的全栈项目来实践 AI 驱动的开发流程。项目代码主要由 AI 辅助生成，用于展示 AI 编程工具在实际项目中的应用效果。
+- **可视化工作流画布**：支持定时签到、随机时段、间隔循环（5–1440 分钟 + 免打扰）、每日多时段（`08:00, 12:30, 21:00`）、关键词实时监控与签名入站 Webhook 触发。
+- **丰富的自动化节点**：支持发送消息、点击内联/回复按钮、入群自动验证（按钮/私聊/算术/AI 识图）、真/假双分支条件判断、多目标串行切换（`switch_target`）、HTTP 外部接口调用、正则提取与变量传递、AI 总结回复。
+- **AI 白话一键生成与自然语言修改**：输入中文白话即可自动生成或按需修改工作流草稿；内置高频场景模板库、动作宏、配置健康体检、Dry-Run 模拟演练与失败一键诊断修复。
+- **多账号与自定义变量**：支持扫码/验证码/Session String 登录、账号分组标签（`@tag:组名`）、每账号独立代理与批量测速、每账号自定义键值变量（`{var.key}`）、连续失败自动熔断暂停与授权吊销早停保护。
+- **轻量 WebChat 网页聊天**：单槽位低内存架构（可配置拉取条数与无操作自动释放），支持账号分组/归档、群话题（Forum Topics）、消息搜索/置顶/转发/编辑/删除/标记已读，以及「以此消息建监控」「复制会话 ID」与工作流联动。
+- **多渠道通知与远程控制**：原生支持 Telegram Bot / Bark / Webhook 多渠道并行推送，内置 7 种 Webhook 模板（自定义 JSON、Server酱、PushPlus、ntfy、企业微信、飞书、钉钉）、失败告警冷却去重，以及可选的轻量 Telegram 控制 Bot（默认关闭 0 内存开销）。
 
 ---
 
-## 项目状态
+## 快速部署（Docker Compose）
 
-> 🚫 **本项目已停止维护，不再更新。**
->
-> - 不提供预构建镜像或任何形式的分发
-> - 不接受新的 Issue 或 Pull Request
-> - 代码仅供技术学习参考
+```bash
+git clone https://github.com/akasls/TG-SignPulse.git
+cd TG-SignPulse
+cp .env.example .env
+# 按需修改 .env 中的端口、域名与安全项
+docker compose up -d
+```
 
----
+启动后访问 `http://<你的服务器IP>:8080`：
+- 首次启动会自动创建管理员账号（查看首次日志或通过 CLI 重置密码）。
+- 建议登录后第一时间修改默认密码并开启 **TOTP 两步验证（2FA）**。
 
-## 技术栈
+### 本地源码开发
 
-本项目涉及的技术栈，供学习参考：
+```bash
+# 1. 安装后端依赖并启动
+pip install -e ".[speedup]"
+uvicorn backend.main:app --host 127.0.0.1 --port 8080 --reload
 
-| 层级 | 技术 |
-|------|------|
-| 前端 | Vue 3、Vue Router、Pinia、Tailwind CSS 4、Vite |
-| 后端 | FastAPI、Uvicorn、SQLAlchemy、SQLite、APScheduler |
-| 认证 | JWT、TOTP 2FA、bcrypt |
-| AI 集成 | OpenAI SDK（API 调用示例） |
-| 第三方 API | Pyrogram（Telegram MTProto 协议学习） |
-
----
-
-## 学习要点
-
-本项目可作为以下方向的学习参考：
-
-1. **全栈项目结构** — 前后端分离的项目组织方式
-2. **异步 Python** — FastAPI + asyncio 的实际应用
-3. **任务调度** — APScheduler 在 Web 应用中的集成
-4. **AI API 调用** — OpenAI 兼容接口的封装与使用
-5. **认证系统** — JWT + 2FA 的实现方式
-6. **状态管理** — Pinia 在 Vue 3 中的使用模式
+# 2. 构建或调试前端
+cd frontend
+npm ci
+npm run build   # 生产构建（产物由 FastAPI 自动托管）
+```
 
 ---
 
-## 免责声明
+## 环境变量说明
 
-- 本项目仅用于 AI 编程技术学习与交流，不鼓励也不支持任何自动化滥用行为
-- 作者不对任何人使用本代码产生的后果负责
-- 本项目不提供任何形式的技术支持或部署服务
-- 代码中涉及的第三方 API 调用仅作为技术示例，使用者需自行遵守相关服务条款
+| 变量名 | 默认值 | 说明 |
+|---|---|---|
+| `PORT` | `8080` | Web 服务监听端口 |
+| `TZ` | `Asia/Shanghai` | 定时调度与日志时区 |
+| `APP_DATA_DIR` | `/data` | SQLite 数据库、Session 与工作流存储目录 |
+| `APP_SECRET_KEY` | 自动生成 | JWT 签名密钥（留空自动生成 48 字节高熵密钥并落盘 `0600`） |
+| `APP_CORS_ALLOW_ORIGINS` | `http://localhost:8080,http://127.0.0.1:8080` | 允许跨域来源（逗号分隔） |
+| `APP_TRUST_PROXY_HEADERS` | `false` | 部署在 Nginx/Caddy 反代后时设为 `true` |
+| `APP_BLOCK_PRIVATE_WEBHOOKS` | `false` | 设为 `true` 严格禁止外发请求访问内网与回环地址 |
+| `APP_EMERGENCY_RESET_KEY` | 空 | 2FA 应急重置 API 密钥（留空仅允许服务器终端 CLI 重置） |
 
 ---
 
-## 致谢
+## 安全与低配 VPS 优化
 
-本项目的 Telegram 协议交互部分参考了 [tg-signer](https://github.com/amchii/tg-signer) by [amchii](https://github.com/amchii)。
+- **纵深安全防护**：全量 `/api` 路由鉴权、登录与 Webhook 爆破限流、修改密码即时吊销旧 JWT、TOTP 2FA、SSRF（含云元数据与混淆 IP）防护、ReDoS 正则护栏、路径穿越防御、以及非特权用户（`appuser`）Docker 运行。
+- **低内存友好**：SQLite WAL 模式 + 索引化执行历史、文件 `mtime` 缓存消除 N+1 磁盘读、前端路由与画布组件按需拆包、WebChat 自动闲置释放、Telegram 控制 Bot 默认关闭零开销，`mem_limit: 512m` 即可平稳运行。
 
 ---
 
-## License
+## 致谢与许可
 
-[BSD-3-Clause](LICENSE)
+- Telegram 协议交互基础参考自 [tg-signer](https://github.com/amchii/tg-signer)。
+- 本项目采用 [BSD-3-Clause](LICENSE) 开源许可，仅供学习与个人合法合规的自动化效率管理使用，请遵守 Telegram 服务条款。

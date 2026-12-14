@@ -3,9 +3,12 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: tg-signpulse:latest
+    image: ghcr.io/akasls/tg-signpulse:latest
     container_name: tg-signpulse
     restart: unless-stopped
+    stop_grace_period: 20s
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "${PORT:-8080}:${PORT:-8080}"
     volumes:
@@ -14,7 +17,11 @@ services:
       TZ: ${TZ:-Asia/Shanghai}
       PORT: ${PORT:-8080}
       APP_DATA_DIR: /data
+      APP_SECRET_KEY: ${APP_SECRET_KEY:-}
       APP_CORS_ALLOW_ORIGINS: ${APP_CORS_ALLOW_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
+      APP_TRUST_PROXY_HEADERS: ${APP_TRUST_PROXY_HEADERS:-false}
+      APP_BLOCK_PRIVATE_WEBHOOKS: ${APP_BLOCK_PRIVATE_WEBHOOKS:-false}
+      APP_EMERGENCY_RESET_KEY: ${APP_EMERGENCY_RESET_KEY:-}
     mem_limit: 512m
     logging:
       driver: "json-file"

@@ -99,14 +99,48 @@ import {
 } from '../composables/useWorkflowMeta'
 import { useAutomationHandoffStore } from '../stores/automationHandoff'
 import Modal from '../components/Modal.vue'
-const WorkflowCanvasEditor = defineAsyncComponent(() => import('../components/workflows/WorkflowCanvasEditor.vue'))
-const WorkflowLogsModal = defineAsyncComponent(() => import('../components/workflows/WorkflowLogsModal.vue'))
-const TargetChatDrawer = defineAsyncComponent(() => import('../components/workflows/TargetChatDrawer.vue'))
-const TemplateGalleryModal = defineAsyncComponent(() => import('../components/workflows/TemplateGalleryModal.vue'))
-const DryRunModal = defineAsyncComponent(() => import('../components/workflows/DryRunModal.vue'))
-const ScheduleTimelineModal = defineAsyncComponent(() => import('../components/workflows/ScheduleTimelineModal.vue'))
-const EditTaskModal = defineAsyncComponent(() => import('../components/tasks/EditTaskModal.vue'))
-const TaskLogsModal = defineAsyncComponent(() => import('../components/tasks/TaskLogsModal.vue'))
+import AsyncChunkFallback from '../components/AsyncChunkFallback.vue'
+
+const WorkflowCanvasEditor = defineAsyncComponent({
+  loader: () => import('../components/workflows/WorkflowCanvasEditor.vue'),
+  loadingComponent: AsyncChunkFallback,
+  delay: 150,
+})
+const WorkflowLogsModal = defineAsyncComponent({
+  loader: () => import('../components/workflows/WorkflowLogsModal.vue'),
+  loadingComponent: AsyncChunkFallback,
+  delay: 150,
+})
+const TargetChatDrawer = defineAsyncComponent({
+  loader: () => import('../components/workflows/TargetChatDrawer.vue'),
+  loadingComponent: AsyncChunkFallback,
+  delay: 150,
+})
+const TemplateGalleryModal = defineAsyncComponent({
+  loader: () => import('../components/workflows/TemplateGalleryModal.vue'),
+  loadingComponent: AsyncChunkFallback,
+  delay: 150,
+})
+const DryRunModal = defineAsyncComponent({
+  loader: () => import('../components/workflows/DryRunModal.vue'),
+  loadingComponent: AsyncChunkFallback,
+  delay: 150,
+})
+const ScheduleTimelineModal = defineAsyncComponent({
+  loader: () => import('../components/workflows/ScheduleTimelineModal.vue'),
+  loadingComponent: AsyncChunkFallback,
+  delay: 150,
+})
+const EditTaskModal = defineAsyncComponent({
+  loader: () => import('../components/tasks/EditTaskModal.vue'),
+  loadingComponent: AsyncChunkFallback,
+  delay: 150,
+})
+const TaskLogsModal = defineAsyncComponent({
+  loader: () => import('../components/tasks/TaskLogsModal.vue'),
+  loadingComponent: AsyncChunkFallback,
+  delay: 150,
+})
 
 const route = useRoute()
 const router = useRouter()
