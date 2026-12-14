@@ -6,7 +6,6 @@ import {
   MessageSquare,
   Users,
   Settings,
-  UserCircle,
   Moon,
   Sun,
   Zap,
@@ -16,14 +15,12 @@ import { useI18n } from '../composables/useI18n'
 import { getRuntimeStatus } from '../lib/api'
 import CommandPalette from '../components/CommandPalette.vue'
 import ShortcutsHelpModal from '../components/ShortcutsHelpModal.vue'
-import UserProfileModal from '../components/settings/UserProfileModal.vue'
 
 const route = useRoute()
 const router = useRouter()
 const { isDark, toggleTheme } = useTheme()
 const { t, locale } = useI18n()
 
-const showProfileModal = ref(false)
 const showCommandPalette = ref(false)
 const showShortcutsModal = ref(false)
 
@@ -142,24 +139,8 @@ onUnmounted(() => {
 
       <div class="flex-1"></div>
 
-      <!-- Bottom-Left: 设置 + Minimal Theme / Profile -->
+      <!-- Bottom-Left: Theme Toggle + Settings (replacing former Profile slot at bottom-left) -->
       <div class="flex flex-col items-center gap-1.5 w-full px-1.5">
-        <router-link
-          :to="{ name: 'settings' }"
-          :title="t('nav.settings')"
-          class="w-full h-11 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-all"
-          :class="
-            route.name === 'settings'
-              ? 'bg-[#38a3f1]/20 text-[#7dd3fc]'
-              : 'text-[#8ba0b5] hover:text-white hover:bg-white/8'
-          "
-        >
-          <Settings class="w-[18px] h-[18px] shrink-0" :stroke-width="route.name === 'settings' ? 2.1 : 1.75" />
-          <span class="text-[10px] leading-none font-medium">{{ locale === 'zh' ? '设置' : 'Prefs' }}</span>
-        </router-link>
-
-        <div class="w-6 h-px bg-white/10 my-0.5"></div>
-
         <button
           type="button"
           @click="toggleTheme"
@@ -171,15 +152,22 @@ onUnmounted(() => {
           <Moon v-else class="w-4 h-4" />
         </button>
 
-        <button
-          type="button"
-          @click="showProfileModal = true"
-          class="w-9 h-8 rounded-xl flex items-center justify-center text-[#8ba0b5] hover:text-white hover:bg-white/10 transition-colors"
-          :title="t('nav.profile')"
-          :aria-label="t('nav.profile')"
+        <div class="w-6 h-px bg-white/10 my-0.5"></div>
+
+        <router-link
+          :to="{ name: 'settings' }"
+          :title="t('nav.settings')"
+          :aria-label="t('nav.settings')"
+          class="w-full h-11 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-all"
+          :class="
+            route.name === 'settings'
+              ? 'bg-[#38a3f1]/20 text-[#7dd3fc]'
+              : 'text-[#8ba0b5] hover:text-white hover:bg-white/8'
+          "
         >
-          <UserCircle class="w-4 h-4" />
-        </button>
+          <Settings class="w-[18px] h-[18px] shrink-0" :stroke-width="route.name === 'settings' ? 2.1 : 1.75" />
+          <span class="text-[10px] leading-none font-medium">{{ locale === 'zh' ? '设置' : 'Prefs' }}</span>
+        </router-link>
       </div>
     </aside>
 
@@ -202,14 +190,6 @@ onUnmounted(() => {
           >
             <Sun v-if="isDark" class="w-4 h-4" />
             <Moon v-else class="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            @click="showProfileModal = true"
-            class="w-8 h-8 rounded-xl flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
-            :aria-label="t('nav.profile')"
-          >
-            <UserCircle class="w-4 h-4" />
           </button>
         </div>
       </header>
@@ -240,7 +220,6 @@ onUnmounted(() => {
         </router-link>
       </nav>
 
-      <UserProfileModal :isOpen="showProfileModal" @close="showProfileModal = false" />
       <CommandPalette
         :isOpen="showCommandPalette"
         @open="showCommandPalette = true"

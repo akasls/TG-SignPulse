@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   getGlobalSettings,
   saveGlobalSettings,
@@ -20,18 +21,137 @@ import {
   deleteConfigSnapshot,
   getStorageStats,
   runStorageCleanup,
+  changePassword,
+  changeUsername,
+  getTOTPStatus,
+  setupTOTP,
+  fetchTOTPQRCode,
+  enableTOTP,
+  disableTOTP,
   type ConfigSnapshotItem,
   type StorageStatsResponse,
 } from '../lib/api'
-import { History, RotateCcw, Trash2, Archive, HardDrive, Sparkles } from 'lucide-vue-next'
+import { History, RotateCcw, Trash2, Archive, HardDrive, Sparkles, ShieldCheck, LogOut } from 'lucide-vue-next'
 import CustomSelect from '../components/CustomSelect.vue'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 
 const { t, locale } = useI18n()
+const router = useRouter()
 const toast = useToast()
 const { ask } = useConfirm()
+
+// ===== Merged Personal Account & Security (formerly UserProfileModal) =====
+const profileTab = ref<'username' | 'password' | 'totp'>('username')
+const profileLoading = ref(false)
+const usernameForm = ref({ new_username: '', password: '' })
+const passwordForm = ref({ old_password: '', new_password: '' })
+const totpEnabled = ref(false)
+const totpQrUrl = ref('')
+const totpSecret = ref('')
+const totpCode = ref('')
+const totpLoaded = ref(false)
+
+const loadTotpStatus = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  try {
+    const res = await getTOTPStatus(token)
+    totpEnabled.value = Boolean(res.enabled)
+    totpLoaded.value = true
+    if (!res.enabled && profileTab.value === 'totp' && !totpQrUrl.value) {
+      const setupRes = await setupTOTP(token)
+      totpSecret.value = setupRes.secret || ''
+      totpQrUrl.value = await fetchTOTPQRCode(token)
+    }
+  } catch {}
+}
+
+const switchProfileTab = async (tab: 'username' | 'password' | 'totp') => {
+  profileTab.value = tab
+  if (tab === 'totp') {
+    await loadTotpStatus()
+  }
+}
+
+const handleUsernameChange = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token || !usernameForm.value.new_username || !usernameForm.value.password) return
+  profileLoading.value = true
+  try {
+    const res = await changeUsername(token, usernameForm.value.new_username, usernameForm.value.password)
+    if (res.access_token) localStorage.setItem('tg-signer-token', res.access_token)
+    usernameForm.value = { new_username: '', password: '' }
+    showToast(t('profile.usernameChanged'))
+  } catch (e: any) {
+    showToast(e.message || t('profile.changeFailed'), true)
+  } finally {
+    profileLoading.value = false
+  }
+}
+
+const handlePasswordChange = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token || !passwordForm.value.old_password || !passwordForm.value.new_password) return
+  profileLoading.value = true
+  try {
+    const res = await changePassword(token, passwordForm.value.old_password, passwordForm.value.new_password)
+    if (res.access_token) localStorage.setItem('tg-signer-token', res.access_token)
+    passwordForm.value = { old_password: '', new_password: '' }
+    showToast(t('profile.passwordChanged'))
+  } catch (e: any) {
+    showToast(e.message || t('profile.changeFailed'), true)
+  } finally {
+    profileLoading.value = false
+  }
+}
+
+const handleEnableTOTP = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token || !totpCode.value) return
+  profileLoading.value = true
+  try {
+    await enableTOTP(token, totpCode.value)
+    totpCode.value = ''
+    totpQrUrl.value = ''
+    totpSecret.value = ''
+    showToast(t('profile.totpEnableSuccess'))
+    await loadTotpStatus()
+  } catch (e: any) {
+    showToast(e.message || t('profile.verifyFailed'), true)
+  } finally {
+    profileLoading.value = false
+  }
+}
+
+const handleDisableTOTP = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token || !totpCode.value) return
+  profileLoading.value = true
+  try {
+    await disableTOTP(token, totpCode.value)
+    totpCode.value = ''
+    showToast(t('profile.totpDisableSuccess'))
+    await loadTotpStatus()
+  } catch (e: any) {
+    showToast(e.message || t('profile.disableFailed'), true)
+  } finally {
+    profileLoading.value = false
+  }
+}
+
+const handleLogout = async () => {
+  const ok = await ask({
+    title: locale.value === 'zh' ? '退出登录？' : 'Log out?',
+    message: locale.value === 'zh' ? '退出后需要重新输入管理账号密码登录。' : 'You will need to log in again.',
+    confirmText: t('profile.logout'),
+    danger: true,
+  })
+  if (!ok) return
+  localStorage.removeItem('tg-signer-token')
+  router.push('/login')
+}
 
 const settings = ref({
   checkInterval: '',
@@ -286,7 +406,7 @@ const loadAllSettings = async () => {
 }
 
 onMounted(async () => {
-  await Promise.all([loadAllSettings(), loadSnapshots(), loadStorageStats()])
+  await Promise.all([loadAllSettings(), loadSnapshots(), loadStorageStats(), loadTotpStatus()])
 })
 
 const saveSettings = async () => {
@@ -507,7 +627,148 @@ const handleImport = async (e: Event) => {
 </script>
 
 <template>
-  <div class="max-w-7xl pb-10">
+  <div class="max-w-7xl pb-10 space-y-6">
+    <!-- 账号与安全（原个人中心合并至此） -->
+    <section class="rounded-2xl tg-panel p-5 sm:p-6">
+      <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2">
+          <ShieldCheck class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
+          <div>
+            <h2 class="text-sm font-semibold text-[var(--tg-text)]">{{ t('profile.title') }}</h2>
+            <p class="text-[11px] text-[var(--tg-muted)] mt-0.5">
+              {{ locale === 'zh' ? '管理后台登录用户名、密码、两步验证 (2FA) 与退出登录' : 'Manage admin username, password, 2FA, and sign out' }}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          @click="handleLogout"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/20 hover:bg-rose-500/20 transition-colors"
+        >
+          <LogOut class="w-3.5 h-3.5" />
+          <span>{{ t('profile.logout') }}</span>
+        </button>
+      </div>
+
+      <div class="inline-flex items-center p-1 mb-4 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] gap-1">
+        <button
+          type="button"
+          @click="switchProfileTab('username')"
+          class="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
+          :class="profileTab === 'username' ? 'bg-[var(--tg-surface)] text-[#0077b5] dark:text-[#7dd3fc] shadow-2xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
+        >{{ t('profile.changeUsername') }}</button>
+        <button
+          type="button"
+          @click="switchProfileTab('password')"
+          class="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
+          :class="profileTab === 'password' ? 'bg-[var(--tg-surface)] text-[#0077b5] dark:text-[#7dd3fc] shadow-2xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
+        >{{ t('profile.changePassword') }}</button>
+        <button
+          type="button"
+          @click="switchProfileTab('totp')"
+          class="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1.5"
+          :class="profileTab === 'totp' ? 'bg-[var(--tg-surface)] text-[#0077b5] dark:text-[#7dd3fc] shadow-2xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
+        >
+          <span>{{ t('profile.totp') }}</span>
+          <span
+            v-if="totpLoaded"
+            class="w-1.5 h-1.5 rounded-full"
+            :class="totpEnabled ? 'bg-emerald-500' : 'bg-amber-400'"
+          ></span>
+        </button>
+      </div>
+
+      <!-- Change Username -->
+      <div v-if="profileTab === 'username'" class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+        <div class="space-y-1">
+          <label class="text-xs text-[var(--tg-muted)] block">{{ t('profile.newUsername') }}</label>
+          <input v-model="usernameForm.new_username" type="text" :placeholder="t('profile.newUsernamePlaceholder')" class="w-full h-9 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs outline-none focus:border-[#0088cc]">
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs text-[var(--tg-muted)] block">{{ t('profile.currentPassword') }}</label>
+          <input v-model="usernameForm.password" type="password" :placeholder="t('profile.currentPasswordPlaceholder')" class="w-full h-9 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs outline-none focus:border-[#0088cc]">
+        </div>
+        <button
+          type="button"
+          @click="handleUsernameChange"
+          :disabled="profileLoading || !usernameForm.new_username || !usernameForm.password"
+          class="h-9 px-4 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50"
+        >
+          {{ profileLoading ? t('profile.changing') : t('profile.confirmChangeUsername') }}
+        </button>
+      </div>
+
+      <!-- Change Password -->
+      <div v-else-if="profileTab === 'password'" class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+        <div class="space-y-1">
+          <label class="text-xs text-[var(--tg-muted)] block">{{ t('profile.oldPassword') }}</label>
+          <input v-model="passwordForm.old_password" type="password" class="w-full h-9 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs outline-none focus:border-[#0088cc]">
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs text-[var(--tg-muted)] block">{{ t('profile.newPassword') }}</label>
+          <input v-model="passwordForm.new_password" type="password" class="w-full h-9 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs outline-none focus:border-[#0088cc]">
+        </div>
+        <button
+          type="button"
+          @click="handlePasswordChange"
+          :disabled="profileLoading || !passwordForm.old_password || !passwordForm.new_password"
+          class="h-9 px-4 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50"
+        >
+          {{ profileLoading ? t('profile.changing') : t('profile.confirmChangePassword') }}
+        </button>
+      </div>
+
+      <!-- TOTP 2FA -->
+      <div v-else class="space-y-3 max-w-lg">
+        <div v-if="totpEnabled" class="space-y-3">
+          <div class="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25">
+            <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
+            <span class="text-xs text-emerald-700 dark:text-emerald-400 font-medium">{{ t('profile.totpEnabled') }}</span>
+          </div>
+          <p class="text-xs text-[var(--tg-muted)]">{{ t('profile.totpDisableHint') }}</p>
+          <div class="flex gap-2">
+            <input v-model="totpCode" type="text" :placeholder="t('profile.totpCodePlaceholder')" maxlength="6" class="flex-1 h-9 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono tracking-widest outline-none focus:border-[#0088cc]">
+            <button
+              type="button"
+              @click="handleDisableTOTP"
+              :disabled="profileLoading || !totpCode"
+              class="h-9 px-4 rounded-xl text-xs font-medium text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/25 hover:bg-rose-500/20 disabled:opacity-50"
+            >
+              {{ profileLoading ? t('settings.processing') : t('profile.disableTotp') }}
+            </button>
+          </div>
+        </div>
+
+        <div v-else class="space-y-3">
+          <div class="flex items-center gap-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25">
+            <span class="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
+            <span class="text-xs text-amber-700 dark:text-amber-300 font-medium">{{ t('profile.totpDisabled') }}</span>
+          </div>
+          <p class="text-xs text-[var(--tg-muted)]">{{ t('profile.totpScanHint') }}</p>
+          <div class="flex flex-wrap items-center gap-4">
+            <div v-if="totpQrUrl" class="p-2.5 rounded-xl bg-white border border-[var(--tg-border)] shrink-0">
+              <img :src="totpQrUrl" alt="TOTP QR Code" class="w-28 h-28" />
+            </div>
+            <div v-if="totpSecret" class="flex-1 min-w-[200px] p-3 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)]">
+              <p class="text-[10px] text-[var(--tg-muted)] mb-1">{{ t('profile.manualEntry') }}</p>
+              <code class="text-xs font-mono text-[var(--tg-text)] select-all break-all">{{ totpSecret }}</code>
+            </div>
+          </div>
+          <div class="flex gap-2">
+            <input v-model="totpCode" type="text" :placeholder="t('profile.totpCodePlaceholder')" maxlength="6" class="flex-1 h-9 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono tracking-widest outline-none focus:border-[#0088cc]">
+            <button
+              type="button"
+              @click="handleEnableTOTP"
+              :disabled="profileLoading || !totpCode"
+              class="h-9 px-4 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50"
+            >
+              {{ profileLoading ? t('profile.verifying') : t('profile.enableTotp') }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
       
       <!-- 通用设置 + Telegram API（左列） -->

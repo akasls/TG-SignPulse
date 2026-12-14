@@ -25,29 +25,21 @@ import {
   ListChecks,
   Eye,
   Loader2,
-  MessageSquare,
-  Blocks,
   RefreshCw,
 } from 'lucide-vue-next'
-import { useRouter } from 'vue-router'
 import MultiSelect from '../MultiSelect.vue'
 import CustomSelect from '../CustomSelect.vue'
+import Modal from '../Modal.vue'
 import ChatPickerModal from './ChatPickerModal.vue'
-import TargetChatDrawer from './TargetChatDrawer.vue'
-import MacrosLibraryModal from './MacrosLibraryModal.vue'
-import SimpleWorkflowForm from './SimpleWorkflowForm.vue'
 import {
   COL_GAP,
   allNodeMetas,
   createDefaultNode,
   delayPresets,
   getMeta,
-  getStarterScenarios,
   makeId,
   type NodeMeta,
-  type StarterScenario,
 } from './workflowNodeCatalog'
-import { useAutomationHandoffStore } from '../../stores/automationHandoff'
 import {
   createWorkflow,
   updateWorkflow,
@@ -60,7 +52,6 @@ import {
   type WorkflowEdge,
   type WorkflowInspectTargetResult,
   type WorkflowItem,
-  type WorkflowMacroItem,
   type WorkflowMonitorConfig,
   type WorkflowStep,
   type WorkflowStepType,
@@ -73,13 +64,12 @@ import { useConfirm } from '../../composables/useConfirm'
 const { t, locale } = useI18n()
 const toast = useToast()
 const { ask } = useConfirm()
-const router = useRouter()
-const handoffStore = useAutomationHandoffStore()
 
 const props = defineProps<{
   workflow?: WorkflowItem | null
   initialCategory?: WorkflowCategory
-  initialViewMode?: 'simple' | 'canvas'
+  embedded?: boolean
+  openAiOnMount?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -195,40 +185,9 @@ const monitorTestResult = ref<{ matched: boolean; match_info?: { keyword: string
 const inspectLoading = ref(false)
 const inspectResult = ref<WorkflowInspectTargetResult | null>(null)
 const inspectTargetChoice = ref('')
-const showTestRunMenu = ref(false)
+const showAiModal = ref(false)
 const canvasAiPrompt = ref('')
 const canvasAiLoading = ref(false)
-const showChatDrawer = ref(false)
-
-// Beginner-first dual-mode editor: respects explicit initialViewMode (e.g. 'canvas' from Scheme 2)
-const editorViewMode = ref<'simple' | 'canvas'>(
-  props.initialViewMode || (localStorage.getItem('tg-wf-editor-mode') === 'canvas' ? 'canvas' : 'simple')
-)
-
-const setEditorViewMode = (mode: 'simple' | 'canvas') => {
-  editorViewMode.value = mode
-  try {
-    localStorage.setItem('tg-wf-editor-mode', mode)
-  } catch {
-    // ignore storage quota errors
-  }
-  if (mode === 'canvas') {
-    requestAnimationFrame(fitView)
-  }
-}
-
-const openStepInCanvas = (stepId: string) => {
-  selectedNodeId.value = stepId
-  setEditorViewMode('canvas')
-}
-
-const drawerTarget = computed(() => {
-  if (selectedNode.value) {
-    const eff = (effectiveTargetByNodeId.value[selectedNode.value.id] || '').trim()
-    if (eff) return eff
-  }
-  return (targetBots.value[0] || targetBotInput.value || targetBot.value || '').trim()
-})
 
 const conditionBranchTargetOptions = computed(() => [
   { value: '', label: locale.value === 'zh' ? '不跳转（结束或线性）' : 'None / Linear' },
@@ -239,76 +198,6 @@ const conditionBranchTargetOptions = computed(() => [
       label: `#${nIdx + 1} · ${t(`workflows.step.${nOpt.type}`)} (${nOpt.id})`,
     })),
 ])
-
-const handleAppendStepFromDrawer = (step: WorkflowStep) => {
-  pushUndoSnapshot()
-  const ordered = getOrderedNodes()
-  const nextX = 40 + (ordered.length + 1) * COL_GAP
-  const nextNode: WorkflowStep = {
-    ...step,
-    id: makeId(),
-    x: nextX,
-    y: 140,
-  }
-  const tailId = ordered.length > 0 ? ordered[ordered.length - 1].id : 'trigger'
-  nodes.value.push(nextNode)
-  edges.value.push({
-    id: `e_${tailId}_${nextNode.id}`,
-    source: tailId,
-    target: nextNode.id,
-  })
-  selectedNodeId.value = nextNode.id
-  requestAnimationFrame(fitView)
-}
-
-const handleOpenFullChatFromDrawer = (payload: { target: string; account?: string }) => {
-  showChatDrawer.value = false
-  if (payload.target) {
-    handoffStore.openTargetInWebChat(payload.target, payload.account)
-  }
-  router.push('/chat')
-}
-
-const showMacrosModal = ref(false)
-
-const handleInsertMacro = (macro: WorkflowMacroItem) => {
-  const macroSteps = macro.steps || []
-  if (!macroSteps.length) return
-  pushUndoSnapshot()
-  let prevId = orderedNodes.value.length > 0 ? orderedNodes.value[orderedNodes.value.length - 1].id : 'trigger'
-  let lastCreatedId = ''
-  const baseOffset = nodes.value.length
-
-  macroSteps.forEach((rawStep, idx) => {
-    const stepId = makeId()
-    const created: WorkflowStep = {
-      ...rawStep,
-      id: stepId,
-      enabled: rawStep.enabled !== false,
-      delay_after: rawStep.delay_after || '',
-      retry_count: rawStep.retry_count ?? 0,
-      on_error: rawStep.on_error || 'stop',
-      x: 40 + (baseOffset + idx + 1) * COL_GAP,
-      y: 140,
-    }
-    nodes.value.push(created)
-    edges.value.push({ id: `e_${prevId}_${stepId}`, source: prevId, target: stepId })
-    prevId = stepId
-    lastCreatedId = stepId
-  })
-
-  if (lastCreatedId) {
-    selectedNodeId.value = lastCreatedId
-  }
-  isDirty.value = true
-  autoLayout()
-  requestAnimationFrame(fitView)
-  toast.success(
-    locale.value === 'zh'
-      ? `已追加动作宏「${macro.name}」（+${macroSteps.length} 步）`
-      : `Appended macro "${macro.name}" (+${macroSteps.length} steps)`
-  )
-}
 
 const applyGeneratedDraftToCanvas = (draft: WorkflowItem, summary?: string) => {
   pushUndoSnapshot()
@@ -398,6 +287,7 @@ const runCanvasAiGenerate = async () => {
       toast.info(res.warnings[0])
     }
     canvasAiPrompt.value = ''
+    showAiModal.value = false
   } catch (e: any) {
     toast.error(e.message || (locale.value === 'zh' ? 'AI 生成失败' : 'Generation failed'))
   } finally {
@@ -783,23 +673,6 @@ const handleInspectTarget = async () => {
   } finally {
     inspectLoading.value = false
   }
-}
-
-const starterScenarios = computed<StarterScenario[]>(() =>
-  getStarterScenarios(triggerMode.value, category.value)
-)
-
-const applyStarterScenario = (scenario: StarterScenario) => {
-  pushUndoSnapshot()
-  const built = scenario.buildSteps()
-  nodes.value = built
-  edges.value = buildLinearEdges(built)
-  if (scenario.id === 'sched_btn_sign' || scenario.id === 'sched_verify_sign' || scenario.id === 'wf_bot_join') {
-    autoStartTarget.value = true
-  }
-  selectedNodeId.value = 'trigger'
-  requestAnimationFrame(fitView)
-  toast.success(locale.value === 'zh' ? `已套用「${scenario.titleZh}」，填好触发目标即可保存` : `Applied "${scenario.titleEn}"`)
 }
 
 const handleBack = async () => {
@@ -1220,6 +1093,9 @@ watch(
 onMounted(() => {
   hydrating.value = true
   initCanvas()
+  if (props.openAiOnMount) {
+    showAiModal.value = true
+  }
   window.addEventListener('pointermove', onPointerMove)
   window.addEventListener('pointerup', onPointerUp)
   window.addEventListener('keydown', handleEditorKeydown)
@@ -1705,7 +1581,6 @@ const selectTriggerMode = (mode: WorkflowTriggerMode) => {
 }
 
 const submit = async (runAfter: boolean, testAccounts?: string[]) => {
-  showTestRunMenu.value = false
   errorMsg.value = ''
   // Auto-flush any target typed into the input box so beginners don't lose it if they forgot to press Enter
   if (triggerMode.value !== 'monitor' && targetBotInput.value.trim()) {
@@ -1820,55 +1695,28 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
   <div class="flex flex-col h-full bg-[var(--tg-surface)] overflow-hidden">
     <!-- Top Slim Responsive Toolbar -->
     <div class="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-[var(--tg-border)] bg-[var(--tg-surface)] shrink-0">
-      <div class="flex items-center gap-2 min-w-0 flex-1 basis-[200px]">
+      <div class="flex items-center gap-2 min-w-0 flex-1 basis-[180px]">
         <button
           type="button"
           @click="handleBack"
+          :class="embedded ? 'md:hidden' : ''"
           class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors shrink-0"
         >
           <ArrowLeft class="w-3.5 h-3.5" />
           <span class="hidden sm:inline">{{ t('workflows.canvas.back') }}</span>
         </button>
 
-        <div class="h-4 w-px bg-[var(--tg-border)] shrink-0"></div>
+        <div v-if="!embedded" class="h-4 w-px bg-[var(--tg-border)] shrink-0"></div>
 
         <input
           v-model="name"
           :placeholder="t('workflows.namePlaceholder')"
-          class="w-full min-w-[100px] sm:max-w-[260px] flex-1 h-8 px-2.5 rounded-xl text-sm font-semibold bg-transparent border border-transparent hover:border-[var(--tg-border)] focus:border-[#0088cc] dark:focus:border-[#5eb5f7] focus:bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none transition-colors"
+          class="w-full min-w-[100px] sm:max-w-[280px] flex-1 h-8 px-2.5 rounded-xl text-sm font-semibold bg-transparent border border-transparent hover:border-[var(--tg-border)] focus:border-[#0088cc] dark:focus:border-[#5eb5f7] focus:bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none transition-colors"
         />
       </div>
 
       <div class="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 shrink-0 ml-auto max-w-full">
-        <!-- Simple / Pro Canvas Mode Switcher -->
-        <div class="inline-flex items-center p-0.5 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[11px] font-medium shrink-0">
-          <button
-            type="button"
-            @click="setEditorViewMode('simple')"
-            class="px-2.5 h-7 rounded-lg transition-colors"
-            :class="
-              editorViewMode === 'simple'
-                ? 'bg-[var(--tg-surface)] text-[#0077b5] dark:text-[#7dd3fc] shadow-xs font-semibold'
-                : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
-            "
-          >
-            {{ locale === 'zh' ? '极简向导' : 'Simple' }}
-          </button>
-          <button
-            type="button"
-            @click="setEditorViewMode('canvas')"
-            class="px-2.5 h-7 rounded-lg transition-colors"
-            :class="
-              editorViewMode === 'canvas'
-                ? 'bg-[var(--tg-surface)] text-[#0077b5] dark:text-[#7dd3fc] shadow-xs font-semibold'
-                : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
-            "
-          >
-            {{ locale === 'zh' ? '专业画布' : 'Pro Canvas' }}
-          </button>
-        </div>
-
-        <div v-if="editorViewMode === 'canvas' && (undoStack.length > 0 || redoStack.length > 0)" class="flex items-center gap-1">
+        <div v-if="undoStack.length > 0 || redoStack.length > 0" class="flex items-center gap-1">
           <button
             type="button"
             @click="handleUndo"
@@ -1892,29 +1740,16 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         </div>
 
         <button
-          v-if="editorViewMode === 'canvas'"
           type="button"
-          @click="showMacrosModal = true"
-          class="inline-flex items-center gap-1 h-8 sm:h-9 px-2.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
-          :title="locale === 'zh' ? '插入或保存可复用动作宏（节点组）' : 'Insert or save reusable action macros'"
+          @click="showAiModal = true"
+          class="inline-flex items-center gap-1.5 h-8 sm:h-9 px-3 rounded-xl text-xs font-medium border border-[#0088cc]/30 bg-[#e5f3fb]/80 dark:bg-[#2b5278]/50 text-[#0077b5] dark:text-[#7dd3fc] hover:border-[#0088cc] transition-colors"
+          :title="locale === 'zh' ? '用自然语言让 AI 自动生成任务流节点' : 'Generate workflow with AI'"
         >
-          <Blocks class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7]" />
-          <span class="hidden sm:inline">{{ locale === 'zh' ? '动作宏' : 'Macros' }}</span>
+          <Sparkles class="w-3.5 h-3.5" />
+          <span>{{ locale === 'zh' ? 'AI 生成' : 'AI Generate' }}</span>
         </button>
 
         <button
-          v-if="editorViewMode === 'canvas' && triggerMode !== 'monitor'"
-          type="button"
-          @click="showChatDrawer = true"
-          class="inline-flex items-center gap-1 h-8 sm:h-9 px-2.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[#0088cc] dark:text-[#5eb5f7] hover:border-[#0088cc] transition-colors"
-          :title="locale === 'zh' ? '侧边实时与目标机器人对话并一键录制节点' : 'Live chat with target bot and capture steps'"
-        >
-          <MessageSquare class="w-3.5 h-3.5" />
-          <span class="hidden sm:inline">{{ locale === 'zh' ? '实时对话' : 'Live Chat' }}</span>
-        </button>
-
-        <button
-          v-if="editorViewMode === 'canvas'"
           type="button"
           @click="autoLayout"
           class="hidden md:inline-flex items-center gap-1 h-9 px-2.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
@@ -1926,56 +1761,23 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
         <button
           type="button"
-          @click="submit(false)"
+          @click="submit(true)"
           :disabled="saving"
-          class="inline-flex items-center gap-1 h-8 sm:h-9 px-3 rounded-xl text-xs font-medium border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors disabled:opacity-50"
+          class="inline-flex items-center gap-1.5 h-8 sm:h-9 px-3 rounded-xl text-xs font-medium border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors disabled:opacity-50"
+          :title="locale === 'zh' ? '保存并立即调试运行一次，查看实时执行日志' : 'Save and debug run'"
         >
-          <Save class="w-3.5 h-3.5" />
-          <span>{{ saving ? t('workflows.saving') : t('common.save') }}</span>
+          <Play class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7]" />
+          <span>{{ locale === 'zh' ? '调试' : 'Debug' }}</span>
         </button>
-
-        <!-- Single-Account Safe Test Run Dropdown (Pro Canvas) -->
-        <div v-if="editorViewMode === 'canvas' && triggerMode !== 'monitor' && accounts.length > 0" class="relative">
-          <button
-            type="button"
-            @click.stop="showTestRunMenu = !showTestRunMenu"
-            :disabled="saving"
-            class="inline-flex items-center gap-1 h-8 sm:h-9 px-2.5 rounded-xl text-xs font-medium border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors disabled:opacity-50"
-            :title="locale === 'zh' ? '只用 1 个测试账号保存并试跑，不影响其他账号' : 'Save & test with a single account'"
-          >
-            <Play class="w-3 h-3" />
-            <span class="hidden sm:inline">{{ locale === 'zh' ? '单号试跑' : 'Test 1' }}</span>
-          </button>
-          <div
-            v-if="showTestRunMenu"
-            class="absolute right-0 top-full mt-1.5 z-50 min-w-[168px] rounded-xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl py-1"
-          >
-            <div class="px-3 py-1 text-[10px] text-[var(--tg-muted)] border-b border-[var(--tg-border)]">
-              {{ locale === 'zh' ? '选 1 个账号试跑' : 'Pick 1 account to test' }}
-            </div>
-            <div class="max-h-48 overflow-y-auto">
-              <button
-                v-for="acc in accounts"
-                :key="acc"
-                type="button"
-                @click="submit(true, [acc])"
-                class="w-full text-left px-3 py-1.5 text-xs font-mono text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] truncate"
-              >
-                {{ acc }}
-              </button>
-            </div>
-          </div>
-        </div>
 
         <button
           type="button"
-          @click="submit(triggerMode !== 'monitor')"
+          @click="submit(false)"
           :disabled="saving"
-          class="inline-flex items-center gap-1 sm:gap-1.5 h-8 sm:h-9 px-3 sm:px-4 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50"
+          class="inline-flex items-center gap-1.5 h-8 sm:h-9 px-3.5 sm:px-4 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50"
         >
-          <Radio v-if="triggerMode === 'monitor'" class="w-3.5 h-3.5" />
-          <Play v-else class="w-3.5 h-3.5" />
-          <span>{{ triggerMode === 'monitor' ? (locale === 'zh' ? '保存并启用监控' : 'Save & Monitor') : t('workflows.saveAndRun') }}</span>
+          <Save class="w-3.5 h-3.5" />
+          <span>{{ saving ? t('workflows.saving') : t('common.save') }}</span>
         </button>
       </div>
     </div>
@@ -1991,76 +1793,8 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
       </button>
     </div>
 
-    <!-- Beginner-Friendly Simple Guided Form Mode -->
-    <SimpleWorkflowForm
-      v-if="editorViewMode === 'simple'"
-      :triggerMode="triggerMode"
-      @update:triggerMode="triggerMode = $event"
-      :scheduleTime="scheduleTime"
-      @update:scheduleTime="scheduleTime = $event"
-      :dailyTimesText="dailyTimesText"
-      @update:dailyTimesText="dailyTimesText = $event"
-      :rangeStart="rangeStart"
-      @update:rangeStart="rangeStart = $event"
-      :rangeEnd="rangeEnd"
-      @update:rangeEnd="rangeEnd = $event"
-      :intervalMinutes="intervalMinutes"
-      @update:intervalMinutes="intervalMinutes = $event"
-      :scheduleQuietHours="scheduleQuietHours"
-      @update:scheduleQuietHours="scheduleQuietHours = $event"
-      :scheduleDays="scheduleDays"
-      @toggle-schedule-day="toggleScheduleDay"
-      @reset-schedule-days="scheduleDays = []"
-      :retryFailedAfterMinutes="retryFailedAfterMinutes"
-      @update:retryFailedAfterMinutes="retryFailedAfterMinutes = $event"
-      :maxConsecutiveFailures="maxConsecutiveFailures"
-      @update:maxConsecutiveFailures="maxConsecutiveFailures = $event"
-      :webhookEnabled="webhookEnabled"
-      @update:webhookEnabled="webhookEnabled = $event"
-      :webhookTriggerUrl="webhookTriggerUrl"
-      :rotatingWebhook="rotatingWebhook"
-      @copy-webhook-url="handleCopyWebhookUrl"
-      @rotate-webhook-secret="handleRotateWebhookSecret"
-      :scheduleEnabled="scheduleEnabled"
-      @update:scheduleEnabled="scheduleEnabled = $event"
-      :targetBots="targetBots"
-      :targetBotInput="targetBotInput"
-      @update:targetBotInput="targetBotInput = $event"
-      @add-target="addTargetBotsFromRaw()"
-      @paste-target="handleTargetInputPaste"
-      @remove-target="removeTargetBot"
-      :autoStartTarget="autoStartTarget"
-      @update:autoStartTarget="autoStartTarget = $event"
-      :monitorConfig="monitorConfig"
-      :selectedAccounts="selectedAccounts"
-      @update:selectedAccounts="selectedAccounts = $event"
-      :allAccountsMode="allAccountsMode"
-      @update:allAccountsMode="allAccountsMode = $event"
-      :accountOptions="accountOptions"
-      :accountInterval="accountInterval"
-      @update:accountInterval="accountInterval = $event"
-      :orderedNodes="orderedNodes"
-      :nodePalette="nodePalette"
-      :starterScenarios="starterScenarios"
-      :canvasAiPrompt="canvasAiPrompt"
-      @update:canvasAiPrompt="canvasAiPrompt = $event"
-      :canvasAiLoading="canvasAiLoading"
-      :saving="saving"
-      :formatTargetChip="formatTargetChip"
-      :weekdayOptions="weekdayOptions"
-      @open-chat-picker="openChatPicker"
-      @apply-starter="applyStarterScenario"
-      @append-step="quickAppendStep"
-      @move-step="moveStepOrder"
-      @delete-step="deleteNode"
-      @open-step-in-canvas="openStepInCanvas"
-      @run-ai-generate="runCanvasAiGenerate"
-      @open-chat-drawer="showChatDrawer = true"
-      @submit="submit($event)"
-    />
-
-    <!-- Main Split: Canvas (Mobile Vertical / Desktop n8n) + Adaptive Inspector (Pro Mode) -->
-    <div v-else class="relative flex-1 flex flex-col md:flex-row overflow-hidden">
+    <!-- Main Split: Canvas (Mobile Vertical / Desktop n8n) + Adaptive Inspector -->
+    <div class="relative flex-1 flex flex-col md:flex-row overflow-hidden">
       <!-- ==================== MOBILE VERTICAL FLOW (< md) ==================== -->
       <div class="md:hidden flex-1 overflow-y-auto canvas-grid px-3 py-4 pb-6 flex flex-col items-center">
         <!-- Mobile Trigger Card -->
@@ -2211,28 +1945,6 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             </div>
           </div>
         </template>
-
-        <!-- Mobile Quick Starter Scenarios (shown only on empty canvas) -->
-        <div
-          v-if="orderedNodes.length === 0"
-          class="w-full max-w-md mt-3 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] p-3 space-y-2"
-        >
-          <div class="text-[11px] font-medium text-[var(--tg-muted)]">
-            {{ locale === 'zh' ? '快捷起手式（点一下自动铺好节点）' : 'Quick Starters' }}
-          </div>
-          <div class="grid grid-cols-1 gap-1.5">
-            <button
-              v-for="sc in starterScenarios"
-              :key="`m_sc_${sc.id}`"
-              type="button"
-              @click="applyStarterScenario(sc)"
-              class="text-left p-2.5 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[#0088cc] transition-colors"
-            >
-              <div class="text-xs font-medium text-[var(--tg-text)]">{{ locale === 'zh' ? sc.titleZh : sc.titleEn }}</div>
-              <div class="text-[11px] text-[var(--tg-muted)] mt-0.5">{{ locale === 'zh' ? sc.descZh : sc.descEn }}</div>
-            </button>
-          </div>
-        </div>
 
         <!-- Bottom Connector into Mobile Add Grid -->
         <div class="w-px h-5 bg-[var(--tg-border-strong)] my-1"></div>
@@ -2591,57 +2303,6 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               :title="locale === 'zh' ? '自适应视图' : 'Reset view'"
             >
               <Maximize2 class="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-
-        <!-- Desktop Empty-Canvas Starter Scenarios Overlay -->
-        <div
-          v-if="nodes.length === 0"
-          @pointerdown.stop
-          class="absolute left-[308px] right-4 top-6 xl:top-1/2 xl:-translate-y-1/2 z-20 max-w-2xl rounded-2xl bg-[var(--tg-surface)]/95 backdrop-blur-md border border-[var(--tg-border)] shadow-md p-4 space-y-3"
-        >
-          <div class="flex items-center justify-between">
-            <div>
-              <div class="text-xs font-semibold text-[var(--tg-text)]">
-                {{ locale === 'zh' ? '一句话生成 / 常用场景起手式' : 'Plain-Text Builder / Quick Starters' }}
-              </div>
-              <div class="text-[11px] text-[var(--tg-muted)] mt-0.5">
-                {{ locale === 'zh' ? '用日常口语描述需求自动搭好节点，或点选下方常用流程' : 'Describe your task in plain language or pick a starter flow' }}
-              </div>
-            </div>
-          </div>
-          <div class="flex gap-2">
-            <input
-              v-model="canvasAiPrompt"
-              @keydown.enter.prevent="runCanvasAiGenerate"
-              :placeholder="locale === 'zh' ? '如：每天8点给 @bot1 和 @bot2 点签到并检查包含签到成功' : 'e.g. Daily 08:00 click check-in on @bot1 and @bot2'"
-              class="flex-1 h-9 px-3 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc]"
-            />
-            <button
-              type="button"
-              @click="runCanvasAiGenerate"
-              :disabled="canvasAiLoading || !canvasAiPrompt.trim()"
-              class="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-40 shrink-0"
-            >
-              <Loader2 v-if="canvasAiLoading" class="w-3.5 h-3.5 animate-spin" />
-              <Sparkles v-else class="w-3.5 h-3.5" />
-              <span>{{ canvasAiLoading ? (locale === 'zh' ? '生成中...' : 'Generating...') : (locale === 'zh' ? '一键生成' : 'Generate') }}</span>
-            </button>
-          </div>
-          <div
-            class="grid gap-2"
-            :class="starterScenarios.length === 3 ? 'grid-cols-1 xl:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'"
-          >
-            <button
-              v-for="sc in starterScenarios"
-              :key="`d_sc_${sc.id}`"
-              type="button"
-              @click="applyStarterScenario(sc)"
-              class="text-left p-3 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[#0088cc] dark:hover:border-[#5eb5f7] transition-colors"
-            >
-              <div class="text-xs font-medium text-[var(--tg-text)]">{{ locale === 'zh' ? sc.titleZh : sc.titleEn }}</div>
-              <div class="text-[11px] text-[var(--tg-muted)] mt-1 leading-relaxed">{{ locale === 'zh' ? sc.descZh : sc.descEn }}</div>
             </button>
           </div>
         </div>
@@ -4277,25 +3938,47 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
       @select="handleChatPicked"
     />
 
-    <!-- Reusable Action Macros Plugin Modal -->
-    <MacrosLibraryModal
-      :isOpen="showMacrosModal"
-      :currentSteps="orderedNodes"
-      :currentCategory="category"
-      @close="showMacrosModal = false"
-      @insert-macro="handleInsertMacro"
-    />
-
-    <!-- Live Bot Chat Side Drawer (WebChat ↔ Canvas Orchestration) -->
-    <TargetChatDrawer
-      :isOpen="showChatDrawer"
-      :accounts="accounts"
-      :defaultAccount="(!allAccountsMode && selectedAccounts[0]) || accounts[0] || ''"
-      :target="drawerTarget"
-      :workflowName="name || undefined"
-      @close="showChatDrawer = false"
-      @append-step="handleAppendStepFromDrawer"
-      @open-full-chat="handleOpenFullChatFromDrawer"
-    />
+    <!-- AI Task-Flow Generator Modal -->
+    <Modal
+      :isOpen="showAiModal"
+      @close="showAiModal = false"
+      :title="locale === 'zh' ? 'AI 生成任务流' : 'AI Workflow Generator'"
+    >
+      <div class="space-y-3">
+        <p class="text-xs text-[var(--tg-muted)] leading-relaxed">
+          {{ locale === 'zh' ? '用白话描述你想自动执行的签到或监控需求，AI 会直接生成完整画布节点与连线（生成后可在画布微调）。' : 'Describe your automation in plain language and AI will build the workflow nodes on the canvas.' }}
+        </p>
+        <textarea
+          v-model="canvasAiPrompt"
+          rows="4"
+          @keydown.ctrl.enter.prevent="runCanvasAiGenerate"
+          @keydown.meta.enter.prevent="runCanvasAiGenerate"
+          :placeholder="locale === 'zh' ? '例如：每天早上 8:00 给 @EmbySignBot 发送 /checkin，然后点击「每日签到」按钮，检查回复包含「签到成功」' : 'e.g. Daily at 08:00 send /checkin to @EmbySignBot, click Check In button, verify success'"
+          class="w-full p-3 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-[#0088cc] resize-none leading-relaxed"
+        ></textarea>
+        <div class="text-[11px] text-[var(--tg-muted)]">
+          {{ locale === 'zh' ? '提示：按 Ctrl + Enter 可直接生成；未配置 AI API 时会自动使用本地智能解析。' : 'Tip: Press Ctrl + Enter to generate.' }}
+        </div>
+      </div>
+      <template #footer>
+        <button
+          type="button"
+          @click="showAiModal = false"
+          class="px-3.5 py-2 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
+        >
+          {{ locale === 'zh' ? '取消' : 'Cancel' }}
+        </button>
+        <button
+          type="button"
+          @click="runCanvasAiGenerate"
+          :disabled="canvasAiLoading || !canvasAiPrompt.trim()"
+          class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-45"
+        >
+          <Loader2 v-if="canvasAiLoading" class="w-3.5 h-3.5 animate-spin" />
+          <Sparkles v-else class="w-3.5 h-3.5" />
+          <span>{{ canvasAiLoading ? (locale === 'zh' ? '生成中...' : 'Generating...') : (locale === 'zh' ? '生成任务流' : 'Generate Flow') }}</span>
+        </button>
+      </template>
+    </Modal>
   </div>
 </template>
