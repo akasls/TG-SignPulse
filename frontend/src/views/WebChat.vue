@@ -47,11 +47,15 @@ import {
   CheckCircle2,
   Plus,
   Bookmark,
+  Clock,
+  Zap,
+  PanelRight,
 } from 'lucide-vue-next'
 import {
   listAccounts,
   listWorkflows,
   updateWorkflow,
+  startWorkflowRun,
   getGlobalSettings,
   listWebChatSnippets,
   createWebChatSnippet,
@@ -581,6 +585,201 @@ const createAutomationFromCurrentDialog = () => {
   }
 
   // Bot / private chat -> pre-fill scheduled check-in using latest visible button if available
+  let firstBtn = ''
+  for (let i = messages.value.length - 1; i >= 0; i--) {
+    const rows = messages.value[i].inline_buttons
+    if (rows && rows.length && rows[0].length) {
+      firstBtn = rows[0][0].text
+      break
+    }
+  }
+  const steps: WorkflowStep[] = firstBtn
+    ? [
+        { id: '', type: 'click_button', enabled: true, button_text: firstBtn, wait_timeout: 15, optional: false },
+        { id: '', type: 'check_result', enabled: true, success_keywords: '签到成功, 已签到, 积分', failure_keywords: '失败, 错误', wait_timeout: 8 },
+      ]
+    : [
+        { id: '', type: 'send_message', enabled: true, text: '/checkin', wait_reply_seconds: 2 },
+        { id: '', type: 'check_result', enabled: true, success_keywords: '签到成功, 已签到, 积分', failure_keywords: '失败, 错误', wait_timeout: 8 },
+      ]
+  const draft = buildWorkflowDraft({
+    name: `${dlg.title.slice(0, 14)} 定时签到`,
+    category: 'scheduled',
+    trigger_mode: 'daily',
+    target_bot: targetToken,
+    target_bots: [targetToken],
+    auto_start_target: Boolean(firstBtn),
+    steps,
+  })
+  handoffStore.sendDraftToTasks(
+    draft,
+    locale.value === 'zh' ? `已为「${dlg.title}」生成定时任务草稿` : `Created scheduled draft for ${dlg.title}`
+  )
+  router.push('/tasks')
+}
+
+// ===== Scheme A: Contextual Right Automation Drawer =====
+const allWorkflows = ref<WorkflowItem[]>([])
+const showAutomationDrawer = ref(typeof window !== 'undefined' ? window.innerWidth >= 1280 : true)
+const togglingDrawerWfId = ref('')
+const runningDrawerWfId = ref('')
+
+const loadAllWorkflows = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  try {
+    const res = await listWorkflows(token)
+    allWorkflows.value = Array.isArray(res) ? res : []
+  } catch {}
+}
+
+const normalizeMatchToken = (raw?: string | null): string =>
+  (raw || '').trim().replace(/^@/, '').toLowerCase()
+
+const collectWorkflowMatchTokens = (wf: WorkflowItem): Set<string> => {
+  const set = new Set<string>()
+  const addToken = (val?: string | null) => {
+    const clean = normalizeMatchToken(val)
+    if (clean) set.add(clean)
+  }
+  addToken(wf.target_bot)
+  if (Array.isArray(wf.target_bots)) {
+    wf.target_bots.forEach((t) => addToken(t))
+  }
+  const listenChats = wf.monitor_config?.listen_chats || ''
+  if (listenChats) {
+    listenChats
+      .split(/[\n,;]+/)
+      .map((s) => s.trim())
+      .forEach((s) => addToken(s))
+  }
+  return set
+}
+
+const getWorkflowsForDialog = (d: WebChatDialog): WorkflowItem[] => {
+  if (!allWorkflows.value.length) return []
+  const candidates = new Set<string>()
+  if (d.username) candidates.add(normalizeMatchToken(d.username))
+  if (d.chat_id !== undefined && d.chat_id !== null) candidates.add(String(d.chat_id).toLowerCase())
+  if (d.title) candidates.add(normalizeMatchToken(d.title))
+  if (candidates.size === 0) return []
+  return allWorkflows.value.filter((wf) => {
+    const wfTokens = collectWorkflowMatchTokens(wf)
+    for (const c of candidates) {
+      if (wfTokens.has(c)) return true
+    }
+    return false
+  })
+}
+
+const activeDialogWorkflows = computed(() =>
+  activeDialog.value ? getWorkflowsForDialog(activeDialog.value) : []
+)
+
+const formatDrawerSchedule = (wf: WorkflowItem): string => {
+  if (wf.trigger_mode === 'monitor') {
+    return locale.value === 'zh' ? '实时关键词监控' : 'Realtime monitor'
+  }
+  if (wf.trigger_mode === 'daily') {
+    return locale.value === 'zh' ? `每天 ${wf.schedule_time || '08:00'}` : `Daily ${wf.schedule_time || '08:00'}`
+  }
+  if (wf.trigger_mode === 'range') {
+    return `${wf.range_start || '08:00'} ~ ${wf.range_end || '09:30'}`
+  }
+  return locale.value === 'zh' ? '手动触发' : 'Manual'
+}
+
+const handleDrawerToggleWorkflow = async (wf: WorkflowItem) => {
+  if (togglingDrawerWfId.value) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  togglingDrawerWfId.value = wf.id
+  const nextEnabled = wf.enabled === false
+  try {
+    await updateWorkflow(token, wf.id, { enabled: nextEnabled })
+    wf.enabled = nextEnabled
+    toast.success(
+      nextEnabled
+        ? locale.value === 'zh'
+          ? `已启用「${wf.name}」`
+          : `Enabled "${wf.name}"`
+        : locale.value === 'zh'
+          ? `已暂停「${wf.name}」`
+          : `Paused "${wf.name}"`
+    )
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '状态更新失败' : 'Toggle failed'))
+  } finally {
+    togglingDrawerWfId.value = ''
+  }
+}
+
+const handleDrawerRunWorkflow = async (wf: WorkflowItem) => {
+  if (runningDrawerWfId.value) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  runningDrawerWfId.value = wf.id
+  try {
+    const accs = selectedAccount.value ? [selectedAccount.value] : undefined
+    await startWorkflowRun(token, wf.id, accs)
+    toast.success(
+      locale.value === 'zh'
+        ? `已触发执行「${wf.name}」`
+        : `Triggered "${wf.name}"`
+    )
+    setTimeout(() => loadAllWorkflows(), 1500)
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '触发执行失败' : 'Run failed'))
+  } finally {
+    runningDrawerWfId.value = ''
+  }
+}
+
+const handleDrawerEditWorkflow = (wf: WorkflowItem) => {
+  router.push({ path: '/tasks', query: { wf: wf.id } })
+}
+
+const createTypedAutomationForCurrentDialog = (kind: 'scheduled' | 'monitor') => {
+  if (!activeDialog.value) return
+  const dlg = activeDialog.value
+  const targetToken = getDialogTargetToken(dlg)
+  if (kind === 'monitor') {
+    const draft = buildWorkflowDraft({
+      name: `监控_${dlg.title.slice(0, 14)}`,
+      category: 'monitor',
+      trigger_mode: 'monitor',
+      monitor_config: {
+        listen_chats: targetToken,
+        keywords: '抽奖, 红包, 兑换码',
+        exclude_keywords: '广告',
+        match_mode: 'contains',
+        case_sensitive: false,
+        ignore_self: true,
+        ignore_bots: false,
+        cooldown_seconds: 3,
+        quiet_hours: '',
+      },
+      steps: [
+        { id: '', type: 'forward_message', enabled: true, target_chat: 'me', mode: 'forward' },
+        {
+          id: '',
+          type: 'push_notify',
+          enabled: true,
+          channel: 'default',
+          title: `${dlg.title} 监控命中`,
+          body: '命中关键词「{keyword}」\n来源：{chat_title}\n内容：{text}',
+          include_url: true,
+        },
+      ],
+    })
+    handoffStore.sendDraftToTasks(
+      draft,
+      locale.value === 'zh' ? `已为「${dlg.title}」创建关键词监控草稿` : `Created monitor draft for ${dlg.title}`
+    )
+    router.push('/tasks')
+    return
+  }
+
   let firstBtn = ''
   for (let i = messages.value.length - 1; i >= 0; i--) {
     const rows = messages.value[i].inline_buttons
@@ -1775,9 +1974,24 @@ watch(selectedAccount, async (nextAcc, prevAcc) => {
   }
 })
 
+watch(
+  () => route.query.account,
+  (acc) => {
+    const nextAcc = typeof acc === 'string' ? acc.trim() : ''
+    if (nextAcc && accounts.value.includes(nextAcc) && selectedAccount.value !== nextAcc) {
+      selectedAccount.value = nextAcc
+    }
+  }
+)
+
 onMounted(async () => {
   await loadInitialData()
+  const qAcc = typeof route.query.account === 'string' ? route.query.account.trim() : ''
+  if (qAcc && accounts.value.includes(qAcc)) {
+    selectedAccount.value = qAcc
+  }
   loadSnippets()
+  loadAllWorkflows()
   const incomingTarget = handoffStore.consumeChatTarget()
   if (incomingTarget?.target && accounts.value.length > 0) {
     if (incomingTarget.account && accounts.value.includes(incomingTarget.account)) {
@@ -1810,7 +2024,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="flex flex-col h-[calc(100vh-5.5rem)] min-h-[520px] rounded-2xl tg-panel overflow-hidden">
+  <div class="flex flex-col h-full w-full bg-[var(--tg-surface)] overflow-hidden">
     <!-- Top Slim Status & Account Bar -->
     <div class="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-[var(--tg-border)] bg-[var(--tg-surface)] shrink-0">
       <div class="flex items-center gap-2 min-w-0">
@@ -2087,8 +2301,7 @@ onUnmounted(() => {
                   : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]'
               "
             >
-              <span v-if="f.emoticon">{{ f.emoticon }}</span>
-              <Folder v-else class="w-3 h-3 opacity-70" />
+              <Folder class="w-3 h-3 opacity-70" />
               <span>{{ f.title }}</span>
             </button>
 
@@ -2190,6 +2403,29 @@ onUnmounted(() => {
                       class="inline-flex items-center px-1.5 py-0 rounded-md text-[10px] font-mono bg-[var(--tg-subtle)] text-[var(--tg-muted)] border border-[var(--tg-border)] shrink-0"
                     >
                       #
+                    </span>
+                    <span
+                      v-if="getWorkflowsForDialog(d).length > 0"
+                      class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-medium shrink-0"
+                      :class="
+                        getWorkflowsForDialog(d).some((w) => w.enabled !== false && w.trigger_mode === 'monitor')
+                          ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
+                          : getWorkflowsForDialog(d).some((w) => w.enabled !== false)
+                            ? 'bg-[#0088cc]/12 text-[#0088cc] dark:text-[#5eb5f7]'
+                            : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)]'
+                      "
+                      :title="getWorkflowsForDialog(d).map((w) => w.name).join(' · ')"
+                    >
+                      <Radio
+                        v-if="getWorkflowsForDialog(d).some((w) => w.enabled !== false && w.trigger_mode === 'monitor')"
+                        class="w-2.5 h-2.5"
+                      />
+                      <Clock
+                        v-else-if="getWorkflowsForDialog(d).some((w) => w.enabled !== false)"
+                        class="w-2.5 h-2.5"
+                      />
+                      <Pause v-else class="w-2.5 h-2.5" />
+                      <span v-if="getWorkflowsForDialog(d).length > 1">{{ getWorkflowsForDialog(d).length }}</span>
                     </span>
                   </div>
                   <span class="text-[10px] font-mono text-[var(--tg-muted)] shrink-0">{{ formatTime(d.last_message_date) }}</span>
@@ -2320,8 +2556,29 @@ onUnmounted(() => {
             <div class="flex items-center gap-1 shrink-0">
               <button
                 type="button"
+                @click="showAutomationDrawer = !showAutomationDrawer"
+                class="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-medium border transition-colors"
+                :class="
+                  showAutomationDrawer
+                    ? 'bg-[#e5f3fb] dark:bg-[#2b5278]/85 text-[#0077b5] dark:text-[#e8f4ff] border-[#0088cc]/30'
+                    : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:text-[var(--tg-text)]'
+                "
+                :title="locale === 'zh' ? '展开/收起此会话的自动化侧栏' : 'Toggle automation sidebar'"
+              >
+                <PanelRight class="w-3.5 h-3.5" />
+                <span>{{ locale === 'zh' ? '自动化' : 'Automation' }}</span>
+                <span
+                  v-if="activeDialogWorkflows.length > 0"
+                  class="px-1.5 py-0 rounded-full text-[10px] font-mono font-semibold bg-[#0088cc] text-white"
+                >
+                  {{ activeDialogWorkflows.length }}
+                </span>
+              </button>
+
+              <button
+                type="button"
                 @click="createAutomationFromCurrentDialog"
-                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[#e5f3fb] dark:bg-[#2b5278]/80 text-[#0077b5] dark:text-[#e8f4ff] hover:opacity-90 transition-opacity"
+                class="inline-flex lg:hidden items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[#e5f3fb] dark:bg-[#2b5278]/80 text-[#0077b5] dark:text-[#e8f4ff] hover:opacity-90 transition-opacity"
                 :title="locale === 'zh' ? '以此会话一键创建定时签到或关键词监控任务' : 'Turn this chat into an automation task'"
               >
                 <Workflow class="w-3.5 h-3.5" />
@@ -2724,6 +2981,206 @@ onUnmounted(() => {
           </div>
         </template>
       </section>
+
+      <!-- Scheme A Third Pane: Contextual Automation Drawer -->
+      <aside
+        v-if="activeDialog && showAutomationDrawer"
+        class="hidden lg:flex w-[288px] xl:w-[300px] shrink-0 border-l border-[var(--tg-border)] bg-[var(--tg-surface)] flex-col overflow-hidden"
+      >
+        <div class="h-12 px-3.5 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 shrink-0">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <Zap class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7] shrink-0" />
+            <span class="text-xs font-semibold text-[var(--tg-text)] truncate">
+              {{ locale === 'zh' ? '此会话的自动化' : 'Chat Automation' }}
+            </span>
+          </div>
+          <button
+            type="button"
+            @click="showAutomationDrawer = false"
+            class="p-1 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
+            :aria-label="locale === 'zh' ? '收起自动化面板' : 'Close panel'"
+          >
+            <X class="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div class="flex-1 overflow-y-auto custom-scrollbar p-3 space-y-3">
+          <!-- Bound Workflows List -->
+          <div v-if="activeDialogWorkflows.length > 0" class="space-y-2.5">
+            <div class="flex items-center justify-between text-[11px] font-medium text-[var(--tg-muted)] px-0.5">
+              <span>{{ locale === 'zh' ? `已绑定 ${activeDialogWorkflows.length} 个任务` : `${activeDialogWorkflows.length} linked tasks` }}</span>
+              <button
+                type="button"
+                @click="loadAllWorkflows"
+                class="inline-flex items-center gap-1 text-[10px] hover:text-[#0088cc] dark:hover:text-[#5eb5f7]"
+              >
+                <RefreshCw class="w-3 h-3" />
+                <span>{{ locale === 'zh' ? '刷新' : 'Refresh' }}</span>
+              </button>
+            </div>
+
+            <div
+              v-for="wf in activeDialogWorkflows"
+              :key="wf.id"
+              class="p-3 rounded-xl border border-[var(--tg-border)] bg-[var(--tg-subtle)]/70 space-y-2.5"
+            >
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5">
+                    <Radio
+                      v-if="wf.trigger_mode === 'monitor'"
+                      class="w-3.5 h-3.5 text-emerald-500 shrink-0"
+                    />
+                    <Clock
+                      v-else
+                      class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7] shrink-0"
+                    />
+                    <span class="text-xs font-semibold text-[var(--tg-text)] truncate">{{ wf.name }}</span>
+                  </div>
+                  <div class="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--tg-muted)]">
+                    <span>{{ formatDrawerSchedule(wf) }}</span>
+                    <span>·</span>
+                    <span>{{ (wf.steps || []).filter((s) => s.enabled !== false).length }} {{ locale === 'zh' ? '步' : 'steps' }}</span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  @click="handleDrawerToggleWorkflow(wf)"
+                  :disabled="togglingDrawerWfId === wf.id"
+                  class="px-2 py-0.5 rounded-full text-[10px] font-medium border transition-colors shrink-0 disabled:opacity-50"
+                  :class="
+                    wf.enabled !== false
+                      ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                      : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border-[var(--tg-border)]'
+                  "
+                >
+                  {{ wf.enabled !== false ? (locale === 'zh' ? '运行中' : 'Active') : (locale === 'zh' ? '已暂停' : 'Paused') }}
+                </button>
+              </div>
+
+              <!-- Last Run Pill -->
+              <div
+                v-if="wf.last_run"
+                class="flex items-center justify-between text-[10px] px-2 py-1 rounded-lg bg-[var(--tg-surface)] border border-[var(--tg-border)]/70"
+              >
+                <span class="text-[var(--tg-muted)]">{{ locale === 'zh' ? '上次执行' : 'Last run' }}</span>
+                <span
+                  class="font-medium"
+                  :class="
+                    wf.last_run.state === 'running'
+                      ? 'text-[#0088cc] dark:text-[#5eb5f7]'
+                      : wf.last_run.success
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-rose-500'
+                  "
+                >
+                  {{ wf.last_run.success ? (locale === 'zh' ? '成功' : 'Success') : (locale === 'zh' ? '失败' : 'Failed') }}
+                  ({{ wf.last_run.success_count }}/{{ wf.last_run.total_accounts }})
+                </span>
+              </div>
+
+              <!-- Actions -->
+              <div class="flex items-center gap-1.5">
+                <button
+                  v-if="wf.trigger_mode !== 'monitor'"
+                  type="button"
+                  @click="handleDrawerRunWorkflow(wf)"
+                  :disabled="runningDrawerWfId === wf.id"
+                  class="flex-1 inline-flex items-center justify-center gap-1 h-7 rounded-lg text-[11px] font-medium bg-[#0088cc] hover:bg-[#0077b5] text-white transition-colors disabled:opacity-50"
+                >
+                  <Loader2 v-if="runningDrawerWfId === wf.id" class="w-3 h-3 animate-spin" />
+                  <Play v-else class="w-3 h-3" />
+                  <span>{{ locale === 'zh' ? '立即执行' : 'Run now' }}</span>
+                </button>
+                <button
+                  type="button"
+                  @click="handleDrawerEditWorkflow(wf)"
+                  class="flex-1 inline-flex items-center justify-center gap-1 h-7 rounded-lg text-[11px] font-medium border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
+                >
+                  <Pencil class="w-3 h-3" />
+                  <span>{{ locale === 'zh' ? '编辑任务' : 'Edit' }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Empty State Hint -->
+          <div
+            v-else
+            class="p-3.5 rounded-xl border border-dashed border-[var(--tg-border)] bg-[var(--tg-subtle)]/50 text-center space-y-1.5"
+          >
+            <div class="w-8 h-8 rounded-full mx-auto bg-[#0088cc]/10 text-[#0088cc] dark:text-[#5eb5f7] flex items-center justify-center">
+              <Zap class="w-4 h-4" />
+            </div>
+            <div class="text-xs font-medium text-[var(--tg-text)]">
+              {{ locale === 'zh' ? '此会话暂未绑定自动化' : 'No automation linked yet' }}
+            </div>
+            <p class="text-[11px] text-[var(--tg-muted)] leading-relaxed">
+              {{ locale === 'zh' ? '可直接把当前对话一键变成每日定时签到、自动点按钮或关键词监控。' : 'Turn this chat into a daily check-in or keyword monitor in one click.' }}
+            </p>
+          </div>
+
+          <!-- Quick Actions -->
+          <div class="space-y-1.5 pt-1">
+            <div class="text-[11px] font-medium text-[var(--tg-muted)] px-0.5">
+              {{ locale === 'zh' ? '快捷创建' : 'Quick Actions' }}
+            </div>
+            <button
+              type="button"
+              @click="createTypedAutomationForCurrentDialog('scheduled')"
+              class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl border border-[var(--tg-border)] bg-[var(--tg-surface)] hover:border-[#0088cc] hover:bg-[var(--tg-subtle)] text-left transition-colors"
+            >
+              <Clock class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7] shrink-0" />
+              <div class="min-w-0">
+                <div class="text-xs font-medium text-[var(--tg-text)]">{{ locale === 'zh' ? '创建定时签到任务' : 'Create Scheduled Task' }}</div>
+                <div class="text-[10px] text-[var(--tg-muted)] truncate">{{ locale === 'zh' ? '每天自动发指令 / 点按钮' : 'Daily message or button click' }}</div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              @click="createTypedAutomationForCurrentDialog('monitor')"
+              class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl border border-[var(--tg-border)] bg-[var(--tg-surface)] hover:border-emerald-500 hover:bg-[var(--tg-subtle)] text-left transition-colors"
+            >
+              <Radio class="w-4 h-4 text-emerald-500 shrink-0" />
+              <div class="min-w-0">
+                <div class="text-xs font-medium text-[var(--tg-text)]">{{ locale === 'zh' ? '创建关键词监控' : 'Create Keyword Monitor' }}</div>
+                <div class="text-[10px] text-[var(--tg-muted)] truncate">{{ locale === 'zh' ? '命中关键词自动转发并推送' : 'Auto-forward & push on match' }}</div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              @click="toggleWorkflowRecorder"
+              class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl border border-[var(--tg-border)] bg-[var(--tg-surface)] hover:border-rose-500 hover:bg-[var(--tg-subtle)] text-left transition-colors"
+            >
+              <Circle
+                class="w-4 h-4 shrink-0"
+                :class="isRecordingWorkflow ? 'text-rose-500 fill-rose-500 animate-pulse' : 'text-rose-500'"
+              />
+              <div class="min-w-0">
+                <div class="text-xs font-medium text-[var(--tg-text)]">
+                  {{ isRecordingWorkflow ? (locale === 'zh' ? '停止录制步骤' : 'Stop Recording') : (locale === 'zh' ? '录制操作为任务' : 'Record Chat Steps') }}
+                </div>
+                <div class="text-[10px] text-[var(--tg-muted)] truncate">{{ locale === 'zh' ? '正常发消息点按钮自动成流' : 'Record messages & button clicks' }}</div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              @click="copyCurrentChatId"
+              class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl border border-[var(--tg-border)] bg-[var(--tg-surface)] hover:border-[#0088cc] hover:bg-[var(--tg-subtle)] text-left transition-colors"
+            >
+              <Hash class="w-4 h-4 text-[var(--tg-muted)] shrink-0" />
+              <div class="min-w-0">
+                <div class="text-xs font-medium text-[var(--tg-text)]">{{ locale === 'zh' ? '复制会话 ID' : 'Copy Chat ID' }}</div>
+                <div class="text-[10px] font-mono text-[var(--tg-muted)] truncate">{{ activeDialog.chat_id }}</div>
+              </div>
+            </button>
+          </div>
+        </div>
+      </aside>
     </div>
 
     <!-- Telegram-Style Message Context Menu -->

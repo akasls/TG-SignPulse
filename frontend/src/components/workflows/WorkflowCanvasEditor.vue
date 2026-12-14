@@ -1816,7 +1816,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 </script>
 
 <template>
-  <div class="flex flex-col min-h-[calc(100vh-6rem)] md:h-[calc(100vh-5.5rem)] md:min-h-[560px] rounded-2xl tg-panel overflow-hidden">
+  <div class="flex flex-col h-full bg-[var(--tg-surface)] overflow-hidden">
     <!-- Top Slim Responsive Toolbar -->
     <div class="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-[var(--tg-border)] bg-[var(--tg-surface)] shrink-0">
       <div class="flex items-center gap-2 min-w-0 flex-1 basis-[200px]">

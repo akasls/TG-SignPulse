@@ -1417,7 +1417,7 @@ const deleteLegacyTaskItem = async (task: any) => {
 </script>
 
 <template>
-  <div class="relative" @click="runMenuOpen = false">
+  <div class="relative h-full" @click="runMenuOpen = false">
     <!-- Full-Workspace Visual Workflow Canvas Editor -->
     <WorkflowCanvasEditor
       v-if="showCanvasEditor"
@@ -1427,10 +1427,10 @@ const deleteLegacyTaskItem = async (task: any) => {
       @saved="handleSaved"
     />
 
-    <!-- Scheme D: Telegram-Native Master-Detail Split Workspace -->
+    <!-- Scheme A: Full-Bleed Telegram Master-Detail Split Workspace -->
     <div
       v-else
-      class="flex h-[calc(100vh-5.5rem)] min-h-[540px] rounded-2xl tg-panel overflow-hidden"
+      class="flex h-full bg-[var(--tg-surface)] overflow-hidden"
     >
       <!-- ==================== LEFT MASTER PANE: TASK STREAM ==================== -->
       <aside
