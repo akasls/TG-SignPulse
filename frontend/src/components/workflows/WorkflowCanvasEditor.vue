@@ -35,6 +35,7 @@ import CustomSelect from '../CustomSelect.vue'
 import ChatPickerModal from './ChatPickerModal.vue'
 import TargetChatDrawer from './TargetChatDrawer.vue'
 import MacrosLibraryModal from './MacrosLibraryModal.vue'
+import SimpleWorkflowForm from './SimpleWorkflowForm.vue'
 import {
   COL_GAP,
   allNodeMetas,
@@ -197,6 +198,28 @@ const showTestRunMenu = ref(false)
 const canvasAiPrompt = ref('')
 const canvasAiLoading = ref(false)
 const showChatDrawer = ref(false)
+
+// Beginner-first dual-mode editor: 'simple' (3-step card form, default) vs 'canvas' (pro n8n graph)
+const editorViewMode = ref<'simple' | 'canvas'>(
+  localStorage.getItem('tg-wf-editor-mode') === 'canvas' ? 'canvas' : 'simple'
+)
+
+const setEditorViewMode = (mode: 'simple' | 'canvas') => {
+  editorViewMode.value = mode
+  try {
+    localStorage.setItem('tg-wf-editor-mode', mode)
+  } catch {
+    // ignore storage quota errors
+  }
+  if (mode === 'canvas') {
+    requestAnimationFrame(fitView)
+  }
+}
+
+const openStepInCanvas = (stepId: string) => {
+  selectedNodeId.value = stepId
+  setEditorViewMode('canvas')
+}
 
 const drawerTarget = computed(() => {
   if (selectedNode.value) {
@@ -1816,7 +1839,35 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
       </div>
 
       <div class="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 shrink-0 ml-auto max-w-full">
-        <div v-if="undoStack.length > 0 || redoStack.length > 0" class="flex items-center gap-1">
+        <!-- Simple / Pro Canvas Mode Switcher -->
+        <div class="inline-flex items-center p-0.5 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[11px] font-medium shrink-0">
+          <button
+            type="button"
+            @click="setEditorViewMode('simple')"
+            class="px-2.5 h-7 rounded-lg transition-colors"
+            :class="
+              editorViewMode === 'simple'
+                ? 'bg-[var(--tg-surface)] text-[#0077b5] dark:text-[#7dd3fc] shadow-xs font-semibold'
+                : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+            "
+          >
+            {{ locale === 'zh' ? '极简向导' : 'Simple' }}
+          </button>
+          <button
+            type="button"
+            @click="setEditorViewMode('canvas')"
+            class="px-2.5 h-7 rounded-lg transition-colors"
+            :class="
+              editorViewMode === 'canvas'
+                ? 'bg-[var(--tg-surface)] text-[#0077b5] dark:text-[#7dd3fc] shadow-xs font-semibold'
+                : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+            "
+          >
+            {{ locale === 'zh' ? '专业画布' : 'Pro Canvas' }}
+          </button>
+        </div>
+
+        <div v-if="editorViewMode === 'canvas' && (undoStack.length > 0 || redoStack.length > 0)" class="flex items-center gap-1">
           <button
             type="button"
             @click="handleUndo"
@@ -1840,6 +1891,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         </div>
 
         <button
+          v-if="editorViewMode === 'canvas'"
           type="button"
           @click="showMacrosModal = true"
           class="inline-flex items-center gap-1 h-8 sm:h-9 px-2.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
@@ -1850,7 +1902,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         </button>
 
         <button
-          v-if="triggerMode !== 'monitor'"
+          v-if="editorViewMode === 'canvas' && triggerMode !== 'monitor'"
           type="button"
           @click="showChatDrawer = true"
           class="inline-flex items-center gap-1 h-8 sm:h-9 px-2.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[#0088cc] dark:text-[#5eb5f7] hover:border-[#0088cc] transition-colors"
@@ -1861,6 +1913,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         </button>
 
         <button
+          v-if="editorViewMode === 'canvas'"
           type="button"
           @click="autoLayout"
           class="hidden md:inline-flex items-center gap-1 h-9 px-2.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
@@ -1880,8 +1933,8 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           <span>{{ saving ? t('workflows.saving') : t('common.save') }}</span>
         </button>
 
-        <!-- Single-Account Safe Test Run Dropdown -->
-        <div v-if="triggerMode !== 'monitor' && accounts.length > 0" class="relative">
+        <!-- Single-Account Safe Test Run Dropdown (Pro Canvas) -->
+        <div v-if="editorViewMode === 'canvas' && triggerMode !== 'monitor' && accounts.length > 0" class="relative">
           <button
             type="button"
             @click.stop="showTestRunMenu = !showTestRunMenu"
@@ -1937,8 +1990,76 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
       </button>
     </div>
 
-    <!-- Main Split: Canvas (Mobile Vertical / Desktop n8n) + Adaptive Inspector -->
-    <div class="relative flex-1 flex flex-col md:flex-row overflow-hidden">
+    <!-- Beginner-Friendly Simple Guided Form Mode -->
+    <SimpleWorkflowForm
+      v-if="editorViewMode === 'simple'"
+      :triggerMode="triggerMode"
+      @update:triggerMode="triggerMode = $event"
+      :scheduleTime="scheduleTime"
+      @update:scheduleTime="scheduleTime = $event"
+      :dailyTimesText="dailyTimesText"
+      @update:dailyTimesText="dailyTimesText = $event"
+      :rangeStart="rangeStart"
+      @update:rangeStart="rangeStart = $event"
+      :rangeEnd="rangeEnd"
+      @update:rangeEnd="rangeEnd = $event"
+      :intervalMinutes="intervalMinutes"
+      @update:intervalMinutes="intervalMinutes = $event"
+      :scheduleQuietHours="scheduleQuietHours"
+      @update:scheduleQuietHours="scheduleQuietHours = $event"
+      :scheduleDays="scheduleDays"
+      @toggle-schedule-day="toggleScheduleDay"
+      @reset-schedule-days="scheduleDays = []"
+      :retryFailedAfterMinutes="retryFailedAfterMinutes"
+      @update:retryFailedAfterMinutes="retryFailedAfterMinutes = $event"
+      :maxConsecutiveFailures="maxConsecutiveFailures"
+      @update:maxConsecutiveFailures="maxConsecutiveFailures = $event"
+      :webhookEnabled="webhookEnabled"
+      @update:webhookEnabled="webhookEnabled = $event"
+      :webhookTriggerUrl="webhookTriggerUrl"
+      :rotatingWebhook="rotatingWebhook"
+      @copy-webhook-url="handleCopyWebhookUrl"
+      @rotate-webhook-secret="handleRotateWebhookSecret"
+      :scheduleEnabled="scheduleEnabled"
+      @update:scheduleEnabled="scheduleEnabled = $event"
+      :targetBots="targetBots"
+      :targetBotInput="targetBotInput"
+      @update:targetBotInput="targetBotInput = $event"
+      @add-target="addTargetBotsFromRaw()"
+      @paste-target="handleTargetInputPaste"
+      @remove-target="removeTargetBot"
+      :autoStartTarget="autoStartTarget"
+      @update:autoStartTarget="autoStartTarget = $event"
+      :monitorConfig="monitorConfig"
+      :selectedAccounts="selectedAccounts"
+      @update:selectedAccounts="selectedAccounts = $event"
+      :allAccountsMode="allAccountsMode"
+      @update:allAccountsMode="allAccountsMode = $event"
+      :accountOptions="accountOptions"
+      :accountInterval="accountInterval"
+      @update:accountInterval="accountInterval = $event"
+      :orderedNodes="orderedNodes"
+      :nodePalette="nodePalette"
+      :starterScenarios="starterScenarios"
+      :canvasAiPrompt="canvasAiPrompt"
+      @update:canvasAiPrompt="canvasAiPrompt = $event"
+      :canvasAiLoading="canvasAiLoading"
+      :saving="saving"
+      :formatTargetChip="formatTargetChip"
+      :weekdayOptions="weekdayOptions"
+      @open-chat-picker="openChatPicker"
+      @apply-starter="applyStarterScenario"
+      @append-step="quickAppendStep"
+      @move-step="moveStepOrder"
+      @delete-step="deleteNode"
+      @open-step-in-canvas="openStepInCanvas"
+      @run-ai-generate="runCanvasAiGenerate"
+      @open-chat-drawer="showChatDrawer = true"
+      @submit="submit($event)"
+    />
+
+    <!-- Main Split: Canvas (Mobile Vertical / Desktop n8n) + Adaptive Inspector (Pro Mode) -->
+    <div v-else class="relative flex-1 flex flex-col md:flex-row overflow-hidden">
       <!-- ==================== MOBILE VERTICAL FLOW (< md) ==================== -->
       <div class="md:hidden flex-1 overflow-y-auto canvas-grid px-3 py-4 pb-6 flex flex-col items-center">
         <!-- Mobile Trigger Card -->
@@ -3009,33 +3130,42 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   {{ locale === 'zh' ? `下次预计执行：${nextRunPreview}` : `Next run: ${nextRunPreview}` }}
                 </div>
 
-                <div class="space-y-1 pt-1">
-                  <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '定时失败自动补跑（仅补跑失败账号 1 次）' : 'Auto-retry failed accounts once' }}</label>
-                  <CustomSelect
-                    v-model="retryFailedAfterMinutes"
-                    size="xs"
-                    :options="[
-                      { value: 0, label: locale === 'zh' ? '关闭自动补跑' : 'Off' },
-                      { value: 10, label: locale === 'zh' ? '10 分钟后补跑 1 次' : 'Retry after 10 min' },
-                      { value: 15, label: locale === 'zh' ? '15 分钟后补跑 1 次' : 'Retry after 15 min' },
-                      { value: 30, label: locale === 'zh' ? '30 分钟后补跑 1 次' : 'Retry after 30 min' },
-                    ]"
-                  />
-                </div>
+                <!-- Collapsible Schedule Anti-Risk Options (reduces visual clutter) -->
+                <details class="pt-1.5 border-t border-[var(--tg-border)]/70">
+                  <summary class="text-[11px] text-[var(--tg-muted)] cursor-pointer select-none">
+                    {{ locale === 'zh' ? '防风控与补跑设置（熔断 / 补跑）' : 'Auto-Retry & Circuit Breaker' }}
+                    <span v-if="retryFailedAfterMinutes > 0 || maxConsecutiveFailures > 0" class="ml-1 text-[#0088cc] dark:text-[#5eb5f7]">· 已开启</span>
+                  </summary>
+                  <div class="mt-2.5 space-y-2.5">
+                    <div class="space-y-1">
+                      <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '定时失败自动补跑（仅补跑失败账号 1 次）' : 'Auto-retry failed accounts once' }}</label>
+                      <CustomSelect
+                        v-model="retryFailedAfterMinutes"
+                        size="xs"
+                        :options="[
+                          { value: 0, label: locale === 'zh' ? '关闭自动补跑' : 'Off' },
+                          { value: 10, label: locale === 'zh' ? '10 分钟后补跑 1 次' : 'Retry after 10 min' },
+                          { value: 15, label: locale === 'zh' ? '15 分钟后补跑 1 次' : 'Retry after 15 min' },
+                          { value: 30, label: locale === 'zh' ? '30 分钟后补跑 1 次' : 'Retry after 30 min' },
+                        ]"
+                      />
+                    </div>
 
-                <div class="space-y-1 pt-1">
-                  <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '连续失败自动熔断暂停（防风控）' : 'Circuit Breaker (Auto-Pause)' }}</label>
-                  <CustomSelect
-                    v-model="maxConsecutiveFailures"
-                    size="xs"
-                    :options="[
-                      { value: 0, label: locale === 'zh' ? '关闭熔断' : 'Off' },
-                      { value: 2, label: locale === 'zh' ? '连续失败 2 次自动暂停' : 'Auto-pause after 2 fails' },
-                      { value: 3, label: locale === 'zh' ? '连续失败 3 次自动暂停' : 'Auto-pause after 3 fails' },
-                      { value: 5, label: locale === 'zh' ? '连续失败 5 次自动暂停' : 'Auto-pause after 5 fails' },
-                    ]"
-                  />
-                </div>
+                    <div class="space-y-1">
+                      <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '连续失败自动熔断暂停（防风控）' : 'Circuit Breaker (Auto-Pause)' }}</label>
+                      <CustomSelect
+                        v-model="maxConsecutiveFailures"
+                        size="xs"
+                        :options="[
+                          { value: 0, label: locale === 'zh' ? '关闭熔断' : 'Off' },
+                          { value: 2, label: locale === 'zh' ? '连续失败 2 次自动暂停' : 'Auto-pause after 2 fails' },
+                          { value: 3, label: locale === 'zh' ? '连续失败 3 次自动暂停' : 'Auto-pause after 3 fails' },
+                          { value: 5, label: locale === 'zh' ? '连续失败 5 次自动暂停' : 'Auto-pause after 5 fails' },
+                        ]"
+                      />
+                    </div>
+                  </div>
+                </details>
               </div>
 
               <label
@@ -4063,8 +4193,13 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               </div>
             </template>
 
-            <!-- Universal Per-Step Post-Delay & Fault Tolerance Section -->
-            <div v-if="selectedNode.type !== 'wait'" class="pt-3 border-t border-[var(--tg-border)] space-y-3">
+            <!-- Universal Per-Step Post-Delay & Fault Tolerance Section (Collapsible) -->
+            <details v-if="selectedNode.type !== 'wait'" class="pt-3 border-t border-[var(--tg-border)]">
+              <summary class="text-[11px] text-[var(--tg-muted)] cursor-pointer select-none">
+                {{ locale === 'zh' ? '高级容错与延迟（重试 / 忽略失败 / 延迟）' : 'Retries, Error Handling & Delay' }}
+                <span v-if="(selectedNode.retry_count ?? 0) > 0 || selectedNode.on_error === 'continue' || selectedNode.delay_after" class="ml-1 text-[#0088cc] dark:text-[#5eb5f7]">· 已配置</span>
+              </summary>
+              <div class="mt-3 space-y-3">
               <div class="grid grid-cols-2 gap-2">
                 <div class="space-y-1">
                   <label class="text-[11px] text-[var(--tg-muted)] block">{{ locale === 'zh' ? '失败重试次数' : 'Retries' }}</label>
@@ -4122,7 +4257,8 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   </button>
                 </div>
               </div>
-            </div>
+              </div>
+            </details>
           </div>
         </template>
       </aside>

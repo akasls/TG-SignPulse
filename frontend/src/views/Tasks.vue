@@ -164,6 +164,8 @@ const mobileDetailOpen = ref(false)
 const batchSelectMode = ref(false)
 const selectedWfIds = ref<string[]>([])
 const batchBusy = ref(false)
+const showCreateMenu = ref(false)
+const showToolsMenu = ref(false)
 
 // Full-workspace Canvas Editor
 const showCanvasEditor = ref(false)
@@ -1435,7 +1437,7 @@ const deleteLegacyTaskItem = async (task: any) => {
         class="w-full md:w-[320px] lg:w-[356px] shrink-0 flex flex-col border-r border-[var(--tg-border)] bg-[var(--tg-surface)] min-h-0"
         :class="mobileDetailOpen ? 'hidden md:flex' : 'flex'"
       >
-        <!-- Top Search & Create Actions -->
+        <!-- Top Search & Create Actions (Simplified Beginner-Friendly Toolbar) -->
         <div class="p-3 space-y-2.5 border-b border-[var(--tg-border)] shrink-0">
           <div class="flex items-center gap-1.5">
             <div class="relative flex-1 min-w-0">
@@ -1446,118 +1448,139 @@ const deleteLegacyTaskItem = async (task: any) => {
                 class="w-full h-9 pl-8 pr-3 rounded-full text-xs bg-[var(--tg-subtle)] border border-transparent focus:border-[#0088cc] dark:focus:border-[#5eb5f7] text-[var(--tg-text)] outline-none transition-colors"
               />
             </div>
-            <button
-              type="button"
-              @click="openAiGenerator"
-              class="h-9 px-2.5 rounded-full inline-flex items-center gap-1 text-xs font-medium bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] dark:hover:border-[#5eb5f7] transition-colors shrink-0"
-              :title="locale === 'zh' ? '用自然语言一句话创建任务' : 'Create from plain text'"
-            >
-              <Sparkles class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7]" />
-              <span class="hidden sm:inline">{{ locale === 'zh' ? '白话新建' : 'Prompt' }}</span>
-            </button>
-            <button
-              type="button"
-              @click="openCreateBlank()"
-              class="w-9 h-9 rounded-full inline-flex items-center justify-center tg-accent-btn shrink-0"
-              :title="locale === 'zh' ? '空白画布新建' : 'New blank workflow'"
-              :aria-label="locale === 'zh' ? '空白画布新建' : 'New blank workflow'"
-            >
-              <Plus class="w-4 h-4" />
-            </button>
-          </div>
 
-          <!-- Category Pills (All / Scheduled / Monitor / Workflow) -->
-          <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
-            <button
-              v-for="tab in [
-                { id: 'all', zh: '全部', en: 'All', count: categoryCounts.all },
-                { id: 'scheduled', zh: '定时', en: 'Sched', count: categoryCounts.scheduled },
-                { id: 'monitor', zh: '监控', en: 'Mon', count: categoryCounts.monitor },
-                { id: 'workflow', zh: '工作流', en: 'Flow', count: categoryCounts.workflow },
-              ]"
-              :key="tab.id"
-              type="button"
-              @click="activeCategory = tab.id as any"
-              class="px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors shrink-0"
-              :class="
-                activeCategory === tab.id
-                  ? 'bg-[#e5f3fb] dark:bg-[#2b5278]/80 text-[#0077b5] dark:text-[#e8f4ff]'
-                  : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]'
-              "
-            >
-              {{ locale === 'zh' ? tab.zh : tab.en }}
-              <span class="font-mono text-[10px] opacity-75 ml-0.5">{{ tab.count }}</span>
-            </button>
-          </div>
-
-          <!-- Secondary Status Filter Row + Compact Tools -->
-          <div class="flex items-center justify-between gap-1 text-[11px]">
-            <div class="flex items-center gap-0.5 min-w-0">
+            <!-- Unified Create Task Menu -->
+            <div class="relative shrink-0">
               <button
-                v-for="sf in [
-                  { id: 'all', zh: '全部', en: 'Any' },
-                  { id: 'pinned', zh: '置顶', en: 'Pinned' },
-                  { id: 'enabled', zh: '启用', en: 'On' },
-                  { id: 'paused', zh: '暂停', en: 'Off' },
-                  { id: 'failed', zh: '失败', en: 'Fail' },
-                ]"
-                :key="sf.id"
                 type="button"
-                @click="statusFilter = sf.id as any"
-                class="px-1.5 py-0.5 rounded-md whitespace-nowrap transition-colors"
-                :class="
-                  statusFilter === sf.id
-                    ? 'bg-[var(--tg-subtle)] text-[var(--tg-text)] font-medium border border-[var(--tg-border)]'
-                    : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
-                "
+                @click="showCreateMenu = !showCreateMenu; showToolsMenu = false"
+                class="h-9 px-3 rounded-full inline-flex items-center gap-1 text-xs font-medium tg-accent-btn"
               >
-                {{ locale === 'zh' ? sf.zh : sf.en }}
+                <Plus class="w-3.5 h-3.5" />
+                <span>{{ locale === 'zh' ? '新建' : 'New' }}</span>
               </button>
+              <div
+                v-if="showCreateMenu"
+                class="absolute right-0 mt-1.5 w-48 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl p-1.5 z-50 flex flex-col gap-0.5"
+              >
+                <button
+                  type="button"
+                  @click="showCreateMenu = false; openCreateBlank('scheduled')"
+                  class="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] text-left"
+                >
+                  <Plus class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7]" />
+                  <span>{{ locale === 'zh' ? '极简向导新建' : 'Simple Guided New' }}</span>
+                </button>
+                <button
+                  type="button"
+                  @click="showCreateMenu = false; openAiGenerator()"
+                  class="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] text-left"
+                >
+                  <Sparkles class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7]" />
+                  <span>{{ locale === 'zh' ? '白话一句话生成' : 'AI Plain-Text New' }}</span>
+                </button>
+                <button
+                  type="button"
+                  @click="showCreateMenu = false; showTemplateGallery = true"
+                  class="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] text-left"
+                >
+                  <Layers class="w-3.5 h-3.5 text-amber-500" />
+                  <span>{{ locale === 'zh' ? '从模板库套用' : 'Use Template' }}</span>
+                </button>
+              </div>
             </div>
+          </div>
 
-            <div class="flex items-center gap-0.5 shrink-0">
+          <!-- Category Pills + Compact Tools Menu -->
+          <div class="flex items-center justify-between gap-1">
+            <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
               <button
+                v-for="tab in [
+                  { id: 'all', zh: '全部', en: 'All', count: categoryCounts.all },
+                  { id: 'scheduled', zh: '定时', en: 'Sched', count: categoryCounts.scheduled },
+                  { id: 'monitor', zh: '监控', en: 'Mon', count: categoryCounts.monitor },
+                  { id: 'workflow', zh: '工作流', en: 'Flow', count: categoryCounts.workflow },
+                ]"
+                :key="tab.id"
                 type="button"
-                @click="showScheduleModal = true"
-                class="w-6 h-6 rounded-lg flex items-center justify-center text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] hover:bg-[var(--tg-subtle)] transition-colors"
-                :title="locale === 'zh' ? '24h 排程时间轴与错峰' : '24h Schedule Timeline'"
-                :aria-label="locale === 'zh' ? '打开 24h 排程时间轴' : 'Open 24h Schedule Timeline'"
-              >
-                <CalendarClock class="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                @click="showTemplateGallery = true"
-                class="w-6 h-6 rounded-lg flex items-center justify-center text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] hover:bg-[var(--tg-subtle)] transition-colors"
-                :title="locale === 'zh' ? '场景模板库' : 'Template Gallery'"
-                :aria-label="locale === 'zh' ? '打开场景模板库' : 'Open Template Gallery'"
-              >
-                <Layers class="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                @click="showImportModal = true"
-                class="w-6 h-6 rounded-lg flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
-                :title="locale === 'zh' ? '导入 JSON' : 'Import JSON'"
-                :aria-label="locale === 'zh' ? '导入 JSON' : 'Import JSON'"
-              >
-                <Upload class="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                @click="batchSelectMode = !batchSelectMode; if (!batchSelectMode) selectedWfIds = []"
-                class="w-6 h-6 rounded-lg flex items-center justify-center transition-colors"
+                @click="activeCategory = tab.id as any"
+                class="px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors shrink-0"
                 :class="
-                  batchSelectMode
-                    ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0088cc] dark:text-[#7dd3fc]'
+                  activeCategory === tab.id
+                    ? 'bg-[#e5f3fb] dark:bg-[#2b5278]/80 text-[#0077b5] dark:text-[#e8f4ff]'
                     : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]'
                 "
-                :title="locale === 'zh' ? '批量管理' : 'Batch Select'"
-                :aria-label="locale === 'zh' ? '批量管理' : 'Batch Select'"
               >
-                <CheckSquare class="w-3.5 h-3.5" />
+                {{ locale === 'zh' ? tab.zh : tab.en }}
+                <span class="font-mono text-[10px] opacity-75 ml-0.5">{{ tab.count }}</span>
               </button>
             </div>
+
+            <div class="relative shrink-0">
+              <button
+                type="button"
+                @click="showToolsMenu = !showToolsMenu; showCreateMenu = false"
+                class="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
+                :title="locale === 'zh' ? '更多工具（排程 / 导入 / 批量）' : 'More Tools'"
+                :aria-label="locale === 'zh' ? '更多工具' : 'More Tools'"
+              >
+                <SlidersHorizontal class="w-3.5 h-3.5" />
+              </button>
+              <div
+                v-if="showToolsMenu"
+                class="absolute right-0 mt-1.5 w-44 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl p-1.5 z-50 flex flex-col gap-0.5"
+              >
+                <button
+                  type="button"
+                  @click="showToolsMenu = false; showScheduleModal = true"
+                  class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] text-left"
+                >
+                  <CalendarClock class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7]" />
+                  <span>{{ locale === 'zh' ? '24h 排程与错峰' : '24h Schedule' }}</span>
+                </button>
+                <button
+                  type="button"
+                  @click="showToolsMenu = false; showImportModal = true"
+                  class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] text-left"
+                >
+                  <Upload class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
+                  <span>{{ locale === 'zh' ? '导入 JSON 任务' : 'Import JSON' }}</span>
+                </button>
+                <button
+                  v-if="workflows.length > 0"
+                  type="button"
+                  @click="showToolsMenu = false; batchSelectMode = !batchSelectMode; if (!batchSelectMode) selectedWfIds = []"
+                  class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] text-left"
+                >
+                  <CheckSquare class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
+                  <span>{{ batchSelectMode ? (locale === 'zh' ? '退出批量管理' : 'Exit Batch') : (locale === 'zh' ? '批量管理任务' : 'Batch Manage') }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Secondary Status Filter Row (only shown when tasks exist) -->
+          <div v-if="workflows.length > 0" class="flex items-center gap-0.5 text-[11px]">
+            <button
+              v-for="sf in [
+                { id: 'all', zh: '全部', en: 'Any' },
+                { id: 'pinned', zh: '置顶', en: 'Pinned' },
+                { id: 'enabled', zh: '启用', en: 'On' },
+                { id: 'paused', zh: '暂停', en: 'Off' },
+                { id: 'failed', zh: '失败', en: 'Fail' },
+              ]"
+              :key="sf.id"
+              type="button"
+              @click="statusFilter = sf.id as any"
+              class="px-2 py-0.5 rounded-md whitespace-nowrap transition-colors"
+              :class="
+                statusFilter === sf.id
+                  ? 'bg-[var(--tg-subtle)] text-[var(--tg-text)] font-medium border border-[var(--tg-border)]'
+                  : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+              "
+            >
+              {{ locale === 'zh' ? sf.zh : sf.en }}
+            </button>
           </div>
 
           <!-- Batch Operations Strip -->
@@ -1592,7 +1615,7 @@ const deleteLegacyTaskItem = async (task: any) => {
               {{ locale === 'zh' ? '还没有自动化任务' : 'No workflows yet' }}
             </div>
             <p class="text-[11px] text-[var(--tg-muted)] leading-relaxed">
-              {{ locale === 'zh' ? '点上方「白话新建」一句话生成，或去网页聊天录制签到步骤。' : 'Describe a task in plain words or record steps in WebChat.' }}
+              {{ locale === 'zh' ? '点上方「+ 新建」按向导创建，或去网页聊天直接录制签到步骤。' : 'Click "+ New" above to create a task, or record steps in WebChat.' }}
             </p>
           </div>
 
