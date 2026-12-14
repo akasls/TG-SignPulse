@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import {
-  ArrowLeft,
   ArrowUp,
   ArrowDown,
   Sparkles,
@@ -12,7 +11,6 @@ import {
   LayoutGrid,
   ZoomIn,
   ZoomOut,
-  Maximize2,
   Trash2,
   Power,
   X,
@@ -59,17 +57,16 @@ import {
 } from '../../lib/api'
 import { useI18n } from '../../composables/useI18n'
 import { useToast } from '../../composables/useToast'
-import { useConfirm } from '../../composables/useConfirm'
 
 const { t, locale } = useI18n()
 const toast = useToast()
-const { ask } = useConfirm()
 
 const props = defineProps<{
   workflow?: WorkflowItem | null
   initialCategory?: WorkflowCategory
   embedded?: boolean
   openAiOnMount?: boolean
+  isRunning?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -77,11 +74,11 @@ const emit = defineEmits<{
   (e: 'saved', wf: WorkflowItem, runAfter: boolean, testAccounts?: string[]): void
 }>()
 
-// Desktop node geometry
-const TRIGGER_W = 204
-const TRIGGER_H = 78
-const NODE_W = 204
-const NODE_H = 74
+// Desktop node geometry (Demo Scheme A: 240px dark glow cards)
+const TRIGGER_W = 240
+const TRIGGER_H = 108
+const NODE_W = 240
+const NODE_H = 108
 
 // Workflow metadata + Start Trigger
 const name = ref('')
@@ -675,18 +672,6 @@ const handleInspectTarget = async () => {
   }
 }
 
-const handleBack = async () => {
-  if (isDirty.value) {
-    const confirmed = await ask({
-      title: locale.value === 'zh' ? '放弃未保存的修改？' : 'Discard unsaved changes?',
-      message: locale.value === 'zh' ? '当前画布有尚未保存的更改，返回将丢失本次编辑。' : 'You have unsaved changes. Leave without saving?',
-      danger: true,
-    })
-    if (!confirmed) return
-  }
-  emit('back')
-}
-
 // Canvas graph state
 const triggerPos = ref({ x: 40, y: 140 })
 const nodes = ref<WorkflowStep[]>([])
@@ -840,13 +825,14 @@ const fitView = () => {
   const maxY = Math.max(...boxes.map((b) => b.y + b.h)) + 28
   const contentW = Math.max(200, maxX - minX)
   const contentH = Math.max(120, maxY - minY)
-  const availW = Math.max(320, el.clientWidth - 48)
-  const availH = Math.max(220, el.clientHeight - 104)
-  const nextZoom = Math.max(0.6, Math.min(1, Number(Math.min(availW / contentW, availH / contentH).toFixed(2))))
+  const inspectorReserve = selectedNodeId.value && window.innerWidth >= 1024 ? 344 : 0
+  const availW = Math.max(320, el.clientWidth - inspectorReserve - 56)
+  const availH = Math.max(220, el.clientHeight - 168)
+  const nextZoom = Math.max(0.55, Math.min(1, Number(Math.min(availW / contentW, availH / contentH).toFixed(2))))
   zoom.value = nextZoom
   pan.value = {
-    x: Math.round(24 - minX * nextZoom),
-    y: Math.round(Math.max(24, (availH - contentH * nextZoom) / 2) - minY * nextZoom),
+    x: Math.round(28 - minX * nextZoom),
+    y: Math.round(Math.max(84, 72 + (availH - contentH * nextZoom) / 2) - minY * nextZoom),
   }
 }
 
@@ -1692,36 +1678,51 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 </script>
 
 <template>
-  <div class="flex flex-col h-full bg-[var(--tg-surface)] overflow-hidden">
-    <!-- Top Slim Responsive Toolbar -->
-    <div class="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-[var(--tg-border)] bg-[var(--tg-surface)] shrink-0">
-      <div class="flex items-center gap-2 min-w-0 flex-1 basis-[180px]">
-        <button
-          type="button"
-          @click="handleBack"
-          :class="embedded ? 'md:hidden' : ''"
-          class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors shrink-0"
-        >
-          <ArrowLeft class="w-3.5 h-3.5" />
-          <span class="hidden sm:inline">{{ t('workflows.canvas.back') }}</span>
-        </button>
-
-        <div v-if="!embedded" class="h-4 w-px bg-[var(--tg-border)] shrink-0"></div>
+  <div class="relative flex flex-col h-full w-full canvas-grid overflow-hidden">
+    <!-- ==================== SCHEME A: TOP FLOATING GLASS TOOLBAR ==================== -->
+    <div class="hidden md:flex absolute top-4 left-4 right-4 z-30 flex-wrap items-center justify-between gap-3 pointer-events-none">
+      <!-- Top-Left Floating Task Info Capsule -->
+      <div class="pointer-events-auto flex items-center gap-2.5 tg-glass rounded-2xl px-3.5 py-2 max-w-[min(62vw,680px)]">
+        <slot name="switcher">
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] shrink-0"></span>
+        </slot>
 
         <input
           v-model="name"
           :placeholder="t('workflows.namePlaceholder')"
-          class="w-full min-w-[100px] sm:max-w-[280px] flex-1 h-8 px-2.5 rounded-xl text-sm font-semibold bg-transparent border border-transparent hover:border-[var(--tg-border)] focus:border-[#0088cc] dark:focus:border-[#5eb5f7] focus:bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none transition-colors"
+          class="w-[148px] sm:w-[190px] xl:w-[220px] h-7 px-2 rounded-lg text-sm font-semibold bg-transparent border border-transparent hover:border-[var(--tg-border)] focus:border-violet-500 focus:bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none transition-colors truncate"
         />
+
+        <div class="h-4 w-px bg-[var(--tg-border)] shrink-0"></div>
+
+        <button
+          type="button"
+          @click="selectedNodeId = 'trigger'"
+          class="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 border border-emerald-500/20 font-mono shrink-0 hover:border-emerald-400/50 transition-colors"
+          :title="locale === 'zh' ? '点击配置执行账号与目标' : 'Configure accounts & targets'"
+        >
+          <span class="truncate max-w-[110px]">{{ triggerAccountSummary }}</span>
+        </button>
+
+        <button
+          type="button"
+          @click="selectedNodeId = 'trigger'"
+          class="hidden xl:inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-lg bg-violet-500/10 text-violet-600 dark:text-violet-300 border border-violet-500/20 shrink-0 hover:border-violet-400/50 transition-colors"
+          :title="locale === 'zh' ? '点击配置触发时间' : 'Configure trigger schedule'"
+        >
+          <component :is="triggerIcon" class="w-3 h-3 shrink-0" />
+          <span class="truncate max-w-[130px]">{{ triggerScheduleLabel }}</span>
+        </button>
       </div>
 
-      <div class="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 shrink-0 ml-auto max-w-full">
-        <div v-if="undoStack.length > 0 || redoStack.length > 0" class="flex items-center gap-1">
+      <!-- Top-Right Floating Actions Capsule: AI 生成 / 调试 / 保存 -->
+      <div class="pointer-events-auto flex items-center gap-1.5 tg-glass rounded-2xl p-1.5">
+        <div v-if="undoStack.length > 0 || redoStack.length > 0" class="flex items-center gap-1 pr-1 border-r border-[var(--tg-border)]">
           <button
             type="button"
             @click="handleUndo"
             :disabled="undoStack.length === 0"
-            class="inline-flex items-center gap-1 h-8 sm:h-9 px-2 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors disabled:opacity-35"
+            class="inline-flex items-center justify-center w-8 h-8 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-30"
             :title="locale === 'zh' ? '撤销 (Ctrl+Z)' : 'Undo (Ctrl+Z)'"
             :aria-label="locale === 'zh' ? '撤销' : 'Undo'"
           >
@@ -1731,7 +1732,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             type="button"
             @click="handleRedo"
             :disabled="redoStack.length === 0"
-            class="inline-flex items-center gap-1 h-8 sm:h-9 px-2 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors disabled:opacity-35"
+            class="inline-flex items-center justify-center w-8 h-8 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-30"
             :title="locale === 'zh' ? '重做 (Ctrl+Y)' : 'Redo (Ctrl+Y)'"
             :aria-label="locale === 'zh' ? '重做' : 'Redo'"
           >
@@ -1742,31 +1743,21 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         <button
           type="button"
           @click="showAiModal = true"
-          class="inline-flex items-center gap-1.5 h-8 sm:h-9 px-3 rounded-xl text-xs font-medium border border-[#0088cc]/30 bg-[#e5f3fb]/80 dark:bg-[#2b5278]/50 text-[#0077b5] dark:text-[#7dd3fc] hover:border-[#0088cc] transition-colors"
-          :title="locale === 'zh' ? '用自然语言让 AI 自动生成任务流节点' : 'Generate workflow with AI'"
+          class="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-xs font-medium bg-violet-500/12 text-violet-600 dark:text-violet-300 border border-violet-500/25 hover:bg-violet-500/20 hover:border-violet-400/50 transition-colors"
+          :title="locale === 'zh' ? '用自然语言让 AI 自动生成任务流' : 'Generate workflow with AI'"
         >
           <Sparkles class="w-3.5 h-3.5" />
-          <span>{{ locale === 'zh' ? 'AI 生成' : 'AI Generate' }}</span>
-        </button>
-
-        <button
-          type="button"
-          @click="autoLayout"
-          class="hidden md:inline-flex items-center gap-1 h-9 px-2.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
-          :title="t('workflows.canvas.autoLayout')"
-        >
-          <LayoutGrid class="w-3.5 h-3.5" />
-          <span>{{ t('workflows.canvas.autoLayout') }}</span>
+          <span>{{ locale === 'zh' ? 'AI 生成' : 'AI' }}</span>
         </button>
 
         <button
           type="button"
           @click="submit(true)"
           :disabled="saving"
-          class="inline-flex items-center gap-1.5 h-8 sm:h-9 px-3 rounded-xl text-xs font-medium border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors disabled:opacity-50"
-          :title="locale === 'zh' ? '保存并立即调试运行一次，查看实时执行日志' : 'Save and debug run'"
+          class="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50"
+          :title="locale === 'zh' ? '保存并立即试运行调试，查看实时执行日志' : 'Save & debug run'"
         >
-          <Play class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7]" />
+          <Play class="w-3.5 h-3.5 fill-current" />
           <span>{{ locale === 'zh' ? '调试' : 'Debug' }}</span>
         </button>
 
@@ -1774,7 +1765,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           type="button"
           @click="submit(false)"
           :disabled="saving"
-          class="inline-flex items-center gap-1.5 h-8 sm:h-9 px-3.5 sm:px-4 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50"
+          class="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-xl text-xs font-medium bg-[var(--tg-subtle)] dark:bg-white/[0.06] hover:bg-slate-200/80 dark:hover:bg-white/[0.12] text-[var(--tg-text)] border border-[var(--tg-border)] transition-colors disabled:opacity-50"
         >
           <Save class="w-3.5 h-3.5" />
           <span>{{ saving ? t('workflows.saving') : t('common.save') }}</span>
@@ -1782,19 +1773,43 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
       </div>
     </div>
 
-    <!-- Error Banner -->
+    <!-- Compact Mobile Toolbar (< md) -->
+    <div class="md:hidden flex items-center justify-between gap-2 px-3 py-2 border-b border-[var(--tg-border)] bg-[var(--tg-surface)] shrink-0 z-30">
+      <div class="flex items-center gap-1.5 min-w-0 flex-1">
+        <slot name="switcher"></slot>
+        <input
+          v-model="name"
+          :placeholder="t('workflows.namePlaceholder')"
+          class="min-w-0 flex-1 h-8 px-2 rounded-lg text-xs font-semibold bg-transparent border border-transparent focus:border-violet-500 text-[var(--tg-text)] outline-none"
+        />
+      </div>
+      <div class="flex items-center gap-1 shrink-0">
+        <button type="button" @click="showAiModal = true" class="h-8 w-8 rounded-lg bg-violet-500/12 text-violet-500 dark:text-violet-300 border border-violet-500/25 flex items-center justify-center" :aria-label="locale === 'zh' ? 'AI 生成' : 'AI'">
+          <Sparkles class="w-3.5 h-3.5" />
+        </button>
+        <button type="button" @click="submit(true)" :disabled="saving" class="h-8 px-2.5 rounded-lg text-xs font-medium tg-accent-btn inline-flex items-center gap-1">
+          <Play class="w-3 h-3 fill-current" />
+          <span>{{ locale === 'zh' ? '调试' : 'Debug' }}</span>
+        </button>
+        <button type="button" @click="submit(false)" :disabled="saving" class="h-8 px-2.5 rounded-lg text-xs font-medium border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)]">
+          {{ t('common.save') }}
+        </button>
+      </div>
+    </div>
+
+    <!-- Floating Error Toast Banner -->
     <div
       v-if="errorMsg"
-      class="px-4 py-2 text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border-b border-rose-200 dark:border-rose-800/50 flex items-center justify-between"
+      class="absolute top-16 md:top-20 left-1/2 -translate-x-1/2 z-40 max-w-lg px-4 py-2 rounded-xl text-xs text-rose-600 dark:text-rose-200 bg-rose-50/95 dark:bg-rose-950/90 border border-rose-300 dark:border-rose-500/40 shadow-xl backdrop-blur-md flex items-center gap-3"
     >
       <span>{{ errorMsg }}</span>
-      <button type="button" @click="errorMsg = ''" :aria-label="locale === 'zh' ? '关闭错误提示' : 'Dismiss error'" class="text-rose-500 hover:text-rose-700">
+      <button type="button" @click="errorMsg = ''" :aria-label="locale === 'zh' ? '关闭错误提示' : 'Dismiss error'" class="text-rose-500 hover:text-rose-300 shrink-0">
         <X class="w-3.5 h-3.5" />
       </button>
     </div>
 
-    <!-- Main Split: Canvas (Mobile Vertical / Desktop n8n) + Adaptive Inspector -->
-    <div class="relative flex-1 flex flex-col md:flex-row overflow-hidden">
+    <!-- Main Full-Bleed Canvas Stage -->
+    <div class="relative flex-1 flex flex-col overflow-hidden">
       <!-- ==================== MOBILE VERTICAL FLOW (< md) ==================== -->
       <div class="md:hidden flex-1 overflow-y-auto canvas-grid px-3 py-4 pb-6 flex flex-col items-center">
         <!-- Mobile Trigger Card -->
@@ -2006,8 +2021,8 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               <path
                 :d="edge.path"
                 fill="none"
-                stroke-width="2"
-                class="stroke-gray-300 dark:stroke-gray-700"
+                :stroke-width="isRunning ? 2.5 : 2"
+                :class="isRunning ? 'stroke-violet-500 edge-flowing' : 'stroke-slate-300 dark:stroke-slate-400/30'"
                 marker-end="url(#wf-arrow)"
               />
             </g>
@@ -2020,7 +2035,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 :y2="getNodeBox(leafId).y + getNodeBox(leafId).h / 2"
                 stroke-width="1.5"
                 stroke-dasharray="4 4"
-                class="stroke-gray-300 dark:stroke-gray-700"
+                class="stroke-slate-300 dark:stroke-slate-400/25"
               />
             </g>
 
@@ -2030,7 +2045,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               fill="none"
               stroke-width="2"
               stroke-dasharray="5 4"
-              class="stroke-emerald-500"
+              class="stroke-violet-400"
             />
           </svg>
 
@@ -2045,7 +2060,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               type="button"
               @pointerdown.stop
               @click="openInsertPicker(edge, edge.midX, edge.midY, $event)"
-              class="w-5 h-5 flex items-center justify-center rounded-full bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] hover:border-[#0088cc] shadow-xs transition-all"
+              class="w-5 h-5 flex items-center justify-center rounded-full bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-violet-400 hover:border-violet-500 shadow-xs transition-all"
               :title="t('workflows.canvas.insertNode')"
             >
               <Plus class="w-3 h-3" />
@@ -2054,18 +2069,23 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               type="button"
               @pointerdown.stop
               @click="removeEdge(edge.id, $event)"
-              class="w-4 h-4 hidden group-hover:flex items-center justify-center rounded-full bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-rose-500 hover:border-rose-400 shadow-xs transition-all"
+              class="w-4 h-4 hidden group-hover:flex items-center justify-center rounded-full bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-rose-400 hover:border-rose-400 shadow-xs transition-all"
               :title="t('workflows.canvas.deleteEdge')"
             >
               <X class="w-2.5 h-2.5" />
             </button>
           </div>
 
-          <!-- Trigger Start Node (Telegram Native Azure Card) -->
+          <!-- Trigger Start Node (Scheme A Dark Glow Card with Amber Icon Badge) -->
           <div
             @pointerdown="startNodeDrag('trigger', $event)"
-            class="absolute rounded-2xl bg-[#0088cc] dark:bg-[#2b5278] text-white border border-[#0077b5] dark:border-[#3c6d9c] shadow-md hover:shadow-lg transition-shadow cursor-pointer flex items-center px-3.5 gap-3 z-20"
-            :class="selectedNodeId === 'trigger' ? 'ring-2 ring-[#5eb5f7] ring-offset-2 ring-offset-[var(--tg-bg)]' : ''"
+            class="absolute rounded-2xl bg-white/95 dark:bg-[#141722]/95 backdrop-blur-md border transition-shadow cursor-pointer flex flex-col justify-between p-3.5 z-20"
+            :class="[
+              isRunning ? 'node-running-glow' : '',
+              selectedNodeId === 'trigger'
+                ? 'border-violet-500 shadow-[0_0_0_1px_rgba(139,92,246,0.5),0_12px_32px_rgba(0,0,0,0.45)]'
+                : 'border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/25 shadow-lg dark:shadow-[0_10px_28px_rgba(0,0,0,0.45)]',
+            ]"
             :style="{
               left: `${triggerPos.x}px`,
               top: `${triggerPos.y}px`,
@@ -2073,35 +2093,47 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               height: `${TRIGGER_H}px`,
             }"
           >
-            <div class="w-9 h-9 rounded-xl bg-white/15 text-white flex items-center justify-center shrink-0">
-              <component :is="triggerIcon" class="w-4 h-4" />
-            </div>
-            <div class="min-w-0 flex-1">
-              <div class="text-xs font-semibold tracking-wide truncate">{{ triggerTargetDisplay }}</div>
-              <div class="text-[10px] opacity-85 font-mono truncate mt-0.5">
-                {{ triggerScheduleLabel }} · {{ triggerAccountSummary }}
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <div class="w-7 h-7 rounded-xl flex items-center justify-center shrink-0 bg-amber-500/15 text-amber-500 dark:text-amber-400 border border-amber-500/35">
+                  <component :is="triggerIcon" class="w-3.5 h-3.5" />
+                </div>
+                <div class="min-w-0">
+                  <div class="text-xs font-semibold text-[var(--tg-text)] leading-tight truncate">{{ triggerTargetDisplay }}</div>
+                  <div class="text-[10px] font-mono text-[var(--tg-muted)] mt-0.5">TRIGGER</div>
+                </div>
               </div>
+              <span class="text-[10px] font-mono text-[var(--tg-muted)] shrink-0">#00</span>
             </div>
+
+            <div class="pt-2 border-t border-slate-100 dark:border-white/[0.06] space-y-0.5">
+              <div class="text-[11px] font-mono text-[var(--tg-text)]/85 truncate">{{ triggerScheduleLabel }}</div>
+              <div class="text-[11px] text-[var(--tg-muted)] truncate">{{ triggerAccountSummary }}{{ autoStartTarget ? ' · /start' : '' }}</div>
+            </div>
+
             <button
               type="button"
               @pointerdown="startConnect('trigger', $event)"
-              class="absolute -right-2 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-white border-2 border-[#0088cc] dark:border-[#5eb5f7] hover:scale-125 transition-transform cursor-crosshair"
+              class="absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-white dark:bg-[#1E2233] border-2 border-violet-400 hover:scale-125 transition-transform cursor-crosshair"
               title="拖拽连线"
             />
           </div>
 
-          <!-- Task Nodes -->
+          <!-- Task Nodes (Scheme A Dark Glow Cards) -->
           <div
             v-for="node in nodes"
             :key="node.id"
             @pointerdown="startNodeDrag(node.id, $event)"
             @pointerenter="connectingFrom && (hoveredTargetId = node.id)"
             @pointerleave="hoveredTargetId === node.id && (hoveredTargetId = null)"
-            class="group absolute rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-sm hover:shadow-md transition-all cursor-pointer flex items-center pl-3.5 pr-3 gap-2.5 z-20"
+            class="group absolute rounded-2xl bg-white/95 dark:bg-[#141722]/95 backdrop-blur-md border transition-shadow cursor-pointer flex flex-col justify-between p-3.5 z-20"
             :class="[
-              selectedNodeId === node.id ? 'ring-2 ring-[#0088cc] dark:ring-[#5eb5f7] border-transparent' : '',
-              hoveredTargetId === node.id ? 'ring-2 ring-emerald-500' : '',
-              !node.enabled ? 'opacity-50' : '',
+              isRunning && node.enabled !== false ? 'node-running-glow' : '',
+              selectedNodeId === node.id
+                ? 'border-violet-500 shadow-[0_0_0_1px_rgba(139,92,246,0.5),0_12px_32px_rgba(0,0,0,0.45)]'
+                : 'border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/25 shadow-lg dark:shadow-[0_10px_28px_rgba(0,0,0,0.45)]',
+              hoveredTargetId === node.id ? 'ring-2 ring-emerald-400' : '',
+              !node.enabled ? 'opacity-45' : '',
             ]"
             :style="{
               left: `${node.x ?? 0}px`,
@@ -2110,57 +2142,71 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               height: `${NODE_H}px`,
             }"
           >
-            <div class="absolute left-0 top-2.5 bottom-2.5 w-1 rounded-r-full bg-[#0088cc] dark:bg-[#5eb5f7]"></div>
-
-            <!-- Step Number Badge + Optional Switched Target Badge -->
-            <div class="absolute -top-2.5 left-3 flex items-center gap-1">
-              <span class="px-1.5 py-0 rounded-md text-[10px] font-mono font-semibold bg-[var(--tg-subtle)] text-[var(--tg-muted)] border border-[var(--tg-border)]">
-                {{ nodeStepIndex[node.id] || '' }}
-              </span>
-              <span
-                v-if="nodeTargetBadge(node)"
-                class="px-1.5 py-0 rounded-md text-[9px] font-mono bg-[var(--tg-surface)] text-[#0088cc] dark:text-[#5eb5f7] border border-[var(--tg-border)] truncate max-w-[110px]"
-                :title="effectiveTargetByNodeId[node.id]"
-              >
-                {{ nodeTargetBadge(node) }}
-              </span>
-            </div>
-
             <!-- Left Input Port -->
             <div
-              class="absolute -left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-[var(--tg-surface)] border-2 border-[var(--tg-border-strong)] transition-transform"
-              :class="hoveredTargetId === node.id ? 'border-emerald-500 scale-125 bg-emerald-500/20' : ''"
+              class="absolute -left-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-slate-100 dark:bg-[#1E2233] border-2 border-slate-500 transition-transform"
+              :class="hoveredTargetId === node.id ? 'border-emerald-400 scale-125 bg-emerald-400/25' : ''"
             />
 
-            <div class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[var(--tg-subtle)] text-[#0088cc] dark:text-[#5eb5f7] border border-[var(--tg-border)]">
-              <component :is="getMeta(node.type).icon" class="w-4 h-4" />
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <div
+                  class="w-7 h-7 rounded-xl flex items-center justify-center shrink-0"
+                  :style="{
+                    background: `${getMeta(node.type).hex}20`,
+                    color: getMeta(node.type).hex,
+                    border: `1px solid ${getMeta(node.type).hex}45`,
+                  }"
+                >
+                  <component :is="getMeta(node.type).icon" class="w-3.5 h-3.5" />
+                </div>
+                <div class="min-w-0">
+                  <div class="text-xs font-semibold text-[var(--tg-text)] leading-tight truncate">
+                    {{ t(`workflows.step.${node.type}`) }}
+                  </div>
+                  <div class="text-[10px] font-mono text-[var(--tg-muted)] mt-0.5 flex items-center gap-1.5">
+                    <span>{{ getMeta(node.type).badge }}</span>
+                    <span
+                      v-if="nodeTargetBadge(node)"
+                      class="text-violet-400 truncate max-w-[78px]"
+                      :title="effectiveTargetByNodeId[node.id]"
+                    >
+                      {{ nodeTargetBadge(node) }}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-1 shrink-0">
+                <span
+                  class="w-1.5 h-1.5 rounded-full"
+                  :class="getNodeSummary(node).needsConfig ? 'bg-amber-400' : 'bg-emerald-400'"
+                ></span>
+                <span class="text-[10px] font-mono text-[var(--tg-muted)]">
+                  #{{ String(nodeStepIndex[node.id] || '').padStart(2, '0') }}
+                </span>
+              </div>
             </div>
 
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-1.5">
-                <span class="text-xs font-medium text-[var(--tg-text)] truncate">
-                  {{ t(`workflows.step.${node.type}`) }}
-                </span>
-                <span
-                  class="w-1.5 h-1.5 rounded-full shrink-0"
-                  :class="getNodeSummary(node).needsConfig ? 'bg-amber-500' : 'bg-emerald-500'"
-                ></span>
-              </div>
+            <div class="pt-2 border-t border-slate-100 dark:border-white/[0.06] space-y-0.5">
               <div
-                class="text-[11px] truncate mt-0.5 font-mono"
-                :class="getNodeSummary(node).needsConfig ? 'text-amber-600 dark:text-amber-400' : 'text-[var(--tg-muted)]'"
+                class="text-[11px] font-mono truncate"
+                :class="getNodeSummary(node).needsConfig ? 'text-amber-500 dark:text-amber-400' : 'text-[var(--tg-text)]/85'"
               >
                 {{ getNodeSummary(node).text }}
+              </div>
+              <div class="text-[11px] text-[var(--tg-muted)] truncate">
+                {{ locale === 'zh' ? getMeta(node.type).hintZh : getMeta(node.type).hintEn }}
               </div>
             </div>
 
             <!-- Quick Hover Actions -->
-            <div class="hidden group-hover:flex items-center gap-0.5 absolute -top-3 right-1.5 rounded-lg bg-[var(--tg-surface)] border border-[var(--tg-border)] px-1 py-0.5 shadow-sm">
+            <div class="hidden group-hover:flex items-center gap-0.5 absolute -top-3 right-2 rounded-lg bg-[var(--tg-surface)] border border-[var(--tg-border)] px-1 py-0.5 shadow-md">
               <button
                 type="button"
                 @pointerdown.stop
                 @click.stop="node.enabled = !node.enabled"
-                class="p-0.5 text-[var(--tg-muted)] hover:text-emerald-500"
+                class="p-0.5 text-[var(--tg-muted)] hover:text-emerald-400"
                 :title="node.enabled ? t('workflows.disableStep') : t('workflows.enableStep')"
               >
                 <Power class="w-3 h-3" />
@@ -2169,7 +2215,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 type="button"
                 @pointerdown.stop
                 @click.stop="deleteNode(node.id)"
-                class="p-0.5 text-[var(--tg-muted)] hover:text-rose-500"
+                class="p-0.5 text-[var(--tg-muted)] hover:text-rose-400"
                 :title="t('workflows.delete')"
               >
                 <Trash2 class="w-3 h-3" />
@@ -2184,7 +2230,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               class="absolute -bottom-5 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono border whitespace-nowrap transition-opacity"
               :class="
                 node.delay_after
-                  ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/30 opacity-100'
+                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-500/35 opacity-100'
                   : 'bg-[var(--tg-surface)]/95 text-[var(--tg-muted)] border-dashed border-[var(--tg-border)] opacity-0 group-hover:opacity-100 hover:text-[var(--tg-text)]'
               "
             >
@@ -2196,7 +2242,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             <button
               type="button"
               @pointerdown="startConnect(node.id, $event)"
-              class="absolute -right-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-[var(--tg-surface)] border-2 border-[#0088cc]/70 dark:border-[#5eb5f7]/70 hover:border-emerald-500 hover:bg-emerald-500 hover:scale-125 transition-all cursor-crosshair"
+              class="absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-white dark:bg-[#1E2233] border-2 border-violet-400 hover:border-emerald-400 hover:bg-emerald-400 hover:scale-125 transition-all cursor-crosshair"
               title="拖拽连线到下一步"
             />
           </div>
@@ -2252,58 +2298,78 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           </div>
         </div>
 
-        <!-- Bottom Quick-Add Dock + Zoom (Single-row adaptive across all desktop/tablet widths) -->
+        <!-- ==================== SCHEME A: UNIFIED BOTTOM FLOATING BAR (ZERO OVERLAP) ==================== -->
         <div
           @pointerdown.stop
-          class="absolute bottom-3 left-3 right-3 z-30 flex items-center justify-between gap-2 pointer-events-none"
+          class="absolute bottom-4 left-4 right-4 z-30 flex items-end justify-between gap-3 pointer-events-none"
         >
-          <div class="pointer-events-auto flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar rounded-xl bg-[var(--tg-surface)]/95 backdrop-blur-md border border-[var(--tg-border)] px-2.5 py-1.5 shadow-md">
-            <span class="text-[11px] text-[var(--tg-muted)] mr-0.5 shrink-0 whitespace-nowrap">{{ t('workflows.addStep') }}:</span>
-            <button
-              v-for="item in nodePalette"
-              :key="`dock_${item.type}`"
-              type="button"
-              @click="quickAppendStep(item.type)"
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[#0088cc] dark:hover:border-[#5eb5f7] transition-colors shrink-0 whitespace-nowrap"
-              :title="locale === 'zh' ? item.hintZh : item.hintEn"
-            >
-              <component :is="item.icon" class="w-3 h-3 text-[#0088cc] dark:text-[#5eb5f7] shrink-0" />
-              <span>{{ t(`workflows.step.${item.type}`) }}</span>
-            </button>
+          <!-- Bottom-Left: Collapsible Log Drawer + Zoom & Log Toggle -->
+          <div class="flex flex-col gap-2.5 items-start shrink-0">
+            <slot name="log-drawer"></slot>
+
+            <div class="pointer-events-auto flex items-center gap-2">
+              <div class="flex items-center tg-glass rounded-xl p-1 text-xs text-[var(--tg-text)]">
+                <button
+                  type="button"
+                  @click="zoom = Math.max(0.5, Number((zoom - 0.1).toFixed(2)))"
+                  class="w-7 h-7 rounded-lg hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
+                  :aria-label="locale === 'zh' ? '缩小画布' : 'Zoom out'"
+                  :title="locale === 'zh' ? '缩小画布' : 'Zoom out'"
+                >
+                  <ZoomOut class="w-3.5 h-3.5" />
+                </button>
+                <span class="px-1.5 font-mono text-[11px] text-[var(--tg-muted)] w-11 text-center">
+                  {{ Math.round(zoom * 100) }}%
+                </span>
+                <button
+                  type="button"
+                  @click="zoom = Math.min(1.5, Number((zoom + 0.1).toFixed(2)))"
+                  class="w-7 h-7 rounded-lg hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
+                  :aria-label="locale === 'zh' ? '放大画布' : 'Zoom in'"
+                  :title="locale === 'zh' ? '放大画布' : 'Zoom in'"
+                >
+                  <ZoomIn class="w-3.5 h-3.5" />
+                </button>
+                <div class="w-px h-4 bg-[var(--tg-border)] mx-1"></div>
+                <button
+                  type="button"
+                  @click="fitView"
+                  class="px-2 h-7 rounded-lg hover:bg-[var(--tg-subtle)] text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
+                  :title="locale === 'zh' ? '重置视图' : 'Reset view'"
+                >
+                  {{ locale === 'zh' ? '重置' : 'Reset' }}
+                </button>
+                <button
+                  type="button"
+                  @click="autoLayout"
+                  class="px-2 h-7 rounded-lg hover:bg-[var(--tg-subtle)] text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] inline-flex items-center gap-1"
+                  :title="t('workflows.canvas.autoLayout')"
+                >
+                  <LayoutGrid class="w-3 h-3" />
+                  <span class="hidden xl:inline">{{ locale === 'zh' ? '对齐' : 'Align' }}</span>
+                </button>
+              </div>
+
+              <slot name="log-toggle"></slot>
+            </div>
           </div>
 
-          <div class="pointer-events-auto shrink-0 flex items-center rounded-xl bg-[var(--tg-surface)]/95 backdrop-blur-md border border-[var(--tg-border)] shadow-sm text-xs">
-            <button
-              type="button"
-              @click="zoom = Math.max(0.5, Number((zoom - 0.1).toFixed(2)))"
-              class="p-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
-              :aria-label="locale === 'zh' ? '缩小画布' : 'Zoom out'"
-              :title="locale === 'zh' ? '缩小画布' : 'Zoom out'"
-            >
-              <ZoomOut class="w-3.5 h-3.5" />
-            </button>
-            <span class="px-1.5 font-mono text-[11px] text-[var(--tg-muted)]">
-              {{ Math.round(zoom * 100) }}%
-            </span>
-            <button
-              type="button"
-              @click="zoom = Math.min(1.5, Number((zoom + 0.1).toFixed(2)))"
-              class="p-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
-              :aria-label="locale === 'zh' ? '放大画布' : 'Zoom in'"
-              :title="locale === 'zh' ? '放大画布' : 'Zoom in'"
-            >
-              <ZoomIn class="w-3.5 h-3.5" />
-            </button>
-            <div class="w-px h-4 bg-[var(--tg-border)]"></div>
-            <button
-              type="button"
-              @click="fitView"
-              class="p-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
-              :aria-label="locale === 'zh' ? '自适应视图' : 'Reset view'"
-              :title="locale === 'zh' ? '自适应视图' : 'Reset view'"
-            >
-              <Maximize2 class="w-3.5 h-3.5" />
-            </button>
+          <!-- Bottom-Center/Right: Floating Node-Add Capsule (guaranteed zero overlap with left controls) -->
+          <div class="pointer-events-auto min-w-0 flex-1 flex justify-end xl:justify-center">
+            <div class="max-w-full flex items-center gap-1 tg-glass rounded-2xl p-1.5 overflow-x-auto no-scrollbar">
+              <span class="text-[11px] text-[var(--tg-muted)] px-2 shrink-0 whitespace-nowrap hidden 2xl:inline">{{ locale === 'zh' ? '添加节点' : 'Add' }}</span>
+              <button
+                v-for="item in nodePalette"
+                :key="`dock_${item.type}`"
+                type="button"
+                @click="quickAppendStep(item.type)"
+                class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] dark:hover:bg-white/[0.08] border border-transparent hover:border-[var(--tg-border)] transition-colors shrink-0 whitespace-nowrap"
+                :title="locale === 'zh' ? item.hintZh : item.hintEn"
+              >
+                <span class="w-2 h-2 rounded-full shrink-0" :style="{ background: item.hex }"></span>
+                <span>+ {{ t(`workflows.step.${item.type}`) }}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -2312,13 +2378,13 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
       <div
         v-if="selectedNodeId"
         @click="selectedNodeId = null"
-        class="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px] z-40 lg:hidden"
+        class="fixed inset-0 bg-slate-950/50 backdrop-blur-[2px] z-40 lg:hidden"
       ></div>
 
-      <!-- Adaptive Inspector: Bottom Sheet on < lg, Right Side Panel on lg+ -->
+      <!-- Scheme A: Floating Right Glass Inspector Card (lg+) / Bottom Sheet (< lg) -->
       <aside
         v-if="selectedNodeId"
-        class="fixed inset-x-0 bottom-0 z-50 max-h-[82vh] rounded-t-2xl border-t shadow-2xl lg:static lg:inset-auto lg:z-30 lg:w-80 lg:max-h-none lg:rounded-none lg:border-t-0 lg:border-l lg:shadow-none shrink-0 border-[var(--tg-border)] bg-[var(--tg-surface)] flex flex-col overflow-hidden"
+        class="fixed inset-x-0 bottom-0 z-50 max-h-[82vh] rounded-t-2xl border-t shadow-2xl lg:absolute lg:inset-auto lg:top-20 lg:right-4 lg:bottom-20 lg:z-30 lg:w-80 lg:max-h-none lg:rounded-2xl tg-glass flex flex-col overflow-hidden"
       >
         <!-- Mobile Drag Handle Indicator -->
         <div class="flex justify-center pt-2 pb-0.5 lg:hidden bg-[var(--tg-surface)]">

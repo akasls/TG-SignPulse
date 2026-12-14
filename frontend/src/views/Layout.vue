@@ -2,13 +2,13 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  CheckCircle2,
+  Workflow,
   MessageSquare,
   Users,
   Settings,
   Moon,
   Sun,
-  Zap,
+  Send,
 } from 'lucide-vue-next'
 import { useTheme } from '../composables/useTheme'
 import { useI18n } from '../composables/useI18n'
@@ -27,16 +27,16 @@ const showShortcutsModal = ref(false)
 const failedWorkflowsCount = ref(0)
 const expiredAccountsCount = ref(0)
 
-// Exact Scheme 2 menu order requested: 签到 -> 聊天 -> 账号 (Settings pinned at bottom-left)
+// Menu order: 签到 -> 聊天 -> 账号 (Settings pinned at bottom-left)
 const primaryNav = [
-  { id: 'tasks', name: 'tasks', icon: CheckCircle2, shortZh: '签到', shortEn: 'Tasks', labelKey: 'nav.tasks' },
+  { id: 'tasks', name: 'tasks', icon: Workflow, shortZh: '签到', shortEn: 'Flows', labelKey: 'nav.tasks' },
   { id: 'chat', name: 'chat', icon: MessageSquare, shortZh: '聊天', shortEn: 'Chat', labelKey: 'nav.chat' },
   { id: 'accounts', name: 'accounts', icon: Users, shortZh: '账号', shortEn: 'Accs', labelKey: 'nav.accounts' },
 ]
 
 const mobileNav = [
   ...primaryNav,
-  { id: 'settings', name: 'settings', icon: Settings, shortZh: '设置', shortEn: 'Settings', labelKey: 'nav.settings' },
+  { id: 'settings', name: 'settings', icon: Settings, shortZh: '设置', shortEn: 'Prefs', labelKey: 'nav.settings' },
 ]
 
 const isFullBleedWorkspace = computed(() => route.name === 'tasks' || route.name === 'chat')
@@ -82,19 +82,19 @@ onUnmounted(() => {
 
 <template>
   <div class="flex h-screen w-screen overflow-hidden bg-[var(--tg-bg)] text-[var(--tg-text)]">
-    <!-- ==================== SCHEME 2: ULTRA-CLEAN 60px LEFT RAIL (>= md) ==================== -->
+    <!-- ==================== SCHEME A: DARK GLOW 60px LEFT RAIL (>= md) ==================== -->
     <aside
-      class="hidden md:flex flex-col items-center w-[60px] shrink-0 py-3 bg-[#17212b] dark:bg-[#0b1017] text-[#8ba0b5] border-r border-white/10 z-40 select-none"
+      class="hidden md:flex flex-col items-center w-[60px] shrink-0 py-3 bg-[#090B10] text-slate-400 border-r border-white/10 z-40 select-none"
     >
-      <!-- Compact Brand Logo -->
+      <!-- Signature Violet-Cyan Brand Mark -->
       <button
         type="button"
         @click="router.push({ name: 'tasks' })"
         title="TG-SignPulse"
         aria-label="TG-SignPulse"
-        class="w-9 h-9 rounded-xl bg-[#0088cc] hover:bg-[#0077b5] text-white flex items-center justify-center mb-3 transition-colors shadow-sm"
+        class="w-9 h-9 rounded-xl bg-gradient-to-br from-violet-500 to-cyan-400 text-white flex items-center justify-center mb-4 shadow-lg shadow-violet-500/25 hover:brightness-110 transition-all"
       >
-        <Zap class="w-[18px] h-[18px]" :stroke-width="2.1" />
+        <Send class="w-4 h-4 -translate-x-[0.5px] translate-y-[0.5px]" :stroke-width="2.2" />
       </button>
 
       <!-- Primary Nav: 签到 -> 聊天 -> 账号 -->
@@ -104,11 +104,11 @@ onUnmounted(() => {
           :key="nav.id"
           :to="{ name: nav.name }"
           :title="t(nav.labelKey)"
-          class="relative w-full h-11 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-all"
+          class="relative w-full h-11 rounded-xl flex flex-col items-center justify-center gap-0.5 border transition-all"
           :class="
             route.name === nav.name
-              ? 'bg-[#38a3f1]/20 text-[#7dd3fc]'
-              : 'text-[#8ba0b5] hover:text-white hover:bg-white/8'
+              ? 'bg-violet-500/15 text-violet-300 border-violet-500/30 shadow-[0_0_16px_rgba(139,92,246,0.18)]'
+              : 'border-transparent text-slate-400 hover:text-white hover:bg-white/[0.06]'
           "
         >
           <component
@@ -139,13 +139,13 @@ onUnmounted(() => {
 
       <div class="flex-1"></div>
 
-      <!-- Bottom-Left: Theme Toggle + Settings (replacing former Profile slot at bottom-left) -->
+      <!-- Bottom-Left: Theme Toggle + Settings -->
       <div class="flex flex-col items-center gap-1.5 w-full px-1.5">
         <button
           type="button"
           @click="toggleTheme"
-          class="w-9 h-8 rounded-xl flex items-center justify-center text-[#8ba0b5] hover:text-white hover:bg-white/10 transition-colors"
-          :title="isDark ? (locale === 'zh' ? '切换浅色模式' : 'Light Mode') : (locale === 'zh' ? '切换夜间模式' : 'Dark Mode')"
+          class="w-9 h-8 rounded-xl flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/[0.08] transition-colors"
+          :title="isDark ? (locale === 'zh' ? '切换浅色模式' : 'Light Mode') : (locale === 'zh' ? '切换暗黑模式' : 'Dark Mode')"
           :aria-label="locale === 'zh' ? '切换明暗主题' : 'Toggle Theme'"
         >
           <Sun v-if="isDark" class="w-4 h-4" />
@@ -158,11 +158,11 @@ onUnmounted(() => {
           :to="{ name: 'settings' }"
           :title="t('nav.settings')"
           :aria-label="t('nav.settings')"
-          class="w-full h-11 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-all"
+          class="w-full h-11 rounded-xl flex flex-col items-center justify-center gap-0.5 border transition-all"
           :class="
             route.name === 'settings'
-              ? 'bg-[#38a3f1]/20 text-[#7dd3fc]'
-              : 'text-[#8ba0b5] hover:text-white hover:bg-white/8'
+              ? 'bg-violet-500/15 text-violet-300 border-violet-500/30 shadow-[0_0_16px_rgba(139,92,246,0.18)]'
+              : 'border-transparent text-slate-400 hover:text-white hover:bg-white/[0.06]'
           "
         >
           <Settings class="w-[18px] h-[18px] shrink-0" :stroke-width="route.name === 'settings' ? 2.1 : 1.75" />
@@ -176,22 +176,20 @@ onUnmounted(() => {
       <!-- Slim Mobile-Only Top Bar (< md) -->
       <header class="md:hidden h-12 px-3.5 flex items-center justify-between border-b border-[var(--tg-border)] bg-[var(--tg-surface)] shrink-0">
         <div class="flex items-center gap-2 min-w-0">
-          <span class="w-6 h-6 rounded-lg bg-[#0088cc] text-white flex items-center justify-center shrink-0">
-            <Zap class="w-3.5 h-3.5" />
+          <span class="w-6 h-6 rounded-lg bg-gradient-to-br from-violet-500 to-cyan-400 text-white flex items-center justify-center shrink-0">
+            <Send class="w-3 h-3" />
           </span>
           <span class="text-sm font-semibold text-[var(--tg-text)] truncate">{{ currentPageTitle }}</span>
         </div>
-        <div class="flex items-center gap-1">
-          <button
-            type="button"
-            @click="toggleTheme"
-            class="w-8 h-8 rounded-xl flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
-            :aria-label="locale === 'zh' ? '切换主题' : 'Toggle Theme'"
-          >
-            <Sun v-if="isDark" class="w-4 h-4" />
-            <Moon v-else class="w-4 h-4" />
-          </button>
-        </div>
+        <button
+          type="button"
+          @click="toggleTheme"
+          class="w-8 h-8 rounded-xl flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
+          :aria-label="locale === 'zh' ? '切换主题' : 'Toggle Theme'"
+        >
+          <Sun v-if="isDark" class="w-4 h-4" />
+          <Moon v-else class="w-4 h-4" />
+        </button>
       </header>
 
       <!-- Route Content Area -->
@@ -213,7 +211,7 @@ onUnmounted(() => {
           :key="`m_${nav.id}`"
           :to="{ name: nav.name }"
           class="flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors"
-          :class="route.name === nav.name ? 'text-[#0088cc] dark:text-[#5eb5f7]' : 'text-[var(--tg-muted)]'"
+          :class="route.name === nav.name ? 'text-violet-500 dark:text-violet-400' : 'text-[var(--tg-muted)]'"
         >
           <component :is="nav.icon" class="w-[18px] h-[18px]" :stroke-width="route.name === nav.name ? 2.1 : 1.75" />
           <span>{{ locale === 'zh' ? nav.shortZh : nav.shortEn }}</span>

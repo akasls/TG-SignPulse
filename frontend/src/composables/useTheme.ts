@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 
-const initDark = localStorage.theme === 'dark' || (!('theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)
+// Default to Scheme A signature dark canvas unless user explicitly selected light
+const initDark = localStorage.theme !== 'light'
 const isDark = ref(initDark)
 
 if (initDark) {
