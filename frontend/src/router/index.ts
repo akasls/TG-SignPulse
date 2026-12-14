@@ -7,7 +7,7 @@ const router = createRouter({
     {
       path: '/',
       component: Layout,
-      redirect: '/chat',
+      redirect: '/tasks',
       children: [
         { path: 'dashboard', name: 'dashboard', component: () => import('../views/Dashboard.vue') },
         { path: 'accounts', name: 'accounts', component: () => import('../views/Accounts.vue') },
@@ -49,7 +49,7 @@ router.beforeEach((to) => {
 
   if (to.name === 'login') {
     if (isValidToken) {
-      return { name: 'chat' }
+      return { name: 'tasks' }
     }
     return
   }

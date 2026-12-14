@@ -79,6 +79,7 @@ const handoffStore = useAutomationHandoffStore()
 const props = defineProps<{
   workflow?: WorkflowItem | null
   initialCategory?: WorkflowCategory
+  initialViewMode?: 'simple' | 'canvas'
 }>()
 
 const emit = defineEmits<{
@@ -199,9 +200,9 @@ const canvasAiPrompt = ref('')
 const canvasAiLoading = ref(false)
 const showChatDrawer = ref(false)
 
-// Beginner-first dual-mode editor: 'simple' (3-step card form, default) vs 'canvas' (pro n8n graph)
+// Beginner-first dual-mode editor: respects explicit initialViewMode (e.g. 'canvas' from Scheme 2)
 const editorViewMode = ref<'simple' | 'canvas'>(
-  localStorage.getItem('tg-wf-editor-mode') === 'canvas' ? 'canvas' : 'simple'
+  props.initialViewMode || (localStorage.getItem('tg-wf-editor-mode') === 'canvas' ? 'canvas' : 'simple')
 )
 
 const setEditorViewMode = (mode: 'simple' | 'canvas') => {

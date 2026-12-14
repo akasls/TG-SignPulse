@@ -35,7 +35,7 @@ const handleLogin = async () => {
     const res = await login(payload)
     if (res.access_token) {
       authStore.setToken(res.access_token)
-      router.push('/chat')
+      router.push('/tasks')
     }
   } catch (e: any) {
     const detail = e.message || ''
