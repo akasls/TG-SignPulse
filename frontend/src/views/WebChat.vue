@@ -1819,13 +1819,16 @@ onUnmounted(() => {
           v-model="selectedAccount"
           size="xs"
           className="w-[156px] max-w-[180px]"
-          triggerClass="font-mono"
+          triggerClass="font-mono font-medium !bg-[var(--tg-surface)]"
           :disabled="loadingAccounts || accounts.length === 0"
           :placeholder="t('chat.noAccounts')"
           :options="accounts.map((acc) => ({ value: acc, label: acc }))"
         />
 
-        <span class="hidden md:inline-flex items-center gap-1.5 text-[11px] text-[var(--tg-muted)] font-mono">
+        <span
+          class="hidden md:inline-flex items-center gap-1.5 text-[11px] text-[var(--tg-muted)] font-mono cursor-help"
+          :title="locale === 'zh' ? '单次最多拉取消息条数 · 无操作自动断开释放内存时间（可在系统设置中调整）' : 'Max messages fetched per chat · Idle auto-disconnect TTL (configurable in Settings)'"
+        >
           <span class="w-1.5 h-1.5 rounded-full" :class="connected ? 'bg-emerald-500' : 'bg-slate-400'"></span>
           <span>{{ configuredMessageLimit }} 条 · {{ configuredIdleTtl }}s 释放</span>
         </span>
@@ -1882,9 +1885,10 @@ onUnmounted(() => {
 
         <button
           type="button"
-          @click="connected ? loadDialogsForTab(activeTab, true) : connectAndRefresh()"
-          :disabled="!selectedAccount || loadingDialogs"
-          class="inline-flex items-center gap-1 h-8 px-2.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors disabled:opacity-40"
+          @click="loadDialogsForTab(activeTab, true)"
+          :disabled="!connected || loadingDialogs"
+          :title="connected ? t('chat.refresh') : (locale === 'zh' ? '请先连接账号后再刷新会话' : 'Connect account first')"
+          class="inline-flex items-center gap-1 h-8 px-2.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
         >
           <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': loadingDialogs }" />
           <span class="hidden sm:inline">{{ t('chat.refresh') }}</span>

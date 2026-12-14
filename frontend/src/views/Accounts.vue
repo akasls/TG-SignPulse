@@ -596,6 +596,32 @@ const goTasks = (name: string) => {
           <Upload class="w-3.5 h-3.5" />
           <span>{{ locale === 'zh' ? '导入 Session' : 'Import Session' }}</span>
         </button>
+        <div class="relative">
+          <button
+            type="button"
+            @click="showAddMenu = !showAddMenu"
+            class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium tg-accent-btn"
+          >
+            <Plus class="w-3.5 h-3.5 transition-transform duration-150" :class="{ 'rotate-45': showAddMenu }" />
+            <span>{{ locale === 'zh' ? '添加账号' : 'Add Account' }}</span>
+          </button>
+          <transition enter-active-class="transition duration-150 ease-out" enter-from-class="opacity-0 scale-95" enter-to-class="opacity-100 scale-100" leave-active-class="transition duration-100 ease-in" leave-from-class="opacity-100 scale-100" leave-to-class="opacity-0 scale-95">
+            <div v-if="showAddMenu" class="absolute right-0 mt-2 w-48 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl p-1.5 z-50 flex flex-col gap-1">
+              <button type="button" @click="openAddModal('qr')" class="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors text-left">
+                <QrCode class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
+                <span>{{ t('accounts.qrLogin') }}</span>
+              </button>
+              <button type="button" @click="openAddModal('code')" class="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors text-left">
+                <Phone class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
+                <span>{{ t('accounts.codeLogin') }}</span>
+              </button>
+              <button type="button" @click="showAddMenu = false; openImportSessionModal()" class="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors text-left">
+                <Upload class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
+                <span>{{ locale === 'zh' ? 'Session String 导入' : 'Import Session String' }}</span>
+              </button>
+            </div>
+          </transition>
+        </div>
       </div>
     </div>
 
@@ -754,69 +780,49 @@ const goTasks = (name: string) => {
           </button>
         </div>
 
-        <!-- Actions -->
-        <div class="mt-auto pt-3 border-t border-[var(--tg-border)] grid grid-cols-7 gap-1">
-          <button @click="goChat(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="locale === 'zh' ? '进入网页聊天' : 'Open Web Chat'">
-            <MessageSquare class="w-3.5 h-3.5" />
-            <span class="text-[10px]">{{ locale === 'zh' ? '聊天' : 'Chat' }}</span>
-          </button>
-          <button @click="handleCheck(acc.name)" :disabled="checkingAccount === acc.name" class="flex flex-col items-center gap-0.5 py-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors disabled:opacity-50" :title="t('accounts.checkStatus')">
-            <svg v-if="checkingAccount === acc.name" class="animate-spin w-3.5 h-3.5" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
-            <Play v-else class="w-3.5 h-3.5" />
-            <span class="text-[10px]">{{ t('accounts.check') }}</span>
-          </button>
-          <button @click="goTasks(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="t('accounts.viewTasks')">
-            <Zap class="w-3.5 h-3.5" />
-            <span class="text-[10px]">{{ t('accounts.tasks') }}</span>
-          </button>
-          <button @click="goLogs(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="t('accounts.viewLogs')">
-            <FileText class="w-3.5 h-3.5" />
-            <span class="text-[10px]">{{ t('accounts.logs') }}</span>
-          </button>
-          <button @click="openVarsModal(acc)" class="flex flex-col items-center gap-0.5 py-1.5 text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="locale === 'zh' ? '配置账号自定义变量 ({var.键名})' : 'Account Custom Variables'">
-            <SlidersHorizontal class="w-3.5 h-3.5" />
-            <span class="text-[10px]">{{ locale === 'zh' ? '变量' : 'Vars' }}{{ Object.keys(acc.raw?.vars || {}).length > 0 ? `(${Object.keys(acc.raw?.vars || {}).length})` : '' }}</span>
-          </button>
-          <button @click="handleExportSession(acc.name)" class="flex flex-col items-center gap-0.5 py-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="locale === 'zh' ? '导出 Session String' : 'Export Session'">
-            <KeyRound class="w-3.5 h-3.5" />
-            <span class="text-[10px]">Session</span>
-          </button>
-          <div class="flex items-center justify-center gap-0.5">
-            <button @click="openEdit(acc.raw)" class="p-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="t('accounts.edit')">
-              <Edit2 class="w-3.5 h-3.5" />
+        <!-- Actions (2-row balanced layout: 4 primary + compact tools bar) -->
+        <div class="mt-auto pt-3 border-t border-[var(--tg-border)] space-y-2">
+          <div class="grid grid-cols-4 gap-1">
+            <button @click="goChat(acc.name)" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-xl transition-colors" :title="locale === 'zh' ? '进入网页聊天' : 'Open Web Chat'">
+              <MessageSquare class="w-3.5 h-3.5" />
+              <span class="text-[11px] font-medium">{{ locale === 'zh' ? '聊天' : 'Chat' }}</span>
             </button>
-            <button @click="handleDelete(acc.name)" class="p-1.5 text-[var(--tg-muted)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors" :title="t('accounts.deleteBtn')">
-              <Trash2 class="w-3.5 h-3.5" />
+            <button @click="handleCheck(acc.name)" :disabled="checkingAccount === acc.name" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-xl transition-colors disabled:opacity-50" :title="t('accounts.checkStatus')">
+              <svg v-if="checkingAccount === acc.name" class="animate-spin w-3.5 h-3.5" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+              <Play v-else class="w-3.5 h-3.5" />
+              <span class="text-[11px] font-medium">{{ t('accounts.check') }}</span>
             </button>
+            <button @click="goTasks(acc.name)" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-xl transition-colors" :title="t('accounts.viewTasks')">
+              <Zap class="w-3.5 h-3.5" />
+              <span class="text-[11px] font-medium">{{ t('accounts.tasks') }}</span>
+            </button>
+            <button @click="goLogs(acc.name)" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-xl transition-colors" :title="t('accounts.viewLogs')">
+              <FileText class="w-3.5 h-3.5" />
+              <span class="text-[11px] font-medium">{{ t('accounts.logs') }}</span>
+            </button>
+          </div>
+          <div class="flex items-center justify-between gap-1.5 pt-0.5">
+            <div class="flex items-center gap-1">
+              <button @click="openVarsModal(acc)" class="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="locale === 'zh' ? '配置账号自定义变量 ({var.键名})' : 'Account Custom Variables'">
+                <SlidersHorizontal class="w-3 h-3" />
+                <span>{{ locale === 'zh' ? '变量' : 'Vars' }}{{ Object.keys(acc.raw?.vars || {}).length > 0 ? ` (${Object.keys(acc.raw?.vars || {}).length})` : '' }}</span>
+              </button>
+              <button @click="handleExportSession(acc.name)" class="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="locale === 'zh' ? '导出 Session String' : 'Export Session'">
+                <KeyRound class="w-3 h-3" />
+                <span>Session</span>
+              </button>
+            </div>
+            <div class="flex items-center gap-0.5">
+              <button @click="openEdit(acc.raw)" class="p-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="t('accounts.edit')" :aria-label="t('accounts.edit')">
+                <Edit2 class="w-3.5 h-3.5" />
+              </button>
+              <button @click="handleDelete(acc.name)" class="p-1.5 text-[var(--tg-muted)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors" :title="t('accounts.deleteBtn')" :aria-label="t('accounts.deleteBtn')">
+                <Trash2 class="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
-    
-    <!-- FAB for Adding Account -->
-    <div class="fixed bottom-6 right-6 lg:bottom-8 lg:right-8 z-40 flex flex-col items-end gap-2">
-      <transition enter-active-class="transition duration-200 ease-out" enter-from-class="opacity-0 translate-y-2" enter-to-class="opacity-100 translate-y-0" leave-active-class="transition duration-150 ease-in" leave-from-class="opacity-100 translate-y-0" leave-to-class="opacity-0 translate-y-2">
-        <div v-if="showAddMenu" class="flex flex-col gap-1.5 mb-2">
-          <button @click="openAddModal('qr')" class="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-lg text-xs font-medium text-[var(--tg-text)] hover:border-[#0088cc] transition-all">
-            <QrCode class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" /> {{ t('accounts.qrLogin') }}
-          </button>
-          <button @click="openAddModal('code')" class="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-lg text-xs font-medium text-[var(--tg-text)] hover:border-[#0088cc] transition-all">
-            <Phone class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" /> {{ t('accounts.codeLogin') }}
-          </button>
-          <button @click="openImportSessionModal" class="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-lg text-xs font-medium text-[var(--tg-text)] hover:border-[#0088cc] transition-all">
-            <Upload class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" /> {{ locale === 'zh' ? 'Session String 导入' : 'Import Session String' }}
-          </button>
-        </div>
-      </transition>
-
-      <button
-        @click="showAddMenu = !showAddMenu"
-        :title="locale === 'zh' ? '添加 Telegram 账号' : 'Add Telegram account'"
-        :aria-label="locale === 'zh' ? '添加 Telegram 账号' : 'Add Telegram account'"
-        class="w-12 h-12 rounded-full flex items-center justify-center tg-accent-btn shadow-lg hover:shadow-xl hover:-translate-y-0.5 active:scale-95 transition-all duration-200"
-      >
-        <Plus class="w-5 h-5 transition-transform duration-200" :class="{ 'rotate-45': showAddMenu }" />
-      </button>
     </div>
 
     <!-- Import Session String Modal -->

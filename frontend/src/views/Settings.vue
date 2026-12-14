@@ -569,7 +569,7 @@ const handleImport = async (e: Event) => {
         </section>
 
         <!-- Telegram API -->
-        <section class="rounded-2xl tg-panel p-5 sm:p-6 flex-1">
+        <section class="rounded-2xl tg-panel p-5 sm:p-6 flex-1 flex flex-col">
           <div class="mb-5 border-b border-[var(--tg-border)] pb-3 flex items-center justify-between">
             <div>
               <h2 class="text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.tgApi') }}</h2>
@@ -577,7 +577,7 @@ const handleImport = async (e: Event) => {
             </div>
             <button @click="resetTgConfig" :disabled="tgLoading" class="px-3 py-1 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] transition-colors disabled:opacity-50">{{ t('settings.resetDefault') }}</button>
           </div>
-          <div class="space-y-5">
+          <div class="space-y-5 flex-1 flex flex-col">
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">API ID</label>
               <input v-model="tgConfig.api_id" type="password" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
@@ -589,7 +589,7 @@ const handleImport = async (e: Event) => {
             <div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
               <p>由于默认 API 可能存在大量自动化操作，如果该 API 的请求账号出现多个被封可能影响整个 API 权重！为了你的账号安全，我强烈建议你申请一个自己的开发者 API，申请地址：<a href="https://my.telegram.org/auth" target="_blank" rel="noopener" class="underline hover:opacity-80 font-medium">https://my.telegram.org/auth</a></p>
             </div>
-            <div class="pt-2">
+            <div class="pt-2 mt-auto">
               <button @click="saveTgConfig" :disabled="tgLoading || !tgConfig.api_id || !tgConfig.api_hash" class="w-full py-2.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">{{ tgLoading ? t('settings.saving') : t('settings.saveTgConfig') }}</button>
             </div>
           </div>
@@ -614,7 +614,7 @@ const handleImport = async (e: Event) => {
             </div>
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.model') }}</label>
-              <input v-model="aiConfig.model" type="text" placeholder="gpt-4" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
+              <input v-model="aiConfig.model" type="text" placeholder="gpt-4o-mini" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
             </div>
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.apiKey') }}</label>

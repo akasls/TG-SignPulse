@@ -104,7 +104,7 @@ const openGithub = () => {
             autocomplete="one-time-code"
             maxlength="6"
             :placeholder="t('login.totpPlaceholder')"
-            class="w-full h-10 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-sm text-[var(--tg-text)] px-3.5 outline-none focus:border-[#0088cc] dark:focus:border-[#5eb5f7] transition-colors tracking-widest text-center font-mono"
+            class="w-full h-10 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-sm text-[var(--tg-text)] px-3.5 outline-none focus:border-[#0088cc] dark:focus:border-[#5eb5f7] transition-colors tracking-wider text-left font-mono"
           />
         </div>
 

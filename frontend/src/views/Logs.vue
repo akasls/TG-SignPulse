@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, watch, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { RefreshCw, Trash2, ArrowUpRight, Download, Flame, Coins, TrendingUp } from 'lucide-vue-next'
+import { RefreshCw, Trash2, ArrowUpRight, Download, Flame, Coins, TrendingUp, FileText, ShieldCheck } from 'lucide-vue-next'
 import {
   getTaskHistoryLogs,
   getTaskHistoryLogDetail,
@@ -350,10 +350,11 @@ onMounted(() => {
       <div class="flex gap-1.5">
         <button
           @click="activeTab = 'tasks'"
-          class="px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors"
+          class="px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
           :class="activeTab === 'tasks' ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
         >
-          {{ t('logs.taskLogs') }}
+          <FileText class="w-3.5 h-3.5" />
+          <span>{{ t('logs.taskLogs') }}</span>
         </button>
         <button
           @click="activeTab = 'ledger'"
@@ -365,10 +366,11 @@ onMounted(() => {
         </button>
         <button
           @click="activeTab = 'login'"
-          class="px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors"
+          class="px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
           :class="activeTab === 'login' ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
         >
-          {{ t('logs.auditLogs') }}
+          <ShieldCheck class="w-3.5 h-3.5" />
+          <span>{{ t('logs.auditLogs') }}</span>
         </button>
       </div>
       <div class="flex items-center gap-1.5">
@@ -376,8 +378,8 @@ onMounted(() => {
           v-if="activeTab === 'tasks'"
           type="button"
           @click="handleExportTaskLogsCsv"
-          :disabled="exportingCsv"
-          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50"
+          :disabled="exportingCsv || logs.length === 0"
+          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-45 disabled:cursor-not-allowed"
         >
           <Download class="w-3.5 h-3.5" />
           <span>{{ locale === 'zh' ? '导出 CSV' : 'Export CSV' }}</span>
@@ -386,8 +388,8 @@ onMounted(() => {
           v-if="activeTab === 'ledger'"
           type="button"
           @click="handleExportLedgerCsv"
-          :disabled="exportingCsv"
-          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50"
+          :disabled="exportingCsv || ledgerItems.length === 0"
+          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-45 disabled:cursor-not-allowed"
         >
           <Download class="w-3.5 h-3.5" />
           <span>{{ locale === 'zh' ? '导出 CSV' : 'Export CSV' }}</span>
@@ -404,7 +406,8 @@ onMounted(() => {
           v-if="activeTab !== 'ledger'"
           type="button"
           @click="handleClearLogs"
-          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs text-[var(--tg-muted)] border border-[var(--tg-border)] hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-400 bg-[var(--tg-surface)] transition-colors"
+          :disabled="activeTab === 'tasks' ? logs.length === 0 : loginLogs.length === 0"
+          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs text-[var(--tg-muted)] border border-[var(--tg-border)] hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-400 bg-[var(--tg-surface)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-[var(--tg-border)] disabled:hover:text-[var(--tg-muted)]"
         >
           <Trash2 class="w-3.5 h-3.5" />
           <span>{{ locale === 'zh' ? '清空日志' : 'Clear' }}</span>
@@ -456,6 +459,9 @@ onMounted(() => {
       <div v-else-if="activeTab === 'tasks'" class="font-mono text-xs space-y-0">
         <!-- Empty state -->
         <div v-if="logs.length === 0" class="flex flex-col items-center justify-center py-16 text-center font-sans">
+          <div class="w-11 h-11 rounded-2xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-center mb-3 text-[var(--tg-muted)]">
+            <FileText class="w-5 h-5" />
+          </div>
           <p class="text-sm text-[var(--tg-text)] font-medium">{{ t('logs.empty') }}</p>
           <p class="text-xs text-[var(--tg-muted)] mt-1">{{ t('logs.emptyHint') }}</p>
         </div>

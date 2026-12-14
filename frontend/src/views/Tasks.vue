@@ -1442,7 +1442,7 @@ const deleteLegacyTaskItem = async (task: any) => {
               <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 v-model="searchQuery"
-                :placeholder="locale === 'zh' ? '搜索任务、@机器人、关键词...' : 'Search tasks, @bot, keyword...'"
+                :placeholder="locale === 'zh' ? '搜索任务 / 机器人...' : 'Search tasks / bot...'"
                 class="w-full h-9 pl-8 pr-3 rounded-full text-xs bg-[var(--tg-subtle)] border border-transparent focus:border-[#0088cc] dark:focus:border-[#5eb5f7] text-[var(--tg-text)] outline-none transition-colors"
               />
             </div>
@@ -1748,7 +1748,7 @@ const deleteLegacyTaskItem = async (task: any) => {
               >
                 <Sparkles class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
                 <div class="text-xs font-semibold text-[var(--tg-text)]">{{ locale === 'zh' ? '白话一句话创建' : 'Plain-text Create' }}</div>
-                <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '直接描述需求自动搭好节点' : 'Generate flow from description' }}</div>
+                <div class="text-[11px] text-[var(--tg-muted)] text-balance leading-relaxed">{{ locale === 'zh' ? '描述需求，自动生成完整流程' : 'Generate flow from description' }}</div>
               </button>
               <button
                 type="button"
@@ -1757,7 +1757,7 @@ const deleteLegacyTaskItem = async (task: any) => {
               >
                 <Layers class="w-4 h-4 text-amber-500" />
                 <div class="text-xs font-semibold text-[var(--tg-text)]">{{ locale === 'zh' ? '常用模板库' : 'Template Gallery' }}</div>
-                <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '8 套签到与监控模板一键套用' : '8 curated automation presets' }}</div>
+                <div class="text-[11px] text-[var(--tg-muted)] text-balance leading-relaxed">{{ locale === 'zh' ? '8 套高频签到与监控模板' : '8 curated automation presets' }}</div>
               </button>
               <button
                 type="button"
@@ -1766,7 +1766,7 @@ const deleteLegacyTaskItem = async (task: any) => {
               >
                 <MessageSquare class="w-4 h-4 text-emerald-500" />
                 <div class="text-xs font-semibold text-[var(--tg-text)]">{{ locale === 'zh' ? '聊天录制步骤' : 'WebChat Recorder' }}</div>
-                <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '手动点一次签到自动变任务' : 'Perform once to build workflow' }}</div>
+                <div class="text-[11px] text-[var(--tg-muted)] text-balance leading-relaxed">{{ locale === 'zh' ? '点一次签到，自动录成任务' : 'Perform once to build workflow' }}</div>
               </button>
               <button
                 type="button"
@@ -1775,7 +1775,7 @@ const deleteLegacyTaskItem = async (task: any) => {
               >
                 <SlidersHorizontal class="w-4 h-4 text-slate-500" />
                 <div class="text-xs font-semibold text-[var(--tg-text)]">{{ locale === 'zh' ? '空白画布编排' : 'Visual Canvas' }}</div>
-                <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '自由连线定制精细流程' : 'Wire nodes visually' }}</div>
+                <div class="text-[11px] text-[var(--tg-muted)] text-balance leading-relaxed">{{ locale === 'zh' ? '自由拖拽连线，精细编排' : 'Wire nodes visually' }}</div>
               </button>
             </div>
           </div>

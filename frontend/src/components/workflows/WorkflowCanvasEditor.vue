@@ -1633,7 +1633,7 @@ const triggerTargetDisplay = computed(() => {
       : `${first} +${targetBots.value.length - 1} more`
   }
   const raw = (targetBots.value[0] || targetBotInput.value || targetBot.value || '').trim()
-  if (!raw) return locale.value === 'zh' ? '点击设置目标机器人 / 群' : 'Click to set target bot/chat'
+  if (!raw) return locale.value === 'zh' ? '点击设置目标' : 'Set target bot'
   return formatTargetChip(raw)
 })
 
@@ -2784,8 +2784,8 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             <template v-else>
               <div class="space-y-2 pt-2 border-t border-[var(--tg-border)]">
                 <div class="flex items-center justify-between gap-2">
-                  <label class="text-xs font-medium text-[var(--tg-text)]">
-                    {{ locale === 'zh' ? '目标机器人 / 群组（支持多个）' : 'Target Bots / Chats (Multi)' }}
+                  <label class="text-xs font-medium text-[var(--tg-text)] whitespace-nowrap">
+                    {{ locale === 'zh' ? '目标机器人 / 群组' : 'Target Bots / Chats' }}
                   </label>
                   <button
                     type="button"

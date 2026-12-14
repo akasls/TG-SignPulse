@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, onUnmounted } from 'vue'
 import { ChevronDown, Check } from 'lucide-vue-next'
 
 export interface SelectOption {
@@ -227,6 +227,13 @@ watch(isOpen, (open) => {
 
 onMounted(() => {
   document.addEventListener('mousedown', handlePointerDownOutside)
+})
+
+onBeforeUnmount(() => {
+  isOpen.value = false
+  document.removeEventListener('mousedown', handlePointerDownOutside)
+  window.removeEventListener('resize', handleViewportChange)
+  window.removeEventListener('scroll', handleViewportChange, true)
 })
 
 onUnmounted(() => {
