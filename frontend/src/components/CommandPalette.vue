@@ -5,20 +5,16 @@ import {
   Search,
   LayoutDashboard,
   Workflow,
-  MessageSquare,
   Users,
   Terminal,
   Settings,
   Sparkles,
-  Layers,
   Moon,
   Sun,
   Globe,
   Trash2,
   CornerDownLeft,
   X,
-  CalendarClock,
-  Upload,
   Coins,
   Keyboard,
 } from 'lucide-vue-next'
@@ -86,41 +82,11 @@ const allItems = computed<PaletteItem[]>(() => {
     {
       id: 'act_ai',
       group: actGroup,
-      title: zh ? '白话一句话新建任务' : 'Create workflow from prompt',
-      subtitle: zh ? '自然语言描述需求自动搭好节点' : 'Generate workflow from plain text',
+      title: zh ? 'AI 生成任务流' : 'AI Workflow Generator',
+      subtitle: zh ? '自然语言描述需求自动搭好画布节点' : 'Generate workflow from plain text',
       icon: Sparkles,
       run: () => {
         router.push({ path: '/tasks', query: { action: 'ai' } })
-      },
-    },
-    {
-      id: 'act_tpl',
-      group: actGroup,
-      title: zh ? '打开自动化模板库' : 'Open Template Gallery',
-      subtitle: zh ? '8 套常用签到、过验证与监控模板一键套用' : 'Browse built-in automation templates',
-      icon: Layers,
-      run: () => {
-        router.push({ path: '/tasks', query: { action: 'templates' } })
-      },
-    },
-    {
-      id: 'act_schedule',
-      group: actGroup,
-      title: zh ? '24h 排程时间轴与智能错峰' : '24h Schedule Timeline & Smart Stagger',
-      subtitle: zh ? '可视化排查扎堆定时任务并一键错峰防风控' : 'Inspect hourly bursts & auto-stagger',
-      icon: CalendarClock,
-      run: () => {
-        router.push({ path: '/tasks', query: { action: 'schedule' } })
-      },
-    },
-    {
-      id: 'act_import',
-      group: actGroup,
-      title: zh ? '批量导入工作流 JSON' : 'Import Workflows JSON',
-      subtitle: zh ? '支持单条或批量导出包导入与冲突处理' : 'Import single or batch workflow JSON',
-      icon: Upload,
-      run: () => {
-        router.push({ path: '/tasks', query: { action: 'import' } })
       },
     },
     {
@@ -137,7 +103,7 @@ const allItems = computed<PaletteItem[]>(() => {
       id: 'act_shortcuts',
       group: actGroup,
       title: zh ? '查看键盘快捷键指南 (?)' : 'Keyboard Shortcuts Cheat Sheet (?)',
-      subtitle: zh ? '全局、工作流画布与网页聊天效率快捷键' : 'Global, Canvas & WebChat shortcuts',
+      subtitle: zh ? '全局与工作流画布效率快捷键' : 'Global & Canvas shortcuts',
       icon: Keyboard,
       run: () => {
         emit('open-shortcuts')
@@ -196,14 +162,6 @@ const allItems = computed<PaletteItem[]>(() => {
       subtitle: '/tasks',
       icon: Workflow,
       run: () => router.push('/tasks'),
-    },
-    {
-      id: 'nav_chat',
-      group: navGroup,
-      title: zh ? '轻量网页聊天' : 'WebChat',
-      subtitle: '/chat',
-      icon: MessageSquare,
-      run: () => router.push('/chat'),
     },
     {
       id: 'nav_accounts',

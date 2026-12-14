@@ -10,7 +10,6 @@ import {
   QrCode,
   Phone,
   Zap,
-  MessageSquare,
   CheckCheck,
   Upload,
   Search,
@@ -459,10 +458,6 @@ const openAddModal = (method: 'code' | 'qr') => {
   showAddModal.value = true
 }
 
-const goChat = (name: string) => {
-  router.push({ name: 'chat', query: { account: name } })
-}
-
 const goLogs = (name: string) => {
   router.push({ name: 'logs', query: { account: name } })
 }
@@ -761,21 +756,17 @@ const goTasks = (name: string) => {
 
         <!-- Actions (2-row balanced layout: 4 primary + compact tools bar) -->
         <div class="mt-auto pt-3 border-t border-[var(--tg-border)] space-y-2">
-          <div class="grid grid-cols-4 gap-1">
-            <button @click="goChat(acc.name)" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-xl transition-colors" :title="locale === 'zh' ? '进入网页聊天' : 'Open Web Chat'">
-              <MessageSquare class="w-3.5 h-3.5" />
-              <span class="text-[11px] font-medium">{{ locale === 'zh' ? '聊天' : 'Chat' }}</span>
-            </button>
-            <button @click="handleCheck(acc.name)" :disabled="checkingAccount === acc.name" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-xl transition-colors disabled:opacity-50" :title="t('accounts.checkStatus')">
+          <div class="grid grid-cols-3 gap-1.5">
+            <button @click="handleCheck(acc.name)" :disabled="checkingAccount === acc.name" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-violet-500 dark:hover:text-violet-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-xl transition-colors disabled:opacity-50" :title="t('accounts.checkStatus')">
               <svg v-if="checkingAccount === acc.name" class="animate-spin w-3.5 h-3.5" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
               <Play v-else class="w-3.5 h-3.5" />
               <span class="text-[11px] font-medium">{{ t('accounts.check') }}</span>
             </button>
-            <button @click="goTasks(acc.name)" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-xl transition-colors" :title="t('accounts.viewTasks')">
+            <button @click="goTasks(acc.name)" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-violet-500 dark:hover:text-violet-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-xl transition-colors" :title="t('accounts.viewTasks')">
               <Zap class="w-3.5 h-3.5" />
               <span class="text-[11px] font-medium">{{ t('accounts.tasks') }}</span>
             </button>
-            <button @click="goLogs(acc.name)" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-xl transition-colors" :title="t('accounts.viewLogs')">
+            <button @click="goLogs(acc.name)" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-violet-500 dark:hover:text-violet-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-xl transition-colors" :title="t('accounts.viewLogs')">
               <FileText class="w-3.5 h-3.5" />
               <span class="text-[11px] font-medium">{{ t('accounts.logs') }}</span>
             </button>

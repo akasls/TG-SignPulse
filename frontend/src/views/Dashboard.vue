@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { AlertTriangle, BarChart3, CalendarClock, Cpu, Layers, MessageSquare, Radio, RefreshCw, Sparkles, Stethoscope, Trash2, Users } from 'lucide-vue-next'
+import { AlertTriangle, BarChart3, CalendarClock, Cpu, Layers, Radio, RefreshCw, Sparkles, Stethoscope, Trash2, Users } from 'lucide-vue-next'
 import {
   listAccounts,
   listSignTasks,
@@ -294,16 +294,8 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
         </button>
         <button
           type="button"
-          @click="router.push('/chat')"
-          class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
-        >
-          <MessageSquare class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7]" />
-          <span>{{ locale === 'zh' ? '网页聊天录制' : 'WebChat Recorder' }}</span>
-        </button>
-        <button
-          type="button"
           @click="router.push('/accounts')"
-          class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
+          class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-violet-500 transition-colors"
         >
           <Users class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
           <span>{{ locale === 'zh' ? '管理与检测账号' : 'Manage Accounts' }}</span>
@@ -347,7 +339,7 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
               <span>{{ releasingMemory ? (locale === 'zh' ? '释放中...' : 'Releasing...') : (locale === 'zh' ? '释放空闲内存' : 'Release RAM') }}</span>
             </button>
           </div>
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 font-mono">
+          <div class="grid grid-cols-3 gap-2.5 font-mono">
             <div class="p-3 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)]">
               <div class="text-[11px] text-[var(--tg-muted)] font-sans">{{ locale === 'zh' ? '进程内存' : 'RSS RAM' }}</div>
               <div class="text-sm font-semibold text-[var(--tg-text)] mt-0.5">{{ runtimeStatus.rss_mb }} MB</div>
@@ -362,12 +354,6 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
             <div class="p-3 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)]">
               <div class="text-[11px] text-[var(--tg-muted)] font-sans">{{ locale === 'zh' ? '定时排程' : 'Jobs' }}</div>
               <div class="text-sm font-semibold text-[var(--tg-text)] mt-0.5">{{ runtimeStatus.scheduled_jobs }}</div>
-            </div>
-            <div class="p-3 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)]">
-              <div class="text-[11px] text-[var(--tg-muted)] font-sans">WebChat</div>
-              <div class="text-sm font-semibold text-[var(--tg-text)] mt-0.5 truncate">
-                {{ runtimeStatus.web_chat_connected ? runtimeStatus.web_chat_active_account : (locale === 'zh' ? '已休眠' : 'Idle') }}
-              </div>
             </div>
           </div>
         </div>

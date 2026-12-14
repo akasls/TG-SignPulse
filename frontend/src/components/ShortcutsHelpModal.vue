@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted } from 'vue'
-import { Keyboard, Command, Workflow, MessageSquare, X } from 'lucide-vue-next'
+import { Keyboard, Command, Workflow, X } from 'lucide-vue-next'
 import { useI18n } from '../composables/useI18n'
 
 const props = defineProps<{
@@ -47,16 +47,6 @@ const groups = computed<ShortcutGroup[]>(() => {
         { keys: ['Ctrl', 'Y'], desc: zh ? '重做已撤销的操作（或 Ctrl+Shift+Z）' : 'Redo undone edit (or Ctrl+Shift+Z)' },
         { keys: ['Ctrl', 'S'], desc: zh ? '快速保存当前工作流配置' : 'Quick save current workflow' },
         { keys: ['Delete'], desc: zh ? '删除当前选中的步骤节点（或 Backspace）' : 'Delete selected node (or Backspace)' },
-      ],
-    },
-    {
-      id: 'webchat',
-      title: zh ? '轻量网页聊天 (WebChat)' : 'Lightweight WebChat',
-      icon: MessageSquare,
-      items: [
-        { keys: ['/'], desc: zh ? '输入框键入 / 触发快捷指令自动联想' : 'Type / to open quick snippet autocomplete' },
-        { keys: ['Shift', 'Click'], desc: zh ? '点击快捷指令胶囊立即发送，无需确认' : 'Shift-click a snippet pill to send immediately' },
-        { keys: ['Enter'], desc: zh ? '发送消息（Shift+Enter 插入换行）' : 'Send message (Shift+Enter for newline)' },
       ],
     },
   ]

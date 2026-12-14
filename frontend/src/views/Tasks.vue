@@ -366,6 +366,11 @@ const loadAll = async (autoSelectFirst = true) => {
 
 onMounted(async () => {
   await loadAll(true)
+  if (route.query.action === 'ai') {
+    startNewCanvasTask(true)
+    router.replace({ path: '/tasks', query: { ...route.query, action: undefined } })
+    return
+  }
   const handoff = handoffStore.consumeDraftForTasks()
   if (handoff?.draft) {
     if (handoff.notice) toast.success(handoff.notice)
@@ -519,6 +524,18 @@ onUnmounted(() => {
         </div>
       </template>
 
+      <!-- Mobile Toolbar Log Button -->
+      <template #mobile-log>
+        <button
+          type="button"
+          @click="logDrawerOpen = !logDrawerOpen; if (logDrawerOpen && selectedId) loadWorkflowDrawerLogs(selectedId)"
+          class="h-8 w-8 rounded-lg border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-cyan-500 dark:text-cyan-400 flex items-center justify-center"
+          :aria-label="locale === 'zh' ? '执行日志' : 'Logs'"
+        >
+          <Terminal class="w-3.5 h-3.5" />
+        </button>
+      </template>
+
       <!-- Bottom-Left Slot: Collapsible Real-Time Execution Log Drawer (Demo Scheme A) -->
       <template #log-drawer>
         <Transition
@@ -600,6 +617,30 @@ onUnmounted(() => {
         </button>
       </template>
     </WorkflowCanvasEditor>
+
+    <!-- Mobile Floating Log Drawer (< md) -->
+    <div
+      v-if="logDrawerOpen"
+      class="md:hidden fixed inset-x-3 bottom-16 z-40 tg-glass rounded-2xl overflow-hidden"
+    >
+      <div class="px-3.5 py-2 border-b border-[var(--tg-border)] flex items-center justify-between bg-slate-50/70 dark:bg-white/[0.02]">
+        <div class="flex items-center gap-2 text-xs font-medium text-[var(--tg-text)]">
+          <span class="w-2 h-2 rounded-full" :class="isDebugging ? 'bg-violet-400 animate-ping' : 'bg-cyan-400'"></span>
+          <span>{{ locale === 'zh' ? '实时执行日志' : 'Live Logs' }}</span>
+        </div>
+        <button
+          type="button"
+          @click="logDrawerOpen = false"
+          class="text-xs text-[var(--tg-muted)] px-1.5 py-0.5 rounded hover:bg-[var(--tg-subtle)]"
+        >
+          {{ locale === 'zh' ? '收起' : 'Hide' }}
+        </button>
+      </div>
+      <div class="p-3 h-40 overflow-y-auto font-mono text-[11px] space-y-1 text-[var(--tg-muted)]">
+        <div v-if="liveLogs.length === 0">{{ locale === 'zh' ? '点击上方「调试」查看实时输出...' : 'Tap Debug to run...' }}</div>
+        <div v-for="(line, idx) in liveLogs" :key="`m_${idx}`" class="leading-relaxed break-all">{{ line }}</div>
+      </div>
+    </div>
 
     <!-- Full History Logs Modal -->
     <WorkflowLogsModal

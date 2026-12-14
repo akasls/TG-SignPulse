@@ -3,7 +3,6 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Workflow,
-  MessageSquare,
   Users,
   Settings,
   Moon,
@@ -27,10 +26,9 @@ const showShortcutsModal = ref(false)
 const failedWorkflowsCount = ref(0)
 const expiredAccountsCount = ref(0)
 
-// Menu order: 签到 -> 聊天 -> 账号 (Settings pinned at bottom-left)
+// Menu order: 签到 -> 账号 (Settings pinned at bottom-left)
 const primaryNav = [
   { id: 'tasks', name: 'tasks', icon: Workflow, shortZh: '签到', shortEn: 'Flows', labelKey: 'nav.tasks' },
-  { id: 'chat', name: 'chat', icon: MessageSquare, shortZh: '聊天', shortEn: 'Chat', labelKey: 'nav.chat' },
   { id: 'accounts', name: 'accounts', icon: Users, shortZh: '账号', shortEn: 'Accs', labelKey: 'nav.accounts' },
 ]
 
@@ -39,7 +37,7 @@ const mobileNav = [
   { id: 'settings', name: 'settings', icon: Settings, shortZh: '设置', shortEn: 'Prefs', labelKey: 'nav.settings' },
 ]
 
-const isFullBleedWorkspace = computed(() => route.name === 'tasks' || route.name === 'chat')
+const isFullBleedWorkspace = computed(() => route.name === 'tasks')
 
 const currentPageTitle = computed(() => {
   const cur = mobileNav.find((n) => n.name === route.name)
@@ -204,8 +202,8 @@ onUnmounted(() => {
         </router-view>
       </div>
 
-      <!-- Mobile Bottom 4-Tab Bar (< md): 签到 / 聊天 / 账号 / 设置 -->
-      <nav class="md:hidden h-14 px-2 border-t border-[var(--tg-border)] bg-[var(--tg-surface)] grid grid-cols-4 shrink-0 z-30">
+      <!-- Mobile Bottom 3-Tab Bar (< md): 签到 / 账号 / 设置 -->
+      <nav class="md:hidden min-h-14 px-2 pb-[env(safe-area-inset-bottom)] border-t border-[var(--tg-border)] bg-[var(--tg-surface)] grid grid-cols-3 shrink-0 z-30">
         <router-link
           v-for="nav in mobileNav"
           :key="`m_${nav.id}`"

@@ -1784,6 +1784,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         />
       </div>
       <div class="flex items-center gap-1 shrink-0">
+        <slot name="mobile-log"></slot>
         <button type="button" @click="showAiModal = true" class="h-8 w-8 rounded-lg bg-violet-500/12 text-violet-500 dark:text-violet-300 border border-violet-500/25 flex items-center justify-center" :aria-label="locale === 'zh' ? 'AI 生成' : 'AI'">
           <Sparkles class="w-3.5 h-3.5" />
         </button>
@@ -1810,26 +1811,37 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
     <!-- Main Full-Bleed Canvas Stage -->
     <div class="relative flex-1 flex flex-col overflow-hidden">
-      <!-- ==================== MOBILE VERTICAL FLOW (< md) ==================== -->
-      <div class="md:hidden flex-1 overflow-y-auto canvas-grid px-3 py-4 pb-6 flex flex-col items-center">
-        <!-- Mobile Trigger Card -->
+      <!-- ==================== MOBILE VERTICAL FLOW (< md · Scheme A Dark Glow) ==================== -->
+      <div class="md:hidden flex-1 overflow-y-auto canvas-grid px-3 py-4 pb-8 flex flex-col items-center">
+        <!-- Mobile Trigger Card (Scheme A Dark Glow) -->
         <button
           type="button"
           @click="selectedNodeId = 'trigger'"
-          class="w-full max-w-md text-left rounded-2xl bg-[#0088cc] dark:bg-[#2b5278] text-white border border-[#0077b5] dark:border-[#3c6d9c] p-3.5 shadow-sm flex items-center gap-3 transition-all"
-          :class="selectedNodeId === 'trigger' ? 'ring-2 ring-[#5eb5f7]' : ''"
+          class="w-full max-w-md text-left rounded-2xl bg-white/95 dark:bg-[#141722]/95 backdrop-blur-md border p-3.5 shadow-lg transition-all space-y-2"
+          :class="[
+            isRunning ? 'node-running-glow' : '',
+            selectedNodeId === 'trigger'
+              ? 'border-violet-500 shadow-[0_0_0_1px_rgba(139,92,246,0.5)]'
+              : 'border-slate-200 dark:border-white/10',
+          ]"
         >
-          <div class="w-9 h-9 rounded-xl bg-white/15 text-white flex items-center justify-center shrink-0">
-            <component :is="triggerIcon" class="w-4 h-4" />
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-500 dark:text-amber-400 border border-amber-500/35 flex items-center justify-center shrink-0">
+                <component :is="triggerIcon" class="w-4 h-4" />
+              </div>
+              <div class="min-w-0">
+                <div class="text-xs font-semibold text-[var(--tg-text)] truncate">{{ triggerTargetDisplay }}</div>
+                <div class="text-[10px] font-mono text-[var(--tg-muted)]">TRIGGER · #00</div>
+              </div>
+            </div>
+            <span class="px-2 py-0.5 rounded-lg text-[10px] font-mono bg-violet-500/12 text-violet-600 dark:text-violet-300 border border-violet-500/25 shrink-0">
+              {{ triggerScheduleLabel }}
+            </span>
           </div>
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-semibold truncate">{{ triggerTargetDisplay }}</span>
-              <span class="text-[10px] font-mono opacity-85 shrink-0">{{ triggerScheduleLabel }}</span>
-            </div>
-            <div class="text-[11px] opacity-80 font-mono truncate mt-0.5">
-              {{ triggerAccountSummary }}{{ autoStartTarget ? ' · /start' : '' }}
-            </div>
+          <div class="pt-2 border-t border-slate-100 dark:border-white/[0.06] flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--tg-muted)]">
+            <span class="truncate">{{ triggerAccountSummary }}{{ autoStartTarget ? ' · /start' : '' }}</span>
+            <span class="text-emerald-500 dark:text-emerald-400 shrink-0">{{ locale === 'zh' ? '点此配置' : 'Configure' }}</span>
           </div>
         </button>
 
@@ -1837,151 +1849,144 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         <template v-for="(node, idx) in orderedNodes" :key="`m_${node.id}`">
           <!-- Vertical Wire + Insert (+) -->
           <div class="flex flex-col items-center my-0.5">
-            <div class="w-px h-3.5 bg-[var(--tg-border-strong)]"></div>
+            <div class="w-px h-3.5 bg-slate-300 dark:bg-white/15"></div>
             <button
               type="button"
               @click="mobileInsertIndex = mobileInsertIndex === idx ? null : idx"
-              class="w-6 h-6 rounded-full bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[#0088cc] hover:border-[#0088cc] flex items-center justify-center shadow-xs"
+              class="w-6 h-6 rounded-full bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-violet-400 hover:border-violet-500 flex items-center justify-center shadow-xs"
               :title="t('workflows.canvas.insertNode')"
             >
               <Plus class="w-3 h-3" />
             </button>
-            <div class="w-px h-3.5 bg-[var(--tg-border-strong)]"></div>
+            <div class="w-px h-3.5 bg-slate-300 dark:bg-white/15"></div>
           </div>
 
           <!-- Inline Insert Picker for Mobile -->
           <div
             v-if="mobileInsertIndex === idx"
-            class="w-full max-w-md mb-2 p-2 rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-lg grid grid-cols-2 gap-1.5"
+            class="w-full max-w-md mb-2 p-2.5 rounded-2xl tg-glass grid grid-cols-2 gap-1.5"
           >
             <button
               v-for="item in nodePalette"
               :key="`mins_${idx}_${item.type}`"
               type="button"
               @click="mobileInsertAt(idx, item.type)"
-              class="flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[#0088cc]"
+              class="flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-violet-500/50"
             >
-              <component :is="item.icon" class="w-3.5 h-3.5 shrink-0 text-[#0088cc] dark:text-[#5eb5f7]" />
+              <span class="w-2 h-2 rounded-full shrink-0" :style="{ background: item.hex }"></span>
               <span class="truncate">{{ t(`workflows.step.${item.type}`) }}</span>
             </button>
           </div>
 
-          <!-- Mobile Step Card -->
+          <!-- Mobile Step Card (Scheme A Dark Glow) -->
           <div class="w-full max-w-md">
             <div
               @click="selectedNodeId = node.id"
-              class="relative rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] p-3 pl-4 flex items-center gap-3 shadow-xs active:scale-[0.99] transition-all cursor-pointer"
+              class="relative rounded-2xl bg-white/95 dark:bg-[#141722]/95 backdrop-blur-md border p-3.5 shadow-md active:scale-[0.99] transition-all cursor-pointer space-y-2"
               :class="[
-                selectedNodeId === node.id ? 'ring-2 ring-[#0088cc] dark:ring-[#5eb5f7] border-transparent' : '',
-                !node.enabled ? 'opacity-50' : '',
+                isRunning && node.enabled !== false ? 'node-running-glow' : '',
+                selectedNodeId === node.id
+                  ? 'border-violet-500 shadow-[0_0_0_1px_rgba(139,92,246,0.5)]'
+                  : 'border-slate-200 dark:border-white/10',
+                !node.enabled ? 'opacity-45' : '',
               ]"
             >
-              <div class="absolute left-0 top-2.5 bottom-2.5 w-1 rounded-r-full" :class="getMeta(node.type).colorBar"></div>
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <div
+                    class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                    :style="{
+                      background: `${getMeta(node.type).hex}20`,
+                      color: getMeta(node.type).hex,
+                      border: `1px solid ${getMeta(node.type).hex}45`,
+                    }"
+                  >
+                    <component :is="getMeta(node.type).icon" class="w-4 h-4" />
+                  </div>
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                      <span class="text-xs font-semibold text-[var(--tg-text)] truncate">
+                        {{ t(`workflows.step.${node.type}`) }}
+                      </span>
+                      <span
+                        class="w-1.5 h-1.5 rounded-full shrink-0"
+                        :class="getNodeSummary(node).needsConfig ? 'bg-amber-400' : 'bg-emerald-400'"
+                      ></span>
+                    </div>
+                    <div class="text-[10px] font-mono text-[var(--tg-muted)]">
+                      {{ getMeta(node.type).badge }} · #{{ String(idx + 1).padStart(2, '0') }}
+                    </div>
+                  </div>
+                </div>
 
-              <div class="w-9 h-9 flex items-center justify-center shrink-0" :class="getMeta(node.type).iconClass">
-                <component :is="getMeta(node.type).icon" class="w-4 h-4" />
+                <!-- Quick Mobile Reorder & Delete -->
+                <div @click.stop class="flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    :disabled="idx === 0"
+                    @click="moveStepOrder(idx, -1)"
+                    :aria-label="locale === 'zh' ? '上移步骤' : 'Move step up'"
+                    class="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] disabled:opacity-25"
+                  >
+                    <ArrowUp class="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    :disabled="idx === orderedNodes.length - 1"
+                    @click="moveStepOrder(idx, 1)"
+                    :aria-label="locale === 'zh' ? '下移步骤' : 'Move step down'"
+                    class="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] disabled:opacity-25"
+                  >
+                    <ArrowDown class="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    @click="deleteNode(node.id)"
+                    :aria-label="locale === 'zh' ? '删除步骤' : 'Delete step'"
+                    class="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--tg-muted)] hover:text-rose-400"
+                  >
+                    <Trash2 class="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
 
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-1.5">
-                  <span class="text-[10px] font-mono text-[var(--tg-muted)]">#{{ idx + 1 }}</span>
-                  <span class="text-xs font-medium text-[var(--tg-text)] truncate">
-                    {{ t(`workflows.step.${node.type}`) }}
-                  </span>
-                  <span
-                    class="w-1.5 h-1.5 rounded-full shrink-0"
-                    :class="getNodeSummary(node).needsConfig ? 'bg-amber-500' : 'bg-emerald-500'"
-                  ></span>
-                  <span
-                    v-if="nodeTargetBadge(node)"
-                    class="px-1.5 py-0 rounded-md text-[9px] font-mono bg-[var(--tg-subtle)] text-[#0088cc] dark:text-[#5eb5f7] border border-[var(--tg-border)] truncate max-w-[90px]"
-                    :title="effectiveTargetByNodeId[node.id]"
-                  >
-                    {{ nodeTargetBadge(node) }}
-                  </span>
-                </div>
-                <div
-                  class="text-[11px] truncate mt-0.5 font-mono"
-                  :class="getNodeSummary(node).needsConfig ? 'text-amber-600 dark:text-amber-400' : 'text-[var(--tg-muted)]'"
+              <div class="pt-2 border-t border-slate-100 dark:border-white/[0.06] flex items-center justify-between gap-2">
+                <span
+                  class="text-[11px] truncate font-mono"
+                  :class="getNodeSummary(node).needsConfig ? 'text-amber-500 dark:text-amber-400' : 'text-[var(--tg-muted)]'"
                 >
                   {{ getNodeSummary(node).text }}
-                </div>
+                </span>
+                <span
+                  v-if="node.delay_after"
+                  class="px-2 py-0.5 rounded-full text-[10px] font-mono bg-amber-500/15 text-amber-500 dark:text-amber-300 border border-amber-500/30 shrink-0"
+                >
+                  {{ node.delay_after }}s
+                </span>
               </div>
-
-              <!-- Quick Mobile Reorder & Delete -->
-              <div @click.stop class="flex items-center gap-0.5 shrink-0">
-                <button
-                  type="button"
-                  :disabled="idx === 0"
-                  @click="moveStepOrder(idx, -1)"
-                  :aria-label="locale === 'zh' ? '上移步骤' : 'Move step up'"
-                  :title="locale === 'zh' ? '上移' : 'Move up'"
-                  class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] disabled:opacity-25"
-                >
-                  <ArrowUp class="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  :disabled="idx === orderedNodes.length - 1"
-                  @click="moveStepOrder(idx, 1)"
-                  :aria-label="locale === 'zh' ? '下移步骤' : 'Move step down'"
-                  :title="locale === 'zh' ? '下移' : 'Move down'"
-                  class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] disabled:opacity-25"
-                >
-                  <ArrowDown class="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  @click="deleteNode(node.id)"
-                  :aria-label="locale === 'zh' ? '删除步骤' : 'Delete step'"
-                  :title="locale === 'zh' ? '删除' : 'Delete'"
-                  class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-rose-500"
-                >
-                  <Trash2 class="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            <!-- Per-Step Delay Pill Directly Underneath Card -->
-            <div class="flex justify-center mt-1">
-              <button
-                type="button"
-                @click="selectedNodeId = node.id"
-                class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono border transition-colors"
-                :class="
-                  node.delay_after
-                    ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/30'
-                    : 'bg-[var(--tg-surface)]/90 text-[var(--tg-muted)] border-dashed border-[var(--tg-border)] hover:text-[var(--tg-text)]'
-                "
-              >
-                <Clock class="w-2.5 h-2.5" />
-                <span>{{ node.delay_after ? `延迟 ${node.delay_after}s` : '+ 添加延迟' }}</span>
-              </button>
             </div>
           </div>
         </template>
 
         <!-- Bottom Connector into Mobile Add Grid -->
-        <div class="w-px h-5 bg-[var(--tg-border-strong)] my-1"></div>
+        <div class="w-px h-5 bg-slate-300 dark:bg-white/15 my-1"></div>
 
-        <div class="w-full max-w-md rounded-2xl bg-[var(--tg-surface)] border border-dashed border-[var(--tg-border)] p-3 space-y-2">
-          <div class="text-[11px] font-medium text-[var(--tg-muted)] flex items-center gap-1">
-            <Plus class="w-3.5 h-3.5" />
-            <span>{{ t('workflows.addStep') }}</span>
+        <div class="w-full max-w-md rounded-2xl tg-glass p-3 space-y-2.5">
+          <div class="text-[11px] font-medium text-[var(--tg-muted)] flex items-center gap-1.5">
+            <Plus class="w-3.5 h-3.5 text-violet-400" />
+            <span>{{ locale === 'zh' ? '添加动作节点' : t('workflows.addStep') }}</span>
           </div>
-          <div class="grid grid-cols-2 gap-2">
+          <div class="grid grid-cols-2 gap-1.5">
             <button
               v-for="item in nodePalette"
               :key="`m_add_${item.type}`"
               type="button"
               @click="quickAppendStep(item.type)"
-              class="flex items-center gap-2 p-2.5 rounded-xl text-left bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[#0088cc] transition-colors"
+              class="flex items-center gap-2 px-2.5 py-2 rounded-xl text-left bg-[var(--tg-subtle)] dark:bg-white/[0.04] border border-[var(--tg-border)] hover:border-violet-500/50 transition-colors"
             >
-              <div class="w-7 h-7 flex items-center justify-center shrink-0" :class="item.iconClass">
-                <component :is="item.icon" class="w-3.5 h-3.5" />
-              </div>
+              <span class="w-2 h-2 rounded-full shrink-0" :style="{ background: item.hex }"></span>
               <span class="text-xs font-medium text-[var(--tg-text)] truncate">
-                {{ t(`workflows.step.${item.type}`) }}
+                + {{ t(`workflows.step.${item.type}`) }}
               </span>
             </button>
           </div>

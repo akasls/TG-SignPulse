@@ -848,20 +848,6 @@ const handleImport = async (e: Event) => {
               <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.concurrency') }}</label>
               <input v-model.number="settings.concurrency" type="number" min="1" max="10" :placeholder="t('settings.concurrencyPlaceholder')" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc] placeholder:text-[var(--tg-muted)]">
             </div>
-            <div class="pt-3 border-t border-[var(--tg-border)] grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div class="space-y-1.5">
-                <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.webChatDialogLimit') }}</label>
-                <input v-model.number="settings.webChatDialogLimit" type="number" min="5" max="80" placeholder="25" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-[#0088cc]">
-              </div>
-              <div class="space-y-1.5">
-                <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.webChatMessageLimit') }}</label>
-                <input v-model.number="settings.webChatMessageLimit" type="number" min="5" max="60" placeholder="20" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-[#0088cc]">
-              </div>
-              <div class="space-y-1.5">
-                <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.webChatIdleTtl') }}</label>
-                <input v-model.number="settings.webChatIdleTtl" type="number" min="15" max="1800" placeholder="90" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-[#0088cc]">
-              </div>
-            </div>
             <div class="pt-2">
               <button @click="saveSettings" :disabled="loading" class="w-full py-2.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">{{ loading ? t('settings.saving') : t('settings.saveGeneral') }}</button>
             </div>
