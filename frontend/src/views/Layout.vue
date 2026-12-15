@@ -157,18 +157,19 @@ onUnmounted(() => {
         <button
           type="button"
           @click="openOverlay('accounts')"
-          class="relative inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-medium border transition-colors"
+          class="relative inline-flex items-center justify-center w-7 h-7 rounded-lg border transition-colors"
           :class="
             activeOverlay === 'accounts'
               ? 'bg-violet-500/20 text-violet-300 border-violet-500/40'
               : 'bg-white/[0.06] text-slate-200 border-white/10 hover:bg-white/[0.12]'
           "
+          :title="locale === 'zh' ? 'Telegram 账号管理' : 'Telegram Accounts'"
+          :aria-label="locale === 'zh' ? 'Telegram 账号管理' : 'Telegram Accounts'"
         >
           <Users class="w-3.5 h-3.5" />
-          <span>{{ locale === 'zh' ? '账号' : 'Accs' }}</span>
           <span
             v-if="expiredAccountsCount > 0"
-            class="min-w-[14px] h-[14px] px-1 rounded-full text-[9px] font-mono font-bold bg-rose-500 text-white flex items-center justify-center"
+            class="absolute -top-0.5 -right-0.5 min-w-[13px] h-[13px] px-0.5 rounded-full text-[8px] font-mono font-bold bg-rose-500 text-white flex items-center justify-center"
           >
             {{ expiredAccountsCount > 9 ? '9+' : expiredAccountsCount }}
           </span>
@@ -177,22 +178,23 @@ onUnmounted(() => {
         <button
           type="button"
           @click="openOverlay('settings')"
-          class="inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] font-medium border transition-colors"
+          class="inline-flex items-center justify-center w-7 h-7 rounded-lg border transition-colors"
           :class="
             activeOverlay === 'settings'
               ? 'bg-violet-500/20 text-violet-300 border-violet-500/40'
               : 'bg-white/[0.06] text-slate-200 border-white/10 hover:bg-white/[0.12]'
           "
+          :title="locale === 'zh' ? '系统设置' : 'Settings'"
           :aria-label="locale === 'zh' ? '系统设置' : 'Settings'"
         >
           <Settings class="w-3.5 h-3.5" />
-          <span>{{ locale === 'zh' ? '设置' : 'Prefs' }}</span>
         </button>
 
         <button
           type="button"
           @click="toggleTheme"
           class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/[0.08] transition-colors"
+          :title="locale === 'zh' ? '切换主题' : 'Toggle Theme'"
           :aria-label="locale === 'zh' ? '切换主题' : 'Toggle Theme'"
         >
           <Sun v-if="isDark" class="w-3.5 h-3.5" />

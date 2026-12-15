@@ -473,35 +473,35 @@ onUnmounted(() => {
       @saved="handleCanvasSaved"
       @dirty-change="canvasDirty = $event"
     >
-      <!-- Top-Left Brand Mark (Desktop, sidebar-free studio identity) -->
+      <!-- Top-Left Brand Mark (compact 24px, aligned to h-9 = 36px capsule) -->
       <template #brand>
         <div
-          class="w-7 h-7 rounded-xl bg-gradient-to-br from-violet-500 to-cyan-400 text-white flex items-center justify-center shrink-0 shadow-md shadow-violet-500/25 select-none"
+          class="w-6 h-6 rounded-lg bg-gradient-to-br from-violet-500 to-cyan-400 text-white flex items-center justify-center shrink-0 shadow-sm shadow-violet-500/25 select-none"
           title="TG-SignPulse"
         >
-          <Send class="w-3.5 h-3.5 -translate-x-[0.5px] translate-y-[0.5px]" :stroke-width="2.2" />
+          <Send class="w-3 h-3 -translate-x-[0.5px] translate-y-[0.5px]" :stroke-width="2.2" />
         </div>
       </template>
 
-      <!-- Top-Right Workspace Floating Capsule: Accounts / Settings / Theme -->
+      <!-- Top-Right Workspace Floating Capsule: 3 Icon-Only Controls (h-9 = 36px) -->
       <template #workspace-actions>
-        <div class="flex items-center gap-1 tg-glass rounded-2xl p-1.5">
+        <div class="h-9 flex items-center gap-0.5 tg-glass rounded-xl px-1">
           <button
             type="button"
             @click="emit('open-overlay', 'accounts')"
-            class="relative inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium border transition-colors"
+            class="relative inline-flex items-center justify-center w-7 h-7 rounded-lg border transition-colors"
             :class="
               props.activeOverlay === 'accounts'
                 ? 'bg-violet-500/15 text-violet-500 dark:text-violet-300 border-violet-500/35'
                 : 'border-transparent text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] dark:hover:bg-white/[0.08]'
             "
             :title="locale === 'zh' ? 'Telegram 账号管理' : 'Telegram Accounts'"
+            :aria-label="locale === 'zh' ? 'Telegram 账号管理' : 'Telegram Accounts'"
           >
             <Users class="w-3.5 h-3.5 shrink-0" />
-            <span class="hidden lg:inline">{{ locale === 'zh' ? '账号' : 'Accounts' }}</span>
             <span
               v-if="props.expiredAccountsCount > 0"
-              class="min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-mono font-bold bg-rose-500 text-white flex items-center justify-center"
+              class="absolute -top-0.5 -right-0.5 min-w-[13px] h-[13px] px-0.5 rounded-full text-[8px] font-mono font-bold bg-rose-500 text-white flex items-center justify-center"
             >
               {{ props.expiredAccountsCount > 9 ? '9+' : props.expiredAccountsCount }}
             </span>
@@ -510,7 +510,7 @@ onUnmounted(() => {
           <button
             type="button"
             @click="emit('open-overlay', 'settings')"
-            class="inline-flex items-center justify-center w-8 h-8 rounded-xl border transition-colors"
+            class="inline-flex items-center justify-center w-7 h-7 rounded-lg border transition-colors"
             :class="
               props.activeOverlay === 'settings'
                 ? 'bg-violet-500/15 text-violet-500 dark:text-violet-300 border-violet-500/35'
@@ -525,7 +525,7 @@ onUnmounted(() => {
           <button
             type="button"
             @click="toggleTheme"
-            class="inline-flex items-center justify-center w-8 h-8 rounded-xl text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] dark:hover:bg-white/[0.08] transition-colors"
+            class="inline-flex items-center justify-center w-7 h-7 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] dark:hover:bg-white/[0.08] transition-colors"
             :title="isDark ? (locale === 'zh' ? '切换浅色模式' : 'Light Mode') : (locale === 'zh' ? '切换暗黑模式' : 'Dark Mode')"
             :aria-label="locale === 'zh' ? '切换明暗主题' : 'Toggle Theme'"
           >
@@ -733,13 +733,13 @@ onUnmounted(() => {
         </Transition>
       </template>
 
-      <!-- Bottom-Left Slot: Log Drawer Toggle Button (shown only when a saved task is open or running) -->
+      <!-- Bottom-Left Slot: Log Drawer Toggle Button (h-9 = 36px, exact height match) -->
       <template #log-toggle>
         <button
           v-if="hasActiveSavedWorkflow || isDebugging"
           type="button"
           @click="logDrawerOpen = !logDrawerOpen; if (logDrawerOpen && selectedId) loadWorkflowDrawerLogs(selectedId)"
-          class="px-3 h-9 rounded-xl tg-glass hover:border-violet-500/40 text-xs text-[var(--tg-text)] flex items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap"
+          class="px-2.5 h-9 rounded-xl tg-glass hover:border-violet-500/40 text-[11px] text-[var(--tg-text)] flex items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap"
           :class="logDrawerOpen ? 'border-cyan-400/45' : ''"
         >
           <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="activeLogDotClass"></span>

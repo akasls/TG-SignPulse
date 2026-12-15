@@ -36,7 +36,7 @@ export interface StarterScenario {
   buildSteps: () => WorkflowStep[]
 }
 
-export const COL_GAP = 296
+export const COL_GAP = 268
 const NODE_ACCENT_BAR = 'bg-violet-500'
 const NODE_ICON_CLS = 'rounded-xl text-violet-400 bg-violet-500/15 border border-violet-500/30'
 
