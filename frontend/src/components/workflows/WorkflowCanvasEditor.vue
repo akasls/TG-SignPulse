@@ -850,8 +850,9 @@ const rebuildOrderAndLayout = (list: WorkflowStep[]) => {
   edges.value = buildLinearEdges(nodes.value)
 }
 
-const initCanvas = async () => {
+const refreshCanvasAccounts = async () => {
   const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
   try {
     const res = await listAccounts(token)
     const list = res.accounts || []
@@ -864,6 +865,10 @@ const initCanvas = async () => {
     }
     accountTags.value = Array.from(tagSet).sort()
   } catch {}
+}
+
+const initCanvas = async () => {
+  await refreshCanvasAccounts()
 
   if (props.workflow) {
     name.value = props.workflow.name || ''
@@ -1091,6 +1096,7 @@ onMounted(() => {
   window.addEventListener('keydown', handleEditorKeydown)
   window.addEventListener('beforeunload', handleBeforeUnload)
   window.addEventListener('resize', handleViewportResize)
+  window.addEventListener('tg-accounts-updated', refreshCanvasAccounts)
 })
 
 onUnmounted(() => {
@@ -1099,6 +1105,7 @@ onUnmounted(() => {
   window.removeEventListener('keydown', handleEditorKeydown)
   window.removeEventListener('beforeunload', handleBeforeUnload)
   window.removeEventListener('resize', handleViewportResize)
+  window.removeEventListener('tg-accounts-updated', refreshCanvasAccounts)
 })
 
 watch(
@@ -1690,7 +1697,9 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
     <!-- ==================== SCHEME A: TOP FLOATING GLASS TOOLBAR ==================== -->
     <div class="hidden md:flex absolute top-4 left-4 right-4 z-30 flex-wrap items-center justify-between gap-3 pointer-events-none">
       <!-- Top-Left Floating Task Info Capsule -->
-      <div class="pointer-events-auto flex items-center gap-2.5 tg-glass rounded-2xl px-3.5 py-2 max-w-[min(62vw,680px)]">
+      <div class="pointer-events-auto flex items-center gap-2 tg-glass rounded-2xl px-2.5 py-1.5 max-w-[min(56vw,640px)]">
+        <slot name="brand"></slot>
+
         <slot name="switcher">
           <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] shrink-0"></span>
         </slot>
@@ -1698,7 +1707,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         <input
           v-model="name"
           :placeholder="t('workflows.namePlaceholder')"
-          class="w-[148px] sm:w-[190px] xl:w-[220px] h-7 px-2 rounded-lg text-sm font-semibold bg-transparent border border-transparent hover:border-[var(--tg-border)] focus:border-violet-500 focus:bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none transition-colors truncate"
+          class="w-[132px] lg:w-[172px] xl:w-[210px] h-7 px-2 rounded-lg text-sm font-semibold bg-transparent border border-transparent hover:border-[var(--tg-border)] focus:border-violet-500 focus:bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none transition-colors truncate"
         />
 
         <div class="h-4 w-px bg-[var(--tg-border)] shrink-0"></div>
@@ -1709,7 +1718,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           class="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 border border-emerald-500/20 font-mono shrink-0 hover:border-emerald-400/50 transition-colors"
           :title="locale === 'zh' ? '点击配置执行账号与目标' : 'Configure accounts & targets'"
         >
-          <span class="truncate max-w-[110px]">{{ triggerAccountSummary }}</span>
+          <span class="truncate max-w-[96px]">{{ triggerAccountSummary }}</span>
         </button>
 
         <button
@@ -1719,68 +1728,72 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           :title="locale === 'zh' ? '点击配置触发时间' : 'Configure trigger schedule'"
         >
           <component :is="triggerIcon" class="w-3 h-3 shrink-0" />
-          <span class="truncate max-w-[130px]">{{ triggerScheduleLabel }}</span>
+          <span class="truncate max-w-[120px]">{{ triggerScheduleLabel }}</span>
         </button>
       </div>
 
-      <!-- Top-Right Floating Actions Capsule: AI 生成 / 调试 / 保存 -->
-      <div class="pointer-events-auto flex items-center gap-1.5 tg-glass rounded-2xl p-1.5">
-        <div v-if="undoStack.length > 0 || redoStack.length > 0" class="flex items-center gap-1 pr-1 border-r border-[var(--tg-border)]">
+      <!-- Top-Right Floating Controls: Task Actions + Workspace Overlays (Accounts / Settings / Theme) -->
+      <div class="pointer-events-auto flex items-center gap-2 shrink-0">
+        <div class="flex items-center gap-1.5 tg-glass rounded-2xl p-1.5">
+          <div v-if="undoStack.length > 0 || redoStack.length > 0" class="flex items-center gap-1 pr-1 border-r border-[var(--tg-border)]">
+            <button
+              type="button"
+              @click="handleUndo"
+              :disabled="undoStack.length === 0"
+              class="inline-flex items-center justify-center w-8 h-8 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-30"
+              :title="locale === 'zh' ? '撤销 (Ctrl+Z)' : 'Undo (Ctrl+Z)'"
+              :aria-label="locale === 'zh' ? '撤销' : 'Undo'"
+            >
+              <Undo2 class="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              @click="handleRedo"
+              :disabled="redoStack.length === 0"
+              class="inline-flex items-center justify-center w-8 h-8 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-30"
+              :title="locale === 'zh' ? '重做 (Ctrl+Y)' : 'Redo (Ctrl+Y)'"
+              :aria-label="locale === 'zh' ? '重做' : 'Redo'"
+            >
+              <Redo2 class="w-3.5 h-3.5" />
+            </button>
+          </div>
+
           <button
             type="button"
-            @click="handleUndo"
-            :disabled="undoStack.length === 0"
-            class="inline-flex items-center justify-center w-8 h-8 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-30"
-            :title="locale === 'zh' ? '撤销 (Ctrl+Z)' : 'Undo (Ctrl+Z)'"
-            :aria-label="locale === 'zh' ? '撤销' : 'Undo'"
+            @click="showAiModal = true"
+            class="inline-flex items-center gap-1.5 h-8 px-2.5 lg:px-3 rounded-xl text-xs font-medium bg-violet-500/12 text-violet-600 dark:text-violet-300 border border-violet-500/25 hover:bg-violet-500/20 hover:border-violet-400/50 transition-colors"
+            :title="locale === 'zh' ? '用自然语言让 AI 自动生成任务流' : 'Generate workflow with AI'"
           >
-            <Undo2 class="w-3.5 h-3.5" />
+            <Sparkles class="w-3.5 h-3.5" />
+            <span class="hidden lg:inline">{{ locale === 'zh' ? 'AI 生成' : 'AI' }}</span>
           </button>
+
           <button
             type="button"
-            @click="handleRedo"
-            :disabled="redoStack.length === 0"
-            class="inline-flex items-center justify-center w-8 h-8 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-30"
-            :title="locale === 'zh' ? '重做 (Ctrl+Y)' : 'Redo (Ctrl+Y)'"
-            :aria-label="locale === 'zh' ? '重做' : 'Redo'"
+            @click="submit(true)"
+            :disabled="saving"
+            class="inline-flex items-center gap-1.5 h-8 px-3 lg:px-3.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50"
+            :title="locale === 'zh' ? '保存并立即试运行调试，查看实时执行日志' : 'Save & debug run'"
           >
-            <Redo2 class="w-3.5 h-3.5" />
+            <Play class="w-3.5 h-3.5 fill-current" />
+            <span>{{ locale === 'zh' ? '调试' : 'Debug' }}</span>
+          </button>
+
+          <button
+            type="button"
+            @click="submit(false)"
+            :disabled="saving"
+            class="relative inline-flex items-center gap-1.5 h-8 px-3 lg:px-3.5 rounded-xl text-xs font-medium bg-[var(--tg-subtle)] dark:bg-white/[0.06] hover:bg-slate-200/80 dark:hover:bg-white/[0.12] text-[var(--tg-text)] border transition-colors disabled:opacity-50"
+            :class="isDirty ? 'border-amber-400/60 dark:border-amber-400/50' : 'border-[var(--tg-border)]'"
+            :title="isDirty ? (locale === 'zh' ? '有未保存的更改 (Ctrl+S)' : 'Unsaved changes (Ctrl+S)') : (locale === 'zh' ? '保存 (Ctrl+S)' : 'Save (Ctrl+S)')"
+          >
+            <Save class="w-3.5 h-3.5" />
+            <span>{{ saving ? t('workflows.saving') : t('common.save') }}</span>
+            <span v-if="isDirty && !saving" class="w-1.5 h-1.5 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.9)]"></span>
           </button>
         </div>
 
-        <button
-          type="button"
-          @click="showAiModal = true"
-          class="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-xs font-medium bg-violet-500/12 text-violet-600 dark:text-violet-300 border border-violet-500/25 hover:bg-violet-500/20 hover:border-violet-400/50 transition-colors"
-          :title="locale === 'zh' ? '用自然语言让 AI 自动生成任务流' : 'Generate workflow with AI'"
-        >
-          <Sparkles class="w-3.5 h-3.5" />
-          <span>{{ locale === 'zh' ? 'AI 生成' : 'AI' }}</span>
-        </button>
-
-        <button
-          type="button"
-          @click="submit(true)"
-          :disabled="saving"
-          class="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50"
-          :title="locale === 'zh' ? '保存并立即试运行调试，查看实时执行日志' : 'Save & debug run'"
-        >
-          <Play class="w-3.5 h-3.5 fill-current" />
-          <span>{{ locale === 'zh' ? '调试' : 'Debug' }}</span>
-        </button>
-
-        <button
-          type="button"
-          @click="submit(false)"
-          :disabled="saving"
-          class="relative inline-flex items-center gap-1.5 h-8 px-3.5 rounded-xl text-xs font-medium bg-[var(--tg-subtle)] dark:bg-white/[0.06] hover:bg-slate-200/80 dark:hover:bg-white/[0.12] text-[var(--tg-text)] border transition-colors disabled:opacity-50"
-          :class="isDirty ? 'border-amber-400/60 dark:border-amber-400/50' : 'border-[var(--tg-border)]'"
-          :title="isDirty ? (locale === 'zh' ? '有未保存的更改 (Ctrl+S)' : 'Unsaved changes (Ctrl+S)') : (locale === 'zh' ? '保存 (Ctrl+S)' : 'Save (Ctrl+S)')"
-        >
-          <Save class="w-3.5 h-3.5" />
-          <span>{{ saving ? t('workflows.saving') : t('common.save') }}</span>
-          <span v-if="isDirty && !saving" class="w-1.5 h-1.5 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.9)]"></span>
-        </button>
+        <slot name="workspace-actions"></slot>
       </div>
     </div>
 

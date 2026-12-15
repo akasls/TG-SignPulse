@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
-import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
+import { ref, computed, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
   ChevronDown,
   Plus,
@@ -11,6 +11,11 @@ import {
   Terminal,
   Square,
   Maximize2,
+  Users,
+  Settings,
+  Sun,
+  Moon,
+  Send,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -26,6 +31,7 @@ import {
   type WorkflowRunStatus,
 } from '../lib/api'
 import { useI18n } from '../composables/useI18n'
+import { useTheme } from '../composables/useTheme'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 import { cleanTargetDisplay, collectWorkflowTargets } from '../composables/useWorkflowMeta'
@@ -42,9 +48,25 @@ const WorkflowLogsModal = defineAsyncComponent({
   delay: 150,
 })
 
+const props = withDefaults(
+  defineProps<{
+    expiredAccountsCount?: number
+    activeOverlay?: 'accounts' | 'settings' | 'logs' | null
+  }>(),
+  {
+    expiredAccountsCount: 0,
+    activeOverlay: null,
+  }
+)
+
+const emit = defineEmits<{
+  (e: 'open-overlay', panel: 'accounts' | 'settings' | 'logs'): void
+}>()
+
 const route = useRoute()
 const router = useRouter()
 const { locale } = useI18n()
+const { isDark, toggleTheme } = useTheme()
 const toast = useToast()
 const { ask } = useConfirm()
 
@@ -67,7 +89,7 @@ const confirmDiscardIfDirty = async (): Promise<boolean> => {
     title: locale.value === 'zh' ? '放弃未保存的更改？' : 'Discard unsaved changes?',
     message:
       locale.value === 'zh'
-        ? '当前工作流还有未保存的修改，切换或离开后这些改动将会丢失。'
+        ? '当前工作流还有未保存的修改，切换或新建后这些改动将会丢失。'
         : 'You have unsaved workflow changes. Continuing will discard them.',
     confirmText: locale.value === 'zh' ? '放弃并继续' : 'Discard',
     cancelText: locale.value === 'zh' ? '留在此页' : 'Stay',
@@ -75,9 +97,28 @@ const confirmDiscardIfDirty = async (): Promise<boolean> => {
   })
 }
 
-onBeforeRouteLeave(async () => {
-  return await confirmDiscardIfDirty()
-})
+watch(
+  () => route.query.wf,
+  (wfId) => {
+    if (typeof wfId === 'string' && wfId) {
+      const target = workflows.value.find((w) => w.id === wfId)
+      if (target) {
+        selectWorkflow(target)
+      }
+      router.replace({ path: '/tasks', query: { ...route.query, wf: undefined } })
+    }
+  }
+)
+
+watch(
+  () => route.query.action,
+  (act) => {
+    if (act === 'ai') {
+      startNewCanvasTask(true)
+      router.replace({ path: '/tasks', query: { ...route.query, action: undefined } })
+    }
+  }
+)
 
 // Bottom-Left Floating Live Log Drawer (Demo Scheme A)
 const logDrawerOpen = ref(false)
@@ -432,6 +473,67 @@ onUnmounted(() => {
       @saved="handleCanvasSaved"
       @dirty-change="canvasDirty = $event"
     >
+      <!-- Top-Left Brand Mark (Desktop, sidebar-free studio identity) -->
+      <template #brand>
+        <div
+          class="w-7 h-7 rounded-xl bg-gradient-to-br from-violet-500 to-cyan-400 text-white flex items-center justify-center shrink-0 shadow-md shadow-violet-500/25 select-none"
+          title="TG-SignPulse"
+        >
+          <Send class="w-3.5 h-3.5 -translate-x-[0.5px] translate-y-[0.5px]" :stroke-width="2.2" />
+        </div>
+      </template>
+
+      <!-- Top-Right Workspace Floating Capsule: Accounts / Settings / Theme -->
+      <template #workspace-actions>
+        <div class="flex items-center gap-1 tg-glass rounded-2xl p-1.5">
+          <button
+            type="button"
+            @click="emit('open-overlay', 'accounts')"
+            class="relative inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium border transition-colors"
+            :class="
+              props.activeOverlay === 'accounts'
+                ? 'bg-violet-500/15 text-violet-500 dark:text-violet-300 border-violet-500/35'
+                : 'border-transparent text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] dark:hover:bg-white/[0.08]'
+            "
+            :title="locale === 'zh' ? 'Telegram 账号管理' : 'Telegram Accounts'"
+          >
+            <Users class="w-3.5 h-3.5 shrink-0" />
+            <span class="hidden lg:inline">{{ locale === 'zh' ? '账号' : 'Accounts' }}</span>
+            <span
+              v-if="props.expiredAccountsCount > 0"
+              class="min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-mono font-bold bg-rose-500 text-white flex items-center justify-center"
+            >
+              {{ props.expiredAccountsCount > 9 ? '9+' : props.expiredAccountsCount }}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            @click="emit('open-overlay', 'settings')"
+            class="inline-flex items-center justify-center w-8 h-8 rounded-xl border transition-colors"
+            :class="
+              props.activeOverlay === 'settings'
+                ? 'bg-violet-500/15 text-violet-500 dark:text-violet-300 border-violet-500/35'
+                : 'border-transparent text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] dark:hover:bg-white/[0.08]'
+            "
+            :title="locale === 'zh' ? '系统设置' : 'Settings'"
+            :aria-label="locale === 'zh' ? '系统设置' : 'Settings'"
+          >
+            <Settings class="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            @click="toggleTheme"
+            class="inline-flex items-center justify-center w-8 h-8 rounded-xl text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] dark:hover:bg-white/[0.08] transition-colors"
+            :title="isDark ? (locale === 'zh' ? '切换浅色模式' : 'Light Mode') : (locale === 'zh' ? '切换暗黑模式' : 'Dark Mode')"
+            :aria-label="locale === 'zh' ? '切换明暗主题' : 'Toggle Theme'"
+          >
+            <Sun v-if="isDark" class="w-3.5 h-3.5" />
+            <Moon v-else class="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </template>
       <!-- Top-Left Slot: Glowing Status Dot + Floating Workflow Switcher Popover -->
       <template #switcher>
         <div class="relative flex items-center" @click.stop>
@@ -647,10 +749,10 @@ onUnmounted(() => {
       </template>
     </WorkflowCanvasEditor>
 
-    <!-- Mobile Floating Log Drawer (< md, Task-Scoped) -->
+    <!-- Mobile Floating Log Drawer (< md, Task-Scoped, sidebar/bottom-nav free) -->
     <div
       v-if="logDrawerOpen && (hasActiveSavedWorkflow || isDebugging)"
-      class="md:hidden fixed inset-x-3 bottom-16 z-40 tg-glass rounded-2xl overflow-hidden"
+      class="md:hidden fixed inset-x-3 bottom-3 z-40 tg-glass rounded-2xl overflow-hidden"
     >
       <div class="px-3.5 py-2 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-slate-50/70 dark:bg-white/[0.02]">
         <div class="flex items-center gap-2 text-xs font-medium text-[var(--tg-text)] min-w-0">

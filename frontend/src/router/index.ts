@@ -1,5 +1,12 @@
+import { defineComponent } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import Layout from '../views/Layout.vue'
+
+// Overlay routes render on top of the always-mounted full-bleed Canvas inside Layout.vue
+const CanvasOverlayRouteStub = defineComponent({
+  name: 'CanvasOverlayRouteStub',
+  render: () => null,
+})
 
 const router = createRouter({
   history: createWebHistory(),
@@ -10,25 +17,25 @@ const router = createRouter({
       redirect: '/tasks',
       children: [
         { path: 'dashboard', redirect: '/tasks' },
-        { path: 'accounts', name: 'accounts', component: () => import('../views/Accounts.vue') },
-        { path: 'tasks', name: 'tasks', component: () => import('../views/Tasks.vue') },
+        { path: 'tasks', name: 'tasks', component: CanvasOverlayRouteStub },
+        { path: 'accounts', name: 'accounts', component: CanvasOverlayRouteStub },
+        { path: 'logs', name: 'logs', component: CanvasOverlayRouteStub },
+        { path: 'settings', name: 'settings', component: CanvasOverlayRouteStub },
         { path: 'chat', redirect: '/tasks' },
         { path: 'workflows', redirect: '/tasks' },
-        { path: 'logs', name: 'logs', component: () => import('../views/Logs.vue') },
-        { path: 'settings', name: 'settings', component: () => import('../views/Settings.vue') }
-      ]
+      ],
     },
     {
       path: '/login',
       name: 'login',
-      component: () => import('../views/Login.vue')
+      component: () => import('../views/Login.vue'),
     },
     {
       path: '/:pathMatch(.*)*',
       name: 'not-found',
-      component: () => import('../views/NotFound.vue')
-    }
-  ]
+      component: () => import('../views/NotFound.vue'),
+    },
+  ],
 })
 
 router.beforeEach((to) => {
