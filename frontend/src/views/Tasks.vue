@@ -13,9 +13,6 @@ import {
   Maximize2,
   Users,
   Settings,
-  Sun,
-  Moon,
-  Send,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -31,7 +28,6 @@ import {
   type WorkflowRunStatus,
 } from '../lib/api'
 import { useI18n } from '../composables/useI18n'
-import { useTheme } from '../composables/useTheme'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 import { cleanTargetDisplay, collectWorkflowTargets } from '../composables/useWorkflowMeta'
@@ -66,7 +62,6 @@ const emit = defineEmits<{
 const route = useRoute()
 const router = useRouter()
 const { locale } = useI18n()
-const { isDark, toggleTheme } = useTheme()
 const toast = useToast()
 const { ask } = useConfirm()
 
@@ -473,17 +468,7 @@ onUnmounted(() => {
       @saved="handleCanvasSaved"
       @dirty-change="canvasDirty = $event"
     >
-      <!-- Top-Left Brand Mark (h-7 w-7 = 28px, exact match with all inner bar items) -->
-      <template #brand>
-        <div
-          class="w-7 h-7 rounded-lg bg-gradient-to-br from-violet-500 to-cyan-400 text-white flex items-center justify-center shrink-0 shadow-sm shadow-violet-500/25 select-none"
-          title="TG-SignPulse"
-        >
-          <Send class="w-3.5 h-3.5 -translate-x-[0.5px] translate-y-[0.5px]" :stroke-width="2.2" />
-        </div>
-      </template>
-
-      <!-- Top-Right Workspace 3 Icon-Only Buttons (inline inside unified h-9 top-right capsule) -->
+      <!-- Top-Right Workspace 2 Icon-Only Buttons (Accounts / Settings, dark-only) -->
       <template #workspace-actions>
         <div class="flex items-center gap-0.5">
           <button
@@ -492,8 +477,8 @@ onUnmounted(() => {
             class="relative inline-flex items-center justify-center w-7 h-7 rounded-lg border transition-colors"
             :class="
               props.activeOverlay === 'accounts'
-                ? 'bg-violet-500/15 text-violet-500 dark:text-violet-300 border-violet-500/35'
-                : 'border-transparent text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] dark:hover:bg-white/[0.08]'
+                ? 'bg-violet-500/15 text-violet-300 border-violet-500/35'
+                : 'border-transparent text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-white/[0.08]'
             "
             :title="locale === 'zh' ? 'Telegram 账号管理' : 'Telegram Accounts'"
             :aria-label="locale === 'zh' ? 'Telegram 账号管理' : 'Telegram Accounts'"
@@ -513,24 +498,43 @@ onUnmounted(() => {
             class="inline-flex items-center justify-center w-7 h-7 rounded-lg border transition-colors"
             :class="
               props.activeOverlay === 'settings'
-                ? 'bg-violet-500/15 text-violet-500 dark:text-violet-300 border-violet-500/35'
-                : 'border-transparent text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] dark:hover:bg-white/[0.08]'
+                ? 'bg-violet-500/15 text-violet-300 border-violet-500/35'
+                : 'border-transparent text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-white/[0.08]'
             "
             :title="locale === 'zh' ? '系统设置' : 'Settings'"
             :aria-label="locale === 'zh' ? '系统设置' : 'Settings'"
           >
             <Settings class="w-3.5 h-3.5" />
           </button>
+        </div>
+      </template>
 
+      <!-- Mobile Toolbar Workspace Buttons (Accounts / Settings, zero separate mobile top bar) -->
+      <template #mobile-workspace>
+        <div class="flex items-center gap-1 pl-1 border-l border-[var(--tg-border)]">
           <button
             type="button"
-            @click="toggleTheme"
-            class="inline-flex items-center justify-center w-7 h-7 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] dark:hover:bg-white/[0.08] transition-colors"
-            :title="isDark ? (locale === 'zh' ? '切换浅色模式' : 'Light Mode') : (locale === 'zh' ? '切换暗黑模式' : 'Dark Mode')"
-            :aria-label="locale === 'zh' ? '切换明暗主题' : 'Toggle Theme'"
+            @click="emit('open-overlay', 'accounts')"
+            class="relative inline-flex items-center justify-center w-7 h-7 rounded-lg border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
+            :title="locale === 'zh' ? 'Telegram 账号管理' : 'Telegram Accounts'"
+            :aria-label="locale === 'zh' ? 'Telegram 账号管理' : 'Telegram Accounts'"
           >
-            <Sun v-if="isDark" class="w-3.5 h-3.5" />
-            <Moon v-else class="w-3.5 h-3.5" />
+            <Users class="w-3.5 h-3.5" />
+            <span
+              v-if="props.expiredAccountsCount > 0"
+              class="absolute -top-0.5 -right-0.5 min-w-[13px] h-[13px] px-0.5 rounded-full text-[8px] font-mono font-bold bg-rose-500 text-white flex items-center justify-center"
+            >
+              {{ props.expiredAccountsCount > 9 ? '9+' : props.expiredAccountsCount }}
+            </span>
+          </button>
+          <button
+            type="button"
+            @click="emit('open-overlay', 'settings')"
+            class="inline-flex items-center justify-center w-7 h-7 rounded-lg border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
+            :title="locale === 'zh' ? '系统设置' : 'Settings'"
+            :aria-label="locale === 'zh' ? '系统设置' : 'Settings'"
+          >
+            <Settings class="w-3.5 h-3.5" />
           </button>
         </div>
       </template>
@@ -653,12 +657,12 @@ onUnmounted(() => {
           v-if="hasActiveSavedWorkflow || isDebugging"
           type="button"
           @click="logDrawerOpen = !logDrawerOpen; if (logDrawerOpen && selectedId) loadWorkflowDrawerLogs(selectedId)"
-          class="relative h-8 w-8 rounded-lg border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-cyan-500 dark:text-cyan-400 flex items-center justify-center"
+          class="relative h-7 w-7 rounded-lg border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-cyan-400 flex items-center justify-center"
           :class="logDrawerOpen ? 'border-cyan-400/50 bg-cyan-500/10' : ''"
           :aria-label="locale === 'zh' ? '任务日志' : 'Task Logs'"
         >
           <Terminal class="w-3.5 h-3.5" />
-          <span class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full" :class="activeLogDotClass"></span>
+          <span class="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full" :class="activeLogDotClass"></span>
         </button>
       </template>
 

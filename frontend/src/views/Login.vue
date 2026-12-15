@@ -1,17 +1,15 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Github, Globe, Moon, Sun, ShieldCheck } from 'lucide-vue-next'
+import { Github, Globe, ShieldCheck } from 'lucide-vue-next'
 import { login } from '../lib/api'
 import { useAuthStore } from '../stores/auth'
 import { useI18n } from '../composables/useI18n'
-import { useTheme } from '../composables/useTheme'
 import BrandLogo from '../components/BrandLogo.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
 const { locale, toggleLanguage, t } = useI18n()
-const { isDark, toggleTheme } = useTheme()
 
 const username = ref('')
 const password = ref('')
@@ -138,10 +136,6 @@ const openGithub = () => {
         </button>
         <button type="button" @click="toggleLanguage" class="w-8 h-8 rounded-xl flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors" :title="locale === 'zh' ? 'English' : '中文'">
           <Globe class="w-4 h-4" />
-        </button>
-        <button type="button" @click="toggleTheme" class="w-8 h-8 rounded-xl flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors" :title="isDark ? t('common.lightMode') : t('common.darkMode')">
-          <Moon v-if="!isDark" class="w-4 h-4" />
-          <Sun v-else class="w-4 h-4" />
         </button>
       </div>
     </div>

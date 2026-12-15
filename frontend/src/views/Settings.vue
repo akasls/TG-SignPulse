@@ -31,7 +31,7 @@ import {
   type ConfigSnapshotItem,
   type StorageStatsResponse,
 } from '../lib/api'
-import { History, RotateCcw, Trash2, Archive, HardDrive, Sparkles, ShieldCheck, LogOut, SlidersHorizontal, Bell, KeyRound } from 'lucide-vue-next'
+import { History, RotateCcw, Trash2, Archive, HardDrive, Sparkles, ShieldCheck, LogOut } from 'lucide-vue-next'
 import CustomSelect from '../components/CustomSelect.vue'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
@@ -41,17 +41,6 @@ const { t, locale } = useI18n()
 const router = useRouter()
 const toast = useToast()
 const { ask } = useConfirm()
-
-// Clean adaptive tabbed navigation for Settings (eliminates wall-of-cards overload)
-type SettingsSection = 'account' | 'general' | 'notify' | 'api' | 'data'
-const activeSection = ref<SettingsSection>('account')
-const settingsNav = [
-  { id: 'account' as const, icon: ShieldCheck, zh: '账号与安全', en: 'Account & Security' },
-  { id: 'general' as const, icon: SlidersHorizontal, zh: '常规与网络', en: 'General & Network' },
-  { id: 'notify' as const, icon: Bell, zh: '通知推送', en: 'Notifications' },
-  { id: 'api' as const, icon: KeyRound, zh: 'AI 与 TG API', en: 'AI & TG API' },
-  { id: 'data' as const, icon: HardDrive, zh: '备份与存储', en: 'Backup & Storage' },
-]
 
 // ===== Merged Personal Account & Security (formerly UserProfileModal) =====
 const profileTab = ref<'username' | 'password' | 'totp'>('username')
@@ -638,31 +627,9 @@ const handleImport = async (e: Event) => {
 </script>
 
 <template>
-  <div class="max-w-5xl mx-auto pb-4">
-    <div class="flex flex-col md:flex-row gap-5 items-start">
-      <!-- Adaptive Settings Nav: Horizontal Pills (< md) / Sticky Left Menu (>= md) -->
-      <nav class="w-full md:w-[180px] shrink-0 flex md:flex-col gap-1 overflow-x-auto no-scrollbar pb-1 md:pb-0 md:sticky md:top-0">
-        <button
-          v-for="item in settingsNav"
-          :key="item.id"
-          type="button"
-          @click="activeSection = item.id"
-          class="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium whitespace-nowrap transition-colors shrink-0 md:w-full text-left"
-          :class="
-            activeSection === item.id
-              ? 'bg-violet-500/15 text-violet-600 dark:text-violet-300 border border-violet-500/30 font-semibold'
-              : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]/60 border border-transparent'
-          "
-        >
-          <component :is="item.icon" class="w-4 h-4 shrink-0" />
-          <span>{{ locale === 'zh' ? item.zh : item.en }}</span>
-        </button>
-      </nav>
-
-      <!-- Focused Single-Category Content Column -->
-      <div class="flex-1 min-w-0 w-full space-y-5">
-        <!-- 账号与安全（原个人中心合并至此） -->
-        <section v-if="activeSection === 'account'" class="rounded-2xl tg-panel p-5">
+  <div class="max-w-4xl mx-auto pb-4 space-y-5">
+        <!-- 账号与安全 -->
+        <section class="rounded-2xl tg-panel p-5">
       <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2">
           <ShieldCheck class="w-4 h-4 text-violet-600 dark:text-violet-400" />
@@ -798,7 +765,7 @@ const handleImport = async (e: Event) => {
     </section>
 
     <!-- 常规与网络 -->
-    <section v-else-if="activeSection === 'general'" class="rounded-2xl tg-panel p-5 sm:p-6">
+    <section class="rounded-2xl tg-panel p-5 sm:p-6">
           <div class="mb-5 border-b border-[var(--tg-border)] pb-3 flex items-center justify-between">
             <div>
               <h2 class="text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.general') }}</h2>
@@ -840,7 +807,7 @@ const handleImport = async (e: Event) => {
         </section>
 
         <!-- AI 与 Telegram API -->
-        <div v-else-if="activeSection === 'api'" class="space-y-6">
+        <div class="space-y-5">
         <!-- Telegram API -->
         <section class="rounded-2xl tg-panel p-5 sm:p-6 flex-1 flex flex-col">
           <div class="mb-5 border-b border-[var(--tg-border)] pb-3 flex items-center justify-between">
@@ -898,7 +865,7 @@ const handleImport = async (e: Event) => {
         </div>
 
         <!-- 系统推送通知（Telegram Bot / Bark / Webhook） -->
-        <section v-else-if="activeSection === 'notify'" class="rounded-2xl tg-panel p-5 sm:p-6 flex-1">
+        <section class="rounded-2xl tg-panel p-5 sm:p-6 flex-1">
           <div class="mb-5 border-b border-[var(--tg-border)] pb-3 flex items-center justify-between gap-2">
             <div>
               <h2 class="text-sm font-semibold text-[var(--tg-text)]">{{ locale === 'zh' ? '通知推送中心' : 'Push Notification Center' }}</h2>
@@ -1154,7 +1121,7 @@ const handleImport = async (e: Event) => {
           </div>
         </section>
       <!-- 数据管理与本地配置快照 -->
-      <section v-else-if="activeSection === 'data'" class="rounded-2xl tg-panel p-5 sm:p-6 space-y-6">
+      <section class="rounded-2xl tg-panel p-5 sm:p-6 space-y-6">
         <div class="p-3 rounded-xl bg-emerald-500/8 border border-emerald-500/20 flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-300">
           <ShieldCheck class="w-4 h-4 shrink-0" />
           <span>{{ locale === 'zh' ? '安全保护：导出的配置 JSON 已自动脱敏，不包含账号 Session 凭据、API 密钥或代理密码。' : 'Security: Exported config JSON is scrubbed and never includes account sessions, API keys, or proxy passwords.' }}</span>
@@ -1341,7 +1308,5 @@ const handleImport = async (e: Event) => {
           </div>
         </div>
       </section>
-      </div>
-    </div>
   </div>
 </template>

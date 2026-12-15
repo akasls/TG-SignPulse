@@ -9,8 +9,6 @@ import {
   Terminal,
   Settings,
   Sparkles,
-  Moon,
-  Sun,
   Globe,
   Trash2,
   CornerDownLeft,
@@ -24,7 +22,6 @@ import {
   releaseRuntimeResources,
   type WorkflowItem,
 } from '../lib/api'
-import { useTheme } from '../composables/useTheme'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
 
@@ -39,7 +36,6 @@ const emit = defineEmits<{
 }>()
 
 const router = useRouter()
-const { isDark, toggleTheme } = useTheme()
 const { locale, toggleLanguage } = useI18n()
 const toast = useToast()
 
@@ -108,16 +104,6 @@ const allItems = computed<PaletteItem[]>(() => {
       run: () => {
         emit('open-shortcuts')
       },
-    },
-    {
-      id: 'act_theme',
-      group: actGroup,
-      title: isDark.value
-        ? zh ? '切换为浅色主题' : 'Switch to Light Theme'
-        : zh ? '切换为深色主题' : 'Switch to Dark Theme',
-      subtitle: zh ? 'Telegram 原生浅色 / 深色视觉切换' : 'Toggle Telegram light/dark mode',
-      icon: isDark.value ? Sun : Moon,
-      run: () => toggleTheme(),
     },
     {
       id: 'act_lang',

@@ -1683,8 +1683,6 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
     <div class="hidden md:flex absolute top-3.5 left-3.5 right-3.5 z-30 items-center justify-between gap-2.5 pointer-events-none">
       <!-- Top-Left Unified Glass Capsule (h-9 = 36px, p-1 = 4px, all children h-7 = 28px) -->
       <div class="pointer-events-auto h-9 p-1 flex items-center gap-1 tg-glass rounded-xl max-w-[min(56vw,580px)]">
-        <slot name="brand"></slot>
-
         <slot name="switcher">
           <span class="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] shrink-0"></span>
         </slot>
@@ -1782,22 +1780,22 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
       </div>
     </div>
 
-    <!-- Compact Mobile Toolbar (< md) -->
-    <div class="md:hidden flex items-center justify-between gap-2 px-3 py-2 border-b border-[var(--tg-border)] bg-[var(--tg-surface)] shrink-0 z-30">
-      <div class="flex items-center gap-1.5 min-w-0 flex-1">
+    <!-- Single-Row Mobile Toolbar (< md · No separate top header) -->
+    <div class="md:hidden flex items-center justify-between gap-1.5 px-2.5 py-2 border-b border-[var(--tg-border)] bg-[var(--tg-surface)] shrink-0 z-30">
+      <div class="flex items-center gap-1 min-w-0 flex-1">
         <slot name="switcher"></slot>
         <input
           v-model="name"
           :placeholder="t('workflows.namePlaceholder')"
-          class="min-w-0 flex-1 h-8 px-2 rounded-lg text-xs font-semibold bg-transparent border border-transparent focus:border-violet-500 text-[var(--tg-text)] outline-none"
+          class="min-w-0 flex-1 h-7 px-1.5 rounded-lg text-xs font-semibold bg-transparent border border-transparent focus:border-violet-500 text-[var(--tg-text)] outline-none"
         />
       </div>
       <div class="flex items-center gap-1 shrink-0">
         <slot name="mobile-log"></slot>
-        <button type="button" @click="showAiModal = true" class="h-8 w-8 rounded-lg bg-violet-500/12 text-violet-500 dark:text-violet-300 border border-violet-500/25 flex items-center justify-center" :aria-label="locale === 'zh' ? 'AI 生成' : 'AI'">
+        <button type="button" @click="showAiModal = true" class="h-7 w-7 rounded-lg bg-violet-500/12 text-violet-300 border border-violet-500/25 flex items-center justify-center" :aria-label="locale === 'zh' ? 'AI 生成' : 'AI'">
           <Sparkles class="w-3.5 h-3.5" />
         </button>
-        <button type="button" @click="submit(true)" :disabled="saving" class="h-8 px-2.5 rounded-lg text-xs font-medium tg-accent-btn inline-flex items-center gap-1">
+        <button type="button" @click="submit(true)" :disabled="saving" class="h-7 px-2 rounded-lg text-[11px] font-medium tg-accent-btn !shadow-none inline-flex items-center gap-1">
           <Play class="w-3 h-3 fill-current" />
           <span>{{ locale === 'zh' ? '调试' : 'Debug' }}</span>
         </button>
@@ -1805,12 +1803,13 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           type="button"
           @click="submit(false)"
           :disabled="saving"
-          class="relative h-8 px-2.5 rounded-lg text-xs font-medium border bg-[var(--tg-subtle)] text-[var(--tg-text)] inline-flex items-center gap-1"
+          class="relative h-7 px-2 rounded-lg text-[11px] font-medium border bg-[var(--tg-subtle)] text-[var(--tg-text)] inline-flex items-center gap-1"
           :class="isDirty ? 'border-amber-400/60' : 'border-[var(--tg-border)]'"
         >
           <span>{{ t('common.save') }}</span>
           <span v-if="isDirty && !saving" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
         </button>
+        <slot name="mobile-workspace"></slot>
       </div>
     </div>
 

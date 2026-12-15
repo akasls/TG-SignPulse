@@ -1,68 +1,16 @@
 import { ref } from 'vue'
 
-// Default to Scheme A signature dark canvas unless user explicitly selected light
-const initDark = localStorage.theme !== 'light'
-const isDark = ref(initDark)
-
-if (initDark) {
-  document.documentElement.classList.add('dark')
-} else {
-  document.documentElement.classList.remove('dark')
-}
+// Permanently enforce dark mode across the entire application
+const isDark = ref(true)
+document.documentElement.classList.add('dark')
+try {
+  localStorage.removeItem('theme')
+} catch {}
 
 export const useTheme = () => {
-  const toggleTheme = (event?: MouseEvent) => {
-    const isAppearanceTransition = typeof document.startViewTransition === 'function' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
-
-    if (!isAppearanceTransition || !event) {
-      isDark.value = !isDark.value
-      updateDOM()
-      return
-    }
-
-    const x = event.clientX
-    const y = event.clientY
-    const endRadius = Math.hypot(
-      Math.max(x, innerWidth - x),
-      Math.max(y, innerHeight - y)
-    )
-
-    const transition = document.startViewTransition(() => {
-      isDark.value = !isDark.value
-      updateDOM()
-    })
-
-    transition.ready
-      .then(() => {
-        const clipPath = [
-          `circle(0px at ${x}px ${y}px)`,
-          `circle(${endRadius}px at ${x}px ${y}px)`
-        ]
-
-        document.documentElement.animate(
-          {
-            clipPath: clipPath
-          },
-          {
-            duration: 420,
-            easing: 'ease-in-out',
-            pseudoElement: '::view-transition-new(root)'
-          }
-        )
-      })
-      .catch(() => {})
-    transition.finished.catch(() => {})
+  const toggleTheme = () => {
+    isDark.value = true
+    document.documentElement.classList.add('dark')
   }
-
-  const updateDOM = () => {
-    if (isDark.value) {
-      document.documentElement.classList.add('dark')
-      localStorage.theme = 'dark'
-    } else {
-      document.documentElement.classList.remove('dark')
-      localStorage.theme = 'light'
-    }
-  }
-
   return { isDark, toggleTheme }
 }

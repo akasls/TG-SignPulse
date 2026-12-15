@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { FileQuestion, ArrowLeft, Github, Globe, Moon, Sun } from 'lucide-vue-next'
+import { FileQuestion, ArrowLeft, Github, Globe } from 'lucide-vue-next'
 import { useI18n } from '../composables/useI18n'
-import { useTheme } from '../composables/useTheme'
 
 const router = useRouter()
 const { locale, toggleLanguage, t } = useI18n()
-const { isDark, toggleTheme } = useTheme()
 
 const isAuthed = computed(() => {
   const token = localStorage.getItem('tg-signer-token')
@@ -59,10 +57,6 @@ const openGithub = () => {
         </button>
         <button @click="toggleLanguage" class="w-8 h-8 flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors rounded-xl" :title="locale === 'zh' ? 'English' : '中文'">
           <Globe class="w-4 h-4" />
-        </button>
-        <button @click="toggleTheme" class="w-8 h-8 flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors rounded-xl" :title="isDark ? t('common.lightMode') : t('common.darkMode')">
-          <Moon v-if="!isDark" class="w-4 h-4" />
-          <Sun v-else class="w-4 h-4" />
         </button>
       </div>
     </div>
