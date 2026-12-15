@@ -21,7 +21,6 @@ import {
   ListChecks,
   Eye,
   Loader2,
-  RefreshCw,
 } from 'lucide-vue-next'
 import MultiSelect from '../MultiSelect.vue'
 import CustomSelect from '../CustomSelect.vue'
@@ -41,7 +40,6 @@ import {
   createWorkflow,
   updateWorkflow,
   listAccounts,
-  previewMonitorRule,
   inspectWorkflowTarget,
   rotateWorkflowWebhookSecret,
   type WorkflowCategory,
@@ -173,10 +171,6 @@ const chatPicker = ref<{
   allowMe: false,
   title: '',
 })
-
-const monitorSampleText = ref('')
-const monitorTestLoading = ref(false)
-const monitorTestResult = ref<{ matched: boolean; match_info?: { keyword: string; match: string; group1: string } | null } | null>(null)
 
 const inspectLoading = ref(false)
 const inspectResult = ref<WorkflowInspectTargetResult | null>(null)
@@ -337,14 +331,6 @@ const weekdayOptions = [
   { id: 6, zh: '日', en: 'Sun' },
 ]
 
-const timeQuickPresets = [
-  { label: '00:05', mode: 'daily' as const, time: '00:05' },
-  { label: '08:00', mode: 'daily' as const, time: '08:00' },
-  { label: '08:00-09:30', mode: 'range' as const, start: '08:00', end: '09:30' },
-  { label: '12:00', mode: 'daily' as const, time: '12:00' },
-  { label: '21:00', mode: 'daily' as const, time: '21:00' },
-]
-
 const baseMonitorVarChips = [
   { labelZh: '+关键词', labelEn: '+keyword', token: '{keyword}' },
   { labelZh: '+提取值', labelEn: '+group1', token: '{group1}' },
@@ -456,41 +442,6 @@ const toggleScheduleDay = (dayId: number) => {
   isDirty.value = true
 }
 
-const applyTimePreset = (p: (typeof timeQuickPresets)[number]) => {
-  selectTriggerMode(p.mode)
-  if (p.mode === 'daily' && p.time) {
-    scheduleTime.value = p.time
-  } else if (p.mode === 'range' && p.start && p.end) {
-    rangeStart.value = p.start
-    rangeEnd.value = p.end
-  }
-  isDirty.value = true
-}
-
-const nextRunPreview = computed(() => {
-  if (!scheduleEnabled.value || (triggerMode.value !== 'daily' && triggerMode.value !== 'range')) return ''
-  const clock = triggerMode.value === 'range' ? rangeStart.value : scheduleTime.value
-  const parts = (clock || '08:00').split(':')
-  const h = Number(parts[0])
-  const m = Number(parts[1])
-  if (Number.isNaN(h) || Number.isNaN(m)) return ''
-  const now = new Date()
-  const allowed = new Set(scheduleDays.value)
-  for (let offset = 0; offset < 8; offset++) {
-    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, h, m, 0, 0)
-    if (d <= now) continue
-    // JS getDay(): 0=Sun..6=Sat -> convert to 0=Mon..6=Sun
-    const monDay = (d.getDay() + 6) % 7
-    if (allowed.size > 0 && !allowed.has(monDay)) continue
-    const mo = String(d.getMonth() + 1).padStart(2, '0')
-    const da = String(d.getDate()).padStart(2, '0')
-    const hh = String(h).padStart(2, '0')
-    const mm = String(m).padStart(2, '0')
-    return `${mo}-${da} ${hh}:${mm}`
-  }
-  return ''
-})
-
 const pushUndoSnapshot = () => {
   const snap = {
     nodes: JSON.parse(JSON.stringify(nodes.value)),
@@ -584,27 +535,6 @@ const appendVarToSelectedField = (field: 'text' | 'copy_prefix' | 'title' | 'bod
   const cur = String((selectedNode.value as any)[field] || '')
   ;(selectedNode.value as any)[field] = cur ? `${cur}${token}` : token
   isDirty.value = true
-}
-
-const runMonitorPreviewTest = async () => {
-  const sample = monitorSampleText.value.trim()
-  if (!sample) {
-    toast.info(locale.value === 'zh' ? '请先粘贴一段测试消息' : 'Enter sample text first')
-    return
-  }
-  const token = localStorage.getItem('tg-signer-token') || ''
-  monitorTestLoading.value = true
-  monitorTestResult.value = null
-  try {
-    monitorTestResult.value = await previewMonitorRule(token, {
-      monitor_config: monitorConfig.value,
-      sample_text: sample,
-    })
-  } catch (e: any) {
-    toast.error(e.message || (locale.value === 'zh' ? '规则测试失败' : 'Test failed'))
-  } finally {
-    monitorTestLoading.value = false
-  }
 }
 
 const handleInspectTarget = async () => {
@@ -983,7 +913,6 @@ const initCanvas = async () => {
   undoStack.value = []
   redoStack.value = []
   inspectResult.value = null
-  monitorTestResult.value = null
   await nextTick()
   hydrating.value = false
   isDirty.value = Boolean(props.workflow && !props.workflow.id)
@@ -2156,56 +2085,61 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           </div>
         </div>
 
-        <!-- ==================== SCHEME A: CLEAN BOTTOM-LEFT CONTROLS (NO REDUNDANT RIGHT DOCK) ==================== -->
+        <!-- ==================== CLEAN BOTTOM-LEFT ZOOM CONTROLS (h-9 = 36px) ==================== -->
         <div
           @pointerdown.stop
-          class="absolute bottom-3.5 left-3.5 z-30 flex flex-col gap-2 items-start pointer-events-none"
+          class="absolute bottom-3.5 left-3.5 z-30 flex items-center pointer-events-none"
+        >
+          <div class="pointer-events-auto h-9 p-1 flex items-center tg-glass rounded-md text-[11px] text-[var(--tg-text)]">
+            <button
+              type="button"
+              @click="zoom = Math.max(0.5, Number((zoom - 0.1).toFixed(2)))"
+              class="w-7 h-7 rounded-md hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
+              :aria-label="locale === 'zh' ? '缩小画布' : 'Zoom out'"
+              :title="locale === 'zh' ? '缩小画布' : 'Zoom out'"
+            >
+              <ZoomOut class="w-3.5 h-3.5" />
+            </button>
+            <span class="hidden lg:inline-block px-1 font-mono text-[11px] text-[var(--tg-muted)] w-10 text-center">
+              {{ Math.round(zoom * 100) }}%
+            </span>
+            <button
+              type="button"
+              @click="zoom = Math.min(1.5, Number((zoom + 0.1).toFixed(2)))"
+              class="w-7 h-7 rounded-md hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
+              :aria-label="locale === 'zh' ? '放大画布' : 'Zoom in'"
+              :title="locale === 'zh' ? '放大画布' : 'Zoom in'"
+            >
+              <ZoomIn class="w-3.5 h-3.5" />
+            </button>
+            <div class="w-px h-4 bg-[var(--tg-border)] mx-0.5"></div>
+            <button
+              type="button"
+              @click="fitView"
+              class="px-2 h-7 rounded-md hover:bg-[var(--tg-subtle)] text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] whitespace-nowrap"
+              :title="locale === 'zh' ? '重置视图' : 'Reset view'"
+            >
+              {{ locale === 'zh' ? '重置' : 'Reset' }}
+            </button>
+            <button
+              type="button"
+              @click="autoLayout"
+              class="px-2 h-7 rounded-md hover:bg-[var(--tg-subtle)] text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] inline-flex items-center gap-1 whitespace-nowrap"
+              :title="t('workflows.canvas.autoLayout')"
+            >
+              <LayoutGrid class="w-3 h-3" />
+              <span class="hidden xl:inline">{{ locale === 'zh' ? '对齐' : 'Align' }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- ==================== BOTTOM-RIGHT LOG COMPONENT (h-9 = 36px, CLICK TO VIEW PREVIOUS LOGS) ==================== -->
+        <div
+          @pointerdown.stop
+          class="absolute bottom-3.5 right-3.5 z-40 flex flex-col gap-2 items-end pointer-events-none"
         >
           <slot name="log-drawer"></slot>
-
-          <div class="pointer-events-auto flex items-center gap-2">
-            <div class="h-9 p-1 flex items-center tg-glass rounded-md text-[11px] text-[var(--tg-text)]">
-              <button
-                type="button"
-                @click="zoom = Math.max(0.5, Number((zoom - 0.1).toFixed(2)))"
-                class="w-7 h-7 rounded-lg hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
-                :aria-label="locale === 'zh' ? '缩小画布' : 'Zoom out'"
-                :title="locale === 'zh' ? '缩小画布' : 'Zoom out'"
-              >
-                <ZoomOut class="w-3.5 h-3.5" />
-              </button>
-              <span class="hidden lg:inline-block px-1 font-mono text-[11px] text-[var(--tg-muted)] w-10 text-center">
-                {{ Math.round(zoom * 100) }}%
-              </span>
-              <button
-                type="button"
-                @click="zoom = Math.min(1.5, Number((zoom + 0.1).toFixed(2)))"
-                class="w-7 h-7 rounded-lg hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
-                :aria-label="locale === 'zh' ? '放大画布' : 'Zoom in'"
-                :title="locale === 'zh' ? '放大画布' : 'Zoom in'"
-              >
-                <ZoomIn class="w-3.5 h-3.5" />
-              </button>
-              <div class="w-px h-4 bg-[var(--tg-border)] mx-0.5"></div>
-              <button
-                type="button"
-                @click="fitView"
-                class="px-2 h-7 rounded-lg hover:bg-[var(--tg-subtle)] text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] whitespace-nowrap"
-                :title="locale === 'zh' ? '重置视图' : 'Reset view'"
-              >
-                {{ locale === 'zh' ? '重置' : 'Reset' }}
-              </button>
-              <button
-                type="button"
-                @click="autoLayout"
-                class="px-2 h-7 rounded-lg hover:bg-[var(--tg-subtle)] text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] inline-flex items-center gap-1 whitespace-nowrap"
-                :title="t('workflows.canvas.autoLayout')"
-              >
-                <LayoutGrid class="w-3 h-3" />
-                <span class="hidden xl:inline">{{ locale === 'zh' ? '对齐' : 'Align' }}</span>
-              </button>
-            </div>
-
+          <div class="pointer-events-auto">
             <slot name="log-toggle"></slot>
           </div>
         </div>
@@ -2245,89 +2179,34 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             </button>
           </div>
 
-          <div class="p-3 pb-4 space-y-3 overflow-y-auto flex-1 text-left">
-            <!-- 4 Clean Trigger Mode Cards (Scheduled Daily / Scheduled Random / Monitor / Manual Workflow) -->
-            <div class="space-y-1.5">
-              <label class="text-xs font-medium text-[var(--tg-text)]">{{ locale === 'zh' ? '任务触发方式' : 'Trigger Type' }}</label>
-              <div class="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  @click="selectTriggerMode('daily')"
-                  class="text-left p-2 rounded-md border transition-colors flex items-center gap-2"
-                  :class="
-                    triggerMode === 'daily'
-                      ? 'border-blue-600/50 dark:border-blue-400/50 bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100'
-                      : 'border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-blue-600/40'
-                  "
-                >
-                  <Clock class="w-3.5 h-3.5 shrink-0" />
-                  <span class="text-xs font-medium truncate">{{ locale === 'zh' ? '每日定时' : 'Daily' }}</span>
-                </button>
-                <button
-                  type="button"
-                  @click="selectTriggerMode('range')"
-                  class="text-left p-2 rounded-md border transition-colors flex items-center gap-2"
-                  :class="
-                    triggerMode === 'range'
-                      ? 'border-blue-600/50 dark:border-blue-400/50 bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100'
-                      : 'border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-blue-600/40'
-                  "
-                >
-                  <Shuffle class="w-3.5 h-3.5 shrink-0" />
-                  <span class="text-xs font-medium truncate">{{ locale === 'zh' ? '随机时段' : 'Random' }}</span>
-                </button>
-                <button
-                  type="button"
-                  @click="selectTriggerMode('monitor')"
-                  class="text-left p-2 rounded-md border transition-colors flex items-center gap-2"
-                  :class="
-                    triggerMode === 'monitor'
-                      ? 'border-blue-600/50 dark:border-blue-400/50 bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100'
-                      : 'border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-blue-600/40'
-                  "
-                >
-                  <Radio class="w-3.5 h-3.5 shrink-0" />
-                  <span class="text-xs font-medium truncate">{{ locale === 'zh' ? '关键词监控' : 'Monitor' }}</span>
-                </button>
-                <button
-                  type="button"
-                  @click="selectTriggerMode('interval')"
-                  class="text-left p-2 rounded-md border transition-colors flex items-center gap-2"
-                  :class="
-                    triggerMode === 'interval'
-                      ? 'border-blue-600/50 dark:border-blue-400/50 bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100'
-                      : 'border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-blue-600/40'
-                  "
-                >
-                  <RefreshCw class="w-3.5 h-3.5 shrink-0" />
-                  <span class="text-xs font-medium truncate">{{ locale === 'zh' ? '间隔循环' : 'Interval' }}</span>
-                </button>
-                <button
-                  type="button"
-                  @click="selectTriggerMode('manual')"
-                  class="text-left p-2 rounded-md border transition-colors flex items-center gap-2"
-                  :class="
-                    triggerMode === 'manual'
-                      ? 'border-blue-600/50 dark:border-blue-400/50 bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100'
-                      : 'border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-blue-600/40'
-                  "
-                >
-                  <Hand class="w-3.5 h-3.5 shrink-0" />
-                  <span class="text-xs font-medium truncate">{{ locale === 'zh' ? '手动工作流' : 'Manual' }}</span>
-                </button>
-              </div>
+          <div class="p-3 pb-3.5 space-y-3 overflow-y-auto flex-1 text-left">
+            <!-- 1. Trigger Mode (Compact Single-Row Dropdown) -->
+            <div class="space-y-1">
+              <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '触发方式' : 'Trigger' }}</label>
+              <CustomSelect
+                :modelValue="triggerMode"
+                @update:modelValue="selectTriggerMode($event as WorkflowTriggerMode)"
+                size="xs"
+                :options="[
+                  { value: 'daily', label: locale === 'zh' ? '每日定时' : 'Daily' },
+                  { value: 'range', label: locale === 'zh' ? '随机时段' : 'Random Window' },
+                  { value: 'interval', label: locale === 'zh' ? '间隔循环' : 'Interval' },
+                  { value: 'monitor', label: locale === 'zh' ? '关键词监控' : 'Keyword Monitor' },
+                  { value: 'manual', label: locale === 'zh' ? '手动执行' : 'Manual' },
+                ]"
+              />
             </div>
 
-            <!-- Monitor Trigger Settings -->
+            <!-- 2A. Monitor Trigger Core Fields -->
             <template v-if="triggerMode === 'monitor'">
-              <div class="space-y-3 pt-2 border-t border-[var(--tg-border)]">
-                <div class="space-y-1.5">
+              <div class="space-y-2.5">
+                <div class="space-y-1">
                   <div class="flex items-center justify-between gap-2">
-                    <label class="text-xs font-medium text-[var(--tg-text)]">{{ locale === 'zh' ? '监听群组 / 频道（选填）' : 'Listen Chats (Optional)' }}</label>
+                    <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '监听群组 / 频道' : 'Listen Chats' }}</label>
                     <button
                       type="button"
-                      @click="openChatPicker('listen_chats', { multi: true, title: locale === 'zh' ? '选择要监听的群组/频道' : 'Pick Chats to Monitor' })"
-                      class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-blue-600 dark:hover:text-blue-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] transition-colors"
+                      @click="openChatPicker('listen_chats', { multi: true, title: locale === 'zh' ? '选择监听目标' : 'Pick Chats' })"
+                      class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-blue-400 border border-[var(--tg-border)] hover:border-blue-500 bg-[var(--tg-surface)] transition-colors"
                     >
                       <ListChecks class="w-3 h-3" />
                       <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
@@ -2336,167 +2215,52 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   <textarea
                     v-model="monitorConfig.listen_chats"
                     rows="2"
-                    :placeholder="locale === 'zh' ? '每行一个 @用户名、链接或 Chat ID；留空监听全部会话' : 'One @username, link or Chat ID per line; blank = all chats'"
+                    :placeholder="locale === 'zh' ? '@群名或ID，留空监听全部' : '@chat or ID, blank = all'"
                     class="w-full p-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
                   ></textarea>
-                </div>
-
-                <div class="space-y-1.5">
-                  <label class="text-xs font-medium text-[var(--tg-text)]">{{ locale === 'zh' ? '触发关键词 / 正则' : 'Trigger Keywords / Regex' }}</label>
-                  <textarea
-                    v-model="monitorConfig.keywords"
-                    rows="2"
-                    :placeholder="locale === 'zh' ? '逗号或换行分隔，如：抽奖, 红包, 兑换码' : 'Comma or newline separated keywords'"
-                    class="w-full p-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
-                  ></textarea>
-                  <div v-if="monitorConfig.match_mode === 'regex'" class="flex flex-wrap gap-1">
-                    <button
-                      v-for="rp in regexQuickPresets"
-                      :key="`mon_rp_${rp.labelEn}`"
-                      type="button"
-                      @click="monitorConfig.keywords = rp.pattern"
-                      class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
-                    >
-                      {{ locale === 'zh' ? rp.labelZh : rp.labelEn }}
-                    </button>
-                  </div>
-                </div>
-
-                <div class="space-y-1.5">
-                  <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '屏蔽关键词（选填）' : 'Exclude Keywords (Optional)' }}</label>
-                  <input
-                    v-model="monitorConfig.exclude_keywords"
-                    :placeholder="locale === 'zh' ? '命中这些词时不触发，如：广告, 已结束' : 'Skip if contains any of these'"
-                    class="w-full h-8 px-2.5 text-xs rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
-                  />
-                </div>
-
-                <div class="grid grid-cols-2 gap-2">
-                  <div class="space-y-1">
-                    <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '匹配模式' : 'Match Mode' }}</label>
-                    <CustomSelect
-                      v-model="monitorConfig.match_mode"
-                      size="xs"
-                      :options="[
-                        { value: 'contains', label: locale === 'zh' ? '包含匹配' : 'Contains' },
-                        { value: 'exact', label: locale === 'zh' ? '精确匹配' : 'Exact' },
-                        { value: 'regex', label: locale === 'zh' ? '正则匹配' : 'Regex' },
-                      ]"
-                    />
-                  </div>
-                  <div class="space-y-1">
-                    <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '冷却时间 (秒)' : 'Cooldown (s)' }}</label>
-                    <input
-                      v-model.number="monitorConfig.cooldown_seconds"
-                      type="number"
-                      min="0"
-                      max="3600"
-                      class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
-                    />
-                  </div>
                 </div>
 
                 <div class="space-y-1">
-                  <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '免打扰时段（选填，留空全天）' : 'Quiet Hours (optional)' }}</label>
-                  <input
-                    v-model="monitorConfig.quiet_hours"
-                    placeholder="00:00-07:00"
-                    class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
-                  />
-                </div>
-
-                <div class="flex flex-wrap gap-x-4 gap-y-2 text-xs text-[var(--tg-text)]">
-                  <label class="flex items-center gap-1.5 cursor-pointer">
-                    <input type="checkbox" v-model="monitorConfig.ignore_self" class="accent-blue-600 dark:accent-blue-400" />
-                    <span>{{ locale === 'zh' ? '忽略自己消息' : 'Ignore self' }}</span>
-                  </label>
-                  <label class="flex items-center gap-1.5 cursor-pointer">
-                    <input type="checkbox" v-model="monitorConfig.ignore_bots" class="accent-blue-600 dark:accent-blue-400" />
-                    <span>{{ locale === 'zh' ? '忽略机器人' : 'Ignore bots' }}</span>
-                  </label>
-                  <label class="flex items-center gap-1.5 cursor-pointer">
-                    <input type="checkbox" v-model="monitorConfig.case_sensitive" class="accent-blue-600 dark:accent-blue-400" />
-                    <span>{{ locale === 'zh' ? '区分大小写' : 'Case sensitive' }}</span>
-                  </label>
-                </div>
-
-                <label class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none pt-1">
-                  <input type="checkbox" v-model="scheduleEnabled" class="accent-blue-600 dark:accent-blue-400" />
-                  <span>{{ locale === 'zh' ? '启用实时监控' : 'Enable live monitoring' }}</span>
-                </label>
-
-                <!-- Live Monitor Rule Tester (No Save Required) -->
-                <div class="pt-2.5 border-t border-[var(--tg-border)] space-y-2">
-                  <div class="text-[11px] font-medium text-[var(--tg-muted)]">
-                    {{ locale === 'zh' ? '即时测试规则（无需先保存）' : 'Test Rule Live' }}
-                  </div>
-                  <div class="flex gap-1.5">
-                    <input
-                      v-model="monitorSampleText"
-                      @keydown.enter="runMonitorPreviewTest"
-                      :placeholder="locale === 'zh' ? '粘贴一段群消息试试能否命中...' : 'Paste sample message...'"
-                      class="flex-1 h-8 px-2.5 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-blue-500"
-                    />
-                    <button
-                      type="button"
-                      @click="runMonitorPreviewTest"
-                      :disabled="monitorTestLoading"
-                      class="h-8 px-3 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-blue-600 shrink-0 disabled:opacity-40 transition-colors"
-                    >
-                      {{ monitorTestLoading ? '...' : (locale === 'zh' ? '测试' : 'Test') }}
-                    </button>
-                  </div>
-                  <div
-                    v-if="monitorTestResult"
-                    class="p-2.5 rounded-md text-[11px] border font-mono"
-                    :class="
-                      monitorTestResult.matched
-                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
-                        : 'bg-[var(--tg-subtle)] border-[var(--tg-border)] text-[var(--tg-muted)]'
-                    "
-                  >
-                    <div v-if="monitorTestResult.matched">
-                      ✓ {{ locale === 'zh' ? '命中' : 'Matched' }} · keyword={{ monitorTestResult.match_info?.keyword }} · group1={{ monitorTestResult.match_info?.group1 }}
-                    </div>
-                    <div v-else>
-                      × {{ locale === 'zh' ? '未命中当前规则（或被屏蔽词过滤）' : 'Not matched' }}
-                    </div>
-                  </div>
+                  <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '触发关键词' : 'Keywords' }}</label>
+                  <textarea
+                    v-model="monitorConfig.keywords"
+                    rows="2"
+                    :placeholder="locale === 'zh' ? '逗号分隔，如：抽奖, 红包' : 'Comma separated keywords'"
+                    class="w-full p-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+                  ></textarea>
                 </div>
               </div>
             </template>
 
-            <!-- Scheduled / Manual Target Bots (Single or Multi-Target Batch) & Time Pickers -->
+            <!-- 2B. Scheduled / Manual Core Fields (Target + Time Only) -->
             <template v-else>
-              <div class="space-y-2 pt-2 border-t border-[var(--tg-border)]">
+              <div class="space-y-2">
                 <div class="flex items-center justify-between gap-2">
-                  <label class="text-xs font-medium text-[var(--tg-text)] whitespace-nowrap">
-                    {{ locale === 'zh' ? '目标机器人 / 群组' : 'Target Bots / Chats' }}
+                  <label class="text-[11px] font-medium text-[var(--tg-muted)] whitespace-nowrap">
+                    {{ locale === 'zh' ? '目标机器人 / 群组' : 'Target Bot / Chat' }}
                   </label>
                   <button
                     type="button"
-                    @click="openChatPicker('targetBots', { multi: true, allowMe: true, title: locale === 'zh' ? '选择目标机器人 / 群组（可多选）' : 'Pick Target Bots / Chats' })"
-                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-blue-600 dark:hover:text-blue-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] shrink-0 transition-colors"
+                    @click="openChatPicker('targetBots', { multi: true, allowMe: true, title: locale === 'zh' ? '选择目标会话' : 'Pick Target' })"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-blue-400 border border-[var(--tg-border)] hover:border-blue-500 bg-[var(--tg-surface)] shrink-0 transition-colors"
                   >
                     <ListChecks class="w-3 h-3" />
-                    <span>{{ locale === 'zh' ? '选会话(可多选)' : 'Pick Multi' }}</span>
+                    <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
                   </button>
                 </div>
 
-                <!-- Added Target Chips -->
-                <div v-if="targetBots.length > 0" class="flex flex-wrap gap-1.5">
+                <div v-if="targetBots.length > 0" class="flex flex-wrap gap-1">
                   <span
                     v-for="(tb, tbIdx) in targetBots"
                     :key="`tb_${tbIdx}_${tb}`"
-                    class="inline-flex items-center gap-1 max-w-full px-2.5 py-1 rounded-full text-[11px] font-mono bg-[var(--tg-subtle)] text-[var(--tg-text)] border border-[var(--tg-border)]"
+                    class="inline-flex items-center gap-1 max-w-full px-2 py-0.5 rounded text-[11px] font-mono bg-[var(--tg-subtle)] text-[var(--tg-text)] border border-[var(--tg-border)]"
                     :title="tb"
                   >
-                    <span class="text-[10px] text-[var(--tg-muted)]">{{ tbIdx + 1 }}.</span>
-                    <span class="truncate max-w-[165px]">{{ formatTargetChip(tb) }}</span>
+                    <span class="truncate max-w-[160px]">{{ formatTargetChip(tb) }}</span>
                     <button
                       type="button"
                       @click="removeTargetBot(tbIdx)"
-                      class="text-[var(--tg-muted)] hover:text-rose-500 shrink-0"
+                      class="text-[var(--tg-muted)] hover:text-rose-400 shrink-0"
                       :aria-label="locale === 'zh' ? '移除目标' : 'Remove target'"
                     >
                       <X class="w-3 h-3" />
@@ -2504,247 +2268,79 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   </span>
                 </div>
 
-                <!-- Quick Add Input (Enter or Button or Multi-line Paste) -->
                 <div class="flex gap-1.5">
                   <input
                     v-model="targetBotInput"
                     @keydown.enter.prevent="addTargetBotsFromRaw()"
                     @paste="handleTargetInputPaste"
-                    :placeholder="locale === 'zh' ? '输入 @bot / t.me链接 / 群ID，回车添加' : 'Enter @bot / t.me link / ID, Enter to add'"
-                    class="flex-1 min-w-0 h-9 px-2.5 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+                    :placeholder="locale === 'zh' ? '输入 @bot 或群 ID' : '@bot or Chat ID'"
+                    class="flex-1 min-w-0 h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
                   />
                   <button
                     type="button"
                     @click="addTargetBotsFromRaw()"
                     :disabled="!targetBotInput.trim()"
-                    class="h-9 px-3 rounded-md text-xs font-medium border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-blue-600 shrink-0 disabled:opacity-40 transition-colors"
+                    class="h-8 px-2.5 rounded-md text-xs font-medium border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-blue-500 shrink-0 disabled:opacity-40 transition-colors"
                   >
                     {{ locale === 'zh' ? '添加' : 'Add' }}
                   </button>
                 </div>
-
-                <p class="text-[10px] text-[var(--tg-muted)] leading-relaxed">
-                  {{ locale === 'zh' ? '填 1 个即单目标执行；填多个将自动依次执行同一套步骤（也可粘贴多行批量添加）。若各群步骤不同，请在画布中加「切换目标」节点。' : 'Add 1 for single target, or multiple to run the same steps across all targets sequentially. For different steps per bot, add a Switch Target node.' }}
-                </p>
-
-                <!-- Multi-target batch options (only shown when >1 targets are configured) -->
-                <div
-                  v-if="targetBots.length > 1"
-                  class="p-3 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] space-y-2"
-                >
-                  <div class="text-[11px] font-medium text-[var(--tg-text)]">
-                    {{ locale === 'zh' ? `批量轮询模式：依次对以上 ${targetBots.length} 个目标执行画布步骤` : `Batch mode: run canvas steps for all ${targetBots.length} targets` }}
-                  </div>
-                  <div class="space-y-1">
-                    <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '目标间随机间隔 (秒)' : 'Delay Between Targets (s)' }}</label>
-                    <input
-                      v-model="targetInterval"
-                      placeholder="2-5"
-                      class="w-full h-8 px-2.5 rounded-md text-xs font-mono border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] outline-none focus:border-blue-500"
-                    />
-                  </div>
-                  <label class="flex items-start gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none">
-                    <input type="checkbox" v-model="continueOnTargetError" class="mt-0.5 accent-blue-600 dark:accent-blue-400" />
-                    <span class="leading-snug">{{ locale === 'zh' ? '某个目标失败时，继续执行下一个目标' : 'Continue next target if one fails' }}</span>
-                  </label>
-                </div>
-
-                <label class="flex items-start gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none pt-0.5">
-                  <input type="checkbox" v-model="autoStartTarget" class="mt-0.5 accent-blue-600 dark:accent-blue-400" />
-                  <span class="leading-snug">{{ t('workflows.autoStartTarget') }}</span>
-                </label>
               </div>
 
-              <!-- Quick Time Presets & Interval Settings -->
-              <div v-if="triggerMode === 'interval'" class="space-y-2.5">
-                <div class="grid grid-cols-2 gap-2">
-                  <div class="space-y-1">
-                    <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '循环间隔 (分钟, 5-1440)' : 'Interval (min)' }}</label>
-                    <input
-                      v-model.number="intervalMinutes"
-                      type="number"
-                      min="5"
-                      max="1440"
-                      class="w-full h-9 px-2.5 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
-                    />
-                  </div>
-                  <div class="space-y-1">
-                    <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '免打扰时段 (选填)' : 'Quiet Hours' }}</label>
-                    <input
-                      v-model="scheduleQuietHours"
-                      placeholder="00:00-07:00"
-                      class="w-full h-9 px-2.5 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
-                    />
-                  </div>
-                </div>
-                <div class="flex flex-wrap gap-1">
-                  <button
-                    v-for="mPreset in [30, 60, 120, 240, 360]"
-                    :key="`iv_${mPreset}`"
-                    type="button"
-                    @click="intervalMinutes = mPreset"
-                    class="px-2 py-0.5 rounded-lg text-[10px] font-mono border transition-colors"
-                    :class="
-                      intervalMinutes === mPreset
-                        ? 'bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100 border-blue-600/50'
-                        : 'border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600/40'
-                    "
-                  >
-                    {{ mPreset >= 60 ? `${mPreset / 60}h` : `${mPreset}m` }}
-                  </button>
-                </div>
+              <!-- Clean Time Picker for Daily / Range / Interval -->
+              <div v-if="triggerMode === 'daily'" class="space-y-1">
+                <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ t('workflows.trigger.time') }}</label>
+                <input
+                  v-model="scheduleTime"
+                  type="time"
+                  class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+                />
               </div>
 
-              <div v-if="triggerMode === 'daily' || triggerMode === 'range'" class="space-y-2">
+              <div v-else-if="triggerMode === 'range'" class="grid grid-cols-2 gap-2">
                 <div class="space-y-1">
-                  <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '常用时间预设' : 'Quick Time Presets' }}</div>
-                  <div class="flex flex-wrap gap-1">
-                    <button
-                      v-for="tp in timeQuickPresets"
-                      :key="tp.label"
-                      type="button"
-                      @click="applyTimePreset(tp)"
-                      class="px-1.5 py-0.5 text-[10px] font-mono border transition-colors"
-                      :class="
-                        (tp.mode === 'daily' && triggerMode === 'daily' && scheduleTime === tp.time) ||
-                        (tp.mode === 'range' && triggerMode === 'range' && rangeStart === tp.start && rangeEnd === tp.end)
-                          ? 'rounded-lg bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100 border-blue-600/50'
-                          : 'rounded-lg border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600/40'
-                      "
-                    >
-                      {{ tp.label }}
-                    </button>
-                  </div>
+                  <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ t('workflows.trigger.startTime') }}</label>
+                  <input
+                    v-model="rangeStart"
+                    type="time"
+                    class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+                  />
                 </div>
-
-                <div v-if="triggerMode === 'daily'" class="space-y-2">
-                  <div class="space-y-1">
-                    <label class="text-xs text-[var(--tg-muted)]">{{ t('workflows.trigger.time') }}</label>
-                    <input
-                      v-model="scheduleTime"
-                      type="time"
-                      class="w-full h-9 px-2.5 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
-                    />
-                  </div>
-                  <div class="space-y-1">
-                    <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '每日多时段（选填，逗号分隔，如 08:00, 12:30, 21:00）' : 'Multiple Daily Slots (optional)' }}</label>
-                    <input
-                      v-model="dailyTimesText"
-                      placeholder="08:00, 12:30, 21:00"
-                      class="w-full h-8 px-2.5 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
-                    />
-                  </div>
-                </div>
-
-                <div v-else class="grid grid-cols-2 gap-2.5">
-                  <div class="space-y-1">
-                    <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.trigger.startTime') }}</label>
-                    <input
-                      v-model="rangeStart"
-                      type="time"
-                      class="w-full h-9 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
-                    />
-                  </div>
-                  <div class="space-y-1">
-                    <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.trigger.endTime') }}</label>
-                    <input
-                      v-model="rangeEnd"
-                      type="time"
-                      class="w-full h-9 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
-                    />
-                  </div>
-                </div>
-
-                <!-- Weekday Selector -->
                 <div class="space-y-1">
-                  <div class="flex items-center justify-between text-[11px] text-[var(--tg-muted)]">
-                    <span>{{ locale === 'zh' ? '执行周期（不选=每天）' : 'Weekdays (none = daily)' }}</span>
-                    <button
-                      v-if="scheduleDays.length > 0"
-                      type="button"
-                      @click="scheduleDays = []"
-                      class="underline hover:text-[var(--tg-text)]"
-                    >
-                      {{ locale === 'zh' ? '恢复每天' : 'Reset daily' }}
-                    </button>
-                    <span v-else class="text-[10px] text-[var(--tg-muted)] font-mono">
-                      {{ locale === 'zh' ? '当前: 每天' : 'Daily' }}
-                    </span>
-                  </div>
-                  <div class="grid grid-cols-7 gap-1">
-                    <button
-                      v-for="wd in weekdayOptions"
-                      :key="wd.id"
-                      type="button"
-                      @click="toggleScheduleDay(wd.id)"
-                      class="h-7 text-[11px] border transition-colors"
-                      :class="
-                        scheduleDays.includes(wd.id)
-                          ? 'rounded-lg bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100 border-blue-600/50 font-medium'
-                          : scheduleDays.length === 0
-                            ? 'rounded-lg bg-[var(--tg-surface)] text-[var(--tg-text)] border-[var(--tg-border)] hover:border-blue-600/40'
-                            : 'rounded-lg bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:border-blue-600/40'
-                      "
-                    >
-                      {{ locale === 'zh' ? wd.zh : wd.en }}
-                    </button>
-                  </div>
+                  <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ t('workflows.trigger.endTime') }}</label>
+                  <input
+                    v-model="rangeEnd"
+                    type="time"
+                    class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+                  />
                 </div>
-
-                <div v-if="nextRunPreview" class="text-[11px] font-mono text-[var(--tg-muted)]">
-                  {{ locale === 'zh' ? `下次预计执行：${nextRunPreview}` : `Next run: ${nextRunPreview}` }}
-                </div>
-
-                <!-- Collapsible Schedule Anti-Risk Options (reduces visual clutter) -->
-                <details class="pt-1.5 border-t border-[var(--tg-border)]/70">
-                  <summary class="text-[11px] text-[var(--tg-muted)] cursor-pointer select-none">
-                    {{ locale === 'zh' ? '防风控与补跑设置（熔断 / 补跑）' : 'Auto-Retry & Circuit Breaker' }}
-                    <span v-if="retryFailedAfterMinutes > 0 || maxConsecutiveFailures > 0" class="ml-1 text-blue-600 dark:text-blue-400">· 已开启</span>
-                  </summary>
-                  <div class="mt-2.5 space-y-2.5">
-                    <div class="space-y-1">
-                      <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '定时失败自动补跑（仅补跑失败账号 1 次）' : 'Auto-retry failed accounts once' }}</label>
-                      <CustomSelect
-                        v-model="retryFailedAfterMinutes"
-                        size="xs"
-                        :options="[
-                          { value: 0, label: locale === 'zh' ? '关闭自动补跑' : 'Off' },
-                          { value: 10, label: locale === 'zh' ? '10 分钟后补跑 1 次' : 'Retry after 10 min' },
-                          { value: 15, label: locale === 'zh' ? '15 分钟后补跑 1 次' : 'Retry after 15 min' },
-                          { value: 30, label: locale === 'zh' ? '30 分钟后补跑 1 次' : 'Retry after 30 min' },
-                        ]"
-                      />
-                    </div>
-
-                    <div class="space-y-1">
-                      <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '连续失败自动熔断暂停（防风控）' : 'Circuit Breaker (Auto-Pause)' }}</label>
-                      <CustomSelect
-                        v-model="maxConsecutiveFailures"
-                        size="xs"
-                        :options="[
-                          { value: 0, label: locale === 'zh' ? '关闭熔断' : 'Off' },
-                          { value: 2, label: locale === 'zh' ? '连续失败 2 次自动暂停' : 'Auto-pause after 2 fails' },
-                          { value: 3, label: locale === 'zh' ? '连续失败 3 次自动暂停' : 'Auto-pause after 3 fails' },
-                          { value: 5, label: locale === 'zh' ? '连续失败 5 次自动暂停' : 'Auto-pause after 5 fails' },
-                        ]"
-                      />
-                    </div>
-                  </div>
-                </details>
               </div>
 
-              <label
-                v-if="triggerMode !== 'manual'"
-                class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none"
-              >
-                <input type="checkbox" v-model="scheduleEnabled" class="accent-blue-600 dark:accent-blue-400" />
-                <span>{{ t('workflows.trigger.enabled') }}</span>
-              </label>
+              <div v-else-if="triggerMode === 'interval'" class="grid grid-cols-2 gap-2">
+                <div class="space-y-1">
+                  <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '间隔 (分钟)' : 'Interval (min)' }}</label>
+                  <input
+                    v-model.number="intervalMinutes"
+                    type="number"
+                    min="5"
+                    max="1440"
+                    class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+                  />
+                </div>
+                <div class="space-y-1">
+                  <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '免打扰' : 'Quiet' }}</label>
+                  <input
+                    v-model="scheduleQuietHours"
+                    placeholder="00:00-07:00"
+                    class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
             </template>
 
-            <!-- Account Selection -->
-            <div class="space-y-1.5 pt-2 border-t border-[var(--tg-border)]">
-              <label class="text-xs font-medium text-[var(--tg-muted)]">{{ t('workflows.linkedAccounts') }}</label>
+            <!-- 3. Account Multi-Select -->
+            <div class="space-y-1">
+              <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ t('workflows.linkedAccounts') }}</label>
               <MultiSelect
                 v-model="selectedAccounts"
                 :options="accountOptions"
@@ -2753,60 +2349,172 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               />
             </div>
 
+            <!-- Single Collapsed Advanced Options (All Secondary Settings Neatly Tucked Away) -->
             <details class="pt-2 border-t border-[var(--tg-border)]">
-              <summary class="text-[11px] text-[var(--tg-muted)] cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
-              <div class="mt-3 space-y-3">
+              <summary class="text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none">
+                {{ locale === 'zh' ? '更多设置' : 'More Settings' }}
+              </summary>
+              <div class="mt-2.5 space-y-2.5">
+                <label
+                  v-if="triggerMode !== 'manual'"
+                  class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none"
+                >
+                  <input type="checkbox" v-model="scheduleEnabled" class="accent-blue-500" />
+                  <span>{{ triggerMode === 'monitor' ? (locale === 'zh' ? '启用实时监控' : 'Enable monitor') : t('workflows.trigger.enabled') }}</span>
+                </label>
+
+                <label
+                  v-if="triggerMode !== 'monitor'"
+                  class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none"
+                >
+                  <input type="checkbox" v-model="autoStartTarget" class="accent-blue-500" />
+                  <span>{{ locale === 'zh' ? '开始时自动发送 /start' : 'Auto send /start' }}</span>
+                </label>
+
+                <!-- Daily Multi-Slots -->
+                <div v-if="triggerMode === 'daily'" class="space-y-1">
+                  <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '每日多时段（选填）' : 'Multiple Slots' }}</label>
+                  <input
+                    v-model="dailyTimesText"
+                    placeholder="08:00, 12:30, 21:00"
+                    class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                <!-- Weekday Selector -->
+                <div v-if="triggerMode === 'daily' || triggerMode === 'range'" class="space-y-1">
+                  <div class="flex items-center justify-between text-[11px] text-[var(--tg-muted)]">
+                    <span>{{ locale === 'zh' ? '重复周期' : 'Weekdays' }}</span>
+                    <button v-if="scheduleDays.length > 0" type="button" @click="scheduleDays = []" class="underline hover:text-[var(--tg-text)]">
+                      {{ locale === 'zh' ? '每天' : 'Daily' }}
+                    </button>
+                  </div>
+                  <div class="grid grid-cols-7 gap-1">
+                    <button
+                      v-for="wd in weekdayOptions"
+                      :key="wd.id"
+                      type="button"
+                      @click="toggleScheduleDay(wd.id)"
+                      class="h-6 text-[10px] rounded border transition-colors"
+                      :class="
+                        scheduleDays.includes(wd.id)
+                          ? 'bg-blue-600 text-white border-blue-500 font-medium'
+                          : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:border-blue-500/50'
+                      "
+                    >
+                      {{ locale === 'zh' ? wd.zh : wd.en }}
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Monitor Advanced -->
+                <template v-if="triggerMode === 'monitor'">
+                  <div class="space-y-1">
+                    <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '屏蔽关键词' : 'Exclude Keywords' }}</label>
+                    <input
+                      v-model="monitorConfig.exclude_keywords"
+                      placeholder="广告, 已结束"
+                      class="w-full h-8 px-2 text-xs rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+                    />
+                  </div>
+                  <div class="grid grid-cols-2 gap-2">
+                    <CustomSelect
+                      v-model="monitorConfig.match_mode"
+                      size="xs"
+                      :options="[
+                        { value: 'contains', label: locale === 'zh' ? '包含' : 'Contains' },
+                        { value: 'exact', label: locale === 'zh' ? '精确' : 'Exact' },
+                        { value: 'regex', label: locale === 'zh' ? '正则' : 'Regex' },
+                      ]"
+                    />
+                    <input
+                      v-model.number="monitorConfig.cooldown_seconds"
+                      type="number"
+                      min="0"
+                      max="3600"
+                      :placeholder="locale === 'zh' ? '冷却(秒)' : 'Cooldown(s)'"
+                      class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+                    />
+                  </div>
+                  <div class="flex flex-wrap gap-x-3 gap-y-1.5 text-[11px] text-[var(--tg-text)]">
+                    <label class="flex items-center gap-1 cursor-pointer">
+                      <input type="checkbox" v-model="monitorConfig.ignore_self" class="accent-blue-500" />
+                      <span>{{ locale === 'zh' ? '忽略自己' : 'Ignore self' }}</span>
+                    </label>
+                    <label class="flex items-center gap-1 cursor-pointer">
+                      <input type="checkbox" v-model="monitorConfig.ignore_bots" class="accent-blue-500" />
+                      <span>{{ locale === 'zh' ? '忽略机器人' : 'Ignore bots' }}</span>
+                    </label>
+                  </div>
+                </template>
+
+                <!-- Multi-target interval -->
+                <div v-if="targetBots.length > 1" class="space-y-1.5 pt-1 border-t border-[var(--tg-border)]">
+                  <input
+                    v-model="targetInterval"
+                    :placeholder="locale === 'zh' ? '多目标间隔(秒) 如 2-5' : 'Target delay (s)'"
+                    class="w-full h-8 px-2 rounded-md text-xs font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+                  />
+                  <label class="flex items-center gap-1.5 text-[11px] text-[var(--tg-text)] cursor-pointer">
+                    <input type="checkbox" v-model="continueOnTargetError" class="accent-blue-500" />
+                    <span>{{ locale === 'zh' ? '单目标失败继续下一个' : 'Continue on error' }}</span>
+                  </label>
+                </div>
+
+                <!-- Retry & Circuit Breaker -->
+                <div v-if="triggerMode === 'daily' || triggerMode === 'range'" class="grid grid-cols-2 gap-1.5">
+                  <CustomSelect
+                    v-model="retryFailedAfterMinutes"
+                    size="xs"
+                    :options="[
+                      { value: 0, label: locale === 'zh' ? '不补跑' : 'No retry' },
+                      { value: 10, label: locale === 'zh' ? '10分补跑' : 'Retry 10m' },
+                      { value: 30, label: locale === 'zh' ? '30分补跑' : 'Retry 30m' },
+                    ]"
+                  />
+                  <CustomSelect
+                    v-model="maxConsecutiveFailures"
+                    size="xs"
+                    :options="[
+                      { value: 0, label: locale === 'zh' ? '不熔断' : 'No pause' },
+                      { value: 3, label: locale === 'zh' ? '连错3次停' : 'Pause 3x' },
+                      { value: 5, label: locale === 'zh' ? '连错5次停' : 'Pause 5x' },
+                    ]"
+                  />
+                </div>
+
                 <div class="space-y-1">
                   <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.accountInterval') }}</label>
                   <input
                     v-model="accountInterval"
                     :placeholder="t('workflows.accountIntervalPlaceholder')"
-                    class="w-full h-8 px-2.5 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+                    class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
                   />
-                </div>
-                <div class="space-y-1">
-                  <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.description') }}</label>
-                  <textarea
-                    v-model="description"
-                    rows="2"
-                    :placeholder="t('workflows.descriptionPlaceholder')"
-                    class="w-full p-2 text-xs rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
-                  ></textarea>
                 </div>
 
                 <!-- Inbound Signed Webhook Trigger -->
-                <div class="pt-2 border-t border-[var(--tg-border)] space-y-2">
+                <div class="pt-1.5 border-t border-[var(--tg-border)] space-y-1.5">
                   <label class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none">
-                    <input type="checkbox" v-model="webhookEnabled" class="accent-blue-600 dark:accent-blue-400" />
-                    <span>{{ locale === 'zh' ? '开启外部 Webhook 触发链接' : 'Enable Inbound Webhook Trigger' }}</span>
+                    <input type="checkbox" v-model="webhookEnabled" class="accent-blue-500" />
+                    <span>{{ locale === 'zh' ? 'Webhook 外部触发' : 'Inbound Webhook' }}</span>
                   </label>
-                  <div v-if="webhookEnabled && webhookTriggerUrl" class="space-y-1.5">
-                    <input
-                      :value="webhookTriggerUrl"
-                      readonly
-                      class="w-full h-8 px-2 text-[11px] font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] outline-none"
-                    />
-                    <div class="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        @click="handleCopyWebhookUrl"
-                        class="flex-1 h-7 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-blue-600 transition-colors"
-                      >
-                        {{ locale === 'zh' ? '复制 POST 地址' : 'Copy POST URL' }}
-                      </button>
-                      <button
-                        type="button"
-                        @click="handleRotateWebhookSecret"
-                        :disabled="rotatingWebhook"
-                        class="h-7 px-2.5 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-muted)] hover:text-amber-600 hover:border-amber-500/40 disabled:opacity-50 transition-colors"
-                      >
-                        {{ rotatingWebhook ? '...' : (locale === 'zh' ? '轮换密钥' : 'Rotate') }}
-                      </button>
-                    </div>
+                  <div v-if="webhookEnabled && webhookTriggerUrl" class="flex items-center gap-1">
+                    <button
+                      type="button"
+                      @click="handleCopyWebhookUrl"
+                      class="flex-1 h-7 rounded text-[11px] border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-blue-500 transition-colors"
+                    >
+                      {{ locale === 'zh' ? '复制地址' : 'Copy URL' }}
+                    </button>
+                    <button
+                      type="button"
+                      @click="handleRotateWebhookSecret"
+                      :disabled="rotatingWebhook"
+                      class="h-7 px-2 rounded text-[11px] border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-muted)] hover:text-amber-400 transition-colors"
+                    >
+                      {{ rotatingWebhook ? '...' : (locale === 'zh' ? '轮换' : 'Rotate') }}
+                    </button>
                   </div>
-                  <p v-else-if="webhookEnabled" class="text-[10px] text-[var(--tg-muted)]">
-                    {{ locale === 'zh' ? '保存工作流后自动生成高强度签名 Webhook 地址，支持 POST JSON 传入 {webhook.键名}。' : 'Save workflow to generate signed webhook URL.' }}
-                  </p>
                 </div>
               </div>
             </details>
