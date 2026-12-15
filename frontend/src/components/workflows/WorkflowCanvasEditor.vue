@@ -22,6 +22,7 @@ import {
   Eye,
   Loader2,
   RefreshCw,
+  ChevronUp,
 } from 'lucide-vue-next'
 import MultiSelect from '../MultiSelect.vue'
 import CustomSelect from '../CustomSelect.vue'
@@ -703,9 +704,18 @@ const accountOptions = computed(() => [
 const nodePalette = computed<NodeMeta[]>(() => {
   const order: WorkflowStepType[] = isMonitorMode.value
     ? ['forward_message', 'push_notify', 'http_request', 'reply_message', 'ai_reply', 'condition', 'switch_target', 'click_button', 'send_message', 'join_chat']
-    : ['click_button', 'send_message', 'switch_target', 'verify_group', 'join_chat', 'check_result', 'condition', 'http_request', 'push_notify', 'forward_message']
+    : ['send_message', 'click_button', 'verify_group', 'check_result', 'condition', 'push_notify', 'switch_target', 'join_chat', 'http_request', 'forward_message']
   return order.map((tp) => allNodeMetas.find((m) => m.type === tp)!).filter(Boolean)
 })
+
+const moreDockOpen = ref(false)
+const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1440)
+const handleViewportResize = () => {
+  viewportWidth.value = window.innerWidth
+}
+const primaryDockCount = computed(() => (viewportWidth.value >= 1024 ? 4 : 2))
+const primaryDockNodes = computed<NodeMeta[]>(() => nodePalette.value.slice(0, primaryDockCount.value))
+const extraDockNodes = computed<NodeMeta[]>(() => nodePalette.value.slice(primaryDockCount.value))
 
 const getNodeBox = (id: string) => {
   if (id === 'trigger') {
@@ -1010,6 +1020,11 @@ const handleEditorKeydown = (e: KeyboardEvent) => {
     }
     return
   }
+  if (e.key === 'Escape') {
+    moreDockOpen.value = false
+    pickerContext.value = null
+    return
+  }
   if ((e.key === 'Delete' || e.key === 'Backspace') && !isTyping) {
     if (selectedNodeId.value && selectedNodeId.value !== 'trigger') {
       e.preventDefault()
@@ -1075,6 +1090,7 @@ onMounted(() => {
   window.addEventListener('pointerup', onPointerUp)
   window.addEventListener('keydown', handleEditorKeydown)
   window.addEventListener('beforeunload', handleBeforeUnload)
+  window.addEventListener('resize', handleViewportResize)
 })
 
 onUnmounted(() => {
@@ -1082,6 +1098,7 @@ onUnmounted(() => {
   window.removeEventListener('pointerup', onPointerUp)
   window.removeEventListener('keydown', handleEditorKeydown)
   window.removeEventListener('beforeunload', handleBeforeUnload)
+  window.removeEventListener('resize', handleViewportResize)
 })
 
 watch(
@@ -1150,6 +1167,7 @@ const clientToWorld = (clientX: number, clientY: number) => {
 
 const startCanvasPan = (e: PointerEvent) => {
   pickerContext.value = null
+  moreDockOpen.value = false
   selectedNodeId.value = null
   isPanning.value = true
   panStartMouse.value = { x: e.clientX, y: e.clientY }
@@ -1267,6 +1285,7 @@ const onWheel = (e: WheelEvent) => {
 const quickAppendStep = (type: WorkflowStepType) => {
   pushUndoSnapshot()
   pickerContext.value = null
+  moreDockOpen.value = false
   const ordered = getOrderedNodes()
   const lastId = ordered.length > 0 ? ordered[ordered.length - 1].id : 'trigger'
   const src = getNodeBox(lastId)
@@ -2160,7 +2179,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 >
                   <ZoomOut class="w-3.5 h-3.5" />
                 </button>
-                <span class="px-1.5 font-mono text-[11px] text-[var(--tg-muted)] w-11 text-center">
+                <span class="hidden lg:inline-block px-1.5 font-mono text-[11px] text-[var(--tg-muted)] w-11 text-center">
                   {{ Math.round(zoom * 100) }}%
                 </span>
                 <button
@@ -2176,7 +2195,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 <button
                   type="button"
                   @click="fitView"
-                  class="px-2 h-7 rounded-lg hover:bg-[var(--tg-subtle)] text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
+                  class="px-2 h-7 rounded-lg hover:bg-[var(--tg-subtle)] text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] whitespace-nowrap"
                   :title="locale === 'zh' ? '重置视图' : 'Reset view'"
                 >
                   {{ locale === 'zh' ? '重置' : 'Reset' }}
@@ -2184,7 +2203,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 <button
                   type="button"
                   @click="autoLayout"
-                  class="px-2 h-7 rounded-lg hover:bg-[var(--tg-subtle)] text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] inline-flex items-center gap-1"
+                  class="px-2 h-7 rounded-lg hover:bg-[var(--tg-subtle)] text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] inline-flex items-center gap-1 whitespace-nowrap"
                   :title="t('workflows.canvas.autoLayout')"
                 >
                   <LayoutGrid class="w-3 h-3" />
@@ -2196,12 +2215,54 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             </div>
           </div>
 
-          <!-- Bottom-Center/Right: Floating Node-Add Capsule (guaranteed zero overlap with left controls) -->
-          <div class="pointer-events-auto min-w-0 flex-1 flex justify-end xl:justify-center">
-            <div class="max-w-full flex items-center gap-1 tg-glass rounded-2xl p-1.5 overflow-x-auto no-scrollbar">
-              <span class="text-[11px] text-[var(--tg-muted)] px-2 shrink-0 whitespace-nowrap hidden 2xl:inline">{{ locale === 'zh' ? '添加节点' : 'Add' }}</span>
+          <!-- Bottom-Right: Compact Floating Node-Add Capsule + Upward "More Nodes" Popover (100% visible, zero clipping) -->
+          <div class="pointer-events-auto relative shrink-0" @click.stop>
+            <!-- Upward Popover for Additional Nodes -->
+            <Transition
+              enter-active-class="transition duration-140 ease-out"
+              enter-from-class="opacity-0 translate-y-2 scale-95"
+              enter-to-class="opacity-100 translate-y-0 scale-100"
+              leave-active-class="transition duration-100 ease-in"
+              leave-from-class="opacity-100 translate-y-0 scale-100"
+              leave-to-class="opacity-0 translate-y-2 scale-95"
+            >
+              <div
+                v-if="moreDockOpen"
+                class="absolute bottom-full right-0 mb-2.5 w-[352px] max-w-[calc(100vw-96px)] tg-glass rounded-2xl p-2.5 z-40"
+              >
+                <div class="px-1 pb-2 mb-2 border-b border-[var(--tg-border)] flex items-center justify-between">
+                  <span class="text-[11px] font-medium text-[var(--tg-muted)]">
+                    {{ locale === 'zh' ? '更多动作节点' : 'More Action Nodes' }}
+                  </span>
+                  <span class="text-[10px] font-mono text-[var(--tg-muted)]/75">
+                    {{ extraDockNodes.length }} {{ locale === 'zh' ? '个' : 'items' }}
+                  </span>
+                </div>
+                <div class="grid grid-cols-2 gap-1.5">
+                  <button
+                    v-for="item in extraDockNodes"
+                    :key="`extra_${item.type}`"
+                    type="button"
+                    @click="quickAppendStep(item.type)"
+                    class="flex items-start gap-2 p-2 rounded-xl text-left bg-[var(--tg-subtle)]/70 dark:bg-white/[0.04] hover:bg-violet-500/10 border border-transparent hover:border-violet-500/35 transition-colors"
+                  >
+                    <span class="w-2 h-2 rounded-full shrink-0 mt-1.5" :style="{ background: item.hex }"></span>
+                    <div class="min-w-0">
+                      <div class="text-xs font-medium text-[var(--tg-text)] truncate">
+                        {{ t(`workflows.step.${item.type}`) }}
+                      </div>
+                      <div class="text-[10px] text-[var(--tg-muted)] line-clamp-1 mt-0.5">
+                        {{ locale === 'zh' ? item.hintZh : item.hintEn }}
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+            </Transition>
+
+            <div class="flex items-center gap-1 tg-glass rounded-2xl p-1.5">
               <button
-                v-for="item in nodePalette"
+                v-for="item in primaryDockNodes"
                 :key="`dock_${item.type}`"
                 type="button"
                 @click="quickAppendStep(item.type)"
@@ -2210,6 +2271,24 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               >
                 <span class="w-2 h-2 rounded-full shrink-0" :style="{ background: item.hex }"></span>
                 <span>+ {{ t(`workflows.step.${item.type}`) }}</span>
+              </button>
+
+              <div class="w-px h-4 bg-[var(--tg-border)] mx-0.5 shrink-0"></div>
+
+              <button
+                type="button"
+                @click="moreDockOpen = !moreDockOpen"
+                class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors shrink-0 whitespace-nowrap border"
+                :class="
+                  moreDockOpen
+                    ? 'bg-violet-500/15 text-violet-500 dark:text-violet-300 border-violet-500/35'
+                    : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] dark:hover:bg-white/[0.08] border-transparent'
+                "
+                :title="locale === 'zh' ? '展开全部节点' : 'More nodes'"
+              >
+                <span>{{ locale === 'zh' ? '更多' : 'More' }}</span>
+                <span class="text-[10px] font-mono opacity-75">({{ extraDockNodes.length }})</span>
+                <ChevronUp class="w-3.5 h-3.5 transition-transform" :class="{ 'rotate-180': moreDockOpen }" />
               </button>
             </div>
           </div>

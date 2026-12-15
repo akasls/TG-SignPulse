@@ -6,8 +6,6 @@ import {
   Plus,
   Search,
   Trash2,
-  ScrollText,
-  Sparkles,
   Power,
   Copy,
   Terminal,
@@ -95,6 +93,18 @@ const logsWorkflow = ref<WorkflowItem | null>(null)
 const selectedWorkflow = computed<WorkflowItem | null>(() => {
   if (isCreatingNew.value || !selectedId.value) return null
   return workflows.value.find((w) => w.id === selectedId.value) || null
+})
+
+const hasActiveSavedWorkflow = computed(() => Boolean(selectedWorkflow.value))
+
+const activeLogDotClass = computed(() => {
+  if (isDebugging.value) return 'bg-violet-400 animate-ping'
+  const lr = selectedWorkflow.value?.last_run
+  if (lr) {
+    if (lr.success) return 'bg-emerald-400'
+    if (lr.state !== 'cancelled') return 'bg-rose-400'
+  }
+  return 'bg-cyan-400'
 })
 
 const activeEditorWorkflow = computed<WorkflowItem | null>(() => {
@@ -263,6 +273,7 @@ const startNewCanvasTask = async (openAi = false, skipDirtyGuard = false) => {
   liveLogs.value = []
   liveStatus.value = null
   isDebugging.value = false
+  logDrawerOpen.value = false
 }
 
 const handleCanvasSaved = async (saved: WorkflowItem, runDebugAfter: boolean, testAccounts?: string[]) => {
@@ -458,14 +469,6 @@ onUnmounted(() => {
                 </div>
                 <button
                   type="button"
-                  @click="startNewCanvasTask(true)"
-                  class="h-8 w-8 rounded-xl bg-violet-500/15 text-violet-500 dark:text-violet-300 border border-violet-500/30 hover:bg-violet-500/25 flex items-center justify-center shrink-0"
-                  :title="locale === 'zh' ? 'AI 生成任务流' : 'AI Generate'"
-                >
-                  <Sparkles class="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
                   @click="startNewCanvasTask(false)"
                   class="h-8 px-2.5 rounded-xl text-xs font-medium tg-accent-btn inline-flex items-center gap-1 shrink-0"
                 >
@@ -530,35 +533,34 @@ onUnmounted(() => {
                 </div>
               </div>
 
-              <div class="pt-1.5 border-t border-[var(--tg-border)] flex items-center justify-between px-1 text-[11px] text-[var(--tg-muted)]">
+              <div
+                v-if="workflows.length > 0"
+                class="pt-1.5 border-t border-[var(--tg-border)] flex items-center justify-between px-1 text-[11px] text-[var(--tg-muted)]"
+              >
                 <span>{{ locale === 'zh' ? `共 ${workflows.length} 个工作流` : `${workflows.length} workflows` }}</span>
-                <router-link
-                  to="/logs"
-                  @click="switcherOpen = false"
-                  class="inline-flex items-center gap-1 hover:text-violet-400 transition-colors"
-                >
-                  <ScrollText class="w-3 h-3" />
-                  <span>{{ locale === 'zh' ? '全部日志' : 'All Logs' }}</span>
-                </router-link>
+                <span class="text-[10px] text-[var(--tg-muted)]/80">{{ locale === 'zh' ? '点选进入编排与日志' : 'Select to edit & view logs' }}</span>
               </div>
             </div>
           </Transition>
         </div>
       </template>
 
-      <!-- Mobile Toolbar Log Button -->
+      <!-- Mobile Toolbar Log Button (shown only when a saved task is open or running) -->
       <template #mobile-log>
         <button
+          v-if="hasActiveSavedWorkflow || isDebugging"
           type="button"
           @click="logDrawerOpen = !logDrawerOpen; if (logDrawerOpen && selectedId) loadWorkflowDrawerLogs(selectedId)"
-          class="h-8 w-8 rounded-lg border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-cyan-500 dark:text-cyan-400 flex items-center justify-center"
-          :aria-label="locale === 'zh' ? '执行日志' : 'Logs'"
+          class="relative h-8 w-8 rounded-lg border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-cyan-500 dark:text-cyan-400 flex items-center justify-center"
+          :class="logDrawerOpen ? 'border-cyan-400/50 bg-cyan-500/10' : ''"
+          :aria-label="locale === 'zh' ? '任务日志' : 'Task Logs'"
         >
           <Terminal class="w-3.5 h-3.5" />
+          <span class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full" :class="activeLogDotClass"></span>
         </button>
       </template>
 
-      <!-- Bottom-Left Slot: Collapsible Real-Time Execution Log Drawer (Demo Scheme A) -->
+      <!-- Bottom-Left Slot: Collapsible Real-Time Execution Log Drawer (Task-Scoped) -->
       <template #log-drawer>
         <Transition
           enter-active-class="transition duration-150 ease-out"
@@ -569,15 +571,15 @@ onUnmounted(() => {
           leave-to-class="opacity-0 translate-y-2 scale-95"
         >
           <div
-            v-if="logDrawerOpen"
+            v-if="logDrawerOpen && (hasActiveSavedWorkflow || isDebugging)"
             class="pointer-events-auto w-[380px] max-w-[88vw] tg-glass rounded-2xl overflow-hidden"
           >
-            <div class="px-3.5 py-2 border-b border-[var(--tg-border)] flex items-center justify-between bg-slate-50/70 dark:bg-white/[0.02]">
-              <div class="flex items-center gap-2 text-xs font-medium text-[var(--tg-text)]">
-                <span class="w-2 h-2 rounded-full" :class="isDebugging ? 'bg-violet-400 animate-ping' : 'bg-cyan-400'"></span>
-                <span>{{ locale === 'zh' ? '实时执行日志' : 'Live Execution Logs' }}</span>
+            <div class="px-3.5 py-2 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-slate-50/70 dark:bg-white/[0.02]">
+              <div class="flex items-center gap-2 text-xs font-medium text-[var(--tg-text)] min-w-0">
+                <span class="w-2 h-2 rounded-full shrink-0" :class="activeLogDotClass"></span>
+                <span class="truncate">{{ selectedWorkflow?.name || (locale === 'zh' ? '任务日志' : 'Task Logs') }}</span>
               </div>
-              <div class="flex items-center gap-1">
+              <div class="flex items-center gap-1 shrink-0">
                 <button
                   v-if="isDebugging"
                   type="button"
@@ -588,12 +590,14 @@ onUnmounted(() => {
                   <span>{{ locale === 'zh' ? '停止' : 'Stop' }}</span>
                 </button>
                 <button
+                  v-if="selectedWorkflow"
                   type="button"
                   @click="openFullLogsModal"
-                  class="p-1 rounded-md text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]"
-                  :title="locale === 'zh' ? '打开完整历史日志' : 'Full History'"
+                  class="px-2 py-0.5 rounded-md text-[11px] text-[var(--tg-muted)] hover:text-violet-400 hover:bg-[var(--tg-subtle)] inline-flex items-center gap-1 transition-colors"
+                  :title="locale === 'zh' ? '查看该任务的完整历史日志' : 'View full task history'"
                 >
                   <Maximize2 class="w-3 h-3" />
+                  <span>{{ locale === 'zh' ? '历史' : 'History' }}</span>
                 </button>
                 <button
                   type="button"
@@ -606,7 +610,7 @@ onUnmounted(() => {
             </div>
             <div class="p-3 h-44 overflow-y-auto font-mono text-[11px] space-y-1 text-[var(--tg-muted)]">
               <div v-if="liveLogs.length === 0" class="text-[var(--tg-muted)]/75">
-                {{ locale === 'zh' ? 'APScheduler 调度引擎就绪，点击右上角「调试」查看实时输出...' : 'Ready. Click Debug above to stream live output...' }}
+                {{ locale === 'zh' ? '暂无最近执行日志，点击右上角「调试」可实时查看运行输出...' : 'No recent logs yet. Click Debug to run...' }}
               </div>
               <div
                 v-for="(line, idx) in liveLogs"
@@ -627,39 +631,52 @@ onUnmounted(() => {
         </Transition>
       </template>
 
-      <!-- Bottom-Left Slot: Log Drawer Toggle Button -->
+      <!-- Bottom-Left Slot: Log Drawer Toggle Button (shown only when a saved task is open or running) -->
       <template #log-toggle>
         <button
+          v-if="hasActiveSavedWorkflow || isDebugging"
           type="button"
           @click="logDrawerOpen = !logDrawerOpen; if (logDrawerOpen && selectedId) loadWorkflowDrawerLogs(selectedId)"
-          class="px-3 h-9 rounded-xl tg-glass hover:border-violet-500/40 text-xs text-[var(--tg-text)] flex items-center gap-1.5 transition-colors"
+          class="px-3 h-9 rounded-xl tg-glass hover:border-violet-500/40 text-xs text-[var(--tg-text)] flex items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap"
+          :class="logDrawerOpen ? 'border-cyan-400/45' : ''"
         >
-          <Terminal class="w-3.5 h-3.5 text-cyan-400" />
-          <span>{{ locale === 'zh' ? '执行日志' : 'Logs' }}</span>
+          <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="activeLogDotClass"></span>
+          <Terminal class="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+          <span>{{ locale === 'zh' ? '任务日志' : 'Task Logs' }}</span>
         </button>
       </template>
     </WorkflowCanvasEditor>
 
-    <!-- Mobile Floating Log Drawer (< md) -->
+    <!-- Mobile Floating Log Drawer (< md, Task-Scoped) -->
     <div
-      v-if="logDrawerOpen"
+      v-if="logDrawerOpen && (hasActiveSavedWorkflow || isDebugging)"
       class="md:hidden fixed inset-x-3 bottom-16 z-40 tg-glass rounded-2xl overflow-hidden"
     >
-      <div class="px-3.5 py-2 border-b border-[var(--tg-border)] flex items-center justify-between bg-slate-50/70 dark:bg-white/[0.02]">
-        <div class="flex items-center gap-2 text-xs font-medium text-[var(--tg-text)]">
-          <span class="w-2 h-2 rounded-full" :class="isDebugging ? 'bg-violet-400 animate-ping' : 'bg-cyan-400'"></span>
-          <span>{{ locale === 'zh' ? '实时执行日志' : 'Live Logs' }}</span>
+      <div class="px-3.5 py-2 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-slate-50/70 dark:bg-white/[0.02]">
+        <div class="flex items-center gap-2 text-xs font-medium text-[var(--tg-text)] min-w-0">
+          <span class="w-2 h-2 rounded-full shrink-0" :class="activeLogDotClass"></span>
+          <span class="truncate">{{ selectedWorkflow?.name || (locale === 'zh' ? '任务日志' : 'Task Logs') }}</span>
         </div>
-        <button
-          type="button"
-          @click="logDrawerOpen = false"
-          class="text-xs text-[var(--tg-muted)] px-1.5 py-0.5 rounded hover:bg-[var(--tg-subtle)]"
-        >
-          {{ locale === 'zh' ? '收起' : 'Hide' }}
-        </button>
+        <div class="flex items-center gap-1 shrink-0">
+          <button
+            v-if="selectedWorkflow"
+            type="button"
+            @click="openFullLogsModal"
+            class="text-[11px] text-violet-400 px-1.5 py-0.5 rounded hover:bg-[var(--tg-subtle)]"
+          >
+            {{ locale === 'zh' ? '完整历史' : 'History' }}
+          </button>
+          <button
+            type="button"
+            @click="logDrawerOpen = false"
+            class="text-xs text-[var(--tg-muted)] px-1.5 py-0.5 rounded hover:bg-[var(--tg-subtle)]"
+          >
+            {{ locale === 'zh' ? '收起' : 'Hide' }}
+          </button>
+        </div>
       </div>
       <div class="p-3 h-40 overflow-y-auto font-mono text-[11px] space-y-1 text-[var(--tg-muted)]">
-        <div v-if="liveLogs.length === 0">{{ locale === 'zh' ? '点击上方「调试」查看实时输出...' : 'Tap Debug to run...' }}</div>
+        <div v-if="liveLogs.length === 0">{{ locale === 'zh' ? '暂无最近执行日志，点击上方「调试」查看实时输出...' : 'Tap Debug to run...' }}</div>
         <div v-for="(line, idx) in liveLogs" :key="`m_${idx}`" class="leading-relaxed break-all">{{ line }}</div>
       </div>
     </div>
