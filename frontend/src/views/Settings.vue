@@ -638,20 +638,10 @@ const handleImport = async (e: Event) => {
 </script>
 
 <template>
-  <div class="max-w-5xl mx-auto pb-12">
-    <!-- Clean Editorial Page Header -->
-    <div class="mb-6">
-      <h1 class="text-lg font-semibold tracking-tight text-[var(--tg-text)]">
-        {{ locale === 'zh' ? '系统设置' : 'Settings' }}
-      </h1>
-      <p class="text-xs text-[var(--tg-muted)] mt-1">
-        {{ locale === 'zh' ? '按模块管理账号安全、运行网络、通知推送、API 与本地备份' : 'Manage security, runtime, notifications, APIs, and backups' }}
-      </p>
-    </div>
-
-    <div class="flex flex-col md:flex-row gap-6 items-start">
+  <div class="max-w-5xl mx-auto pb-4">
+    <div class="flex flex-col md:flex-row gap-5 items-start">
       <!-- Adaptive Settings Nav: Horizontal Pills (< md) / Sticky Left Menu (>= md) -->
-      <nav class="w-full md:w-[200px] shrink-0 flex md:flex-col gap-1 overflow-x-auto no-scrollbar pb-1 md:pb-0 md:sticky md:top-5">
+      <nav class="w-full md:w-[180px] shrink-0 flex md:flex-col gap-1 overflow-x-auto no-scrollbar pb-1 md:pb-0 md:sticky md:top-0">
         <button
           v-for="item in settingsNav"
           :key="item.id"
@@ -660,7 +650,7 @@ const handleImport = async (e: Event) => {
           class="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium whitespace-nowrap transition-colors shrink-0 md:w-full text-left"
           :class="
             activeSection === item.id
-              ? 'bg-[var(--tg-surface)] text-[#0077b5] dark:text-[#7dd3fc] border border-[var(--tg-border)] shadow-2xs font-semibold'
+              ? 'bg-violet-500/15 text-violet-600 dark:text-violet-300 border border-violet-500/30 font-semibold'
               : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]/60 border border-transparent'
           "
         >
@@ -670,18 +660,13 @@ const handleImport = async (e: Event) => {
       </nav>
 
       <!-- Focused Single-Category Content Column -->
-      <div class="flex-1 min-w-0 w-full space-y-6">
+      <div class="flex-1 min-w-0 w-full space-y-5">
         <!-- 账号与安全（原个人中心合并至此） -->
-        <section v-if="activeSection === 'account'" class="rounded-2xl tg-panel p-5 sm:p-6">
+        <section v-if="activeSection === 'account'" class="rounded-2xl tg-panel p-5">
       <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2">
           <ShieldCheck class="w-4 h-4 text-violet-600 dark:text-violet-400" />
-          <div>
-            <h2 class="text-sm font-semibold text-[var(--tg-text)]">{{ t('profile.title') }}</h2>
-            <p class="text-[11px] text-[var(--tg-muted)] mt-0.5">
-              {{ locale === 'zh' ? '管理后台登录用户名、密码、两步验证 (2FA) 与退出登录' : 'Manage admin username, password, 2FA, and sign out' }}
-            </p>
-          </div>
+          <h2 class="text-sm font-semibold text-[var(--tg-text)]">{{ t('profile.title') }}</h2>
         </div>
         <button
           type="button"
@@ -698,19 +683,19 @@ const handleImport = async (e: Event) => {
           type="button"
           @click="switchProfileTab('username')"
           class="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
-          :class="profileTab === 'username' ? 'bg-[var(--tg-surface)] text-[#0077b5] dark:text-[#7dd3fc] shadow-2xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
+          :class="profileTab === 'username' ? 'bg-[var(--tg-surface)] text-violet-700 dark:text-violet-300 shadow-2xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
         >{{ t('profile.changeUsername') }}</button>
         <button
           type="button"
           @click="switchProfileTab('password')"
           class="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
-          :class="profileTab === 'password' ? 'bg-[var(--tg-surface)] text-[#0077b5] dark:text-[#7dd3fc] shadow-2xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
+          :class="profileTab === 'password' ? 'bg-[var(--tg-surface)] text-violet-700 dark:text-violet-300 shadow-2xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
         >{{ t('profile.changePassword') }}</button>
         <button
           type="button"
           @click="switchProfileTab('totp')"
           class="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1.5"
-          :class="profileTab === 'totp' ? 'bg-[var(--tg-surface)] text-[#0077b5] dark:text-[#7dd3fc] shadow-2xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
+          :class="profileTab === 'totp' ? 'bg-[var(--tg-surface)] text-violet-700 dark:text-violet-300 shadow-2xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
         >
           <span>{{ t('profile.totp') }}</span>
           <span
@@ -956,7 +941,7 @@ const handleImport = async (e: Event) => {
                   class="py-1.5 rounded-xl text-xs border transition-colors"
                   :class="
                     settings.notifyChannel === ch.id
-                      ? 'bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff] border-violet-600/40 font-medium'
+                      ? 'bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100 border-violet-600/40 font-medium'
                       : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:text-[var(--tg-text)]'
                   "
                 >

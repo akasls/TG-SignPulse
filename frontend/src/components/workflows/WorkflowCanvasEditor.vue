@@ -1974,7 +1974,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 </div>
                 <div class="min-w-0">
                   <div class="text-xs font-semibold text-[var(--tg-text)] leading-tight truncate">{{ triggerTargetDisplay }}</div>
-                  <div class="text-[10px] font-mono text-[var(--tg-muted)] mt-0.5">TRIGGER</div>
+                  <div class="text-[10px] text-[var(--tg-muted)] mt-0.5">{{ locale === 'zh' ? '触发起点' : 'Start' }}</div>
                 </div>
               </div>
               <span class="text-[10px] font-mono text-[var(--tg-muted)] shrink-0">#00</span>
@@ -2950,9 +2950,6 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           <div class="p-4 pb-8 space-y-4 overflow-y-auto flex-1 text-left">
             <!-- 1. click_button -->
             <template v-if="selectedNode.type === 'click_button'">
-              <p class="text-[11px] text-[var(--tg-muted)] leading-relaxed">
-                {{ locale === 'zh' ? '填按钮上的几个字即可，带表情符号也能自动认出并点击；支持内联按钮、回复键盘与小程序按钮。' : 'Enter a few words from the button text; emojis are ignored automatically.' }}
-              </p>
               <div class="space-y-1.5">
                 <div class="flex flex-wrap items-center justify-between gap-1.5">
                   <label class="text-xs font-medium text-[var(--tg-muted)]">{{ t('workflows.field.buttonText') }}</label>
@@ -3103,9 +3100,6 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- 3. verify_group (Smart Verify: Bot Check-in + Group Join + Mini App) -->
             <template v-else-if="selectedNode.type === 'verify_group'">
-              <p class="text-[11px] text-[var(--tg-muted)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] rounded-xl p-2.5 leading-relaxed">
-                {{ t('workflows.canvas.autoVerifyDesc') }}
-              </p>
 
               <label class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none">
                 <input type="checkbox" v-model="selectedNode.use_ai" class="accent-violet-600 dark:accent-violet-400" />
@@ -3236,9 +3230,6 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- 5. check_result (Result Verification) -->
             <template v-else-if="selectedNode.type === 'check_result'">
-              <p class="text-[11px] text-[var(--tg-muted)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] rounded-xl p-2.5 leading-relaxed">
-                {{ t('workflows.field.checkResultHint') }}
-              </p>
 
               <div class="flex items-center justify-between gap-2">
                 <span class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '不确定机器人回复文案？可读取参考' : 'Preview recent bot replies' }}</span>
@@ -3412,9 +3403,6 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- 5.5 http_request -->
             <template v-else-if="selectedNode.type === 'http_request'">
-              <p class="text-[11px] text-[var(--tg-muted)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] rounded-xl p-2.5 leading-relaxed">
-                {{ locale === 'zh' ? '调用外部 HTTP / Webhook API，支持变量替换，并可从返回 JSON 提取字段存入变量供后续节点使用。' : 'Call external HTTP/Webhook APIs, interpolate variables, and extract JSON/regex values.' }}
-              </p>
 
               <div class="grid grid-cols-[92px_1fr] gap-2 items-end">
                 <div class="space-y-1">
@@ -3520,9 +3508,6 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- 6. forward_message -->
             <template v-else-if="selectedNode.type === 'forward_message'">
-              <p class="text-[11px] text-[var(--tg-muted)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] rounded-xl p-2.5 leading-relaxed">
-                {{ locale === 'zh' ? '将监控命中消息（或工作流最新回复）转发或无来源复制到目标会话，填 me 可直接存进「收藏夹」。' : 'Forward or copy the matched message to any chat/channel, or use "me" for Saved Messages.' }}
-              </p>
               <div class="space-y-1.5">
                 <div class="flex items-center justify-between gap-2">
                   <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '目标会话' : 'Target Chat' }}</label>
@@ -3575,9 +3560,6 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- 7. push_notify -->
             <template v-else-if="selectedNode.type === 'push_notify'">
-              <p class="text-[11px] text-[var(--tg-muted)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] rounded-xl p-2.5 leading-relaxed">
-                {{ locale === 'zh' ? '使用系统设置中的推送渠道发送通知，点击下方变量标签可一键插入正文。' : 'Push alert via configured notification channel. Click variable chips to insert.' }}
-              </p>
               <div class="space-y-1.5">
                 <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '推送渠道' : 'Channel' }}</label>
                 <CustomSelect
@@ -3625,9 +3607,6 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- 8. reply_message -->
             <template v-else-if="selectedNode.type === 'reply_message'">
-              <p class="text-[11px] text-[var(--tg-muted)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] rounded-xl p-2.5 leading-relaxed">
-                {{ locale === 'zh' ? '在触发群组/会话内立即回复或跟发口令，可点选下方变量标签插入。' : 'Reply immediately in the triggered chat. Click variable chips to insert.' }}
-              </p>
               <div class="space-y-1.5">
                 <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '回复内容' : 'Reply Text' }}</label>
                 <textarea
@@ -3656,9 +3635,6 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- 9. ai_reply -->
             <template v-else-if="selectedNode.type === 'ai_reply'">
-              <p class="text-[11px] text-[var(--tg-muted)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] rounded-xl p-2.5 leading-relaxed">
-                {{ locale === 'zh' ? '调用系统设置中的 AI 模型总结、提取信息或生成回复，并按下方选择自动推送、转发或直接回复。' : 'Use configured AI model to summarize, extract, or draft a reply.' }}
-              </p>
               <div class="space-y-1.5">
                 <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? 'AI 处理指令（Prompt）' : 'AI Prompt' }}</label>
                 <textarea
@@ -3716,9 +3692,6 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- 10. condition (Branch / Early Stop) -->
             <template v-else-if="selectedNode.type === 'condition'">
-              <p class="text-[11px] text-[var(--tg-muted)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] rounded-xl p-2.5 leading-relaxed">
-                {{ locale === 'zh' ? '根据触发消息或机器人最新回复的文字，决定继续执行还是直接跳过后续节点（例如检测到「今日已签到」直接成功结束）。' : 'Decide whether to continue or stop early based on message/reply keywords.' }}
-              </p>
               <div class="space-y-1.5">
                 <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '判断方式' : 'Operator' }}</label>
                 <CustomSelect
@@ -3784,9 +3757,6 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
             <!-- 11. switch_target (Multi-Bot / Multi-Group Chaining) -->
             <template v-else-if="selectedNode.type === 'switch_target'">
-              <p class="text-[11px] text-[var(--tg-muted)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] rounded-xl p-2.5 leading-relaxed">
-                {{ locale === 'zh' ? '执行到这里后，把后续所有节点的默认目标切换为新的机器人、群组或频道（例如先在 @bot_a 签到，再切到 @bot_b 领奖励）。' : 'Switches the active bot, group, or channel for all subsequent nodes.' }}
-              </p>
               <div class="space-y-1.5">
                 <div class="flex items-center justify-between gap-2">
                   <label class="text-xs font-medium text-[var(--tg-muted)]">

@@ -339,7 +339,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleGlobalKeydown))
                 class="w-full px-3 py-2 rounded-xl text-left flex items-center justify-between gap-3 transition-colors"
                 :class="
                   idx === activeIndex
-                    ? 'bg-violet-50 dark:bg-violet-500/15 text-[#0077b5] dark:text-[#e8f4ff]'
+                    ? 'bg-violet-50 dark:bg-violet-500/15 text-violet-700 dark:text-violet-100'
                     : 'text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]'
                 "
               >

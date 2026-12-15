@@ -79,7 +79,7 @@ const selectedLabel = computed(() => {
       <!-- All Accounts option (first, independent) -->
       <button type="button" @click.stop="toggleAllMode"
         class="w-full text-left px-3 py-2 text-xs hover:bg-[var(--tg-subtle)] flex items-center justify-between border-b border-[var(--tg-border)] mb-1"
-        :class="allMode ? 'text-[#0077b5] dark:text-[#7dd3fc] bg-violet-500/10 dark:bg-violet-500/15' : 'text-[var(--tg-text)]'">
+        :class="allMode ? 'text-violet-700 dark:text-violet-300 bg-violet-500/10 dark:bg-violet-500/15' : 'text-[var(--tg-text)]'">
         <span class="truncate font-medium">{{ t('multiSelect.allAccounts') }}</span>
         <Check v-if="allMode" class="w-4 h-4 flex-shrink-0" />
       </button>
@@ -89,7 +89,7 @@ const selectedLabel = computed(() => {
         class="w-full text-left px-3 py-2 text-xs hover:bg-[var(--tg-subtle)] flex items-center justify-between"
         :class="[
           allMode ? 'opacity-40 pointer-events-none' : '',
-          !allMode && modelValue.includes(opt.value) ? 'text-[#0077b5] dark:text-[#7dd3fc] bg-violet-500/10 dark:bg-violet-500/15' : 'text-[var(--tg-text)]'
+          !allMode && modelValue.includes(opt.value) ? 'text-violet-700 dark:text-violet-300 bg-violet-500/10 dark:bg-violet-500/15' : 'text-[var(--tg-text)]'
         ]">
         <span class="truncate">{{ opt.label }}</span>
         <Check v-if="!allMode && modelValue.includes(opt.value)" class="w-4 h-4 flex-shrink-0" />

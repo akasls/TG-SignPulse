@@ -193,7 +193,7 @@ const iconForType = (type: string) => {
           class="px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors"
           :class="
             typeFilter === tab.id
-              ? 'bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff] border-violet-600/40'
+              ? 'bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100 border-violet-600/40'
               : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:text-[var(--tg-text)]'
           "
         >

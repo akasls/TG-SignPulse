@@ -155,7 +155,7 @@ const handleSave = async () => {
           <span
             v-for="(tag, idx) in form.tags"
             :key="tag"
-            class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff]"
+            class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100"
           >
             <span>#{{ tag }}</span>
             <button type="button" @click="removeTag(idx)" class="hover:text-rose-500 font-bold leading-none">×</button>

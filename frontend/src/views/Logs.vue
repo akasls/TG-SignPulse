@@ -351,7 +351,7 @@ onMounted(() => {
         <button
           @click="activeTab = 'tasks'"
           class="px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
-          :class="activeTab === 'tasks' ? 'bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
+          :class="activeTab === 'tasks' ? 'bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
         >
           <FileText class="w-3.5 h-3.5" />
           <span>{{ t('logs.taskLogs') }}</span>
@@ -359,7 +359,7 @@ onMounted(() => {
         <button
           @click="activeTab = 'ledger'"
           class="px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
-          :class="activeTab === 'ledger' ? 'bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
+          :class="activeTab === 'ledger' ? 'bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
         >
           <Coins class="w-3.5 h-3.5" />
           <span>{{ locale === 'zh' ? '积分与收益账本' : 'Points Ledger' }}</span>
@@ -367,7 +367,7 @@ onMounted(() => {
         <button
           @click="activeTab = 'login'"
           class="px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
-          :class="activeTab === 'login' ? 'bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
+          :class="activeTab === 'login' ? 'bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
         >
           <ShieldCheck class="w-3.5 h-3.5" />
           <span>{{ t('logs.auditLogs') }}</span>
@@ -503,10 +503,7 @@ onMounted(() => {
             <TrendingUp class="w-5 h-5" />
           </div>
           <p class="text-sm font-medium text-[var(--tg-text)]">
-            {{ locale === 'zh' ? '暂无积分或签到账本记录' : 'No points ledger entries yet' }}
-          </p>
-          <p class="text-xs text-[var(--tg-muted)] max-w-md leading-relaxed">
-            {{ locale === 'zh' ? '在任务的「验证结果」节点配置提取正则（如提取积分、余额、GB 流量）并运行后，系统会自动汇总各账号收益变化与连签天数。' : 'Configure an extract regex in a Check Result step and run a workflow to track points & streaks here.' }}
+            {{ locale === 'zh' ? '暂无账本记录' : 'No ledger entries yet' }}
           </p>
         </div>
 

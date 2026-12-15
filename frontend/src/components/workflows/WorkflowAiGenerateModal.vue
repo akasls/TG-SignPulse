@@ -22,6 +22,21 @@ const emit = defineEmits<{
 const promptText = ref('')
 const loading = ref(false)
 
+const quickExamples = [
+  {
+    zh: '每天 8 点给 @EmbyBot 发 /checkin 签到',
+    en: 'Daily 08:00 send /checkin to @EmbyBot',
+  },
+  {
+    zh: '发 /sign 后点击「每日签到」并检查成功',
+    en: 'Send /sign, click Check In button, verify success',
+  },
+  {
+    zh: '监控群内「红包」关键词并推送通知',
+    en: 'Monitor group for giveaway keyword & push alert',
+  },
+]
+
 const handleGenerate = async () => {
   const prompt = promptText.value.trim()
   if (!prompt || loading.value) return
@@ -34,13 +49,13 @@ const handleGenerate = async () => {
     })
     const summary =
       locale.value === 'zh'
-        ? `${res.mode === 'ai' ? 'AI' : '智能解析'}已生成流程：${res.summary}`
+        ? `${res.mode === 'ai' ? 'AI' : '智能解析'}已生成：${res.summary}`
         : `Generated: ${res.summary}`
     emit('generated', res.draft, summary, res.warnings)
     promptText.value = ''
     emit('close')
   } catch (e: any) {
-    toast.error(e.message || (locale.value === 'zh' ? 'AI 生成失败' : 'Generation failed'))
+    toast.error(e.message || (locale.value === 'zh' ? '生成失败' : 'Generation failed'))
   } finally {
     loading.value = false
   }
@@ -51,34 +66,32 @@ const handleGenerate = async () => {
   <Modal
     :isOpen="isOpen"
     @close="emit('close')"
-    :title="locale === 'zh' ? 'AI 生成任务流' : 'AI Workflow Generator'"
+    :title="locale === 'zh' ? 'AI 一句话建任务' : 'AI Flow Generator'"
   >
     <div class="space-y-3">
-      <p class="text-xs text-[var(--tg-muted)] leading-relaxed">
-        {{
-          locale === 'zh'
-            ? '用白话描述你想自动执行的签到或监控需求，AI 会直接生成完整画布节点与连线（生成后可在画布微调）。'
-            : 'Describe your automation in plain language and AI will build the workflow nodes on the canvas.'
-        }}
-      </p>
       <textarea
         v-model="promptText"
-        rows="4"
+        rows="3"
         @keydown.ctrl.enter.prevent="handleGenerate"
         @keydown.meta.enter.prevent="handleGenerate"
         :placeholder="
           locale === 'zh'
-            ? '例如：每天早上 8:00 给 @EmbySignBot 发送 /checkin，然后点击「每日签到」按钮，检查回复包含「签到成功」'
-            : 'e.g. Daily at 08:00 send /checkin to @EmbySignBot, click Check In button, verify success'
+            ? '说说你想自动做什么，如：每天 8 点给 @SignBot 发 /checkin...'
+            : 'Describe what to automate, e.g. Daily 08:00 send /checkin to @SignBot...'
         "
         class="w-full p-3 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-violet-500 resize-none leading-relaxed"
       ></textarea>
-      <div class="text-[11px] text-[var(--tg-muted)]">
-        {{
-          locale === 'zh'
-            ? '提示：按 Ctrl + Enter 可直接生成；未配置 AI API 时会自动使用本地智能解析。'
-            : 'Tip: Press Ctrl + Enter to generate.'
-        }}
+
+      <div class="flex flex-wrap gap-1.5">
+        <button
+          v-for="(ex, idx) in quickExamples"
+          :key="idx"
+          type="button"
+          @click="promptText = locale === 'zh' ? ex.zh : ex.en"
+          class="px-2.5 py-1 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] hover:bg-violet-500/10 border border-[var(--tg-border)] hover:border-violet-500/35 transition-colors text-left"
+        >
+          {{ locale === 'zh' ? ex.zh : ex.en }}
+        </button>
       </div>
     </div>
     <template #footer>
@@ -103,8 +116,8 @@ const handleGenerate = async () => {
               ? '生成中...'
               : 'Generating...'
             : locale === 'zh'
-              ? '生成任务流'
-              : 'Generate Flow'
+              ? '立即生成'
+              : 'Generate'
         }}</span>
       </button>
     </template>

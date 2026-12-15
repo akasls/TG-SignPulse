@@ -302,7 +302,7 @@ onUnmounted(() => {
                 ? 'text-[11px] font-semibold text-[var(--tg-muted)] uppercase tracking-wider cursor-default pt-2.5 pb-1 px-3'
                 : 'cursor-pointer',
               !opt.disabled && normalizedValue === opt.value
-                ? 'text-[#0077b5] dark:text-[#7dd3fc] bg-violet-500/10 dark:bg-violet-500/15 font-medium'
+                ? 'text-violet-700 dark:text-violet-300 bg-violet-500/10 dark:bg-violet-500/15 font-medium'
                 : !opt.disabled && activeIndex === idx
                   ? 'bg-[var(--tg-subtle)] text-[var(--tg-text)]'
                   : !opt.disabled

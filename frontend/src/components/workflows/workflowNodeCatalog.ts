@@ -44,7 +44,7 @@ export const allNodeMetas: NodeMeta[] = [
   {
     type: 'send_message',
     icon: Send,
-    badge: 'PYROGRAM',
+    badge: '发消息',
     hex: '#0EA5E9',
     colorBar: 'bg-sky-500',
     iconClass: 'rounded-xl text-sky-400 bg-sky-500/15 border border-sky-500/30',
@@ -54,7 +54,7 @@ export const allNodeMetas: NodeMeta[] = [
   {
     type: 'verify_group',
     icon: ShieldCheck,
-    badge: 'VISION',
+    badge: '过验证',
     hex: '#8B5CF6',
     colorBar: 'bg-violet-500',
     iconClass: 'rounded-xl text-violet-400 bg-violet-500/15 border border-violet-500/30',
@@ -64,7 +64,7 @@ export const allNodeMetas: NodeMeta[] = [
   {
     type: 'click_button',
     icon: MousePointerClick,
-    badge: 'ACTION',
+    badge: '点按钮',
     hex: '#06B6D4',
     colorBar: 'bg-cyan-500',
     iconClass: 'rounded-xl text-cyan-400 bg-cyan-500/15 border border-cyan-500/30',
@@ -74,7 +74,7 @@ export const allNodeMetas: NodeMeta[] = [
   {
     type: 'condition',
     icon: GitBranch,
-    badge: 'BRANCH',
+    badge: '条件',
     hex: '#D946EF',
     colorBar: 'bg-fuchsia-500',
     iconClass: 'rounded-xl text-fuchsia-400 bg-fuchsia-500/15 border border-fuchsia-500/30',
@@ -84,7 +84,7 @@ export const allNodeMetas: NodeMeta[] = [
   {
     type: 'check_result',
     icon: CheckCircle2,
-    badge: 'CHECK',
+    badge: '验结果',
     hex: '#10B981',
     colorBar: 'bg-emerald-500',
     iconClass: 'rounded-xl text-emerald-400 bg-emerald-500/15 border border-emerald-500/30',
@@ -94,7 +94,7 @@ export const allNodeMetas: NodeMeta[] = [
   {
     type: 'push_notify',
     icon: Bell,
-    badge: 'NOTIFY',
+    badge: '通知',
     hex: '#10B981',
     colorBar: 'bg-emerald-500',
     iconClass: 'rounded-xl text-emerald-400 bg-emerald-500/15 border border-emerald-500/30',
@@ -104,7 +104,7 @@ export const allNodeMetas: NodeMeta[] = [
   {
     type: 'switch_target',
     icon: ArrowRightLeft,
-    badge: 'TARGET',
+    badge: '切目标',
     hex: '#F59E0B',
     colorBar: 'bg-amber-500',
     iconClass: 'rounded-xl text-amber-400 bg-amber-500/15 border border-amber-500/30',
@@ -114,7 +114,7 @@ export const allNodeMetas: NodeMeta[] = [
   {
     type: 'join_chat',
     icon: UserPlus,
-    badge: 'JOIN',
+    badge: '加群',
     hex: '#F59E0B',
     colorBar: 'bg-amber-500',
     iconClass: 'rounded-xl text-amber-400 bg-amber-500/15 border border-amber-500/30',
@@ -124,7 +124,7 @@ export const allNodeMetas: NodeMeta[] = [
   {
     type: 'forward_message',
     icon: Forward,
-    badge: 'FORWARD',
+    badge: '转发',
     hex: '#6366F1',
     colorBar: 'bg-indigo-500',
     iconClass: 'rounded-xl text-indigo-400 bg-indigo-500/15 border border-indigo-500/30',
@@ -134,7 +134,7 @@ export const allNodeMetas: NodeMeta[] = [
   {
     type: 'reply_message',
     icon: Reply,
-    badge: 'REPLY',
+    badge: '回复',
     hex: '#0EA5E9',
     colorBar: 'bg-sky-500',
     iconClass: 'rounded-xl text-sky-400 bg-sky-500/15 border border-sky-500/30',
@@ -154,7 +154,7 @@ export const allNodeMetas: NodeMeta[] = [
   {
     type: 'http_request',
     icon: Globe,
-    badge: 'WEBHOOK',
+    badge: '接口',
     hex: '#6366F1',
     colorBar: 'bg-indigo-500',
     iconClass: 'rounded-xl text-indigo-400 bg-indigo-500/15 border border-indigo-500/30',
@@ -167,7 +167,7 @@ export const legacyNodeMeta: Record<string, NodeMeta> = {
   start_bot: {
     type: 'start_bot',
     icon: Bot,
-    badge: 'BOT',
+    badge: '启动',
     hex: '#0EA5E9',
     colorBar: NODE_ACCENT_BAR,
     iconClass: NODE_ICON_CLS,
@@ -177,7 +177,7 @@ export const legacyNodeMeta: Record<string, NodeMeta> = {
   auto_join_required: {
     type: 'auto_join_required',
     icon: Sparkles,
-    badge: 'JOIN',
+    badge: '加群',
     hex: '#F59E0B',
     colorBar: NODE_ACCENT_BAR,
     iconClass: NODE_ICON_CLS,
@@ -187,7 +187,7 @@ export const legacyNodeMeta: Record<string, NodeMeta> = {
   wait: {
     type: 'wait',
     icon: Clock,
-    badge: 'WAIT',
+    badge: '等待',
     hex: '#64748B',
     colorBar: 'bg-slate-500',
     iconClass: NODE_ICON_CLS,

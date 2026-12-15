@@ -494,21 +494,16 @@ const goTasks = (name: string) => {
 </script>
 
 <template>
-  <div class="relative max-w-6xl mx-auto min-h-[80vh]">
-    <!-- Clean Editorial Page Header -->
-    <div v-if="!pageLoading" class="flex flex-wrap items-end justify-between gap-3 mb-5">
-      <div>
-        <h1 class="text-lg font-semibold tracking-tight text-[var(--tg-text)]">
-          {{ locale === 'zh' ? 'Telegram 账号' : 'Telegram Accounts' }}
-        </h1>
-        <div class="flex flex-wrap items-center gap-2 mt-1 text-xs text-[var(--tg-muted)]">
-          <span>{{ locale === 'zh' ? `共 ${accounts.length} 个已登录账号` : `${accounts.length} connected accounts` }}</span>
-          <span class="opacity-40">·</span>
-          <span class="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-            <ShieldCheck class="w-3.5 h-3.5" />
-            <span>{{ locale === 'zh' ? '凭据仅存本机，禁止导出' : 'Credentials local-only, export blocked' }}</span>
-          </span>
-        </div>
+  <div class="relative max-w-6xl mx-auto">
+    <!-- Compact Action Bar (Title lives in Glass Overlay Header) -->
+    <div v-if="!pageLoading" class="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <div class="flex flex-wrap items-center gap-2 text-xs text-[var(--tg-muted)]">
+        <span class="font-medium text-[var(--tg-text)]">{{ locale === 'zh' ? `共 ${accounts.length} 个账号` : `${accounts.length} accounts` }}</span>
+        <span class="opacity-40">·</span>
+        <span class="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+          <ShieldCheck class="w-3.5 h-3.5" />
+          <span>{{ locale === 'zh' ? '仅存本机' : 'Local-only' }}</span>
+        </span>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
@@ -519,7 +514,7 @@ const goTasks = (name: string) => {
           class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs border transition-colors"
           :class="
             batchSelectMode
-              ? 'border-violet-600 bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff] font-medium'
+              ? 'border-violet-600 bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100 font-medium'
               : 'border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-violet-600'
           "
         >
@@ -588,7 +583,7 @@ const goTasks = (name: string) => {
           class="px-2.5 py-1 rounded-lg text-xs transition-colors"
           :class="
             statusFilter === sf.id
-              ? 'bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff] font-medium'
+              ? 'bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100 font-medium'
               : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border border-[var(--tg-border)] hover:text-[var(--tg-text)]'
           "
         >
@@ -602,7 +597,7 @@ const goTasks = (name: string) => {
           class="px-2.5 py-1 rounded-lg text-[11px] transition-colors"
           :class="
             tagFilter === ''
-              ? 'bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff] font-medium'
+              ? 'bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100 font-medium'
               : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border border-[var(--tg-border)] hover:text-[var(--tg-text)]'
           "
         >
@@ -616,7 +611,7 @@ const goTasks = (name: string) => {
           class="px-2.5 py-1 rounded-lg text-[11px] transition-colors"
           :class="
             tagFilter === tg
-              ? 'bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff] font-medium'
+              ? 'bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100 font-medium'
               : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border border-[var(--tg-border)] hover:text-[var(--tg-text)]'
           "
         >
@@ -691,7 +686,7 @@ const goTasks = (name: string) => {
               @change="toggleSelectAccount(acc.name)"
               class="w-4 h-4 accent-violet-600 dark:accent-violet-400 shrink-0"
             />
-            <div class="w-10 h-10 shrink-0 rounded-full bg-violet-50 dark:bg-[#233245] flex items-center justify-center text-xs text-[#0077b5] dark:text-[#7dd3fc] font-semibold font-mono border border-[var(--tg-border)] overflow-hidden">
+            <div class="w-10 h-10 shrink-0 rounded-full bg-violet-50 dark:bg-[#233245] flex items-center justify-center text-xs text-violet-700 dark:text-violet-300 font-semibold font-mono border border-[var(--tg-border)] overflow-hidden">
               <img 
                 v-if="acc.avatarUrl" 
                 :src="acc.avatarUrl" 
@@ -753,7 +748,7 @@ const goTasks = (name: string) => {
           <span
             v-if="diagnosticsMap[acc.name].has_proxy"
             :title="diagnosticsMap[acc.name].proxy_label"
-            class="px-2 py-0.5 rounded-md bg-violet-500/10 dark:bg-violet-500/15 text-[#0077b5] dark:text-[#7dd3fc] truncate max-w-[140px]"
+            class="px-2 py-0.5 rounded-md bg-violet-500/10 dark:bg-violet-500/15 text-violet-700 dark:text-violet-300 truncate max-w-[140px]"
           >
             {{ diagnosticsMap[acc.name].proxy_label || 'Proxy' }}
           </span>
@@ -774,7 +769,7 @@ const goTasks = (name: string) => {
             :key="tg"
             type="button"
             @click="tagFilter = tagFilter === tg ? '' : tg"
-            class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-violet-500/10 dark:bg-violet-500/15 text-[#0077b5] dark:text-[#7dd3fc] hover:opacity-85 transition-opacity"
+            class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-violet-500/10 dark:bg-violet-500/15 text-violet-700 dark:text-violet-300 hover:opacity-85 transition-opacity"
           >
             #{{ tg }}
           </button>
@@ -867,7 +862,7 @@ const goTasks = (name: string) => {
             class="py-1.5 rounded-xl text-xs border transition-colors"
             :class="
               batchTagMode === m.id
-                ? 'bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff] border-violet-600/40 font-medium'
+                ? 'bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100 border-violet-600/40 font-medium'
                 : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)]'
             "
           >
@@ -926,8 +921,8 @@ const goTasks = (name: string) => {
       :title="locale === 'zh' ? `账号自定义变量 · ${varsTargetAccount}` : `Account Variables · ${varsTargetAccount}`"
     >
       <div class="space-y-3">
-        <p class="text-[11px] text-[var(--tg-muted)] leading-relaxed">
-          {{ locale === 'zh' ? '配置当前账号专属参数（如 uid、invite_code、wallet）。在工作流任意消息/Webhook/通知模板中填写 {var.键名} 即可自动替换，实现一套流程多号复用。' : 'Set account-specific key/value pairs (e.g. uid, code). Reference them in any workflow template via {var.key}.' }}
+        <p class="text-[11px] text-[var(--tg-muted)]">
+          {{ locale === 'zh' ? '在消息模板中用 {var.键名} 自动替换。' : 'Use {var.key} in workflow templates.' }}
         </p>
         <div class="space-y-2 max-h-64 overflow-y-auto custom-scrollbar pr-1">
           <div v-for="(row, idx) in varsRows" :key="idx" class="flex items-center gap-2">

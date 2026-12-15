@@ -356,7 +356,7 @@ const jumpToRoute = (path?: string) => {
             :class="{
               'bg-emerald-500/10 text-emerald-700 border-emerald-500/25 dark:text-emerald-300': item.status === 'success',
               'bg-rose-500/10 text-rose-700 border-rose-500/25 dark:text-rose-300': item.status === 'failed',
-              'bg-violet-50 text-[#0077b5] border-violet-600/30 dark:bg-violet-500/15 dark:text-[#7dd3fc]': item.status === 'running',
+              'bg-violet-50 text-violet-600 border-violet-600/30 dark:bg-violet-500/15 dark:text-[#7dd3fc]': item.status === 'running',
               'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)]': item.status === 'pending' || item.status === 'cancelled',
             }"
             :title="item.error || ''"

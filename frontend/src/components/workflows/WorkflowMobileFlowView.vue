@@ -58,7 +58,7 @@ const handleInsertAt = (idx: number, type: WorkflowStepType) => {
           </div>
           <div class="min-w-0">
             <div class="text-xs font-semibold text-[var(--tg-text)] truncate">{{ triggerTargetDisplay }}</div>
-            <div class="text-[10px] font-mono text-[var(--tg-muted)]">TRIGGER · #00</div>
+            <div class="text-[10px] font-mono text-[var(--tg-muted)]">{{ locale === 'zh' ? '触发起点' : 'Start' }}</div>
           </div>
         </div>
         <span class="px-2 py-0.5 rounded-lg text-[10px] font-mono bg-violet-500/12 text-violet-600 dark:text-violet-300 border border-violet-500/25 shrink-0">
