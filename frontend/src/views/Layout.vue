@@ -159,13 +159,13 @@ onUnmounted(() => {
         class="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-5 md:p-7"
       >
         <div
-          class="w-full h-[calc(100dvh-16px)] sm:h-[86vh] max-h-[860px] tg-glass rounded-2xl flex flex-col overflow-hidden"
+          class="w-full h-[calc(100dvh-16px)] sm:h-[86vh] max-h-[860px] tg-glass rounded-lg flex flex-col overflow-hidden"
           :class="overlayMeta.maxWidth"
         >
           <!-- Clean Overlay Header (Icon + Title + Close Only) -->
           <div class="px-4 sm:px-5 py-3 border-b border-[var(--tg-border)] flex items-center justify-between gap-3 shrink-0 bg-white/[0.02]">
             <div class="flex items-center gap-2.5 min-w-0">
-              <div class="w-7 h-7 rounded-xl bg-violet-500/15 text-violet-300 border border-violet-500/30 flex items-center justify-center shrink-0">
+              <div class="w-7 h-7 rounded-md bg-blue-500/15 text-blue-300 border border-blue-500/30 flex items-center justify-center shrink-0">
                 <component :is="overlayMeta.icon" class="w-4 h-4" />
               </div>
               <h2 class="text-sm font-semibold text-[var(--tg-text)] truncate">{{ overlayMeta.title }}</h2>
@@ -174,7 +174,7 @@ onUnmounted(() => {
             <button
               type="button"
               @click="closeOverlay"
-              class="w-8 h-8 rounded-xl flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors shrink-0"
+              class="w-8 h-8 rounded-md flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors shrink-0"
               :title="locale === 'zh' ? '返回画布 (Esc)' : 'Back to Canvas (Esc)'"
               :aria-label="locale === 'zh' ? '关闭面板' : 'Close panel'"
             >

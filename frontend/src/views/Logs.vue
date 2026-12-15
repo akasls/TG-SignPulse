@@ -351,7 +351,7 @@ onMounted(() => {
         <button
           @click="activeTab = 'tasks'"
           class="px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
-          :class="activeTab === 'tasks' ? 'bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
+          :class="activeTab === 'tasks' ? 'bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
         >
           <FileText class="w-3.5 h-3.5" />
           <span>{{ t('logs.taskLogs') }}</span>
@@ -359,7 +359,7 @@ onMounted(() => {
         <button
           @click="activeTab = 'ledger'"
           class="px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
-          :class="activeTab === 'ledger' ? 'bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
+          :class="activeTab === 'ledger' ? 'bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
         >
           <Coins class="w-3.5 h-3.5" />
           <span>{{ locale === 'zh' ? '积分与收益账本' : 'Points Ledger' }}</span>
@@ -367,7 +367,7 @@ onMounted(() => {
         <button
           @click="activeTab = 'login'"
           class="px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
-          :class="activeTab === 'login' ? 'bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
+          :class="activeTab === 'login' ? 'bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
         >
           <ShieldCheck class="w-3.5 h-3.5" />
           <span>{{ t('logs.auditLogs') }}</span>
@@ -379,7 +379,7 @@ onMounted(() => {
           type="button"
           @click="handleExportTaskLogsCsv"
           :disabled="exportingCsv || logs.length === 0"
-          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-45 disabled:cursor-not-allowed"
+          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-45 disabled:cursor-not-allowed"
         >
           <Download class="w-3.5 h-3.5" />
           <span>{{ locale === 'zh' ? '导出 CSV' : 'Export CSV' }}</span>
@@ -389,7 +389,7 @@ onMounted(() => {
           type="button"
           @click="handleExportLedgerCsv"
           :disabled="exportingCsv || ledgerItems.length === 0"
-          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-45 disabled:cursor-not-allowed"
+          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-45 disabled:cursor-not-allowed"
         >
           <Download class="w-3.5 h-3.5" />
           <span>{{ locale === 'zh' ? '导出 CSV' : 'Export CSV' }}</span>
@@ -397,7 +397,7 @@ onMounted(() => {
         <button
           type="button"
           @click="loadLogs"
-          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs text-[var(--tg-text)] border border-[var(--tg-border)] hover:border-violet-600 bg-[var(--tg-surface)] transition-colors"
+          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs text-[var(--tg-text)] border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] transition-colors"
         >
           <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': pageLoading }" />
           <span>{{ locale === 'zh' ? '刷新' : 'Refresh' }}</span>
@@ -407,7 +407,7 @@ onMounted(() => {
           type="button"
           @click="handleClearLogs"
           :disabled="activeTab === 'tasks' ? logs.length === 0 : loginLogs.length === 0"
-          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs text-[var(--tg-muted)] border border-[var(--tg-border)] hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-400 bg-[var(--tg-surface)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-[var(--tg-border)] disabled:hover:text-[var(--tg-muted)]"
+          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs text-[var(--tg-muted)] border border-[var(--tg-border)] hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-400 bg-[var(--tg-surface)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-[var(--tg-border)] disabled:hover:text-[var(--tg-muted)]"
         >
           <Trash2 class="w-3.5 h-3.5" />
           <span>{{ locale === 'zh' ? '清空日志' : 'Clear' }}</span>
@@ -421,7 +421,7 @@ onMounted(() => {
         v-model="filterTask"
         type="text"
         :placeholder="t('logs.taskName')"
-        class="rounded-xl bg-[var(--tg-surface)] text-xs text-[var(--tg-text)] px-3 py-2 outline-none border border-[var(--tg-border)] focus:border-violet-500 transition-colors w-full placeholder:text-[var(--tg-muted)]"
+        class="rounded-md bg-[var(--tg-surface)] text-xs text-[var(--tg-text)] px-3 py-2 outline-none border border-[var(--tg-border)] focus:border-blue-500 transition-colors w-full placeholder:text-[var(--tg-muted)]"
       >
       <CustomSelect v-model="filterAccount" :options="accountOptions" />
       <CustomSelect v-model="filterStatus" :options="statusOptions" />
@@ -430,15 +430,15 @@ onMounted(() => {
 
     <!-- Ledger Filter Strip -->
     <div v-if="activeTab === 'ledger'" class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
-      <div class="p-3 rounded-2xl tg-panel">
+      <div class="p-3 rounded-lg tg-panel">
         <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '追踪账本项' : 'Tracked Items' }}</div>
         <div class="text-lg font-semibold font-mono text-[var(--tg-text)] mt-0.5">{{ ledgerSummary.count }}</div>
       </div>
-      <div class="p-3 rounded-2xl tg-panel">
+      <div class="p-3 rounded-lg tg-panel">
         <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '累计成功打卡' : 'Success Runs' }}</div>
         <div class="text-lg font-semibold font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">{{ ledgerSummary.totalSuccess }}</div>
       </div>
-      <div class="p-3 rounded-2xl tg-panel">
+      <div class="p-3 rounded-lg tg-panel">
         <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '最高连签天数' : 'Best Streak' }}</div>
         <div class="text-lg font-semibold font-mono text-amber-600 dark:text-amber-400 mt-0.5 flex items-center gap-1">
           <Flame class="w-4 h-4" />
@@ -451,15 +451,15 @@ onMounted(() => {
     </div>
 
     <!-- Logs List -->
-    <div class="rounded-2xl tg-panel p-3 sm:p-5 flex-1 min-h-[500px] overflow-y-auto">
+    <div class="rounded-lg tg-panel p-3 sm:p-5 flex-1 min-h-[500px] overflow-y-auto">
       <!-- Page Loading -->
       <div v-if="pageLoading" class="flex items-center justify-center py-20">
-        <svg class="animate-spin w-6 h-6 text-violet-600 dark:text-violet-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+        <svg class="animate-spin w-6 h-6 text-blue-600 dark:text-blue-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
       </div>
       <div v-else-if="activeTab === 'tasks'" class="font-mono text-xs space-y-0">
         <!-- Empty state -->
         <div v-if="logs.length === 0" class="flex flex-col items-center justify-center py-16 text-center font-sans">
-          <div class="w-11 h-11 rounded-2xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-center mb-3 text-[var(--tg-muted)]">
+          <div class="w-11 h-11 rounded-lg bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-center mb-3 text-[var(--tg-muted)]">
             <FileText class="w-5 h-5" />
           </div>
           <p class="text-sm text-[var(--tg-text)] font-medium">{{ t('logs.empty') }}</p>
@@ -499,7 +499,7 @@ onMounted(() => {
       
       <div v-else-if="activeTab === 'ledger'" class="space-y-2.5">
         <div v-if="ledgerItems.length === 0" class="flex flex-col items-center justify-center py-16 text-center space-y-2">
-          <div class="w-11 h-11 rounded-2xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-center text-[var(--tg-muted)]">
+          <div class="w-11 h-11 rounded-lg bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-center text-[var(--tg-muted)]">
             <TrendingUp class="w-5 h-5" />
           </div>
           <p class="text-sm font-medium text-[var(--tg-text)]">
@@ -511,7 +511,7 @@ onMounted(() => {
           <div
             v-for="item in ledgerItems"
             :key="`${item.account_name}_${item.workflow_id}`"
-            class="p-4 rounded-2xl bg-[var(--tg-subtle)]/70 border border-[var(--tg-border)] flex flex-col justify-between gap-3"
+            class="p-4 rounded-lg bg-[var(--tg-subtle)]/70 border border-[var(--tg-border)] flex flex-col justify-between gap-3"
           >
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
@@ -554,7 +554,7 @@ onMounted(() => {
                   v-for="(pt, pIdx) in item.recent_points"
                   :key="pIdx"
                   :title="`${pt.date}: ${pt.raw}`"
-                  class="w-2 rounded-t bg-violet-600/75 dark:bg-violet-500/80"
+                  class="w-2 rounded-t bg-blue-600/75 dark:bg-blue-500/80"
                   :style="{
                     height: `${Math.max(20, Math.round(((pt.num ?? 1) / Math.max(...item.recent_points.map(p => Math.abs(p.num ?? 1)), 1)) * 100))}%`
                   }"
@@ -609,7 +609,7 @@ onMounted(() => {
             v-if="selectedLog.status === 'error'"
             type="button"
             @click="goToTaskPage"
-            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-violet-600"
+            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-blue-600"
           >
             <span>{{ locale === 'zh' ? '去任务页排查' : 'Open Tasks' }}</span>
             <ArrowUpRight class="w-3 h-3" />
@@ -632,13 +632,13 @@ onMounted(() => {
           <!-- Last target message -->
           <div v-if="logDetail?.last_target_message" class="mb-3">
             <div class="text-xs text-[var(--tg-muted)] mb-1 font-semibold">{{ t('taskLogs.lastResponse') }}</div>
-            <div class="p-2.5 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-xs whitespace-pre-wrap break-all max-h-40 overflow-y-auto text-[var(--tg-text)]">{{ logDetail.last_target_message }}</div>
+            <div class="p-2.5 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-xs whitespace-pre-wrap break-all max-h-40 overflow-y-auto text-[var(--tg-text)]">{{ logDetail.last_target_message }}</div>
           </div>
 
           <!-- Flow logs (detailed execution log) -->
           <div v-if="logDetail?.flow_logs && logDetail.flow_logs.length > 0" class="mb-3">
             <div class="text-xs text-[var(--tg-muted)] mb-1 font-semibold">{{ t('taskLogs.logDetail') }}</div>
-            <div class="p-3 rounded-xl bg-[#0e1621] text-slate-200 border border-[#243447] text-xs font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto">
+            <div class="p-3 rounded-md bg-[#0e1621] text-slate-200 border border-[#243447] text-xs font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto">
               <div v-for="(line, i) in logDetail.flow_logs" :key="i">{{ line }}</div>
               <div v-if="logDetail.flow_truncated" class="text-slate-400 italic mt-1">{{ t('taskLogs.truncated') }}</div>
             </div>
@@ -647,7 +647,7 @@ onMounted(() => {
           <!-- Summary / fallback message -->
           <div v-else-if="!detailLoading">
             <div class="text-xs text-[var(--tg-muted)] mb-1">{{ t('logs.execInfo') }}</div>
-            <div class="p-2.5 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-xs font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto text-[var(--tg-text)]">{{ logDetail?.message || selectedLog.text || t('logs.noDetail') }}</div>
+            <div class="p-2.5 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-xs font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto text-[var(--tg-text)]">{{ logDetail?.message || selectedLog.text || t('logs.noDetail') }}</div>
           </div>
         </div>
       </div>

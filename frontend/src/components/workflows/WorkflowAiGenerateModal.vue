@@ -79,7 +79,7 @@ const handleGenerate = async () => {
             ? '说说你想自动做什么，如：每天 8 点给 @SignBot 发 /checkin...'
             : 'Describe what to automate, e.g. Daily 08:00 send /checkin to @SignBot...'
         "
-        class="w-full p-3 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-violet-500 resize-none leading-relaxed"
+        class="w-full p-3 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-blue-500 resize-none leading-relaxed"
       ></textarea>
 
       <div class="flex flex-wrap gap-1.5">
@@ -88,7 +88,7 @@ const handleGenerate = async () => {
           :key="idx"
           type="button"
           @click="promptText = locale === 'zh' ? ex.zh : ex.en"
-          class="px-2.5 py-1 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] hover:bg-violet-500/10 border border-[var(--tg-border)] hover:border-violet-500/35 transition-colors text-left"
+          class="px-2.5 py-1 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] hover:bg-blue-500/10 border border-[var(--tg-border)] hover:border-blue-500/35 transition-colors text-left"
         >
           {{ locale === 'zh' ? ex.zh : ex.en }}
         </button>
@@ -98,7 +98,7 @@ const handleGenerate = async () => {
       <button
         type="button"
         @click="emit('close')"
-        class="px-3.5 py-2 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
+        class="px-3.5 py-2 rounded-md text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
       >
         {{ locale === 'zh' ? '取消' : 'Cancel' }}
       </button>
@@ -106,7 +106,7 @@ const handleGenerate = async () => {
         type="button"
         @click="handleGenerate"
         :disabled="loading || !promptText.trim()"
-        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-45"
+        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-45"
       >
         <Loader2 v-if="loading" class="w-3.5 h-3.5 animate-spin" />
         <Sparkles v-else class="w-3.5 h-3.5" />

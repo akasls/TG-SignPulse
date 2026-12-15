@@ -277,7 +277,7 @@ onUnmounted(() => {
   <Modal :isOpen="isOpen" @close="handleClose" :title="loginMethod === 'code' ? t('addAccount.codeTitle') : t('addAccount.qrTitle')">
     <div class="space-y-4 pb-2">
       
-      <div v-if="error" class="text-xs text-rose-600 dark:text-rose-400 bg-rose-500/10 p-2.5 border border-rose-500/25 rounded-xl">
+      <div v-if="error" class="text-xs text-rose-600 dark:text-rose-400 bg-rose-500/10 p-2.5 border border-rose-500/25 rounded-md">
         {{ error }}
       </div>
 
@@ -288,7 +288,7 @@ onUnmounted(() => {
           v-model="form.account_name"
           type="text" 
           :placeholder="t('addAccount.accountNamePlaceholder')"
-          class="w-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500 rounded-xl"
+          class="w-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-blue-500 rounded-md"
         >
       </div>
       
@@ -298,7 +298,7 @@ onUnmounted(() => {
           v-model="form.remark"
           type="text" 
           :placeholder="t('addAccount.remarkPlaceholder')"
-          class="w-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500 rounded-xl"
+          class="w-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-blue-500 rounded-md"
         >
       </div>
 
@@ -310,7 +310,7 @@ onUnmounted(() => {
             v-model="form.phone_number"
             type="text" 
             :placeholder="t('addAccount.phonePlaceholder')"
-            class="w-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500 rounded-xl"
+            class="w-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-blue-500 rounded-md"
           >
         </div>
         <div class="space-y-1.5">
@@ -320,12 +320,12 @@ onUnmounted(() => {
               v-model="form.phone_code"
               type="text" 
               :placeholder="t('addAccount.codePlaceholder')"
-              class="flex-1 bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500 rounded-xl"
+              class="flex-1 bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-blue-500 rounded-md"
             >
             <button 
               @click="handleSendCode"
               :disabled="loading || !form.account_name || !form.phone_number"
-              class="px-4 py-2 text-sm bg-[var(--tg-subtle)] text-violet-600 dark:text-violet-400 hover:border-violet-600 transition-colors border border-[var(--tg-border)] rounded-xl whitespace-nowrap disabled:opacity-50"
+              class="px-4 py-2 text-sm bg-[var(--tg-subtle)] text-blue-600 dark:text-blue-400 hover:border-blue-600 transition-colors border border-[var(--tg-border)] rounded-md whitespace-nowrap disabled:opacity-50"
             >
               {{ codeSent ? t('addAccount.resendCode') : t('addAccount.getCode') }}
             </button>
@@ -340,7 +340,7 @@ onUnmounted(() => {
           v-model="form.password"
           type="password" 
           :placeholder="t('addAccount.cloudPasswordPlaceholder')"
-          class="w-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500 rounded-xl"
+          class="w-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-blue-500 rounded-md"
         >
       </div>
 
@@ -350,23 +350,23 @@ onUnmounted(() => {
           v-model="form.proxy"
           type="text" 
           :placeholder="t('addAccount.proxyPlaceholder')"
-          class="w-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500 rounded-xl"
+          class="w-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-blue-500 rounded-md"
         >
       </div>
 
       <!-- QR specific block -->
-      <div v-if="loginMethod === 'qr'" class="bg-[var(--tg-subtle)] rounded-2xl p-4 border border-[var(--tg-border)] relative mt-2">
+      <div v-if="loginMethod === 'qr'" class="bg-[var(--tg-subtle)] rounded-lg p-4 border border-[var(--tg-border)] relative mt-2">
         <div class="flex justify-between items-center mb-4">
           <span class="text-sm text-[var(--tg-text)] font-medium">{{ t('addAccount.qrHint') }}</span>
           <button 
             @click="handleGetQr"
             :disabled="loading"
-            class="px-3 py-1.5 text-xs bg-[var(--tg-surface)] hover:border-violet-600 text-[var(--tg-text)] rounded-xl border border-[var(--tg-border)] transition-colors disabled:opacity-50"
+            class="px-3 py-1.5 text-xs bg-[var(--tg-surface)] hover:border-blue-600 text-[var(--tg-text)] rounded-md border border-[var(--tg-border)] transition-colors disabled:opacity-50"
           >
             {{ t('addAccount.getQr') }}
           </button>
         </div>
-        <div class="flex justify-center items-center h-48 w-full bg-white rounded-xl border border-[var(--tg-border)]">
+        <div class="flex justify-center items-center h-48 w-full bg-white rounded-md border border-[var(--tg-border)]">
           <img v-if="qrImage" :src="qrImage" class="w-40 h-40" />
           <span v-else class="text-sm text-slate-400">{{ t('addAccount.qrArea') }}</span>
         </div>
@@ -377,14 +377,14 @@ onUnmounted(() => {
       <div class="w-full flex justify-end gap-2.5">
         <button 
           @click="handleClose"
-          class="px-4 py-2 rounded-xl text-sm text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
+          class="px-4 py-2 rounded-md text-sm text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
         >
           {{ t('addAccount.cancel') }}
         </button>
         <button 
           @click="handleSave"
           :disabled="loading"
-          class="px-5 py-2 rounded-xl text-sm font-medium tg-accent-btn disabled:opacity-50"
+          class="px-5 py-2 rounded-md text-sm font-medium tg-accent-btn disabled:opacity-50"
         >
           {{ loading ? t('addAccount.processing') : t('addAccount.confirmSave') }}
         </button>

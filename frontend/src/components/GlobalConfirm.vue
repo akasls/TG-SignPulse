@@ -27,7 +27,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
           @click="respond(false)"
         ></div>
 
-        <div class="relative w-full max-w-sm rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-2xl p-5 space-y-4">
+        <div class="relative w-full max-w-sm rounded-lg bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-2xl p-5 space-y-4">
           <div class="space-y-1.5">
             <h3 class="text-sm font-semibold text-[var(--tg-text)]">
               {{ confirmState.title || (locale === 'zh' ? '请确认操作' : 'Confirm Action') }}
@@ -41,14 +41,14 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
             <button
               type="button"
               @click="respond(false)"
-              class="px-3.5 py-1.5 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] transition-colors cursor-pointer"
+              class="px-3.5 py-1.5 rounded-md text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] transition-colors cursor-pointer"
             >
               {{ confirmState.cancelText || (locale === 'zh' ? '取消' : 'Cancel') }}
             </button>
             <button
               type="button"
               @click="respond(true)"
-              class="px-3.5 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer"
+              class="px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer"
               :class="
                 confirmState.danger
                   ? 'bg-rose-600 hover:bg-rose-700 text-white'

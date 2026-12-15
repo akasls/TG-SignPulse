@@ -78,11 +78,11 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
         class="fixed inset-0 z-[135] bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4"
         @click.self="emit('close')"
       >
-        <div class="w-full max-w-2xl rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+        <div class="w-full max-w-2xl rounded-lg bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
           <!-- Header -->
           <div class="px-5 py-3.5 border-b border-[var(--tg-border)] flex items-center justify-between gap-3">
             <div class="flex items-center gap-2.5 min-w-0">
-              <div class="w-8 h-8 rounded-xl bg-violet-50 dark:bg-violet-500/15 text-violet-600 dark:text-[#7dd3fc] flex items-center justify-center shrink-0">
+              <div class="w-8 h-8 rounded-md bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-[#7dd3fc] flex items-center justify-center shrink-0">
                 <Keyboard class="w-4 h-4" />
               </div>
               <div class="min-w-0">
@@ -97,7 +97,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
             <button
               type="button"
               @click="emit('close')"
-              class="p-1.5 rounded-xl text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
+              class="p-1.5 rounded-md text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
               :aria-label="locale === 'zh' ? '关闭快捷键指南' : 'Close shortcuts guide'"
             >
               <X class="w-4 h-4" />
@@ -109,10 +109,10 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
             <div
               v-for="group in groups"
               :key="group.id"
-              class="rounded-2xl bg-[var(--tg-subtle)]/75 border border-[var(--tg-border)] p-4 space-y-2.5"
+              class="rounded-lg bg-[var(--tg-subtle)]/75 border border-[var(--tg-border)] p-4 space-y-2.5"
             >
               <div class="flex items-center gap-2 text-xs font-semibold text-[var(--tg-text)]">
-                <component :is="group.icon" class="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
+                <component :is="group.icon" class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                 <span>{{ group.title }}</span>
               </div>
               <div class="divide-y divide-[var(--tg-border)]/60">

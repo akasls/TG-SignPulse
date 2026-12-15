@@ -22,7 +22,7 @@ defineEmits<{
         <!-- Modal Panel -->
         <div
           :class="[
-            'relative w-full max-h-[90vh] rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-2xl overflow-hidden flex flex-col',
+            'relative w-full max-h-[90vh] rounded-lg bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-2xl overflow-hidden flex flex-col',
             maxWidthClass || 'max-w-md',
           ]"
         >

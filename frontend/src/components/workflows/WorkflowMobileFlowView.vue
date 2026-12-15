@@ -43,17 +43,17 @@ const handleInsertAt = (idx: number, type: WorkflowStepType) => {
     <button
       type="button"
       @click="emit('select-node', 'trigger')"
-      class="w-full max-w-md text-left rounded-2xl bg-white/95 dark:bg-[#141722]/95 backdrop-blur-md border p-3.5 shadow-lg transition-all space-y-2"
+      class="w-full max-w-md text-left rounded-lg bg-white/95 dark:bg-[#141722]/95 backdrop-blur-md border p-3.5 shadow-lg transition-all space-y-2"
       :class="[
         isRunning ? 'node-running-glow' : '',
         selectedNodeId === 'trigger'
-          ? 'border-violet-500 shadow-[0_0_0_1px_rgba(139,92,246,0.5)]'
+          ? 'border-blue-500 shadow-[0_0_0_1px_rgba(59,130,246,0.5)]'
           : 'border-slate-200 dark:border-white/10',
       ]"
     >
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2.5 min-w-0">
-          <div class="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-500 dark:text-amber-400 border border-amber-500/35 flex items-center justify-center shrink-0">
+          <div class="w-8 h-8 rounded-md bg-amber-500/15 text-amber-500 dark:text-amber-400 border border-amber-500/35 flex items-center justify-center shrink-0">
             <component :is="triggerIcon" class="w-4 h-4" />
           </div>
           <div class="min-w-0">
@@ -61,7 +61,7 @@ const handleInsertAt = (idx: number, type: WorkflowStepType) => {
             <div class="text-[10px] font-mono text-[var(--tg-muted)]">{{ locale === 'zh' ? '触发起点' : 'Start' }}</div>
           </div>
         </div>
-        <span class="px-2 py-0.5 rounded-lg text-[10px] font-mono bg-violet-500/12 text-violet-600 dark:text-violet-300 border border-violet-500/25 shrink-0">
+        <span class="px-2 py-0.5 rounded-lg text-[10px] font-mono bg-blue-500/12 text-blue-600 dark:text-blue-300 border border-blue-500/25 shrink-0">
           {{ triggerScheduleLabel }}
         </span>
       </div>
@@ -79,7 +79,7 @@ const handleInsertAt = (idx: number, type: WorkflowStepType) => {
         <button
           type="button"
           @click="mobileInsertIndex = mobileInsertIndex === idx ? null : idx"
-          class="w-6 h-6 rounded-full bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-violet-400 hover:border-violet-500 flex items-center justify-center shadow-xs"
+          class="w-6 h-6 rounded-full bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-blue-400 hover:border-blue-500 flex items-center justify-center shadow-xs"
           :title="t('workflows.canvas.insertNode')"
         >
           <Plus class="w-3 h-3" />
@@ -90,14 +90,14 @@ const handleInsertAt = (idx: number, type: WorkflowStepType) => {
       <!-- Inline Insert Picker for Mobile -->
       <div
         v-if="mobileInsertIndex === idx"
-        class="w-full max-w-md mb-2 p-2.5 rounded-2xl tg-glass grid grid-cols-2 gap-1.5"
+        class="w-full max-w-md mb-2 p-2.5 rounded-lg tg-glass grid grid-cols-2 gap-1.5"
       >
         <button
           v-for="item in nodePalette"
           :key="`mins_${idx}_${item.type}`"
           type="button"
           @click="handleInsertAt(idx, item.type)"
-          class="flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-violet-500/50"
+          class="flex items-center gap-2 px-2.5 py-2 rounded-md text-xs text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-blue-500/50"
         >
           <span class="w-2 h-2 rounded-full shrink-0" :style="{ background: item.hex }"></span>
           <span class="truncate">{{ t(`workflows.step.${item.type}`) }}</span>
@@ -108,11 +108,11 @@ const handleInsertAt = (idx: number, type: WorkflowStepType) => {
       <div class="w-full max-w-md">
         <div
           @click="emit('select-node', node.id)"
-          class="relative rounded-2xl bg-white/95 dark:bg-[#141722]/95 backdrop-blur-md border p-3.5 shadow-md active:scale-[0.99] transition-all cursor-pointer space-y-2"
+          class="relative rounded-lg bg-white/95 dark:bg-[#141722]/95 backdrop-blur-md border p-3.5 shadow-md active:scale-[0.99] transition-all cursor-pointer space-y-2"
           :class="[
             isRunning && node.enabled !== false ? 'node-running-glow' : '',
             selectedNodeId === node.id
-              ? 'border-violet-500 shadow-[0_0_0_1px_rgba(139,92,246,0.5)]'
+              ? 'border-blue-500 shadow-[0_0_0_1px_rgba(59,130,246,0.5)]'
               : 'border-slate-200 dark:border-white/10',
             !node.enabled ? 'opacity-45' : '',
           ]"
@@ -120,7 +120,7 @@ const handleInsertAt = (idx: number, type: WorkflowStepType) => {
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2.5 min-w-0">
               <div
-                class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                class="w-8 h-8 rounded-md flex items-center justify-center shrink-0"
                 :style="{
                   background: `${getMeta(node.type).hex}20`,
                   color: getMeta(node.type).hex,
@@ -197,9 +197,9 @@ const handleInsertAt = (idx: number, type: WorkflowStepType) => {
     <!-- Bottom Connector into Mobile Add Grid -->
     <div class="w-px h-5 bg-slate-300 dark:bg-white/15 my-1"></div>
 
-    <div class="w-full max-w-md rounded-2xl tg-glass p-3 space-y-2.5">
+    <div class="w-full max-w-md rounded-lg tg-glass p-3 space-y-2.5">
       <div class="text-[11px] font-medium text-[var(--tg-muted)] flex items-center gap-1.5">
-        <Plus class="w-3.5 h-3.5 text-violet-400" />
+        <Plus class="w-3.5 h-3.5 text-blue-400" />
         <span>{{ locale === 'zh' ? '添加动作节点' : t('workflows.addStep') }}</span>
       </div>
       <div class="grid grid-cols-2 gap-1.5">
@@ -208,7 +208,7 @@ const handleInsertAt = (idx: number, type: WorkflowStepType) => {
           :key="`m_add_${item.type}`"
           type="button"
           @click="emit('append-step', item.type)"
-          class="flex items-center gap-2 px-2.5 py-2 rounded-xl text-left bg-[var(--tg-subtle)] dark:bg-white/[0.04] border border-[var(--tg-border)] hover:border-violet-500/50 transition-colors"
+          class="flex items-center gap-2 px-2.5 py-2 rounded-md text-left bg-[var(--tg-subtle)] dark:bg-white/[0.04] border border-[var(--tg-border)] hover:border-blue-500/50 transition-colors"
         >
           <span class="w-2 h-2 rounded-full shrink-0" :style="{ background: item.hex }"></span>
           <span class="text-xs font-medium text-[var(--tg-text)] truncate">

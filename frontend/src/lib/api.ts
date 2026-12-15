@@ -605,8 +605,8 @@ export const deleteAIConfig = (token: string) =>
 // ============ 全局设置 ============
 
 export interface GlobalSettings {
-  sign_interval?: number | null;  // null 表示随机 1-120 秒
-  log_retention_days?: number;    // 日志保留天数，默认 7
+  sign_interval?: number | null; // null 表示随机 1-120 秒
+  log_retention_days?: number; // 日志保留天数，默认 7
   data_dir?: string | null;
   global_proxy?: string | null;
   tg_global_concurrency?: number | null;

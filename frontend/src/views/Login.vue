@@ -60,7 +60,7 @@ const openGithub = () => {
 
 <template>
   <div class="min-h-screen canvas-grid flex flex-col items-center justify-center p-4">
-    <div class="w-full max-w-sm px-7 py-8 rounded-2xl tg-glass">
+    <div class="w-full max-w-sm px-7 py-8 rounded-lg tg-glass">
       <div class="mb-7 text-center">
         <BrandLogo size="lg" class="mx-auto mb-3.5" />
         <h1 class="text-lg font-semibold text-[var(--tg-text)] tracking-tight">TG-SignPulse</h1>
@@ -78,7 +78,7 @@ const openGithub = () => {
             required
             autocomplete="username"
             :placeholder="t('login.usernamePlaceholder')"
-            class="w-full h-10 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-sm text-[var(--tg-text)] px-3.5 outline-none focus:border-[var(--tg-accent)] transition-colors"
+            class="w-full h-10 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-sm text-[var(--tg-text)] px-3.5 outline-none focus:border-[var(--tg-accent)] transition-colors"
           />
         </div>
         <div>
@@ -89,7 +89,7 @@ const openGithub = () => {
             required
             autocomplete="current-password"
             :placeholder="t('login.passwordPlaceholder')"
-            class="w-full h-10 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-sm text-[var(--tg-text)] px-3.5 outline-none focus:border-[var(--tg-accent)] transition-colors"
+            class="w-full h-10 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-sm text-[var(--tg-text)] px-3.5 outline-none focus:border-[var(--tg-accent)] transition-colors"
           />
         </div>
 
@@ -102,7 +102,7 @@ const openGithub = () => {
             autocomplete="one-time-code"
             maxlength="6"
             :placeholder="t('login.totpPlaceholder')"
-            class="w-full h-10 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-sm text-[var(--tg-text)] px-3.5 outline-none focus:border-[var(--tg-accent)] transition-colors tracking-wider text-left font-mono"
+            class="w-full h-10 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-sm text-[var(--tg-text)] px-3.5 outline-none focus:border-[var(--tg-accent)] transition-colors tracking-wider text-left font-mono"
           />
         </div>
         <div v-else class="flex justify-end">
@@ -116,14 +116,14 @@ const openGithub = () => {
           </button>
         </div>
 
-        <div v-if="errorMsg" class="text-xs text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-xl px-3 py-2">
+        <div v-if="errorMsg" class="text-xs text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-md px-3 py-2">
           {{ errorMsg }}
         </div>
 
         <button
           type="submit"
           :disabled="loading"
-          class="w-full h-10 mt-2 rounded-xl text-sm font-medium tg-accent-btn disabled:opacity-50"
+          class="w-full h-10 mt-2 rounded-md text-sm font-medium tg-accent-btn disabled:opacity-50"
         >
           {{ loading ? t('login.authenticating') : t('login.signIn') }}
         </button>
@@ -131,10 +131,10 @@ const openGithub = () => {
 
       <!-- Footer icons -->
       <div class="flex items-center justify-center gap-2 mt-6 pt-4 border-t border-[var(--tg-border)]">
-        <button type="button" @click="openGithub" class="w-8 h-8 rounded-xl flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors" title="GitHub">
+        <button type="button" @click="openGithub" class="w-8 h-8 rounded-md flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors" title="GitHub">
           <Github class="w-4 h-4" />
         </button>
-        <button type="button" @click="toggleLanguage" class="w-8 h-8 rounded-xl flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors" :title="locale === 'zh' ? 'English' : '中文'">
+        <button type="button" @click="toggleLanguage" class="w-8 h-8 rounded-md flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors" :title="locale === 'zh' ? 'English' : '中文'">
           <Globe class="w-4 h-4" />
         </button>
       </div>

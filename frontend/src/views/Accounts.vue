@@ -514,8 +514,8 @@ const goTasks = (name: string) => {
           class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs border transition-colors"
           :class="
             batchSelectMode
-              ? 'border-violet-600 bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100 font-medium'
-              : 'border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-violet-600'
+              ? 'border-blue-600 bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100 font-medium'
+              : 'border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-blue-600'
           "
         >
           <CheckSquare class="w-3.5 h-3.5" />
@@ -526,9 +526,9 @@ const goTasks = (name: string) => {
           type="button"
           @click="handleBatchCheckAll"
           :disabled="batchChecking"
-          class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-violet-600 transition-colors disabled:opacity-50"
+          class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-blue-600 transition-colors disabled:opacity-50"
         >
-          <CheckCheck class="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" :class="{ 'animate-pulse': batchChecking }" />
+          <CheckCheck class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" :class="{ 'animate-pulse': batchChecking }" />
           <span>{{ batchChecking ? (locale === 'zh' ? '检测中...' : 'Checking...') : (locale === 'zh' ? '检测状态' : 'Check All') }}</span>
         </button>
         <div class="relative">
@@ -541,17 +541,17 @@ const goTasks = (name: string) => {
             <span>{{ locale === 'zh' ? '添加账号' : 'Add Account' }}</span>
           </button>
           <transition enter-active-class="transition duration-150 ease-out" enter-from-class="opacity-0 scale-95" enter-to-class="opacity-100 scale-100" leave-active-class="transition duration-100 ease-in" leave-from-class="opacity-100 scale-100" leave-to-class="opacity-0 scale-95">
-            <div v-if="showAddMenu" class="absolute right-0 mt-2 w-48 rounded-xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl p-1.5 z-50 flex flex-col gap-0.5">
+            <div v-if="showAddMenu" class="absolute right-0 mt-2 w-48 rounded-md bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl p-1.5 z-50 flex flex-col gap-0.5">
               <button type="button" @click="openAddModal('qr')" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors text-left">
-                <QrCode class="w-4 h-4 text-violet-600 dark:text-violet-400" />
+                <QrCode class="w-4 h-4 text-blue-600 dark:text-blue-400" />
                 <span>{{ t('accounts.qrLogin') }}</span>
               </button>
               <button type="button" @click="openAddModal('code')" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors text-left">
-                <Phone class="w-4 h-4 text-violet-600 dark:text-violet-400" />
+                <Phone class="w-4 h-4 text-blue-600 dark:text-blue-400" />
                 <span>{{ t('accounts.codeLogin') }}</span>
               </button>
               <button type="button" @click="showAddMenu = false; openImportSessionModal()" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors text-left">
-                <Upload class="w-4 h-4 text-violet-600 dark:text-violet-400" />
+                <Upload class="w-4 h-4 text-blue-600 dark:text-blue-400" />
                 <span>{{ locale === 'zh' ? 'Session 导入' : 'Import Session' }}</span>
               </button>
             </div>
@@ -567,7 +567,7 @@ const goTasks = (name: string) => {
         <input
           v-model="searchQuery"
           :placeholder="locale === 'zh' ? '搜索账号名或备注...' : 'Search account or remark...'"
-          class="w-full h-8 pl-8 pr-3 rounded-lg text-xs border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] outline-none focus:border-violet-500"
+          class="w-full h-8 pl-8 pr-3 rounded-lg text-xs border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] outline-none focus:border-blue-500"
         />
       </div>
       <div class="flex items-center gap-1">
@@ -583,7 +583,7 @@ const goTasks = (name: string) => {
           class="px-2.5 py-1 rounded-lg text-xs transition-colors"
           :class="
             statusFilter === sf.id
-              ? 'bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100 font-medium'
+              ? 'bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100 font-medium'
               : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border border-[var(--tg-border)] hover:text-[var(--tg-text)]'
           "
         >
@@ -597,7 +597,7 @@ const goTasks = (name: string) => {
           class="px-2.5 py-1 rounded-lg text-[11px] transition-colors"
           :class="
             tagFilter === ''
-              ? 'bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100 font-medium'
+              ? 'bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100 font-medium'
               : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border border-[var(--tg-border)] hover:text-[var(--tg-text)]'
           "
         >
@@ -611,7 +611,7 @@ const goTasks = (name: string) => {
           class="px-2.5 py-1 rounded-lg text-[11px] transition-colors"
           :class="
             tagFilter === tg
-              ? 'bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100 font-medium'
+              ? 'bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100 font-medium'
               : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border border-[var(--tg-border)] hover:text-[var(--tg-text)]'
           "
         >
@@ -623,10 +623,10 @@ const goTasks = (name: string) => {
     <!-- Batch Management Strip -->
     <div
       v-if="batchSelectMode && accounts.length > 0"
-      class="mb-4 px-3.5 py-2.5 rounded-2xl tg-panel flex flex-wrap items-center justify-between gap-2 text-xs"
+      class="mb-4 px-3.5 py-2.5 rounded-lg tg-panel flex flex-wrap items-center justify-between gap-2 text-xs"
     >
       <div class="flex items-center gap-3">
-        <button type="button" @click="toggleSelectAllAccounts" class="font-medium text-violet-600 dark:text-violet-400 hover:underline">
+        <button type="button" @click="toggleSelectAllAccounts" class="font-medium text-blue-600 dark:text-blue-400 hover:underline">
           {{ locale === 'zh' ? `全选可见 (${selectedAccounts.length}/${filteredAccounts.length})` : `Select Visible (${selectedAccounts.length}/${filteredAccounts.length})` }}
         </button>
       </div>
@@ -635,18 +635,18 @@ const goTasks = (name: string) => {
           type="button"
           :disabled="!selectedAccounts.length"
           @click="showBatchTagModal = true"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-violet-600 disabled:opacity-45"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-600 disabled:opacity-45"
         >
-          <Tag class="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
+          <Tag class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
           <span>{{ locale === 'zh' ? '批量标签' : 'Batch Tags' }}</span>
         </button>
         <button
           type="button"
           :disabled="!selectedAccounts.length"
           @click="showBatchProxyModal = true"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-violet-600 disabled:opacity-45"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-600 disabled:opacity-45"
         >
-          <Globe class="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
+          <Globe class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
           <span>{{ locale === 'zh' ? '批量代理' : 'Batch Proxy' }}</span>
         </button>
       </div>
@@ -654,12 +654,12 @@ const goTasks = (name: string) => {
 
     <!-- Page Loading -->
     <div v-if="pageLoading" class="flex items-center justify-center py-20">
-      <svg class="animate-spin w-6 h-6 text-violet-600 dark:text-violet-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+      <svg class="animate-spin w-6 h-6 text-blue-600 dark:text-blue-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
     </div>
 
     <!-- Empty State -->
     <div v-else-if="accounts.length === 0" class="flex flex-col items-center justify-center py-20 text-center">
-      <div class="w-16 h-16 rounded-2xl tg-panel flex items-center justify-center mb-4">
+      <div class="w-16 h-16 rounded-lg tg-panel flex items-center justify-center mb-4">
         <svg class="w-8 h-8 text-[var(--tg-muted)]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
       </div>
       <p class="text-sm text-[var(--tg-text)] font-medium mb-1">{{ t('accounts.empty') }}</p>
@@ -670,10 +670,10 @@ const goTasks = (name: string) => {
       <div
         v-for="acc in filteredAccounts" :key="acc.id"
         @click="batchSelectMode ? toggleSelectAccount(acc.name) : undefined"
-        class="group relative flex flex-col p-5 rounded-2xl tg-panel hover:border-violet-600/50 dark:hover:border-violet-400/50 transition-colors"
+        class="group relative flex flex-col p-5 rounded-lg tg-panel hover:border-blue-600/50 dark:hover:border-blue-400/50 transition-colors"
         :class="[
           batchSelectMode ? 'cursor-pointer' : '',
-          batchSelectMode && selectedAccounts.includes(acc.name) ? 'ring-2 ring-violet-600 dark:ring-violet-400' : '',
+          batchSelectMode && selectedAccounts.includes(acc.name) ? 'ring-2 ring-blue-600 dark:ring-blue-400' : '',
         ]"
       >
         <div class="flex justify-between items-start mb-3">
@@ -684,9 +684,9 @@ const goTasks = (name: string) => {
               :checked="selectedAccounts.includes(acc.name)"
               @click.stop
               @change="toggleSelectAccount(acc.name)"
-              class="w-4 h-4 accent-violet-600 dark:accent-violet-400 shrink-0"
+              class="w-4 h-4 accent-blue-600 dark:accent-blue-400 shrink-0"
             />
-            <div class="w-10 h-10 shrink-0 rounded-full bg-violet-50 dark:bg-[#233245] flex items-center justify-center text-xs text-violet-700 dark:text-violet-300 font-semibold font-mono border border-[var(--tg-border)] overflow-hidden">
+            <div class="w-10 h-10 shrink-0 rounded-full bg-blue-50 dark:bg-[#233245] flex items-center justify-center text-xs text-blue-700 dark:text-blue-300 font-semibold font-mono border border-[var(--tg-border)] overflow-hidden">
               <img 
                 v-if="acc.avatarUrl" 
                 :src="acc.avatarUrl" 
@@ -718,7 +718,7 @@ const goTasks = (name: string) => {
             <div 
               class="w-1.5 h-1.5 rounded-full"
               :class="{
-                'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.4)]': acc.status === 'active',
+                'bg-emerald-500 ': acc.status === 'active',
                 'bg-amber-500/60': acc.status === 'empty',
                 'bg-rose-500': acc.status === 'error'
               }"
@@ -748,7 +748,7 @@ const goTasks = (name: string) => {
           <span
             v-if="diagnosticsMap[acc.name].has_proxy"
             :title="diagnosticsMap[acc.name].proxy_label"
-            class="px-2 py-0.5 rounded-md bg-violet-500/10 dark:bg-violet-500/15 text-violet-700 dark:text-violet-300 truncate max-w-[140px]"
+            class="px-2 py-0.5 rounded-md bg-blue-500/10 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 truncate max-w-[140px]"
           >
             {{ diagnosticsMap[acc.name].proxy_label || 'Proxy' }}
           </span>
@@ -769,7 +769,7 @@ const goTasks = (name: string) => {
             :key="tg"
             type="button"
             @click="tagFilter = tagFilter === tg ? '' : tg"
-            class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-violet-500/10 dark:bg-violet-500/15 text-violet-700 dark:text-violet-300 hover:opacity-85 transition-opacity"
+            class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-blue-500/10 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 hover:opacity-85 transition-opacity"
           >
             #{{ tg }}
           </button>
@@ -778,23 +778,23 @@ const goTasks = (name: string) => {
         <!-- Actions (2-row balanced layout: 4 primary + compact tools bar) -->
         <div class="mt-auto pt-3 border-t border-[var(--tg-border)] space-y-2">
           <div class="grid grid-cols-3 gap-1.5">
-            <button @click="handleCheck(acc.name)" :disabled="checkingAccount === acc.name" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-violet-500 dark:hover:text-violet-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-xl transition-colors disabled:opacity-50" :title="t('accounts.checkStatus')">
+            <button @click="handleCheck(acc.name)" :disabled="checkingAccount === acc.name" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-blue-500 dark:hover:text-blue-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-md transition-colors disabled:opacity-50" :title="t('accounts.checkStatus')">
               <svg v-if="checkingAccount === acc.name" class="animate-spin w-3.5 h-3.5" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
               <Play v-else class="w-3.5 h-3.5" />
               <span class="text-[11px] font-medium">{{ t('accounts.check') }}</span>
             </button>
-            <button @click="goTasks(acc.name)" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-violet-500 dark:hover:text-violet-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-xl transition-colors" :title="t('accounts.viewTasks')">
+            <button @click="goTasks(acc.name)" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-blue-500 dark:hover:text-blue-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-md transition-colors" :title="t('accounts.viewTasks')">
               <Zap class="w-3.5 h-3.5" />
               <span class="text-[11px] font-medium">{{ t('accounts.tasks') }}</span>
             </button>
-            <button @click="goLogs(acc.name)" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-violet-500 dark:hover:text-violet-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-xl transition-colors" :title="t('accounts.viewLogs')">
+            <button @click="goLogs(acc.name)" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-blue-500 dark:hover:text-blue-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-md transition-colors" :title="t('accounts.viewLogs')">
               <FileText class="w-3.5 h-3.5" />
               <span class="text-[11px] font-medium">{{ t('accounts.logs') }}</span>
             </button>
           </div>
           <div class="flex items-center justify-between gap-1.5 pt-0.5">
             <div class="flex items-center gap-1">
-              <button @click="openVarsModal(acc)" class="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-[var(--tg-muted)] hover:text-violet-600 dark:hover:text-violet-400 hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="locale === 'zh' ? '配置账号自定义变量 ({var.键名})' : 'Account Custom Variables'">
+              <button @click="openVarsModal(acc)" class="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-[var(--tg-muted)] hover:text-blue-600 dark:hover:text-blue-400 hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="locale === 'zh' ? '配置账号自定义变量 ({var.键名})' : 'Account Custom Variables'">
                 <SlidersHorizontal class="w-3 h-3" />
                 <span>{{ locale === 'zh' ? '变量' : 'Vars' }}{{ Object.keys(acc.raw?.vars || {}).length > 0 ? ` (${Object.keys(acc.raw?.vars || {}).length})` : '' }}</span>
               </button>
@@ -817,30 +817,30 @@ const goTasks = (name: string) => {
       <div class="space-y-4">
         <div class="space-y-1.5">
           <label class="text-xs text-[var(--tg-muted)] block">{{ locale === 'zh' ? '账号名称' : 'Account Name' }}</label>
-          <input v-model="importForm.account_name" type="text" placeholder="my_account" class="w-full px-3 py-2 rounded-xl text-sm bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-violet-500" />
+          <input v-model="importForm.account_name" type="text" placeholder="my_account" class="w-full px-3 py-2 rounded-md text-sm bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-blue-500" />
         </div>
         <div class="space-y-1.5">
           <label class="text-xs text-[var(--tg-muted)] block">Pyrogram Session String</label>
-          <textarea v-model="importForm.session_string" rows="4" placeholder="1BQA..." class="w-full px-3 py-2 rounded-xl text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-violet-500 break-all"></textarea>
+          <textarea v-model="importForm.session_string" rows="4" placeholder="1BQA..." class="w-full px-3 py-2 rounded-md text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-blue-500 break-all"></textarea>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div class="space-y-1.5">
             <label class="text-xs text-[var(--tg-muted)] block">{{ locale === 'zh' ? '备注（选填）' : 'Remark (Optional)' }}</label>
-            <input v-model="importForm.remark" type="text" class="w-full px-3 py-2 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-violet-500" />
+            <input v-model="importForm.remark" type="text" class="w-full px-3 py-2 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-blue-500" />
           </div>
           <div class="space-y-1.5">
             <label class="text-xs text-[var(--tg-muted)] block">{{ locale === 'zh' ? '独立代理（选填）' : 'Proxy (Optional)' }}</label>
-            <input v-model="importForm.proxy" type="text" placeholder="socks5://127.0.0.1:1080" class="w-full px-3 py-2 rounded-xl text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-violet-500" />
+            <input v-model="importForm.proxy" type="text" placeholder="socks5://127.0.0.1:1080" class="w-full px-3 py-2 rounded-md text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-blue-500" />
           </div>
         </div>
         <label class="flex items-center gap-2 text-xs text-[var(--tg-muted)] cursor-pointer">
-          <input type="checkbox" v-model="importForm.overwrite" class="accent-violet-600" />
+          <input type="checkbox" v-model="importForm.overwrite" class="accent-blue-600" />
           <span>{{ locale === 'zh' ? '同名账号已存在时覆盖' : 'Overwrite if account exists' }}</span>
         </label>
       </div>
       <template #footer>
-        <button @click="showImportModal = false" class="px-4 py-2 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)]">{{ t('common.cancel') }}</button>
-        <button @click="handleImportSession" :disabled="importLoading" class="px-4 py-2 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">
+        <button @click="showImportModal = false" class="px-4 py-2 rounded-md text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)]">{{ t('common.cancel') }}</button>
+        <button @click="handleImportSession" :disabled="importLoading" class="px-4 py-2 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50">
           {{ importLoading ? (locale === 'zh' ? '导入中...' : 'Importing...') : (locale === 'zh' ? '确认导入' : 'Import') }}
         </button>
       </template>
@@ -859,10 +859,10 @@ const goTasks = (name: string) => {
             :key="m.id"
             type="button"
             @click="batchTagMode = m.id as any"
-            class="py-1.5 rounded-xl text-xs border transition-colors"
+            class="py-1.5 rounded-md text-xs border transition-colors"
             :class="
               batchTagMode === m.id
-                ? 'bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100 border-violet-600/40 font-medium'
+                ? 'bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100 border-blue-600/40 font-medium'
                 : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)]'
             "
           >
@@ -875,13 +875,13 @@ const goTasks = (name: string) => {
             v-model="batchTagInput"
             type="text"
             placeholder="主号, Emby, 抽奖"
-            class="w-full px-3 py-2 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-violet-500"
+            class="w-full px-3 py-2 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-blue-500"
           />
         </div>
       </div>
       <template #footer>
-        <button @click="showBatchTagModal = false" class="px-4 py-2 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)]">{{ t('common.cancel') }}</button>
-        <button @click="handleApplyBatchTags" :disabled="batchTagLoading" class="px-4 py-2 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">
+        <button @click="showBatchTagModal = false" class="px-4 py-2 rounded-md text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)]">{{ t('common.cancel') }}</button>
+        <button @click="handleApplyBatchTags" :disabled="batchTagLoading" class="px-4 py-2 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50">
           {{ batchTagLoading ? (locale === 'zh' ? '应用中...' : 'Saving...') : (locale === 'zh' ? '确认应用' : 'Apply') }}
         </button>
       </template>
@@ -896,7 +896,7 @@ const goTasks = (name: string) => {
             v-model="batchProxyInput"
             type="text"
             placeholder="socks5://127.0.0.1:1080"
-            class="w-full px-3 py-2 rounded-xl text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-violet-500"
+            class="w-full px-3 py-2 rounded-md text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-blue-500"
           />
         </div>
         <p class="text-[11px] text-[var(--tg-muted)]">
@@ -904,11 +904,11 @@ const goTasks = (name: string) => {
         </p>
       </div>
       <template #footer>
-        <button @click="handleApplyBatchProxy(true)" :disabled="batchProxyLoading" class="px-3 py-2 rounded-xl text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 disabled:opacity-50">
+        <button @click="handleApplyBatchProxy(true)" :disabled="batchProxyLoading" class="px-3 py-2 rounded-md text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 disabled:opacity-50">
           {{ locale === 'zh' ? '清除独立代理' : 'Clear Proxy' }}
         </button>
-        <button @click="showBatchProxyModal = false" class="px-3 py-2 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)]">{{ t('common.cancel') }}</button>
-        <button @click="handleApplyBatchProxy(false)" :disabled="batchProxyLoading" class="px-4 py-2 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">
+        <button @click="showBatchProxyModal = false" class="px-3 py-2 rounded-md text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)]">{{ t('common.cancel') }}</button>
+        <button @click="handleApplyBatchProxy(false)" :disabled="batchProxyLoading" class="px-4 py-2 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50">
           {{ batchProxyLoading ? (locale === 'zh' ? '应用中...' : 'Saving...') : (locale === 'zh' ? '应用代理' : 'Apply Proxy') }}
         </button>
       </template>
@@ -930,13 +930,13 @@ const goTasks = (name: string) => {
               v-model="row.key"
               type="text"
               placeholder="uid"
-              class="w-32 px-2.5 py-1.5 rounded-xl text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-violet-500"
+              class="w-32 px-2.5 py-1.5 rounded-md text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-blue-500"
             />
             <input
               v-model="row.value"
               type="text"
               :placeholder="locale === 'zh' ? '对应取值' : 'Value'"
-              class="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-violet-500"
+              class="flex-1 min-w-0 px-2.5 py-1.5 rounded-md text-xs font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-blue-500"
             />
             <button
               type="button"
@@ -951,14 +951,14 @@ const goTasks = (name: string) => {
         <button
           type="button"
           @click="addVarRow"
-          class="w-full py-1.5 rounded-xl text-xs text-[var(--tg-muted)] hover:text-violet-600 border border-dashed border-[var(--tg-border)] hover:border-violet-600 transition-colors"
+          class="w-full py-1.5 rounded-md text-xs text-[var(--tg-muted)] hover:text-blue-600 border border-dashed border-[var(--tg-border)] hover:border-blue-600 transition-colors"
         >
           + {{ locale === 'zh' ? '添加变量' : 'Add Variable' }}
         </button>
       </div>
       <template #footer>
-        <button @click="showVarsModal = false" class="px-3 py-2 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)]">{{ t('common.cancel') }}</button>
-        <button @click="handleSaveAccountVars" :disabled="varsSaving" class="px-4 py-2 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">
+        <button @click="showVarsModal = false" class="px-3 py-2 rounded-md text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)]">{{ t('common.cancel') }}</button>
+        <button @click="handleSaveAccountVars" :disabled="varsSaving" class="px-4 py-2 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50">
           {{ varsSaving ? (locale === 'zh' ? '保存中...' : 'Saving...') : t('common.save') }}
         </button>
       </template>

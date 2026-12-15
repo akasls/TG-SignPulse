@@ -102,7 +102,7 @@ const handleSave = async () => {
 <template>
   <Modal :isOpen="isOpen" @close="$emit('close')" :title="t('editAccount.title')">
     <div class="space-y-4">
-      <div v-if="error" class="text-xs text-rose-600 dark:text-rose-400 bg-rose-500/10 p-2.5 rounded-xl border border-rose-500/25">
+      <div v-if="error" class="text-xs text-rose-600 dark:text-rose-400 bg-rose-500/10 p-2.5 rounded-md border border-rose-500/25">
         {{ error }}
       </div>
 
@@ -112,7 +112,7 @@ const handleSave = async () => {
           v-model="form.new_account_name"
           type="text" 
           :placeholder="t('editAccount.namePlaceholder')"
-          class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500"
+          class="w-full rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-blue-500"
         >
       </div>
 
@@ -122,7 +122,7 @@ const handleSave = async () => {
           v-model="form.remark"
           type="text" 
           :placeholder="t('editAccount.remarkPlaceholder')"
-          class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500"
+          class="w-full rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-blue-500"
         >
       </div>
 
@@ -133,7 +133,7 @@ const handleSave = async () => {
             type="button"
             @click="handleTestProxy"
             :disabled="testingProxy || !form.proxy.trim()"
-            class="px-2.5 py-0.5 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-violet-600 dark:text-violet-400 hover:border-violet-600 disabled:opacity-40"
+            class="px-2.5 py-0.5 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-blue-600 dark:text-blue-400 hover:border-blue-600 disabled:opacity-40"
           >
             {{ testingProxy ? (locale === 'zh' ? '测试中...' : 'Testing...') : (locale === 'zh' ? '测试连通性' : 'Test Proxy') }}
           </button>
@@ -142,7 +142,7 @@ const handleSave = async () => {
           v-model="form.proxy"
           type="text" 
           placeholder="socks5://..."
-          class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-violet-500"
+          class="w-full rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-blue-500"
         >
       </div>
 
@@ -155,7 +155,7 @@ const handleSave = async () => {
           <span
             v-for="(tag, idx) in form.tags"
             :key="tag"
-            class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100"
+            class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100"
           >
             <span>#{{ tag }}</span>
             <button type="button" @click="removeTag(idx)" class="hover:text-rose-500 font-bold leading-none">×</button>
@@ -167,13 +167,13 @@ const handleSave = async () => {
             type="text"
             @keydown.enter.prevent="addTag()"
             :placeholder="locale === 'zh' ? '输入标签名后回车添加...' : 'Type tag and press Enter...'"
-            class="flex-1 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-1.5 text-xs outline-none focus:border-violet-500"
+            class="flex-1 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-1.5 text-xs outline-none focus:border-blue-500"
           />
           <button
             type="button"
             @click="addTag()"
             :disabled="!tagInput.trim()"
-            class="px-3 py-1.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-violet-600 disabled:opacity-40"
+            class="px-3 py-1.5 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-blue-600 disabled:opacity-40"
           >
             {{ locale === 'zh' ? '添加' : 'Add' }}
           </button>
@@ -184,7 +184,7 @@ const handleSave = async () => {
             :key="preset"
             type="button"
             @click="addTag(preset)"
-            class="px-2 py-0.5 rounded-full text-[11px] bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-violet-600 hover:border-violet-600/50 transition-colors"
+            class="px-2 py-0.5 rounded-full text-[11px] bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-blue-600 hover:border-blue-600/50 transition-colors"
           >
             + {{ preset }}
           </button>
@@ -196,21 +196,21 @@ const handleSave = async () => {
       <div class="flex-1">
         <button 
           @click="$emit('relogin', account?.name)"
-          class="px-3.5 py-2 rounded-xl text-sm text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors border border-rose-500/30"
+          class="px-3.5 py-2 rounded-md text-sm text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors border border-rose-500/30"
         >
           {{ t('editAccount.relogin') }}
         </button>
       </div>
       <button 
         @click="$emit('close')"
-        class="px-4 py-2 rounded-xl text-sm text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
+        class="px-4 py-2 rounded-md text-sm text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
       >
         {{ t('editAccount.cancel') }}
       </button>
       <button 
         @click="handleSave"
         :disabled="loading"
-        class="px-4 py-2 rounded-xl text-sm font-medium tg-accent-btn disabled:opacity-50"
+        class="px-4 py-2 rounded-md text-sm font-medium tg-accent-btn disabled:opacity-50"
       >
         {{ loading ? t('editAccount.saving') : t('editAccount.saveChanges') }}
       </button>

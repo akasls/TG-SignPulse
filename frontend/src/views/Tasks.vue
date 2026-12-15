@@ -134,7 +134,7 @@ const selectedWorkflow = computed<WorkflowItem | null>(() => {
 const hasActiveSavedWorkflow = computed(() => Boolean(selectedWorkflow.value))
 
 const activeLogDotClass = computed(() => {
-  if (isDebugging.value) return 'bg-violet-400 animate-ping'
+  if (isDebugging.value) return 'bg-blue-400 animate-ping'
   const lr = selectedWorkflow.value?.last_run
   if (lr) {
     if (lr.success) return 'bg-emerald-400'
@@ -156,14 +156,14 @@ const editorKey = computed(() => {
 })
 
 const activeStatusDotClass = computed(() => {
-  if (isDebugging.value) return 'bg-violet-400 shadow-[0_0_8px_#a78bfa] animate-pulse'
+  if (isDebugging.value) return 'bg-blue-400 animate-pulse'
   const wf = selectedWorkflow.value
-  if (!wf) return 'bg-amber-400 shadow-[0_0_8px_#fbbf24]'
+  if (!wf) return 'bg-amber-400 '
   if (wf.enabled === false && wf.trigger_mode !== 'manual') return 'bg-slate-400'
   if (wf.last_run && !wf.last_run.success && wf.last_run.state !== 'cancelled') {
-    return 'bg-rose-400 shadow-[0_0_8px_#fb7185]'
+    return 'bg-rose-400 '
   }
-  return 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
+  return 'bg-emerald-400 '
 })
 
 const filteredWorkflows = computed(() => {
@@ -192,7 +192,7 @@ const formatListTime = (wf: WorkflowItem): string => {
 }
 
 const getRowDotClass = (wf: WorkflowItem) => {
-  if (wf.is_running || wf.last_run?.state === 'running') return 'bg-violet-400 animate-pulse'
+  if (wf.is_running || wf.last_run?.state === 'running') return 'bg-blue-400 animate-pulse'
   if (wf.enabled === false && wf.trigger_mode !== 'manual') return 'bg-slate-500'
   if (wf.last_run?.success) return 'bg-emerald-400'
   if (wf.last_run && wf.last_run.state !== 'cancelled') return 'bg-rose-400'
@@ -238,7 +238,7 @@ const loadWorkflowDrawerLogs = async (wfId: string) => {
           `[${(latest.finished_at || latest.started_at || '').replace('T', ' ').slice(0, 19)}] ${latest.success ? 'SUCCESS' : 'FAILED'} (${latest.success_count}/${latest.total_accounts})`,
         ]
         for (const r of latest.account_results || []) {
-          lines.push(`  • ${r.account_name}: ${r.extracted || r.error || r.status}`)
+          lines.push(` • ${r.account_name}: ${r.extracted || r.error || r.status}`)
         }
         liveLogs.value = lines
       }
@@ -477,7 +477,7 @@ onUnmounted(() => {
             class="relative inline-flex items-center justify-center w-7 h-7 rounded-lg border transition-colors"
             :class="
               props.activeOverlay === 'accounts'
-                ? 'bg-violet-500/15 text-violet-300 border-violet-500/35'
+                ? 'bg-blue-500/15 text-blue-300 border-blue-500/35'
                 : 'border-transparent text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-white/[0.08]'
             "
             :title="locale === 'zh' ? 'Telegram 账号管理' : 'Telegram Accounts'"
@@ -498,7 +498,7 @@ onUnmounted(() => {
             class="inline-flex items-center justify-center w-7 h-7 rounded-lg border transition-colors"
             :class="
               props.activeOverlay === 'settings'
-                ? 'bg-violet-500/15 text-violet-300 border-violet-500/35'
+                ? 'bg-blue-500/15 text-blue-300 border-blue-500/35'
                 : 'border-transparent text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-white/[0.08]'
             "
             :title="locale === 'zh' ? '系统设置' : 'Settings'"
@@ -562,7 +562,7 @@ onUnmounted(() => {
           >
             <div
               v-if="switcherOpen"
-              class="absolute left-0 top-11 w-[300px] max-w-[88vw] tg-glass rounded-2xl p-2 z-50 flex flex-col gap-2"
+              class="absolute left-0 top-11 w-[300px] max-w-[88vw] tg-glass rounded-lg p-2 z-50 flex flex-col gap-2"
             >
               <div class="flex items-center gap-1.5">
                 <div class="relative flex-1 min-w-0">
@@ -570,13 +570,13 @@ onUnmounted(() => {
                   <input
                     v-model="searchQuery"
                     :placeholder="locale === 'zh' ? '搜工作流...' : 'Search...'"
-                    class="w-full h-8 pl-7 pr-2.5 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] focus:border-violet-500 text-[var(--tg-text)] outline-none"
+                    class="w-full h-8 pl-7 pr-2.5 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] focus:border-blue-500 text-[var(--tg-text)] outline-none"
                   />
                 </div>
                 <button
                   type="button"
                   @click="startNewCanvasTask(false)"
-                  class="h-8 px-2.5 rounded-xl text-xs font-medium tg-accent-btn inline-flex items-center gap-1 shrink-0"
+                  class="h-8 px-2.5 rounded-md text-xs font-medium tg-accent-btn inline-flex items-center gap-1 shrink-0"
                 >
                   <Plus class="w-3.5 h-3.5" />
                   <span>{{ locale === 'zh' ? '新建' : 'New' }}</span>
@@ -592,10 +592,10 @@ onUnmounted(() => {
                   v-for="wf in filteredWorkflows"
                   :key="wf.id"
                   @click="selectWorkflow(wf)"
-                  class="group px-2.5 py-2 rounded-xl border cursor-pointer transition-all"
+                  class="group px-2.5 py-2 rounded-md border cursor-pointer transition-all"
                   :class="
                     !isCreatingNew && selectedId === wf.id
-                      ? 'bg-violet-500/15 border-violet-500/35'
+                      ? 'bg-blue-500/15 border-blue-500/35'
                       : 'border-transparent hover:bg-[var(--tg-subtle)] dark:hover:bg-white/[0.06]'
                   "
                 >
@@ -678,7 +678,7 @@ onUnmounted(() => {
         >
           <div
             v-if="logDrawerOpen && (hasActiveSavedWorkflow || isDebugging)"
-            class="pointer-events-auto w-[380px] max-w-[88vw] tg-glass rounded-2xl overflow-hidden"
+            class="pointer-events-auto w-[380px] max-w-[88vw] tg-glass rounded-lg overflow-hidden"
           >
             <div class="px-3.5 py-2 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-slate-50/70 dark:bg-white/[0.02]">
               <div class="flex items-center gap-2 text-xs font-medium text-[var(--tg-text)] min-w-0">
@@ -699,7 +699,7 @@ onUnmounted(() => {
                   v-if="selectedWorkflow"
                   type="button"
                   @click="openFullLogsModal"
-                  class="px-2 py-0.5 rounded-md text-[11px] text-[var(--tg-muted)] hover:text-violet-400 hover:bg-[var(--tg-subtle)] inline-flex items-center gap-1 transition-colors"
+                  class="px-2 py-0.5 rounded-md text-[11px] text-[var(--tg-muted)] hover:text-blue-400 hover:bg-[var(--tg-subtle)] inline-flex items-center gap-1 transition-colors"
                   :title="locale === 'zh' ? '查看该任务的完整历史日志' : 'View full task history'"
                 >
                   <Maximize2 class="w-3 h-3" />
@@ -743,7 +743,7 @@ onUnmounted(() => {
           v-if="hasActiveSavedWorkflow || isDebugging"
           type="button"
           @click="logDrawerOpen = !logDrawerOpen; if (logDrawerOpen && selectedId) loadWorkflowDrawerLogs(selectedId)"
-          class="px-2.5 h-9 rounded-xl tg-glass hover:border-violet-500/40 text-[11px] text-[var(--tg-text)] flex items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap"
+          class="px-2.5 h-9 rounded-md tg-glass hover:border-blue-500/40 text-[11px] text-[var(--tg-text)] flex items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap"
           :class="logDrawerOpen ? 'border-cyan-400/45' : ''"
         >
           <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="activeLogDotClass"></span>
@@ -756,7 +756,7 @@ onUnmounted(() => {
     <!-- Mobile Floating Log Drawer (< md, Task-Scoped, sidebar/bottom-nav free) -->
     <div
       v-if="logDrawerOpen && (hasActiveSavedWorkflow || isDebugging)"
-      class="md:hidden fixed inset-x-3 bottom-3 z-40 tg-glass rounded-2xl overflow-hidden"
+      class="md:hidden fixed inset-x-3 bottom-3 z-40 tg-glass rounded-lg overflow-hidden"
     >
       <div class="px-3.5 py-2 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-slate-50/70 dark:bg-white/[0.02]">
         <div class="flex items-center gap-2 text-xs font-medium text-[var(--tg-text)] min-w-0">
@@ -768,7 +768,7 @@ onUnmounted(() => {
             v-if="selectedWorkflow"
             type="button"
             @click="openFullLogsModal"
-            class="text-[11px] text-violet-400 px-1.5 py-0.5 rounded hover:bg-[var(--tg-subtle)]"
+            class="text-[11px] text-blue-400 px-1.5 py-0.5 rounded hover:bg-[var(--tg-subtle)]"
           >
             {{ locale === 'zh' ? '完整历史' : 'History' }}
           </button>

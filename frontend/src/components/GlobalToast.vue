@@ -18,7 +18,7 @@ const { toasts } = useToast()
         <div
           v-for="toast in toasts"
           :key="toast.id"
-          class="pointer-events-auto px-4 py-2.5 rounded-xl text-xs font-medium shadow-lg border backdrop-blur-md"
+          class="pointer-events-auto px-4 py-2.5 rounded-md text-xs font-medium shadow-lg border backdrop-blur-md"
           :class="{
             'bg-[var(--tg-surface)]/95 border-[var(--tg-border)] text-[var(--tg-text)]': toast.type === 'info',
             'bg-emerald-50/95 dark:bg-[#132a24]/95 border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300': toast.type === 'success',
