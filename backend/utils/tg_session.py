@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import os
 import re
 from pathlib import Path
 from typing import Any, Optional
+
+from cryptography.fernet import Fernet, InvalidToken
 
 from backend.core.config import get_settings
 from backend.utils.time import utc_now_iso
@@ -101,9 +105,17 @@ def _load_account_store() -> dict:
         return _load_account_store_unlocked()
 
 
+def _chmod_private(path: Path) -> None:
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
 def _save_account_store_unlocked(data: dict) -> None:
     path = _account_store_path()
     atomic_write_json(path, data, indent=2)
+    _chmod_private(path)
 
 
 def _save_account_store(data: dict) -> None:
@@ -356,6 +368,32 @@ def set_account_status(
         _save_account_store_unlocked(data)
 
 
+_SESSION_ENC_PREFIX = "enc:v1:"
+
+
+def _get_session_fernet() -> Fernet:
+    secret = get_settings().secret_key or ""
+    key = base64.urlsafe_b64encode(
+        hashlib.sha256(f"tg-session-at-rest:{secret}".encode("utf-8")).digest()
+    )
+    return Fernet(key)
+
+
+def _encrypt_session_string(plaintext: str) -> str:
+    token = _get_session_fernet().encrypt(plaintext.encode("utf-8")).decode("ascii")
+    return f"{_SESSION_ENC_PREFIX}{token}"
+
+
+def _decrypt_session_string(raw: str) -> Optional[str]:
+    if not raw.startswith(_SESSION_ENC_PREFIX):
+        return raw
+    token = raw[len(_SESSION_ENC_PREFIX) :].encode("ascii")
+    try:
+        return _get_session_fernet().decrypt(token).decode("utf-8").strip() or None
+    except (InvalidToken, ValueError, UnicodeDecodeError):
+        return None
+
+
 def session_string_file_path(session_dir: Path, account_name: str) -> Path:
     return session_dir / f"{account_name}.session_string"
 
@@ -366,10 +404,19 @@ def load_session_string_file(session_dir: Path, account_name: str) -> Optional[s
         # Try to export session string from .session SQLite file
         return _export_session_string_from_file(session_dir, account_name)
     try:
-        content = path.read_text(encoding="utf-8").strip()
+        raw = path.read_text(encoding="utf-8").strip()
     except Exception:
         return None
-    return content or None
+    if not raw:
+        return None
+    if raw.startswith(_SESSION_ENC_PREFIX):
+        return _decrypt_session_string(raw)
+    # Transparently migrate legacy plaintext .session_string to encrypted at-rest storage
+    try:
+        save_session_string_file(session_dir, account_name, raw)
+    except Exception:
+        pass
+    return raw
 
 
 def _export_session_string_from_file(session_dir: Path, account_name: str) -> Optional[str]:
@@ -420,10 +467,9 @@ def _export_session_string_from_file(session_dir: Path, account_name: str) -> Op
         session_string = base64.urlsafe_b64encode(packed).decode("ascii").rstrip("=")
         session_string = "1" + session_string  # Version prefix
 
-        # Cache it to .session_string file for future use
+        # Cache it encrypted to .session_string file for future use
         try:
-            cache_path = session_string_file_path(session_dir, account_name)
-            cache_path.write_text(session_string, encoding="utf-8")
+            save_session_string_file(session_dir, account_name, session_string)
         except Exception:
             pass
 
@@ -435,8 +481,15 @@ def _export_session_string_from_file(session_dir: Path, account_name: str) -> Op
 def save_session_string_file(
     session_dir: Path, account_name: str, session_string: str
 ) -> None:
+    session_dir.mkdir(parents=True, exist_ok=True)
     path = session_string_file_path(session_dir, account_name)
-    path.write_text(session_string.strip(), encoding="utf-8")
+    cleaned = session_string.strip()
+    encrypted = _encrypt_session_string(cleaned)
+    tmp_path = path.with_name(f"{path.name}.tmp")
+    tmp_path.write_text(encrypted, encoding="utf-8")
+    _chmod_private(tmp_path)
+    os.replace(tmp_path, path)
+    _chmod_private(path)
 
 
 def delete_session_string_file(session_dir: Path, account_name: str) -> None:

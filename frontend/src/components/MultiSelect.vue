@@ -70,8 +70,8 @@ const selectedLabel = computed(() => {
 <template>
   <div class="relative" ref="selectRef" :class="className || 'w-full'">
     <button type="button" @click="toggle" :disabled="disabled"
-      class="w-full flex items-center justify-between h-9 px-3 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc] dark:focus:border-[#5eb5f7] disabled:opacity-50 disabled:cursor-not-allowed">
-      <span class="truncate" :class="allMode ? 'text-[#0088cc] dark:text-[#5eb5f7] font-medium' : ''">{{ selectedLabel }}</span>
+      class="w-full flex items-center justify-between h-9 px-3 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-violet-500 dark:focus:border-violet-400 disabled:opacity-50 disabled:cursor-not-allowed">
+      <span class="truncate" :class="allMode ? 'text-violet-600 dark:text-violet-400 font-medium' : ''">{{ selectedLabel }}</span>
       <ChevronDown class="w-4 h-4 text-[var(--tg-muted)] transition-transform" :class="isOpen ? 'rotate-180' : ''" />
     </button>
 
@@ -79,7 +79,7 @@ const selectedLabel = computed(() => {
       <!-- All Accounts option (first, independent) -->
       <button type="button" @click.stop="toggleAllMode"
         class="w-full text-left px-3 py-2 text-xs hover:bg-[var(--tg-subtle)] flex items-center justify-between border-b border-[var(--tg-border)] mb-1"
-        :class="allMode ? 'text-[#0077b5] dark:text-[#7dd3fc] bg-[#e5f3fb]/60 dark:bg-[#2b5278]/50' : 'text-[var(--tg-text)]'">
+        :class="allMode ? 'text-[#0077b5] dark:text-[#7dd3fc] bg-violet-500/10 dark:bg-violet-500/15' : 'text-[var(--tg-text)]'">
         <span class="truncate font-medium">{{ t('multiSelect.allAccounts') }}</span>
         <Check v-if="allMode" class="w-4 h-4 flex-shrink-0" />
       </button>
@@ -89,7 +89,7 @@ const selectedLabel = computed(() => {
         class="w-full text-left px-3 py-2 text-xs hover:bg-[var(--tg-subtle)] flex items-center justify-between"
         :class="[
           allMode ? 'opacity-40 pointer-events-none' : '',
-          !allMode && modelValue.includes(opt.value) ? 'text-[#0077b5] dark:text-[#7dd3fc] bg-[#e5f3fb]/60 dark:bg-[#2b5278]/50' : 'text-[var(--tg-text)]'
+          !allMode && modelValue.includes(opt.value) ? 'text-[#0077b5] dark:text-[#7dd3fc] bg-violet-500/10 dark:bg-violet-500/15' : 'text-[var(--tg-text)]'
         ]">
         <span class="truncate">{{ opt.label }}</span>
         <Check v-if="!allMode && modelValue.includes(opt.value)" class="w-4 h-4 flex-shrink-0" />

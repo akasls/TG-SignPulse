@@ -112,7 +112,7 @@ const handleSave = async () => {
           v-model="form.new_account_name"
           type="text" 
           :placeholder="t('editAccount.namePlaceholder')"
-          class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]"
+          class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500"
         >
       </div>
 
@@ -122,7 +122,7 @@ const handleSave = async () => {
           v-model="form.remark"
           type="text" 
           :placeholder="t('editAccount.remarkPlaceholder')"
-          class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]"
+          class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500"
         >
       </div>
 
@@ -133,7 +133,7 @@ const handleSave = async () => {
             type="button"
             @click="handleTestProxy"
             :disabled="testingProxy || !form.proxy.trim()"
-            class="px-2.5 py-0.5 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[#0088cc] dark:text-[#5eb5f7] hover:border-[#0088cc] disabled:opacity-40"
+            class="px-2.5 py-0.5 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-violet-600 dark:text-violet-400 hover:border-violet-600 disabled:opacity-40"
           >
             {{ testingProxy ? (locale === 'zh' ? '测试中...' : 'Testing...') : (locale === 'zh' ? '测试连通性' : 'Test Proxy') }}
           </button>
@@ -142,7 +142,7 @@ const handleSave = async () => {
           v-model="form.proxy"
           type="text" 
           placeholder="socks5://..."
-          class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-[#0088cc]"
+          class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-violet-500"
         >
       </div>
 
@@ -155,7 +155,7 @@ const handleSave = async () => {
           <span
             v-for="(tag, idx) in form.tags"
             :key="tag"
-            class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff]"
+            class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff]"
           >
             <span>#{{ tag }}</span>
             <button type="button" @click="removeTag(idx)" class="hover:text-rose-500 font-bold leading-none">×</button>
@@ -167,13 +167,13 @@ const handleSave = async () => {
             type="text"
             @keydown.enter.prevent="addTag()"
             :placeholder="locale === 'zh' ? '输入标签名后回车添加...' : 'Type tag and press Enter...'"
-            class="flex-1 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-1.5 text-xs outline-none focus:border-[#0088cc]"
+            class="flex-1 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-1.5 text-xs outline-none focus:border-violet-500"
           />
           <button
             type="button"
             @click="addTag()"
             :disabled="!tagInput.trim()"
-            class="px-3 py-1.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] disabled:opacity-40"
+            class="px-3 py-1.5 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-violet-600 disabled:opacity-40"
           >
             {{ locale === 'zh' ? '添加' : 'Add' }}
           </button>
@@ -184,7 +184,7 @@ const handleSave = async () => {
             :key="preset"
             type="button"
             @click="addTag(preset)"
-            class="px-2 py-0.5 rounded-full text-[11px] bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[#0088cc] hover:border-[#0088cc]/50 transition-colors"
+            class="px-2 py-0.5 rounded-full text-[11px] bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-violet-600 hover:border-violet-600/50 transition-colors"
           >
             + {{ preset }}
           </button>

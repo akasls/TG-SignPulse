@@ -139,6 +139,12 @@ async def run_task_once(db: Session, task: Task) -> TaskLog:
     db.add(task_log)
     db.commit()
     db.refresh(task_log)
+    try:
+        from backend.api.routes.events import notify_task_log_event
+
+        notify_task_log_event()
+    except Exception:
+        pass
 
     def log_callback(line: str):
         _active_logs[task.id].append(line)
@@ -171,6 +177,12 @@ async def run_task_once(db: Session, task: Task) -> TaskLog:
 
         db.commit()
         db.refresh(task_log)
+        try:
+            from backend.api.routes.events import notify_task_log_event
+
+            notify_task_log_event()
+        except Exception:
+            pass
 
         task.last_run_at = task_log.finished_at
         db.commit()
@@ -180,6 +192,12 @@ async def run_task_once(db: Session, task: Task) -> TaskLog:
         task_log.status = "failed"
         task_log.output = msg[-1000:]
         db.commit()
+        try:
+            from backend.api.routes.events import notify_task_log_event
+
+            notify_task_log_event()
+        except Exception:
+            pass
     finally:
         _active_tasks[task.id] = False
 

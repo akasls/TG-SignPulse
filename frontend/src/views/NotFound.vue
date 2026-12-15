@@ -22,7 +22,7 @@ const isAuthed = computed(() => {
 
 const handleRedirect = () => {
   if (isAuthed.value) {
-    router.push('/dashboard')
+    router.push('/tasks')
   } else {
     router.push('/login')
   }
@@ -34,9 +34,9 @@ const openGithub = () => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-[var(--tg-bg)] flex flex-col items-center justify-center font-sans px-4">
-    <div class="w-full max-w-md p-8 rounded-2xl tg-panel text-center">
-      <div class="w-14 h-14 bg-[#e5f3fb] dark:bg-[#233245] border border-[var(--tg-border)] mx-auto flex items-center justify-center text-[#0088cc] dark:text-[#5eb5f7] mb-6 rounded-2xl">
+  <div class="min-h-screen canvas-grid flex flex-col items-center justify-center font-sans px-4">
+    <div class="w-full max-w-md p-8 rounded-2xl tg-glass text-center">
+      <div class="w-14 h-14 bg-[var(--tg-accent-soft)] border border-[var(--tg-accent)]/25 mx-auto flex items-center justify-center text-[var(--tg-accent)] mb-6 rounded-2xl">
         <FileQuestion class="w-8 h-8 stroke-[1.5]" />
       </div>
 

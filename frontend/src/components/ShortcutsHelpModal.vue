@@ -82,7 +82,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
           <!-- Header -->
           <div class="px-5 py-3.5 border-b border-[var(--tg-border)] flex items-center justify-between gap-3">
             <div class="flex items-center gap-2.5 min-w-0">
-              <div class="w-8 h-8 rounded-xl bg-[#e5f3fb] dark:bg-[#2b5278]/70 text-[#0088cc] dark:text-[#7dd3fc] flex items-center justify-center shrink-0">
+              <div class="w-8 h-8 rounded-xl bg-violet-50 dark:bg-violet-500/15 text-violet-600 dark:text-[#7dd3fc] flex items-center justify-center shrink-0">
                 <Keyboard class="w-4 h-4" />
               </div>
               <div class="min-w-0">
@@ -112,7 +112,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
               class="rounded-2xl bg-[var(--tg-subtle)]/75 border border-[var(--tg-border)] p-4 space-y-2.5"
             >
               <div class="flex items-center gap-2 text-xs font-semibold text-[var(--tg-text)]">
-                <component :is="group.icon" class="w-3.5 h-3.5 text-[#0088cc] dark:text-[#5eb5f7]" />
+                <component :is="group.icon" class="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
                 <span>{{ group.title }}</span>
               </div>
               <div class="divide-y divide-[var(--tg-border)]/60">

@@ -259,7 +259,7 @@ const handleStorageCleanup = async () => {
 const storageBarColor = (key: string) => {
   switch (key) {
     case 'sessions':
-      return 'bg-[#0088cc] dark:bg-[#5eb5f7]'
+      return 'bg-violet-600 dark:bg-violet-500'
     case 'logs_history':
       return 'bg-emerald-500'
     case 'backups':
@@ -675,7 +675,7 @@ const handleImport = async (e: Event) => {
         <section v-if="activeSection === 'account'" class="rounded-2xl tg-panel p-5 sm:p-6">
       <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2">
-          <ShieldCheck class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
+          <ShieldCheck class="w-4 h-4 text-violet-600 dark:text-violet-400" />
           <div>
             <h2 class="text-sm font-semibold text-[var(--tg-text)]">{{ t('profile.title') }}</h2>
             <p class="text-[11px] text-[var(--tg-muted)] mt-0.5">
@@ -725,11 +725,11 @@ const handleImport = async (e: Event) => {
       <div v-if="profileTab === 'username'" class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
         <div class="space-y-1">
           <label class="text-xs text-[var(--tg-muted)] block">{{ t('profile.newUsername') }}</label>
-          <input v-model="usernameForm.new_username" type="text" :placeholder="t('profile.newUsernamePlaceholder')" class="w-full h-9 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs outline-none focus:border-[#0088cc]">
+          <input v-model="usernameForm.new_username" type="text" :placeholder="t('profile.newUsernamePlaceholder')" class="w-full h-9 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs outline-none focus:border-violet-500">
         </div>
         <div class="space-y-1">
           <label class="text-xs text-[var(--tg-muted)] block">{{ t('profile.currentPassword') }}</label>
-          <input v-model="usernameForm.password" type="password" :placeholder="t('profile.currentPasswordPlaceholder')" class="w-full h-9 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs outline-none focus:border-[#0088cc]">
+          <input v-model="usernameForm.password" type="password" :placeholder="t('profile.currentPasswordPlaceholder')" class="w-full h-9 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs outline-none focus:border-violet-500">
         </div>
         <button
           type="button"
@@ -745,11 +745,11 @@ const handleImport = async (e: Event) => {
       <div v-else-if="profileTab === 'password'" class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
         <div class="space-y-1">
           <label class="text-xs text-[var(--tg-muted)] block">{{ t('profile.oldPassword') }}</label>
-          <input v-model="passwordForm.old_password" type="password" class="w-full h-9 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs outline-none focus:border-[#0088cc]">
+          <input v-model="passwordForm.old_password" type="password" class="w-full h-9 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs outline-none focus:border-violet-500">
         </div>
         <div class="space-y-1">
           <label class="text-xs text-[var(--tg-muted)] block">{{ t('profile.newPassword') }}</label>
-          <input v-model="passwordForm.new_password" type="password" class="w-full h-9 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs outline-none focus:border-[#0088cc]">
+          <input v-model="passwordForm.new_password" type="password" class="w-full h-9 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs outline-none focus:border-violet-500">
         </div>
         <button
           type="button"
@@ -770,7 +770,7 @@ const handleImport = async (e: Event) => {
           </div>
           <p class="text-xs text-[var(--tg-muted)]">{{ t('profile.totpDisableHint') }}</p>
           <div class="flex gap-2">
-            <input v-model="totpCode" type="text" :placeholder="t('profile.totpCodePlaceholder')" maxlength="6" class="flex-1 h-9 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono tracking-widest outline-none focus:border-[#0088cc]">
+            <input v-model="totpCode" type="text" :placeholder="t('profile.totpCodePlaceholder')" maxlength="6" class="flex-1 h-9 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono tracking-widest outline-none focus:border-violet-500">
             <button
               type="button"
               @click="handleDisableTOTP"
@@ -798,7 +798,7 @@ const handleImport = async (e: Event) => {
             </div>
           </div>
           <div class="flex gap-2">
-            <input v-model="totpCode" type="text" :placeholder="t('profile.totpCodePlaceholder')" maxlength="6" class="flex-1 h-9 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono tracking-widest outline-none focus:border-[#0088cc]">
+            <input v-model="totpCode" type="text" :placeholder="t('profile.totpCodePlaceholder')" maxlength="6" class="flex-1 h-9 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono tracking-widest outline-none focus:border-violet-500">
             <button
               type="button"
               @click="handleEnableTOTP"
@@ -824,11 +824,11 @@ const handleImport = async (e: Event) => {
           <div class="space-y-5">
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.logRetention') }}</label>
-              <input v-model="settings.logDays" type="number" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
+              <input v-model="settings.logDays" type="number" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500">
             </div>
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.dataDir') }}</label>
-              <input v-model="settings.dataDir" type="text" placeholder="/data" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc] placeholder:text-[var(--tg-muted)]">
+              <input v-model="settings.dataDir" type="text" placeholder="/data" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500 placeholder:text-[var(--tg-muted)]">
             </div>
             <div class="space-y-1.5">
               <div class="flex items-center justify-between gap-2">
@@ -837,16 +837,16 @@ const handleImport = async (e: Event) => {
                   type="button"
                   @click="handleTestProxy"
                   :disabled="proxyTesting || !settings.proxy.trim()"
-                  class="px-2.5 py-0.5 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[#0088cc] dark:text-[#5eb5f7] hover:border-[#0088cc] disabled:opacity-40"
+                  class="px-2.5 py-0.5 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-violet-600 dark:text-violet-400 hover:border-violet-600 disabled:opacity-40"
                 >
                   {{ proxyTesting ? (locale === 'zh' ? '测试中...' : 'Testing...') : (locale === 'zh' ? '测试连通性' : 'Test Proxy') }}
                 </button>
               </div>
-              <input v-model="settings.proxy" type="text" placeholder="socks5://127.0.0.1:1080" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-[#0088cc] placeholder:text-[var(--tg-muted)]">
+              <input v-model="settings.proxy" type="text" placeholder="socks5://127.0.0.1:1080" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-violet-500 placeholder:text-[var(--tg-muted)]">
             </div>
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.concurrency') }}</label>
-              <input v-model.number="settings.concurrency" type="number" min="1" max="10" :placeholder="t('settings.concurrencyPlaceholder')" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc] placeholder:text-[var(--tg-muted)]">
+              <input v-model.number="settings.concurrency" type="number" min="1" max="10" :placeholder="t('settings.concurrencyPlaceholder')" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500 placeholder:text-[var(--tg-muted)]">
             </div>
             <div class="pt-2">
               <button @click="saveSettings" :disabled="loading" class="w-full py-2.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">{{ loading ? t('settings.saving') : t('settings.saveGeneral') }}</button>
@@ -868,11 +868,11 @@ const handleImport = async (e: Event) => {
           <div class="space-y-5 flex-1 flex flex-col">
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">API ID</label>
-              <input v-model="tgConfig.api_id" type="password" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
+              <input v-model="tgConfig.api_id" type="password" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500">
             </div>
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">API Hash</label>
-              <input v-model="tgConfig.api_hash" type="password" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
+              <input v-model="tgConfig.api_hash" type="password" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500">
             </div>
             <div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
               <p>由于默认 API 可能存在大量自动化操作，如果该 API 的请求账号出现多个被封可能影响整个 API 权重！为了你的账号安全，我强烈建议你申请一个自己的开发者 API，申请地址：<a href="https://my.telegram.org/auth" target="_blank" rel="noopener" class="underline hover:opacity-80 font-medium">https://my.telegram.org/auth</a></p>
@@ -894,15 +894,15 @@ const handleImport = async (e: Event) => {
           <div class="space-y-5">
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.apiBaseUrl') }}</label>
-              <input v-model="aiConfig.base_url" type="text" placeholder="https://api.openai.com/v1" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
+              <input v-model="aiConfig.base_url" type="text" placeholder="https://api.openai.com/v1" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500">
             </div>
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.model') }}</label>
-              <input v-model="aiConfig.model" type="text" placeholder="gpt-4o-mini" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
+              <input v-model="aiConfig.model" type="text" placeholder="gpt-4o-mini" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500">
             </div>
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.apiKey') }}</label>
-              <input v-model="aiConfig.api_key" type="password" placeholder="sk-..." class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
+              <input v-model="aiConfig.api_key" type="password" placeholder="sk-..." class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500">
             </div>
             <div class="pt-2">
               <button @click="saveAiConfig" :disabled="aiLoading" class="w-full py-2.5 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-50">{{ aiLoading ? t('settings.saving') : t('settings.saveAiConfig') }}</button>
@@ -933,7 +933,7 @@ const handleImport = async (e: Event) => {
                 @click="settings.botEnabled = !settings.botEnabled"
                 :aria-label="locale === 'zh' ? '启用或关闭通知推送' : 'Toggle push notifications'"
                 class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none"
-                :class="settings.botEnabled ? 'bg-[#0088cc] dark:bg-[#5eb5f7]' : 'bg-slate-300 dark:bg-slate-700'"
+                :class="settings.botEnabled ? 'bg-violet-600 dark:bg-violet-500' : 'bg-slate-300 dark:bg-slate-700'"
               >
                 <span class="inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform" :class="settings.botEnabled ? 'translate-x-4' : 'translate-x-1'" />
               </button>
@@ -956,7 +956,7 @@ const handleImport = async (e: Event) => {
                   class="py-1.5 rounded-xl text-xs border transition-colors"
                   :class="
                     settings.notifyChannel === ch.id
-                      ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff] border-[#0088cc]/40 font-medium'
+                      ? 'bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff] border-violet-600/40 font-medium'
                       : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:text-[var(--tg-text)]'
                   "
                 >
@@ -968,26 +968,26 @@ const handleImport = async (e: Event) => {
             <template v-if="settings.notifyChannel === 'telegram'">
               <div class="space-y-1.5">
                 <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.botToken') }}</label>
-                <input v-model="settings.botToken" type="password" placeholder="123456:ABC-DEF..." class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
+                <input v-model="settings.botToken" type="password" placeholder="123456:ABC-DEF..." class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500">
               </div>
               <div class="space-y-1.5">
                 <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.targetChatId') }}</label>
-                <input v-model="settings.botChatId" type="text" placeholder="-1001234567890" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
+                <input v-model="settings.botChatId" type="text" placeholder="-1001234567890" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500">
               </div>
               <div class="space-y-1.5">
                 <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.threadId') }}</label>
-                <input v-model="settings.botThreadId" type="text" :placeholder="t('settings.threadIdPlaceholder')" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc]">
+                <input v-model="settings.botThreadId" type="text" :placeholder="t('settings.threadIdPlaceholder')" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500">
               </div>
             </template>
 
             <div v-else-if="settings.notifyChannel === 'bark'" class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">Bark URL</label>
-              <input v-model="settings.notifyBarkUrl" type="text" placeholder="https://api.day.app/your_key/" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-[#0088cc]">
+              <input v-model="settings.notifyBarkUrl" type="text" placeholder="https://api.day.app/your_key/" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-violet-500">
             </div>
 
             <div v-else class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">Webhook URL</label>
-              <input v-model="settings.notifyWebhookUrl" type="text" placeholder="https://example.com/hook?title={title}&body={body}" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-[#0088cc]">
+              <input v-model="settings.notifyWebhookUrl" type="text" placeholder="https://example.com/hook?title={title}&body={body}" class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-violet-500">
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 items-end">
                 <div class="space-y-1">
                   <label class="text-[11px] text-[var(--tg-muted)] block">{{ locale === 'zh' ? '平台报文预设' : 'Webhook Preset' }}</label>
@@ -1017,7 +1017,7 @@ const handleImport = async (e: Event) => {
                 </label>
                 <div class="flex flex-wrap gap-3 text-xs text-[var(--tg-text)] py-1.5">
                   <label v-for="ch in [{ id: 'telegram', label: 'Telegram' }, { id: 'bark', label: 'Bark' }, { id: 'webhook', label: 'Webhook' }]" :key="ch.id" class="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input type="checkbox" :value="ch.id" v-model="settings.notifyChannels" class="w-3.5 h-3.5 accent-[#0088cc] dark:accent-[#5eb5f7]" />
+                    <input type="checkbox" :value="ch.id" v-model="settings.notifyChannels" class="w-3.5 h-3.5 accent-violet-600 dark:accent-violet-400" />
                     <span>{{ ch.label }}</span>
                   </label>
                 </div>
@@ -1032,7 +1032,7 @@ const handleImport = async (e: Event) => {
                   min="0"
                   max="1440"
                   placeholder="0"
-                  class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-xs font-mono outline-none focus:border-[#0088cc]"
+                  class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-xs font-mono outline-none focus:border-violet-500"
                 />
               </div>
             </div>
@@ -1043,7 +1043,7 @@ const handleImport = async (e: Event) => {
                 <span class="text-xs font-medium text-[var(--tg-text)]">
                   {{ locale === 'zh' ? '启用 Telegram Bot 远程微控（仅响应上方 Chat ID 白名单）' : 'Enable Telegram Control Bot (Whitelisted Chat ID Only)' }}
                 </span>
-                <input v-model="settings.controlBotEnabled" type="checkbox" class="w-4 h-4 accent-[#0088cc] dark:accent-[#5eb5f7] rounded" />
+                <input v-model="settings.controlBotEnabled" type="checkbox" class="w-4 h-4 accent-violet-600 dark:accent-violet-400 rounded" />
               </label>
               <p class="text-[11px] text-[var(--tg-muted)] font-mono">
                 {{ locale === 'zh' ? '支持指令：/status · /tasks · /run 任务名 · /pause · /resume · /ram（关闭时零内存占用）' : 'Commands: /status · /tasks · /run · /pause · /resume · /ram (0 RAM when off)' }}
@@ -1052,11 +1052,11 @@ const handleImport = async (e: Event) => {
 
             <div class="flex flex-wrap gap-x-6 gap-y-3 pt-2">
               <label class="flex items-center gap-2 cursor-pointer group">
-                <input v-model="settings.botLoginNotify" type="checkbox" class="w-4 h-4 accent-[#0088cc] dark:accent-[#5eb5f7] rounded">
+                <input v-model="settings.botLoginNotify" type="checkbox" class="w-4 h-4 accent-violet-600 dark:accent-violet-400 rounded">
                 <span class="text-sm text-[var(--tg-text)]">{{ t('settings.loginFailNotify') }}</span>
               </label>
               <label class="flex items-center gap-2 cursor-pointer group">
-                <input v-model="settings.botTaskFailure" type="checkbox" class="w-4 h-4 accent-[#0088cc] dark:accent-[#5eb5f7] rounded">
+                <input v-model="settings.botTaskFailure" type="checkbox" class="w-4 h-4 accent-violet-600 dark:accent-violet-400 rounded">
                 <span class="text-sm text-[var(--tg-text)]">{{ t('settings.taskFailNotify') }}</span>
               </label>
             </div>
@@ -1065,7 +1065,7 @@ const handleImport = async (e: Event) => {
             <div class="pt-3 border-t border-[var(--tg-border)] space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <label class="flex items-center gap-2 cursor-pointer">
-                  <input v-model="settings.dailyDigestEnabled" type="checkbox" class="w-4 h-4 accent-[#0088cc] dark:accent-[#5eb5f7] rounded">
+                  <input v-model="settings.dailyDigestEnabled" type="checkbox" class="w-4 h-4 accent-violet-600 dark:accent-violet-400 rounded">
                   <span class="text-xs font-medium text-[var(--tg-text)]">
                     {{ locale === 'zh' ? '每日签到汇总日报（不刷屏总结当日成功/失败与积分）' : 'Daily Digest Summary' }}
                   </span>
@@ -1075,7 +1075,7 @@ const handleImport = async (e: Event) => {
                     type="button"
                     @click="handleTriggerDigest"
                     :disabled="digestSending"
-                    class="h-7 px-2.5 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc] disabled:opacity-50"
+                    class="h-7 px-2.5 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-violet-600 disabled:opacity-50"
                   >
                     {{ digestSending ? (locale === 'zh' ? '发送中...' : 'Sending...') : (locale === 'zh' ? '立即发一次' : 'Send Now') }}
                   </button>
@@ -1090,7 +1090,7 @@ const handleImport = async (e: Event) => {
 
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <label class="flex items-center gap-2 cursor-pointer">
-                  <input v-model="settings.accountHealthCheckEnabled" type="checkbox" class="w-4 h-4 accent-[#0088cc] dark:accent-[#5eb5f7] rounded">
+                  <input v-model="settings.accountHealthCheckEnabled" type="checkbox" class="w-4 h-4 accent-violet-600 dark:accent-violet-400 rounded">
                   <span class="text-xs font-medium text-[var(--tg-text)]">
                     {{ locale === 'zh' ? '账号 Session 每日轻巡检（检测到掉线立即推送告警）' : 'Daily Account Session Health Check' }}
                   </span>
@@ -1113,7 +1113,7 @@ const handleImport = async (e: Event) => {
                   type="text"
                   maxlength="40"
                   placeholder="[VPS-SG]"
-                  class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-xs font-mono outline-none focus:border-[#0088cc]"
+                  class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-xs font-mono outline-none focus:border-violet-500"
                 />
               </div>
               <div class="space-y-1.5">
@@ -1125,14 +1125,14 @@ const handleImport = async (e: Event) => {
                     <button
                       type="button"
                       @click="settings.notifyQuietHours = '23:00-07:00'"
-                      class="px-1.5 py-0.5 rounded-md text-[10px] font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:border-[#0088cc] hover:text-[#0088cc]"
+                      class="px-1.5 py-0.5 rounded-md text-[10px] font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:border-violet-600 hover:text-violet-600"
                     >
                       23-07
                     </button>
                     <button
                       type="button"
                       @click="settings.notifyQuietHours = ''"
-                      class="px-1.5 py-0.5 rounded-md text-[10px] bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:border-[#0088cc]"
+                      class="px-1.5 py-0.5 rounded-md text-[10px] bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:border-violet-600"
                     >
                       {{ locale === 'zh' ? '关' : 'Off' }}
                     </button>
@@ -1142,7 +1142,7 @@ const handleImport = async (e: Event) => {
                   v-model="settings.notifyQuietHours"
                   type="text"
                   placeholder="23:00-07:00"
-                  class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-xs font-mono outline-none focus:border-[#0088cc]"
+                  class="w-full rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-xs font-mono outline-none focus:border-violet-500"
                 />
               </div>
             </div>
@@ -1189,7 +1189,7 @@ const handleImport = async (e: Event) => {
             </button>
 
             <label
-              class="inline-flex items-center justify-center px-4 py-2 rounded-xl text-xs font-medium text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[#0088cc] transition-colors cursor-pointer"
+              class="inline-flex items-center justify-center px-4 py-2 rounded-xl text-xs font-medium text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-violet-600 transition-colors cursor-pointer"
               :class="dataLoading ? 'opacity-50 pointer-events-none' : ''"
             >
               <span>{{ t('settings.importJson') }}</span>
@@ -1208,7 +1208,7 @@ const handleImport = async (e: Event) => {
         <div class="space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
-              <History class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
+              <History class="w-4 h-4 text-violet-600 dark:text-violet-400" />
               <div>
                 <h3 class="text-xs font-semibold text-[var(--tg-text)]">
                   {{ locale === 'zh' ? '配置快照与一键回滚（最多保留 10 份）' : 'Configuration Snapshots & Rollback (Last 10)' }}
@@ -1225,7 +1225,7 @@ const handleImport = async (e: Event) => {
                 maxlength="80"
                 :placeholder="locale === 'zh' ? '快照备注（可选，如：批量修改前）' : 'Optional note (e.g. before edits)'"
                 @keydown.enter.prevent="handleCreateSnapshot"
-                class="flex-1 sm:w-64 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-1.5 text-xs outline-none focus:border-[#0088cc]"
+                class="flex-1 sm:w-64 rounded-xl bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-1.5 text-xs outline-none focus:border-violet-500"
               />
               <button
                 type="button"
@@ -1278,7 +1278,7 @@ const handleImport = async (e: Event) => {
                   type="button"
                   @click="handleRestoreSnapshot(snap)"
                   :disabled="snapshotRestoringId === snap.id"
-                  class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] transition-colors disabled:opacity-50"
+                  class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-violet-600 hover:text-violet-600 dark:hover:text-violet-400 transition-colors disabled:opacity-50"
                 >
                   <RotateCcw class="w-3 h-3" />
                   <span>{{ snapshotRestoringId === snap.id ? (locale === 'zh' ? '回滚中...' : 'Restoring...') : (locale === 'zh' ? '一键回滚' : 'Restore') }}</span>
@@ -1303,7 +1303,7 @@ const handleImport = async (e: Event) => {
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
-              <HardDrive class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
+              <HardDrive class="w-4 h-4 text-violet-600 dark:text-violet-400" />
               <div>
                 <h3 class="text-xs font-semibold text-[var(--tg-text)]">
                   {{ locale === 'zh' ? 'VPS 存储空间占用与一键瘦身' : 'VPS Storage Footprint & Cleanup' }}
@@ -1317,7 +1317,7 @@ const handleImport = async (e: Event) => {
               type="button"
               @click="handleStorageCleanup"
               :disabled="storageCleaning"
-              class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] transition-colors disabled:opacity-50"
+              class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-violet-600 hover:text-violet-600 dark:hover:text-violet-400 transition-colors disabled:opacity-50"
             >
               <Sparkles class="w-3.5 h-3.5" />
               <span>{{ storageCleaning ? (locale === 'zh' ? '瘦身中...' : 'Cleaning...') : (locale === 'zh' ? '清理缓存并压缩数据库' : 'Clean Cache & Vacuum DB') }}</span>

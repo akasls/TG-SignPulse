@@ -185,7 +185,7 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
   <div class="space-y-6">
     <!-- Page Loading -->
     <div v-if="pageLoading" class="flex items-center justify-center py-20">
-      <svg class="animate-spin w-6 h-6 text-[#0088cc] dark:text-[#5eb5f7]" viewBox="0 0 24 24" fill="none">
+      <svg class="animate-spin w-6 h-6 text-violet-600 dark:text-violet-400" viewBox="0 0 24 24" fill="none">
         <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
         <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
       </svg>
@@ -287,7 +287,7 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
         <button
           type="button"
           @click="router.push({ path: '/tasks', query: { action: 'templates' } })"
-          class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] transition-colors"
+          class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-violet-600 transition-colors"
         >
           <Layers class="w-3.5 h-3.5 text-amber-500" />
           <span>{{ locale === 'zh' ? '场景模板库' : 'Templates' }}</span>
@@ -311,7 +311,7 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex flex-wrap items-center gap-2 text-xs font-semibold text-[var(--tg-text)]">
-              <Cpu class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
+              <Cpu class="w-4 h-4 text-violet-600 dark:text-violet-400" />
               <span>{{ locale === 'zh' ? 'VPS 轻量运行状态' : 'VPS Runtime Status' }}</span>
               <span
                 v-if="runtimeStatus.uptime_seconds !== undefined"
@@ -323,7 +323,7 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
                 v-if="runtimeStatus.storage_mb !== undefined"
                 type="button"
                 @click="router.push('/settings')"
-                class="px-2 py-0.5 rounded-full text-[10px] font-mono font-normal bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:border-[#0088cc] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] transition-colors"
+                class="px-2 py-0.5 rounded-full text-[10px] font-mono font-normal bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:border-violet-600 hover:text-violet-600 dark:hover:text-violet-400 transition-colors"
                 :title="locale === 'zh' ? '前往系统设置查看存储占用与瘦身清理' : 'Open storage analyzer in Settings'"
               >
                 {{ locale === 'zh' ? '磁盘' : 'Disk' }} {{ runtimeStatus.storage_mb }} MB
@@ -333,7 +333,7 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
               type="button"
               @click="handleReleaseMemory"
               :disabled="releasingMemory"
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] disabled:opacity-50 transition-colors"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-violet-600 disabled:opacity-50 transition-colors"
             >
               <Trash2 class="w-3 h-3" />
               <span>{{ releasingMemory ? (locale === 'zh' ? '释放中...' : 'Releasing...') : (locale === 'zh' ? '释放空闲内存' : 'Release RAM') }}</span>
@@ -362,21 +362,21 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
         <div class="p-4 sm:p-5 rounded-2xl tg-panel space-y-3">
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 text-xs font-semibold text-[var(--tg-text)]">
-              <CalendarClock class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
+              <CalendarClock class="w-4 h-4 text-violet-600 dark:text-violet-400" />
               <span>{{ locale === 'zh' ? '即将执行的定时任务' : 'Upcoming Scheduled Runs' }}</span>
             </div>
             <div class="flex items-center gap-2.5">
               <button
                 type="button"
                 @click="router.push({ path: '/tasks', query: { action: 'schedule' } })"
-                class="text-xs text-[var(--tg-muted)] hover:text-[#0088cc] dark:hover:text-[#5eb5f7] transition-colors"
+                class="text-xs text-[var(--tg-muted)] hover:text-violet-600 dark:hover:text-violet-400 transition-colors"
               >
                 {{ locale === 'zh' ? '24h 排程与错峰' : '24h Timeline' }}
               </button>
               <button
                 type="button"
                 @click="router.push('/tasks')"
-                class="text-xs font-medium text-[#0088cc] dark:text-[#5eb5f7] hover:underline"
+                class="text-xs font-medium text-violet-600 dark:text-violet-400 hover:underline"
               >
                 {{ locale === 'zh' ? '全部任务 →' : 'All Tasks →' }}
               </button>
@@ -387,7 +387,7 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
             <button
               type="button"
               @click="router.push({ path: '/tasks', query: { action: 'templates' } })"
-              class="text-xs font-medium text-[#0088cc] dark:text-[#5eb5f7] hover:underline"
+              class="text-xs font-medium text-violet-600 dark:text-violet-400 hover:underline"
             >
               {{ locale === 'zh' ? '从模板库一键创建 →' : 'Create from Template →' }}
             </button>
@@ -397,13 +397,13 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
               v-for="wf in upcomingWorkflows"
               :key="wf.id"
               @click="router.push({ path: '/tasks', query: { wf: wf.id } })"
-              class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[#0088cc] dark:hover:border-[#5eb5f7] cursor-pointer transition-colors"
+              class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-violet-600 dark:hover:border-violet-400 cursor-pointer transition-colors"
             >
               <span class="text-[var(--tg-text)] font-medium truncate">{{ wf.name }}</span>
               <div class="flex items-center gap-1.5 shrink-0">
                 <span
                   v-if="formatRelativeCountdown(wf.next_run_at, locale)"
-                  class="px-1.5 py-0.5 rounded-full text-[10px] bg-[#e5f3fb] dark:bg-[#2b5278]/70 text-[#0077b5] dark:text-[#7dd3fc]"
+                  class="px-1.5 py-0.5 rounded-full text-[10px] bg-violet-50 dark:bg-violet-500/15 text-[#0077b5] dark:text-[#7dd3fc]"
                 >
                   {{ formatRelativeCountdown(wf.next_run_at, locale) }}
                 </span>
@@ -418,7 +418,7 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
       <div v-if="dailyStats.length > 0" class="rounded-2xl tg-panel p-4 sm:p-5 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2 text-xs font-semibold text-[var(--tg-text)]">
-            <BarChart3 class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7]" />
+            <BarChart3 class="w-4 h-4 text-violet-600 dark:text-violet-400" />
             <span>{{ locale === 'zh' ? '近 7 天执行趋势' : '7-Day Execution Trend' }}</span>
           </div>
           <div class="flex items-center gap-3 text-[11px] font-mono">
@@ -469,7 +469,7 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
               </div>
               <div v-else class="w-full h-1 rounded-full bg-[var(--tg-border)]/80"></div>
             </div>
-            <span class="text-[10px] font-mono text-[var(--tg-muted)] group-hover:text-[#0088cc] dark:group-hover:text-[#5eb5f7] transition-colors">{{ day.label }}</span>
+            <span class="text-[10px] font-mono text-[var(--tg-muted)] group-hover:text-violet-600 dark:group-hover:text-violet-400 transition-colors">{{ day.label }}</span>
           </button>
         </div>
       </div>
@@ -482,7 +482,7 @@ const hasWidgets = computed(() => upcomingWorkflows.value.length > 0 || Boolean(
             <button
               type="button"
               @click="router.push('/logs')"
-              class="text-xs font-medium text-[#0088cc] dark:text-[#5eb5f7] hover:underline"
+              class="text-xs font-medium text-violet-600 dark:text-violet-400 hover:underline"
             >
               {{ locale === 'zh' ? '日志中心 →' : 'Log Center →' }}
             </button>

@@ -19,7 +19,7 @@ const sizeClasses: Record<'sm' | 'md' | 'lg', string> = {
   <div
     :class="[
       sizeClasses[size],
-      'bg-[#0088cc] dark:bg-[#2b5278] text-white flex items-center justify-center shrink-0 select-none shadow-xs',
+      'bg-gradient-to-br from-violet-600 to-indigo-600 text-white flex items-center justify-center shrink-0 select-none shadow-lg shadow-violet-600/30',
     ]"
     aria-label="TG-SignPulse Logo"
   >
@@ -31,7 +31,7 @@ const sizeClasses: Record<'sm' | 'md' | 'lg', string> = {
         stroke-linecap="round"
         stroke-linejoin="round"
       />
-      <circle cx="52" cy="29" r="4.5" fill="#7dd3fc" />
+      <circle cx="52" cy="29" r="4.5" fill="#22d3ee" />
     </svg>
   </div>
 </template>

@@ -305,7 +305,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleGlobalKeydown))
         <div class="w-full max-w-lg rounded-2xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-2xl overflow-hidden">
           <!-- Search Bar -->
           <div class="px-4 h-12 flex items-center gap-2.5 border-b border-[var(--tg-border)]">
-            <Search class="w-4 h-4 text-[#0088cc] dark:text-[#5eb5f7] shrink-0" />
+            <Search class="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0" />
             <input
               ref="inputRef"
               v-model="query"
@@ -339,7 +339,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleGlobalKeydown))
                 class="w-full px-3 py-2 rounded-xl text-left flex items-center justify-between gap-3 transition-colors"
                 :class="
                   idx === activeIndex
-                    ? 'bg-[#e5f3fb] dark:bg-[#2b5278]/75 text-[#0077b5] dark:text-[#e8f4ff]'
+                    ? 'bg-violet-50 dark:bg-violet-500/15 text-[#0077b5] dark:text-[#e8f4ff]'
                     : 'text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]'
                 "
               >
@@ -347,7 +347,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleGlobalKeydown))
                   <component
                     :is="item.icon"
                     class="w-4 h-4 shrink-0"
-                    :class="idx === activeIndex ? 'text-[#0088cc] dark:text-[#7dd3fc]' : 'text-[var(--tg-muted)]'"
+                    :class="idx === activeIndex ? 'text-violet-600 dark:text-[#7dd3fc]' : 'text-[var(--tg-muted)]'"
                   />
                   <div class="min-w-0">
                     <div class="text-xs font-medium truncate">{{ item.title }}</div>

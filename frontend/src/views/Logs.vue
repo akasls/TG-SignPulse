@@ -351,7 +351,7 @@ onMounted(() => {
         <button
           @click="activeTab = 'tasks'"
           class="px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
-          :class="activeTab === 'tasks' ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
+          :class="activeTab === 'tasks' ? 'bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
         >
           <FileText class="w-3.5 h-3.5" />
           <span>{{ t('logs.taskLogs') }}</span>
@@ -359,7 +359,7 @@ onMounted(() => {
         <button
           @click="activeTab = 'ledger'"
           class="px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
-          :class="activeTab === 'ledger' ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
+          :class="activeTab === 'ledger' ? 'bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
         >
           <Coins class="w-3.5 h-3.5" />
           <span>{{ locale === 'zh' ? '积分与收益账本' : 'Points Ledger' }}</span>
@@ -367,7 +367,7 @@ onMounted(() => {
         <button
           @click="activeTab = 'login'"
           class="px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
-          :class="activeTab === 'login' ? 'bg-[#e5f3fb] dark:bg-[#2b5278] text-[#0077b5] dark:text-[#e8f4ff]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
+          :class="activeTab === 'login' ? 'bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
         >
           <ShieldCheck class="w-3.5 h-3.5" />
           <span>{{ t('logs.auditLogs') }}</span>
@@ -397,7 +397,7 @@ onMounted(() => {
         <button
           type="button"
           @click="loadLogs"
-          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs text-[var(--tg-text)] border border-[var(--tg-border)] hover:border-[#0088cc] bg-[var(--tg-surface)] transition-colors"
+          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs text-[var(--tg-text)] border border-[var(--tg-border)] hover:border-violet-600 bg-[var(--tg-surface)] transition-colors"
         >
           <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': pageLoading }" />
           <span>{{ locale === 'zh' ? '刷新' : 'Refresh' }}</span>
@@ -421,7 +421,7 @@ onMounted(() => {
         v-model="filterTask"
         type="text"
         :placeholder="t('logs.taskName')"
-        class="rounded-xl bg-[var(--tg-surface)] text-xs text-[var(--tg-text)] px-3 py-2 outline-none border border-[var(--tg-border)] focus:border-[#0088cc] transition-colors w-full placeholder:text-[var(--tg-muted)]"
+        class="rounded-xl bg-[var(--tg-surface)] text-xs text-[var(--tg-text)] px-3 py-2 outline-none border border-[var(--tg-border)] focus:border-violet-500 transition-colors w-full placeholder:text-[var(--tg-muted)]"
       >
       <CustomSelect v-model="filterAccount" :options="accountOptions" />
       <CustomSelect v-model="filterStatus" :options="statusOptions" />
@@ -454,7 +454,7 @@ onMounted(() => {
     <div class="rounded-2xl tg-panel p-3 sm:p-5 flex-1 min-h-[500px] overflow-y-auto">
       <!-- Page Loading -->
       <div v-if="pageLoading" class="flex items-center justify-center py-20">
-        <svg class="animate-spin w-6 h-6 text-[#0088cc] dark:text-[#5eb5f7]" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+        <svg class="animate-spin w-6 h-6 text-violet-600 dark:text-violet-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
       </div>
       <div v-else-if="activeTab === 'tasks'" class="font-mono text-xs space-y-0">
         <!-- Empty state -->
@@ -557,7 +557,7 @@ onMounted(() => {
                   v-for="(pt, pIdx) in item.recent_points"
                   :key="pIdx"
                   :title="`${pt.date}: ${pt.raw}`"
-                  class="w-2 rounded-t bg-[#0088cc]/75 dark:bg-[#5eb5f7]/80"
+                  class="w-2 rounded-t bg-violet-600/75 dark:bg-violet-500/80"
                   :style="{
                     height: `${Math.max(20, Math.round(((pt.num ?? 1) / Math.max(...item.recent_points.map(p => Math.abs(p.num ?? 1)), 1)) * 100))}%`
                   }"
@@ -612,7 +612,7 @@ onMounted(() => {
             v-if="selectedLog.status === 'error'"
             type="button"
             @click="goToTaskPage"
-            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[#0088cc]"
+            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-violet-600"
           >
             <span>{{ locale === 'zh' ? '去任务页排查' : 'Open Tasks' }}</span>
             <ArrowUpRight class="w-3 h-3" />

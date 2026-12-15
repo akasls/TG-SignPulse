@@ -12,8 +12,8 @@ export default defineConfig({
         name: 'TG-SignPulse',
         short_name: 'SignPulse',
         description: 'Telegram Automation Panel',
-        theme_color: '#111827',
-        background_color: '#f9fafb',
+        theme_color: '#090b10',
+        background_color: '#0b0d12',
         display: 'standalone',
         start_url: '/',
         icons: [

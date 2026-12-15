@@ -116,7 +116,7 @@ const displayValue = computed(() => {
 <template>
   <div class="relative" ref="pickerRef">
     <button type="button" @click="toggle"
-      class="w-full flex items-center justify-between h-9 sm:h-10 px-3 rounded-xl text-sm border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-[#0088cc] dark:focus:border-[#5eb5f7] transition-colors">
+      class="w-full flex items-center justify-between h-9 sm:h-10 px-3 rounded-xl text-sm border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-violet-500 dark:focus:border-violet-400 transition-colors">
       <span class="truncate" :class="!modelValue ? 'text-[var(--tg-muted)]' : ''">{{ displayValue || placeholder || (locale === 'zh' ? '选择日期' : 'Select date') }}</span>
       <div class="flex items-center gap-1">
         <button v-if="modelValue" type="button" @click="clear" class="p-0.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)]">
@@ -154,8 +154,8 @@ const displayValue = computed(() => {
           class="h-8 w-8 mx-auto flex items-center justify-center text-xs rounded-full transition-colors"
           :class="[
             !item.day ? 'invisible' : '',
-            item.isSelected ? 'bg-[#0088cc] text-white font-semibold' : '',
-            item.isToday && !item.isSelected ? 'border border-[#0088cc]/60 text-[#0088cc] dark:text-[#5eb5f7] font-medium' : '',
+            item.isSelected ? 'bg-violet-600 text-white font-semibold' : '',
+            item.isToday && !item.isSelected ? 'border border-violet-600/60 text-violet-600 dark:text-violet-400 font-medium' : '',
             !item.isSelected && !item.isToday && item.day ? 'text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]' : ''
           ]"
         >

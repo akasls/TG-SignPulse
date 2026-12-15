@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from typing import AsyncGenerator, Optional
+from typing import AsyncGenerator, Optional, Set
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
@@ -13,6 +13,40 @@ from backend.core.database import get_session_local
 from backend.models.task_log import TaskLog
 
 router = APIRouter()
+
+_LOG_SUBSCRIBERS: Set[asyncio.Event] = set()
+_HEARTBEAT_INTERVAL_SECONDS = 15.0
+
+
+def notify_task_log_event() -> None:
+    """Wake all active SSE log stream subscribers immediately when a TaskLog changes."""
+    for event in list(_LOG_SUBSCRIBERS):
+        event.set()
+
+
+def _fetch_logs_since(last_id: int) -> list[dict]:
+    session_local = get_session_local()
+    db = session_local()
+    try:
+        logs = (
+            db.query(TaskLog)
+            .filter(TaskLog.id > last_id)
+            .order_by(TaskLog.id.asc())
+            .limit(100)
+            .all()
+        )
+        return [
+            {
+                "id": log.id,
+                "task_id": log.task_id,
+                "status": log.status,
+                "started_at": log.started_at.isoformat(),
+                "finished_at": log.finished_at.isoformat() if log.finished_at else None,
+            }
+            for log in logs
+        ]
+    finally:
+        db.close()
 
 
 async def _logs_event_stream(
@@ -24,7 +58,6 @@ async def _logs_event_stream(
     if since_id is not None:
         last_id = since_id
     else:
-        # Start from the latest log by default to avoid flooding client with historical logs
         session_local = get_session_local()
         db = session_local()
         try:
@@ -33,44 +66,48 @@ async def _logs_event_stream(
         finally:
             db.close()
 
+    wake_event = asyncio.Event()
+    _LOG_SUBSCRIBERS.add(wake_event)
     last_heartbeat = time.monotonic()
+    # Check once immediately when caller explicitly passes since_id
+    if since_id is not None:
+        wake_event.set()
+
     try:
         while True:
             if await request.is_disconnected():
                 break
 
-            # Use a fresh session for each poll to avoid holding connections open
-            session_local = get_session_local()
-            db = session_local()
+            woken = False
             try:
-                logs = (
-                    db.query(TaskLog)
-                    .filter(TaskLog.id > last_id)
-                    .order_by(TaskLog.id.asc())
-                    .limit(100)
-                    .all()
+                await asyncio.wait_for(
+                    wake_event.wait(), timeout=_HEARTBEAT_INTERVAL_SECONDS
                 )
-                if logs:
-                    for log in logs:
-                        last_id = log.id
-                        payload = {
-                            "id": log.id,
-                            "task_id": log.task_id,
-                            "status": log.status,
-                            "started_at": log.started_at.isoformat(),
-                            "finished_at": log.finished_at.isoformat() if log.finished_at else None,
-                        }
+                wake_event.clear()
+                woken = True
+            except asyncio.TimeoutError:
+                woken = False
+
+            if await request.is_disconnected():
+                break
+
+            if woken:
+                records = _fetch_logs_since(last_id)
+                if records:
+                    for payload in records:
+                        last_id = payload["id"]
                         data = f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
                         yield data.encode("utf-8")
                     last_heartbeat = time.monotonic()
-                elif time.monotonic() - last_heartbeat >= 15:
-                    yield b": keep-alive\n\n"
-                    last_heartbeat = time.monotonic()
-            finally:
-                db.close()
-            await asyncio.sleep(1)
+                    continue
+
+            if time.monotonic() - last_heartbeat >= _HEARTBEAT_INTERVAL_SECONDS:
+                yield b": keep-alive\n\n"
+                last_heartbeat = time.monotonic()
     except asyncio.CancelledError:
         return
+    finally:
+        _LOG_SUBSCRIBERS.discard(wake_event)
 
 
 @router.get("/logs")

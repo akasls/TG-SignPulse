@@ -366,107 +366,35 @@ def test_web_chat_api_full_flow_and_security(authed_web_chat_client):
     assert res_target.status_code == 200
     assert res_target.json()["chat_id"] == 888002
 
-    # 5. Fetch messages (chronological + inline buttons + reply keyboard + mark_read)
-    msg_res = client.get(
-        "/api/web-chat/messages?account_name=acc_chat&chat_id=777001&mark_read=true",
-        headers=headers,
-    )
-    assert msg_res.status_code == 200
-    msgs = msg_res.json()["messages"]
-    assert [m["id"] for m in msgs] == [99, 100]
-    assert msgs[1]["inline_buttons"][0][0]["callback_data"] == "do_checkin"
-    assert msgs[1]["reply_keyboard"] == [["菜单"]]
-    assert 777001 in fake_clients["acc_chat"].read_chats
+    # 5. Retired WebChat messaging/mutation/avatar/media endpoints must strictly return 410 Gone
+    retired_get_paths = [
+        "/api/web-chat/messages?account_name=acc_chat&chat_id=777001",
+        "/api/web-chat/avatar?account_name=acc_chat&file_id=thumb_bot_1",
+        "/api/web-chat/media?account_name=acc_chat&chat_id=777001&message_id=100",
+        "/api/web-chat/search?account_name=acc_chat&query=hello",
+        "/api/web-chat/snippets",
+    ]
+    for path in retired_get_paths:
+        assert client.get(path, headers=headers).status_code == 410, path
 
-    # 6. Send message with reply
-    send_res = client.post(
+    retired_post_paths = [
         "/api/web-chat/send",
-        json={
-            "account_name": "acc_chat",
-            "chat_id": 777001,
-            "text": "你好机器人",
-            "reply_to_message_id": 100,
-        },
-        headers=headers,
-    )
-    assert send_res.status_code == 200
-    sent = send_res.json()
-    assert sent["id"] == 101
-    assert sent["is_outgoing"] is True
-    assert sent["reply_to"]["id"] == 100
-
-    # 7. Incremental after_id polling returns only newer message
-    poll_res = client.get(
-        "/api/web-chat/messages?account_name=acc_chat&chat_id=777001&after_id=100",
-        headers=headers,
-    )
-    assert poll_res.status_code == 200
-    assert [m["id"] for m in poll_res.json()["messages"]] == [101]
-
-    # 8. Click inline button returns callback alert
-    cb_res = client.post(
         "/api/web-chat/click-button",
-        json={
-            "account_name": "acc_chat",
-            "chat_id": 777001,
-            "message_id": 100,
-            "callback_data": "do_checkin",
-        },
-        headers=headers,
-    )
-    assert cb_res.status_code == 200
-    assert cb_res.json()["message"] == "签到成功 +10 积分"
-
-    # 9. Edit outgoing message
-    edit_res = client.post(
         "/api/web-chat/edit",
-        json={"account_name": "acc_chat", "chat_id": 777001, "message_id": 101, "text": "你好机器人（已修改）"},
-        headers=headers,
-    )
-    assert edit_res.status_code == 200
-    assert edit_res.json()["text"] == "你好机器人（已修改）"
-    assert edit_res.json()["is_edited"] is True
-
-    # 9b. Mark read / unread & archive / unarchive
-    mr_res = client.post(
         "/api/web-chat/mark-read",
-        json={"account_name": "acc_chat", "chat_id": 777001, "read": True},
-        headers=headers,
-    )
-    assert mr_res.status_code == 200
-    mu_res = client.post(
-        "/api/web-chat/mark-read",
-        json={"account_name": "acc_chat", "chat_id": 777001, "read": False},
-        headers=headers,
-    )
-    assert mu_res.status_code == 200
-    assert 777001 in fake_clients["acc_chat"].unread_chats
-
-    ar_res = client.post(
         "/api/web-chat/archive",
-        json={"account_name": "acc_chat", "chat_id": -100123456, "archived": True},
-        headers=headers,
-    )
-    assert ar_res.status_code == 200
-    assert -100123456 in fake_clients["acc_chat"].archived_chats
-    uar_res = client.post(
-        "/api/web-chat/archive",
-        json={"account_name": "acc_chat", "chat_id": -100123456, "archived": False},
-        headers=headers,
-    )
-    assert uar_res.status_code == 200
-    assert -100123456 in fake_clients["acc_chat"].unarchived_chats
-
-    # 9c. Delete message
-    del_res = client.post(
         "/api/web-chat/delete",
-        json={"account_name": "acc_chat", "chat_id": 777001, "message_id": 101, "revoke": True},
-        headers=headers,
-    )
-    assert del_res.status_code == 200
-    assert (777001, 101) in fake_clients["acc_chat"].deleted
+        "/api/web-chat/send-media",
+        "/api/web-chat/forward",
+        "/api/web-chat/pin",
+        "/api/web-chat/mute",
+        "/api/web-chat/snippets",
+    ]
+    for path in retired_post_paths:
+        assert client.post(path, json={}, headers=headers).status_code == 410, path
+    assert client.delete("/api/web-chat/snippets/def_start", headers=headers).status_code == 410
 
-    # 10. Telegram native folders & folder filtering & lazy archive separation
+    # 6. Telegram native folders & folder filtering & lazy archive separation (active picker routes)
     folders_res = client.get("/api/web-chat/folders?account_name=acc_chat", headers=headers)
     assert folders_res.status_code == 200
     folder_items = folders_res.json()
@@ -491,44 +419,14 @@ def test_web_chat_api_full_flow_and_security(authed_web_chat_client):
     assert arch_dialogs[0]["chat_id"] == -100999888
     assert arch_dialogs[0]["is_archived"] is True
 
-    # 11. Avatars (cached in-memory, zero disk I/O), Forum Topics, Safe Rich Formatting & Settings
-    assert dialogs[0]["photo_file_id"] == "thumb_bot_1"
+    # 7. Forum topics lookup remains active for workflow topic picker
     assert dialogs[1]["is_forum"] is True
-
-    av1 = client.get("/api/web-chat/avatar?account_name=acc_chat&file_id=thumb_bot_1", headers=headers)
-    assert av1.status_code == 200
-    assert av1.content.startswith(b"\xff\xd8\xff")
-    # Second request served from bounded in-memory LRU cache without hitting Telegram again
-    av2 = client.get("/api/web-chat/avatar?account_name=acc_chat&file_id=thumb_bot_1", headers=headers)
-    assert av2.status_code == 200
-    assert fake_clients["acc_chat"].downloaded_avatars == ["thumb_bot_1"]
-
     topics_res = client.get("/api/web-chat/topics?account_name=acc_chat&chat_id=-100123456", headers=headers)
     assert topics_res.status_code == 200
     assert topics_res.json()[0]["id"] == 42
     assert topics_res.json()[0]["title"] == "公告区"
 
-    topic_msgs_res = client.get(
-        "/api/web-chat/messages?account_name=acc_chat&chat_id=-100123456&topic_id=42",
-        headers=headers,
-    )
-    assert topic_msgs_res.status_code == 200
-    t_msg = topic_msgs_res.json()["messages"][0]
-    assert "<strong>请点击</strong>" in t_msg["formatted_html"]
-    assert 'data-cmd="/checkin"' in t_msg["formatted_html"]
-    # XSS script tag strictly escaped
-    assert "<script>" not in t_msg["formatted_html"]
-    assert "&lt;script&gt;" in t_msg["formatted_html"]
-
-    send_topic = client.post(
-        "/api/web-chat/send",
-        json={"account_name": "acc_chat", "chat_id": -100123456, "text": "话题内回复", "topic_id": 42},
-        headers=headers,
-    )
-    assert send_topic.status_code == 200
-    assert 42 in fake_clients["acc_chat"].sent_thread_ids
-
-    # 12. Explicit disconnect frees connection & clears avatar cache immediately
+    # 8. Explicit disconnect frees connection & clears cache immediately
     disc_res = client.post("/api/web-chat/disconnect", json={}, headers=headers)
     assert disc_res.status_code == 200
     assert disc_res.json()["connected"] is False

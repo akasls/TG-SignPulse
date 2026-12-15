@@ -288,7 +288,7 @@ onUnmounted(() => {
           v-model="form.account_name"
           type="text" 
           :placeholder="t('addAccount.accountNamePlaceholder')"
-          class="w-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc] rounded-xl"
+          class="w-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500 rounded-xl"
         >
       </div>
       
@@ -298,7 +298,7 @@ onUnmounted(() => {
           v-model="form.remark"
           type="text" 
           :placeholder="t('addAccount.remarkPlaceholder')"
-          class="w-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc] rounded-xl"
+          class="w-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500 rounded-xl"
         >
       </div>
 
@@ -310,7 +310,7 @@ onUnmounted(() => {
             v-model="form.phone_number"
             type="text" 
             :placeholder="t('addAccount.phonePlaceholder')"
-            class="w-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc] rounded-xl"
+            class="w-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500 rounded-xl"
           >
         </div>
         <div class="space-y-1.5">
@@ -320,12 +320,12 @@ onUnmounted(() => {
               v-model="form.phone_code"
               type="text" 
               :placeholder="t('addAccount.codePlaceholder')"
-              class="flex-1 bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc] rounded-xl"
+              class="flex-1 bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500 rounded-xl"
             >
             <button 
               @click="handleSendCode"
               :disabled="loading || !form.account_name || !form.phone_number"
-              class="px-4 py-2 text-sm bg-[var(--tg-subtle)] text-[#0088cc] dark:text-[#5eb5f7] hover:border-[#0088cc] transition-colors border border-[var(--tg-border)] rounded-xl whitespace-nowrap disabled:opacity-50"
+              class="px-4 py-2 text-sm bg-[var(--tg-subtle)] text-violet-600 dark:text-violet-400 hover:border-violet-600 transition-colors border border-[var(--tg-border)] rounded-xl whitespace-nowrap disabled:opacity-50"
             >
               {{ codeSent ? t('addAccount.resendCode') : t('addAccount.getCode') }}
             </button>
@@ -340,7 +340,7 @@ onUnmounted(() => {
           v-model="form.password"
           type="password" 
           :placeholder="t('addAccount.cloudPasswordPlaceholder')"
-          class="w-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc] rounded-xl"
+          class="w-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500 rounded-xl"
         >
       </div>
 
@@ -350,7 +350,7 @@ onUnmounted(() => {
           v-model="form.proxy"
           type="text" 
           :placeholder="t('addAccount.proxyPlaceholder')"
-          class="w-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-[#0088cc] rounded-xl"
+          class="w-full bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-violet-500 rounded-xl"
         >
       </div>
 
@@ -361,7 +361,7 @@ onUnmounted(() => {
           <button 
             @click="handleGetQr"
             :disabled="loading"
-            class="px-3 py-1.5 text-xs bg-[var(--tg-surface)] hover:border-[#0088cc] text-[var(--tg-text)] rounded-xl border border-[var(--tg-border)] transition-colors disabled:opacity-50"
+            class="px-3 py-1.5 text-xs bg-[var(--tg-surface)] hover:border-violet-600 text-[var(--tg-text)] rounded-xl border border-[var(--tg-border)] transition-colors disabled:opacity-50"
           >
             {{ t('addAccount.getQr') }}
           </button>

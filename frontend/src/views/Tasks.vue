@@ -31,7 +31,6 @@ import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 import { cleanTargetDisplay, collectWorkflowTargets } from '../composables/useWorkflowMeta'
-import { useAutomationHandoffStore } from '../stores/automationHandoff'
 import AsyncChunkFallback from '../components/AsyncChunkFallback.vue'
 
 const WorkflowCanvasEditor = defineAsyncComponent({
@@ -50,7 +49,6 @@ const router = useRouter()
 const { locale } = useI18n()
 const toast = useToast()
 const { ask } = useConfirm()
-const handoffStore = useAutomationHandoffStore()
 
 const workflows = ref<WorkflowItem[]>([])
 const searchQuery = ref('')
@@ -370,15 +368,6 @@ onMounted(async () => {
     startNewCanvasTask(true)
     router.replace({ path: '/tasks', query: { ...route.query, action: undefined } })
     return
-  }
-  const handoff = handoffStore.consumeDraftForTasks()
-  if (handoff?.draft) {
-    if (handoff.notice) toast.success(handoff.notice)
-    draftOverride.value = handoff.draft
-    isCreatingNew.value = true
-    selectedId.value = null
-    creatingCategory.value = (handoff.draft.category as WorkflowCategory) || 'scheduled'
-    newSessionSeq.value += 1
   }
 })
 

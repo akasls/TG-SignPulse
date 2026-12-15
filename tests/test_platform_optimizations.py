@@ -417,74 +417,39 @@ def test_web_chat_media_forward_search_pin_mute_routes(monkeypatch):
 
     client, headers = _FakeAuthFixture.build_client()
 
-    # 1. On-demand media download + LRU cache hit on second call
-    m1 = client.get(
+    # Retired WebChat messaging/media/mutation HTTP routes must return 410 Gone
+    assert client.get(
         "/api/web-chat/media?account_name=acc_m&chat_id=777&message_id=10",
         headers=headers,
-    )
-    assert m1.status_code == 200
-    assert m1.content.startswith(b"\xff\xd8\xff\xe0")
-    m2 = client.get(
-        "/api/web-chat/media?account_name=acc_m&chat_id=777&message_id=10",
-        headers=headers,
-    )
-    assert m2.status_code == 200
-    assert fake_client.download_calls == 1  # served from bounded LRU cache
-
-    # 2. Send image & document media
-    up_img = client.post(
+    ).status_code == 410
+    assert client.post(
         "/api/web-chat/send-media",
         data={"account_name": "acc_m", "chat_id": "777", "caption": "pic"},
         files={"file": ("demo.jpg", b"\xff\xd8\xff\xe0IMG", "image/jpeg")},
         headers=headers,
-    )
-    assert up_img.status_code == 200
-    assert up_img.json()["id"] == 301
-    assert len(fake_client.sent_photos) == 1
-
-    up_doc = client.post(
-        "/api/web-chat/send-media",
-        data={"account_name": "acc_m", "chat_id": "777", "caption": "doc"},
-        files={"file": ("note.txt", b"hello world", "text/plain")},
-        headers=headers,
-    )
-    assert up_doc.status_code == 200
-    assert up_doc.json()["id"] == 302
-    assert len(fake_client.sent_docs) == 1
-
-    # 3. Forward message
-    fwd = client.post(
+    ).status_code == 410
+    assert client.post(
         "/api/web-chat/forward",
         json={"account_name": "acc_m", "from_chat_id": 777, "message_id": 10, "to_chat_id": 888},
         headers=headers,
-    )
-    assert fwd.status_code == 200
-    assert fake_client.forwarded == [(777, 10, 888)]
-
-    # 4. Remote search
-    sr = client.get(
+    ).status_code == 410
+    assert client.get(
         "/api/web-chat/search?account_name=acc_m&chat_id=777&query=hello",
         headers=headers,
-    )
-    assert sr.status_code == 200
-    assert sr.json()[0]["text"] == "hit: hello"
-
-    # 5. Pin & Mute dialog
-    pin_res = client.post(
+    ).status_code == 410
+    assert client.post(
         "/api/web-chat/pin",
         json={"account_name": "acc_m", "chat_id": 777, "pinned": True},
         headers=headers,
-    )
-    assert pin_res.status_code == 200
-    assert fake_client.pinned == [(777, True)]
-
-    mute_res = client.post(
+    ).status_code == 410
+    assert client.post(
         "/api/web-chat/mute",
         json={"account_name": "acc_m", "chat_id": 777, "muted": True},
         headers=headers,
-    )
-    assert mute_res.status_code == 200
-    assert fake_client.muted == [(777, True)]
+    ).status_code == 410
+    assert fake_client.download_calls == 0
+    assert fake_client.sent_photos == []
+    assert fake_client.forwarded == []
 
 
 class _FakeMonitorActionClient:
@@ -1184,39 +1149,20 @@ async def test_security_hardening_totp_jwt_revocation_media_ssrf_and_ratelimit(t
     assert ssrf_proxy.json()["ok"] is False
     assert "元数据" in ssrf_proxy.json()["message"]
 
-    # 3. WebChat media inline SVG/HTML XSS defense + >10MB upload 413 defense
-    class _FakeSvgWebChatSvc:
-        async def download_media(self, account_name, chat_id, message_id):
-            if message_id == 1:
-                return b"<svg onload=alert(1)></svg>", "image/svg+xml", "evil.svg"
-            if message_id == 2:
-                return b"<html><script>alert(1)</script></html>", "text/html", "evil.html"
-            return b"\xff\xd8\xff\xe0JPG", "image/jpeg", "ok.jpg"
-
-    monkeypatch.setattr(wc_mod, "_web_chat_service", _FakeSvgWebChatSvc())
+    # 3. Retired WebChat media download / upload endpoints strictly blocked (410 Gone)
     svg_res = client.get(
         "/api/web-chat/media?account_name=a&chat_id=1&message_id=1",
         headers=headers,
     )
-    assert svg_res.status_code == 200
-    assert "attachment" in svg_res.headers.get("content-disposition", "")
-    assert svg_res.headers.get("content-type", "").startswith("application/octet-stream")
-
-    jpg_res = client.get(
-        "/api/web-chat/media?account_name=a&chat_id=1&message_id=3",
-        headers=headers,
-    )
-    assert jpg_res.status_code == 200
-    assert "inline" in jpg_res.headers.get("content-disposition", "")
-    assert jpg_res.headers.get("content-type", "").startswith("image/jpeg")
+    assert svg_res.status_code == 410
 
     oversized = client.post(
         "/api/web-chat/send-media",
         data={"account_name": "a", "chat_id": "1"},
-        files={"file": ("big.bin", b"0" * (10 * 1024 * 1024 + 5), "application/octet-stream")},
+        files={"file": ("big.bin", b"0" * 16, "application/octet-stream")},
         headers=headers,
     )
-    assert oversized.status_code == 413
+    assert oversized.status_code == 410
 
     # 4. TOTP disable returns 200 (not 500) + password change revokes old JWT
     from sqlalchemy import create_engine
@@ -2270,37 +2216,20 @@ async def test_workflow_dry_run_simulator_scheduled_and_monitor(tmp_path, monkey
 
 @pytest.mark.asyncio
 async def test_web_chat_quick_snippets_crud(tmp_path, monkeypatch):
-    from backend.api.routes import web_chat as wc_route_mod
-
-    monkeypatch.setattr(wc_route_mod, "_snippets_path", lambda: (tmp_path / "snippets.json"))
+    del tmp_path, monkeypatch
     client, headers = _FakeAuthFixture.build_client()
 
-    # 1. Default built-in snippets returned on first load
-    r_init = client.get("/api/web-chat/snippets", headers=headers)
-    assert r_init.status_code == 200
-    init_list = r_init.json()
-    assert len(init_list) >= 5
-    assert any(s["text"] == "/checkin" for s in init_list)
-
-    # 2. Create custom snippet
-    r_add = client.post(
-        "/api/web-chat/snippets",
-        json={"label": "查余额", "text": "/my_balance"},
-        headers=headers,
+    # Retired WebChat snippets endpoints must return 410 Gone
+    assert client.get("/api/web-chat/snippets", headers=headers).status_code == 410
+    assert (
+        client.post(
+            "/api/web-chat/snippets",
+            json={"label": "查余额", "text": "/my_balance"},
+            headers=headers,
+        ).status_code
+        == 410
     )
-    assert r_add.status_code == 201
-    created = r_add.json()
-    assert created["label"] == "查余额"
-    assert created["text"] == "/my_balance"
-
-    # 3. Persists across reads
-    r_list = client.get("/api/web-chat/snippets", headers=headers)
-    assert any(s["id"] == created["id"] for s in r_list.json())
-
-    # 4. Delete custom snippet
-    r_del = client.delete(f"/api/web-chat/snippets/{created['id']}", headers=headers)
-    assert r_del.status_code == 200
-    assert all(s["id"] != created["id"] for s in client.get("/api/web-chat/snippets", headers=headers).json())
+    assert client.delete("/api/web-chat/snippets/def_start", headers=headers).status_code == 410
 
 
 @pytest.mark.asyncio
@@ -3168,13 +3097,13 @@ def test_round21_auth_guards_path_traversal_and_malformed_inputs(tmp_path, monke
         r_bak = client.delete(f"/api/config/backups/{bad_id}", headers=headers)
         assert r_bak.status_code in (400, 404, 422)
 
-    # 3. Whitespace-only snippet rejected with 422
+    # 3. Retired WebChat snippets endpoint returns 410 Gone
     r_snp = client.post(
         "/api/web-chat/snippets",
         json={"label": "   ", "text": "   "},
         headers=headers,
     )
-    assert r_snp.status_code == 422
+    assert r_snp.status_code == 410
 
     # 4. Overlong snapshot label rejected with 422
     r_lbl = client.post(
@@ -3888,6 +3817,58 @@ def test_storage_vacuum_wal_checkpoint_and_sse_headers(tmp_path, monkeypatch):
     assert "no-cache" in src_code
     stream_code = inspect.getsource(events_route._logs_event_stream)
     assert "is_disconnected" in stream_code
+
+
+def test_security_hardening_session_encryption_csp_sqlite_ram_and_sse_wakeup(tmp_path):
+    from backend.api.routes import events as events_route
+    from backend.core import database as db_mod
+    from backend.utils.tg_session import (
+        _SESSION_ENC_PREFIX,
+        load_session_string_file,
+        save_session_string_file,
+        session_string_file_path,
+    )
+
+    # 1. Encrypted .session_string at rest + lossless decrypt
+    plain = "1BVtsOH0Bu_test_session_secret_value_1234567890"
+    save_session_string_file(tmp_path, "sec_acc", plain)
+    raw_disk = session_string_file_path(tmp_path, "sec_acc").read_text(encoding="utf-8")
+    assert raw_disk.startswith(_SESSION_ENC_PREFIX)
+    assert plain not in raw_disk
+    assert load_session_string_file(tmp_path, "sec_acc") == plain
+
+    # 2. Legacy plaintext .session_string transparently migrates to encrypted format on read
+    legacy_path = session_string_file_path(tmp_path, "legacy_acc")
+    legacy_path.write_text(plain, encoding="utf-8")
+    assert load_session_string_file(tmp_path, "legacy_acc") == plain
+    migrated_disk = legacy_path.read_text(encoding="utf-8")
+    assert migrated_disk.startswith(_SESSION_ENC_PREFIX)
+    assert plain not in migrated_disk
+
+    # 3. Content-Security-Policy header attached on HTTP responses
+    client, _headers = _FakeAuthFixture.build_client()
+    health_resp = client.get("/health")
+    assert health_resp.status_code == 200
+    csp = health_resp.headers.get("content-security-policy", "")
+    assert "default-src 'self'" in csp
+    assert "frame-ancestors 'none'" in csp
+    assert "object-src 'none'" in csp
+
+    # 4. SQLite cache_size capped at -8000 (8 MB) for low-RAM VPS
+    with db_mod.get_engine().connect() as conn:
+        cache_val = conn.exec_driver_sql("PRAGMA cache_size").scalar()
+    assert cache_val == -8000
+
+    # 5. Event-driven SSE subscriber wakeup triggers immediately
+    ev = asyncio.Event()
+    events_route._LOG_SUBSCRIBERS.add(ev)
+    try:
+        assert not ev.is_set()
+        events_route.notify_task_log_event()
+        assert ev.is_set()
+    finally:
+        events_route._LOG_SUBSCRIBERS.discard(ev)
+
 
 
 

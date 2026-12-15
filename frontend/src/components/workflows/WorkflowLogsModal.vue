@@ -314,10 +314,10 @@ const jumpToRoute = (path?: string) => {
   >
     <template #header-extra>
       <div class="flex items-center gap-2">
-        <span v-if="isRunning" class="flex items-center gap-1.5 text-xs text-[#0088cc] dark:text-[#5eb5f7]">
+        <span v-if="isRunning" class="flex items-center gap-1.5 text-xs text-violet-600 dark:text-violet-400">
           <span class="relative flex h-2 w-2">
-            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#0088cc] opacity-75"></span>
-            <span class="relative inline-flex rounded-full h-2 w-2 bg-[#0088cc]"></span>
+            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-violet-600 opacity-75"></span>
+            <span class="relative inline-flex rounded-full h-2 w-2 bg-violet-600"></span>
           </span>
           {{ t('workflows.running') }} ({{ successCount + failedCount }}/{{ totalAccounts }})
         </span>
@@ -356,7 +356,7 @@ const jumpToRoute = (path?: string) => {
             :class="{
               'bg-emerald-500/10 text-emerald-700 border-emerald-500/25 dark:text-emerald-300': item.status === 'success',
               'bg-rose-500/10 text-rose-700 border-rose-500/25 dark:text-rose-300': item.status === 'failed',
-              'bg-[#e5f3fb] text-[#0077b5] border-[#0088cc]/30 dark:bg-[#2b5278]/60 dark:text-[#7dd3fc]': item.status === 'running',
+              'bg-violet-50 text-[#0077b5] border-violet-600/30 dark:bg-violet-500/15 dark:text-[#7dd3fc]': item.status === 'running',
               'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)]': item.status === 'pending' || item.status === 'cancelled',
             }"
             :title="item.error || ''"
@@ -387,7 +387,7 @@ const jumpToRoute = (path?: string) => {
           v-if="liveDiagnosis.route"
           type="button"
           @click="jumpToRoute(liveDiagnosis.route)"
-          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-[#0088cc] shrink-0"
+          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-violet-600 shrink-0"
         >
           <span>{{ liveDiagnosis.routeLabel }}</span>
           <ArrowUpRight class="w-3 h-3" />
@@ -485,7 +485,7 @@ const jumpToRoute = (path?: string) => {
               v-if="diagnoseFailure(item.account_results, item.logs)?.route"
               type="button"
               @click="jumpToRoute(diagnoseFailure(item.account_results, item.logs)?.route)"
-              class="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg text-[11px] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-[#0088cc] shrink-0"
+              class="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg text-[11px] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-violet-600 shrink-0"
             >
               <span>{{ diagnoseFailure(item.account_results, item.logs)?.routeLabel }}</span>
               <ArrowUpRight class="w-3 h-3" />

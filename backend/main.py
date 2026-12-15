@@ -173,6 +173,13 @@ class _SecurityHeadersMiddleware:
         (b"referrer-policy", b"same-origin"),
         (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
         (b"cross-origin-opener-policy", b"same-origin"),
+        (
+            b"content-security-policy",
+            b"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            b"img-src 'self' data: blob:; font-src 'self' data:; "
+            b"connect-src 'self' ws: wss:; worker-src 'self'; "
+            b"frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+        ),
     )
 
     def __init__(self, asgi_app):
