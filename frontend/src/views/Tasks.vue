@@ -114,6 +114,9 @@ watch(
     if (act === 'ai') {
       startNewCanvasTask(true)
       router.replace({ path: '/tasks', query: { ...route.query, action: undefined } })
+    } else if (act === 'new') {
+      startNewCanvasTask(false)
+      router.replace({ path: '/tasks', query: { ...route.query, action: undefined } })
     }
   }
 )
@@ -484,6 +487,11 @@ onMounted(async () => {
   await loadAll(true)
   if (route.query.action === 'ai') {
     startNewCanvasTask(true, true)
+    router.replace({ path: '/tasks', query: { ...route.query, action: undefined } })
+    return
+  }
+  if (route.query.action === 'new') {
+    startNewCanvasTask(false, true)
     router.replace({ path: '/tasks', query: { ...route.query, action: undefined } })
     return
   }

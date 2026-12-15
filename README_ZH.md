@@ -46,10 +46,14 @@ docker compose up -d
 pip install -e ".[speedup]"
 uvicorn backend.main:app --host 127.0.0.1 --port 8080 --reload
 
-# 2. 构建或调试前端
+# 2. 测试并构建前端
 cd frontend
 npm ci
-npm run build   # 生产构建（产物由 FastAPI 自动托管）
+npm test        # Vitest 前端单元测试
+npm run build   # 类型检查与生产构建（产物由 FastAPI 自动托管）
+
+# 3. 运行后端全量测试
+pytest tests -q
 ```
 
 ---
@@ -74,7 +78,7 @@ npm run build   # 生产构建（产物由 FastAPI 自动托管）
 - **纵深安全防护**：
   - **账号零泄露**：永久禁止 API/前端导出 Session String，配置导出自动脱敏；`.session_string`、AI Key、Telegram API Hash、通知凭据与本地快照均基于 `APP_SECRET_KEY` 进行 Fernet 透明加密落盘并收紧 `0600` 权限。
   - **最小暴露面**：下线全部 WebChat 消息收发与媒体读写路由（返回 `410 Gone`），仅保留画布选 Bot/群组所需的只读会话检索。
-  - **全面 Web 加固**：严格 `Content-Security-Policy` / `nosniff` / `DENY` / `COOP` / API `no-store` 响应头、登录与 Webhook 爆破限流、修改密码即时吊销旧 JWT 并销毁初始密码文件、TOTP 2FA、SSRF（含云元数据与混淆 IP）防护、ReDoS 正则护栏、路径穿越防御及非特权用户（`appuser`）Docker 运行。
+  - **全面 Web 与运行时加固**：严格 `Content-Security-Policy` / `nosniff` / `DENY` / `COOP` / API `no-store` 响应头、`X-Request-ID` 全链路追踪与脱敏全局 500 异常处理、日志凭据自动脱敏（JWT / Bot Token / OpenAI Key / 代理密码）、登录/改密/2FA/Webhook 全链路爆破限流、TOTP 二维码仅允许 Header 鉴权、修改密码即时吊销旧 JWT 并销毁初始密码文件、SSRF/ReDoS/路径穿越与导入体量护栏、`/readyz` 真实数据库与调度器就绪探针，以及非特权用户（`appuser`）Docker 运行。
 - **低内存友好**：SQLite WAL 模式 + 单连接 8MB 缓存上限（`cache_size=-8000`）+ 索引化执行历史、SSE 事件驱动唤醒（空闲零 DB 轮询）、文件 `mtime` 缓存、GZip 压缩、前端路由按需拆包与 3 秒读微缓存，`mem_limit: 512m` 即可平稳运行。
 
 ---

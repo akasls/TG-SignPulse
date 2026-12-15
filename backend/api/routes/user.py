@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -14,15 +14,12 @@ import pyotp
 from backend.core.auth import (
     create_access_token,
     get_current_user,
-    get_current_user_optional,
-    verify_token,
     verify_totp,
 )
-from backend.core.config import get_settings
 from backend.core.database import get_db
+from backend.core.rate_limit import compose_rate_limit_key, get_rate_limiter
 from backend.core.security import hash_password, verify_password
 from backend.models.user import User
-from jose import JWTError, jwt
 
 try:
     import qrcode
@@ -30,6 +27,7 @@ except Exception:  # pragma: no cover - optional dependency fallback
     qrcode = None
 
 router = APIRouter()
+rate_limiter = get_rate_limiter()
 
 _FALLBACK_PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
@@ -134,9 +132,19 @@ class TOTPStatusResponse(BaseModel):
 @router.put("/password", response_model=ChangePasswordResponse)
 def change_password(
     request: ChangePasswordRequest,
+    http_request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    limit_key = compose_rate_limit_key(http_request, str(current_user.id))
+    rate_limiter.hit(
+        scope="user.password",
+        key=limit_key,
+        max_attempts=8,
+        window_seconds=600,
+        block_seconds=900,
+        detail="修改密码尝试过于频繁，请稍后再试",
+    )
     if not verify_password(request.old_password, current_user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -151,6 +159,7 @@ def change_password(
 
     current_user.password_hash = hash_password(request.new_password)
     db.commit()
+    rate_limiter.reset("user.password", limit_key)
 
     from backend.services.users import remove_bootstrap_password_file
 
@@ -170,9 +179,19 @@ def change_password(
 @router.put("/username", response_model=ChangeUsernameResponse)
 def change_username(
     request: ChangeUsernameRequest,
+    http_request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    limit_key = compose_rate_limit_key(http_request, str(current_user.id))
+    rate_limiter.hit(
+        scope="user.username",
+        key=limit_key,
+        max_attempts=8,
+        window_seconds=600,
+        block_seconds=900,
+        detail="修改用户名尝试过于频繁，请稍后再试",
+    )
     if not verify_password(request.password, current_user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -200,6 +219,7 @@ def change_username(
 
     current_user.username = new_username
     db.commit()
+    rate_limiter.reset("user.username", limit_key)
 
     new_token = create_access_token(
         data={"sub": new_username},
@@ -235,21 +255,8 @@ def setup_totp(current_user: User = Depends(get_current_user)):
 
 @router.get("/totp/qrcode")
 def get_totp_qrcode(
-    token: Optional[str] = None,
-    current_user: Optional[User] = Depends(get_current_user_optional),
-    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
-    settings = get_settings()
-
-    if current_user is None and token:
-        current_user = verify_token(token, db)
-
-    if current_user is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="认证失败",
-        )
-
     secret = get_pending_totp_secret(current_user.id) or current_user.totp_secret
     if not secret:
         raise HTTPException(
@@ -281,9 +288,19 @@ def get_totp_qrcode(
 @router.post("/totp/enable", response_model=EnableTOTPResponse)
 def enable_totp(
     request: EnableTOTPRequest,
+    http_request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    limit_key = compose_rate_limit_key(http_request, str(current_user.id))
+    rate_limiter.hit(
+        scope="user.totp.enable",
+        key=limit_key,
+        max_attempts=8,
+        window_seconds=600,
+        block_seconds=900,
+        detail="验证码校验过于频繁，请稍后再试",
+    )
     pending_secret = get_pending_totp_secret(current_user.id)
     if not pending_secret:
         raise HTTPException(
@@ -300,6 +317,7 @@ def enable_totp(
     current_user.totp_secret = pending_secret
     db.commit()
     clear_pending_totp_secret(current_user.id)
+    rate_limiter.reset("user.totp.enable", limit_key)
 
     return EnableTOTPResponse(success=True, message="两步验证已启用")
 
@@ -313,9 +331,19 @@ def cancel_totp_setup(current_user: User = Depends(get_current_user)):
 @router.post("/totp/disable", response_model=DisableTOTPResponse)
 def disable_totp(
     request: DisableTOTPRequest,
+    http_request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    limit_key = compose_rate_limit_key(http_request, str(current_user.id))
+    rate_limiter.hit(
+        scope="user.totp.disable",
+        key=limit_key,
+        max_attempts=8,
+        window_seconds=600,
+        block_seconds=900,
+        detail="验证码校验过于频繁，请稍后再试",
+    )
     if not current_user.totp_secret:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -331,6 +359,7 @@ def disable_totp(
     current_user.totp_secret = None
     db.commit()
     clear_pending_totp_secret(current_user.id)
+    rate_limiter.reset("user.totp.disable", limit_key)
     return DisableTOTPResponse(success=True, message="两步验证已关闭")
 
 class ResetUserTOTPRequest(BaseModel):
@@ -340,9 +369,19 @@ class ResetUserTOTPRequest(BaseModel):
 @router.post("/totp/reset", response_model=DisableTOTPResponse)
 def reset_totp(
     request: ResetUserTOTPRequest,
+    http_request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    limit_key = compose_rate_limit_key(http_request, str(current_user.id))
+    rate_limiter.hit(
+        scope="user.totp.reset",
+        key=limit_key,
+        max_attempts=8,
+        window_seconds=600,
+        block_seconds=900,
+        detail="2FA 重置尝试过于频繁，请稍后再试",
+    )
     if not verify_password(request.password, current_user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -351,4 +390,5 @@ def reset_totp(
     current_user.totp_secret = None
     db.commit()
     clear_pending_totp_secret(current_user.id)
+    rate_limiter.reset("user.totp.reset", limit_key)
     return DisableTOTPResponse(success=True, message="两步验证已重置")

@@ -1,0 +1,60 @@
+"""Structured logging helpers and automatic secret redaction filter."""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any
+
+_REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    # Bearer JWT or opaque tokens
+    (re.compile(r"(Bearer\s+)[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+", re.IGNORECASE), r"\1[REDACTED_JWT]"),
+    (re.compile(r"(Bearer\s+)[A-Za-z0-9\-_.=]{20,}", re.IGNORECASE), r"\1[REDACTED_TOKEN]"),
+    # Fernet encrypted secrets at rest
+    (re.compile(r"enc:v1:[A-Za-z0-9\-_=]{16,}"), "enc:v1:[REDACTED]"),
+    # Telegram Bot API tokens (e.g. 123456789:AAH...)
+    (re.compile(r"\b(\d{6,12}:)[A-Za-z0-9_-]{25,}\b"), r"\1[REDACTED_BOT_TOKEN]"),
+    # OpenAI-style API keys (sk-..., sk-proj-...)
+    (re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9\-_]{16,}\b"), "sk-[REDACTED_API_KEY]"),
+    # Proxy / URL embedded credentials (http://user:pass@host)
+    (re.compile(r"((?:https?|socks5h?|socks4)://[^/\s:@]+:)[^@\s/]+(@)", re.IGNORECASE), r"\1[REDACTED]\2"),
+    # Webhook secret path segments (/api/workflows/webhook/<wf_id>/<secret>)
+    (re.compile(r"(/api/workflows/webhook/[^/\s]+/)[A-Za-z0-9\-_]{12,}"), r"\1[REDACTED_SECRET]"),
+)
+
+
+def redact_sensitive_text(text: str) -> str:
+    """Mask tokens, API keys, proxy passwords, and webhook secrets in log text."""
+    if not text:
+        return text
+    out = text
+    for pattern, repl in _REDACTION_PATTERNS:
+        out = pattern.sub(repl, out)
+    return out
+
+
+class SecretRedactionFilter(logging.Filter):
+    """Logging filter that scrubs sensitive credentials before log emission."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            rendered = record.getMessage()
+            redacted = redact_sensitive_text(rendered)
+            if redacted != rendered:
+                record.msg = redacted
+                record.args = ()
+        except Exception:
+            pass
+        return True
+
+
+def install_log_redaction() -> None:
+    """Attach a single SecretRedactionFilter instance to root, backend, and uvicorn loggers."""
+    target_names = ("", "backend", "uvicorn", "uvicorn.access", "uvicorn.error", "tg_signer")
+    for name in target_names:
+        lg = logging.getLogger(name)
+        if not any(isinstance(f, SecretRedactionFilter) for f in lg.filters):
+            lg.addFilter(SecretRedactionFilter())
+        for handler in lg.handlers:
+            if not any(isinstance(f, SecretRedactionFilter) for f in handler.filters):
+                handler.addFilter(SecretRedactionFilter())

@@ -3,7 +3,7 @@ import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   Search,
-  LayoutDashboard,
+  Plus,
   Workflow,
   Users,
   Terminal,
@@ -76,6 +76,16 @@ const allItems = computed<PaletteItem[]>(() => {
 
   const base: PaletteItem[] = [
     {
+      id: 'act_new_wf',
+      group: actGroup,
+      title: zh ? '新建自动化工作流' : 'New Workflow',
+      subtitle: zh ? '打开空白画布开始编排新任务' : 'Open a blank canvas to build a task',
+      icon: Plus,
+      run: () => {
+        router.push({ path: '/tasks', query: { action: 'new' } })
+      },
+    },
+    {
       id: 'act_ai',
       group: actGroup,
       title: zh ? 'AI 生成任务流' : 'AI Workflow Generator',
@@ -134,14 +144,6 @@ const allItems = computed<PaletteItem[]>(() => {
       },
     },
     {
-      id: 'nav_dashboard',
-      group: navGroup,
-      title: zh ? '仪表盘' : 'Dashboard',
-      subtitle: '/',
-      icon: LayoutDashboard,
-      run: () => router.push('/'),
-    },
-    {
       id: 'nav_tasks',
       group: navGroup,
       title: zh ? '任务编排' : 'Tasks & Workflows',
@@ -194,10 +196,10 @@ const allItems = computed<PaletteItem[]>(() => {
       id: `acc_${acc}`,
       group: accGroup,
       title: acc,
-      subtitle: zh ? '查看该账号关联任务' : 'Filter tasks for this account',
+      subtitle: zh ? '打开账号管理面板' : 'Open Telegram accounts panel',
       icon: Users,
       run: () => {
-        router.push({ path: '/tasks', query: { account: acc } })
+        router.push('/accounts')
       },
     })
   }

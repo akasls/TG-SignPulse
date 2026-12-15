@@ -94,8 +94,9 @@ const loadTaskLogs = async () => {
     })
 
     let filtered = res
-    if (filterTask.value) {
-      filtered = filtered.filter((l: any) => l.task_name.includes(filterTask.value))
+    if (filterTask.value.trim()) {
+      const needle = filterTask.value.trim().toLowerCase()
+      filtered = filtered.filter((l: any) => String(l.task_name || '').toLowerCase().includes(needle))
     }
     if (filterStatus.value) {
       filtered = filtered.filter((l: any) => 

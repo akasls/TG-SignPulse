@@ -49,7 +49,11 @@ uvicorn backend.main:app --host 127.0.0.1 --port 8080 --reload
 # Frontend
 cd frontend
 npm ci
-npm run build
+npm test        # Vitest unit tests
+npm run build   # Typecheck + production bundle
+
+# Backend tests
+pytest tests -q
 ```
 
 ---
@@ -74,7 +78,7 @@ npm run build
 - **Defense-in-Depth**:
   - **Zero Credential Export & At-Rest Encryption**: Account Session String export is permanently blocked (`403`), exported config JSON scrubs all secrets, and `.session_string`, AI API keys, Telegram API hashes, notification secrets, and local rollback snapshots are transparently Fernet-encrypted at rest with `0600` permissions.
   - **Minimal Attack Surface**: All retired WebChat messaging/media endpoints return `410 Gone`; only read-only chat picker lookups remain for workflow target selection.
-  - **Hardened Web Stack**: Strict `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `COOP`, API `Cache-Control: no-store, private`, brute-force rate limiting, password-fingerprint JWT revocation, bootstrap password auto-destruction on password change, SSRF/ReDoS/path-traversal guards, and non-root `appuser` Docker execution.
+  - **Hardened Web Stack**: Strict `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `COOP`, `X-Request-ID` request tracing, sanitized global 500 error responses, API `Cache-Control: no-store, private`, automatic log secret redaction (`Bearer`, Bot tokens, OpenAI keys, proxy passwords), brute-force rate limiting across login/password/2FA/Webhook endpoints, header-only TOTP QR auth, password-fingerprint JWT revocation, bootstrap password auto-destruction on password change, SSRF/ReDoS/path-traversal & import size guards, real DB+scheduler `/readyz` readiness probes, and non-root `appuser` Docker execution.
 - **VPS-Friendly Footprint**: SQLite WAL with `8 MB` per-connection cache cap (`cache_size=-8000`), indexed run history, event-driven SSE log streaming (zero idle DB polling), `mtime`-cached file reads, GZip compression, chunk-split Vue bundles, and a 3-second frontend read micro-cache (`mem_limit: 512m`).
 
 ---

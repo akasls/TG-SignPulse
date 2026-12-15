@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { Github, Globe, ShieldCheck } from 'lucide-vue-next'
 import { login } from '../lib/api'
@@ -15,8 +15,15 @@ const username = ref('')
 const password = ref('')
 const totpCode = ref('')
 const showTotp = ref(false)
+const totpInputRef = ref<HTMLInputElement | null>(null)
 const errorMsg = ref('')
 const loading = ref(false)
+
+const revealTotpInput = async () => {
+  showTotp.value = true
+  await nextTick()
+  totpInputRef.value?.focus()
+}
 
 const handleLogin = async () => {
   if (!username.value || !password.value) return
@@ -38,13 +45,13 @@ const handleLogin = async () => {
   } catch (e: any) {
     const detail = e.message || ''
     if (detail === 'TOTP_REQUIRED_OR_INVALID' || detail.includes('TOTP')) {
-      showTotp.value = true
       if (totpCode.value) {
         errorMsg.value = t('login.totpInvalid')
       } else {
         errorMsg.value = t('login.totpRequired')
       }
       totpCode.value = ''
+      await revealTotpInput()
     } else {
       errorMsg.value = detail || t('login.failed')
     }
@@ -54,7 +61,7 @@ const handleLogin = async () => {
 }
 
 const openGithub = () => {
-  window.open('https://github.com/akasls/TG-SignPulse', '_blank')
+  window.open('https://github.com/akasls/TG-SignPulse', '_blank', 'noopener,noreferrer')
 }
 </script>
 
@@ -96,6 +103,7 @@ const openGithub = () => {
         <div v-if="showTotp">
           <label class="block text-xs font-medium text-[var(--tg-muted)] mb-1.5">{{ t('login.totpCode') }}</label>
           <input
+            ref="totpInputRef"
             v-model="totpCode"
             type="text"
             inputmode="numeric"
@@ -108,7 +116,7 @@ const openGithub = () => {
         <div v-else class="flex justify-end">
           <button
             type="button"
-            @click="showTotp = true"
+            @click="revealTotpInput"
             class="inline-flex items-center gap-1 text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-accent)] transition-colors"
           >
             <ShieldCheck class="w-3 h-3" />

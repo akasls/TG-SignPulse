@@ -1,7 +1,10 @@
 .git
 .github
 .gitignore
+.kiro
 .env
+.env.*
+!.env.example
 .pytest_cache
 .venv
 __pycache__
@@ -10,8 +13,13 @@ __pycache__
 *.pyd
 *.session
 *.session_string
+*.sqlite
+*.sqlite-*
+.admin_bootstrap_password
+.app_secret_key
 data/
 logs/
 tests/
 frontend/node_modules/
+frontend/dist/
 node_modules/

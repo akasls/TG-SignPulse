@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import uuid
 from datetime import datetime
@@ -29,6 +30,7 @@ from backend.utils.storage import (
 from tg_signer.utils import atomic_write_json
 
 settings = get_settings()
+logger = logging.getLogger("backend.config")
 
 
 class ConfigService:
@@ -410,48 +412,73 @@ class ConfigService:
         try:
             data = json.loads(json_str)
 
+            if not isinstance(data, dict):
+                result["errors"].append("Invalid config root: expected JSON object")
+                return result
+
             # 导入签到任务
-            for key, config in data.get("signs", {}).items():
-                task_name = config.get("name")
-                if not task_name:
-                    task_name = key.split("@")[0]
-
-                if not overwrite:
-                    account_name = config.get("account_name")
-                    exists = False
-                    if account_name:
-                        if (self.signs_dir / account_name / task_name).exists():
-                            exists = True
-                    else:
-                        if (self.signs_dir / task_name).exists():
-                            exists = True
-
-                    if exists:
-                        result["signs_skipped"] += 1
+            raw_signs = data.get("signs", {})
+            if isinstance(raw_signs, dict):
+                for key, config in raw_signs.items():
+                    if not isinstance(config, dict):
+                        result["errors"].append(f"Invalid sign task entry: {key}")
+                        continue
+                    raw_task_name = config.get("name") or str(key).split("@")[0]
+                    try:
+                        task_name = validate_storage_name(str(raw_task_name), field_name="task_name")
+                        raw_account = config.get("account_name")
+                        account_name = (
+                            validate_storage_name(str(raw_account), field_name="account_name")
+                            if raw_account
+                            else ""
+                        )
+                    except ValueError as ve:
+                        result["errors"].append(f"Skipped unsafe sign task '{key}': {ve}")
                         continue
 
-                if self.save_sign_config(task_name, config):
-                    result["signs_imported"] += 1
-                else:
-                    result["errors"].append(f"Failed to import sign task: {task_name}")
+                    if not overwrite:
+                        exists = (
+                            (self.signs_dir / account_name / task_name).exists()
+                            if account_name
+                            else (self.signs_dir / task_name).exists()
+                        )
+                        if exists:
+                            result["signs_skipped"] += 1
+                            continue
+
+                    if self.save_sign_config(task_name, config):
+                        result["signs_imported"] += 1
+                    else:
+                        result["errors"].append(f"Failed to import sign task: {task_name}")
 
             # 导入监控任务
-            for task_name, config in data.get("monitors", {}).items():
-                task_dir = self.monitors_dir / task_name
-                config_file = task_dir / "config.json"
+            raw_monitors = data.get("monitors", {})
+            if isinstance(raw_monitors, dict):
+                for raw_task_name, config in raw_monitors.items():
+                    if not isinstance(config, dict):
+                        result["errors"].append(f"Invalid monitor task entry: {raw_task_name}")
+                        continue
+                    try:
+                        task_name = validate_storage_name(str(raw_task_name), field_name="task_name")
+                    except ValueError as ve:
+                        result["errors"].append(f"Skipped unsafe monitor task '{raw_task_name}': {ve}")
+                        continue
 
-                if not overwrite and config_file.exists():
-                    result["monitors_skipped"] += 1
-                    continue
+                    task_dir = self.monitors_dir / task_name
+                    config_file = task_dir / "config.json"
 
-                task_dir.mkdir(parents=True, exist_ok=True)
-                try:
-                    atomic_write_json(config_file, config, indent=2)
-                    result["monitors_imported"] += 1
-                except OSError:
-                    result["errors"].append(
-                        f"Failed to import monitor task: {task_name}"
-                    )
+                    if not overwrite and config_file.exists():
+                        result["monitors_skipped"] += 1
+                        continue
+
+                    task_dir.mkdir(parents=True, exist_ok=True)
+                    try:
+                        atomic_write_json(config_file, config, indent=2)
+                        result["monitors_imported"] += 1
+                    except OSError:
+                        result["errors"].append(
+                            f"Failed to import monitor task: {task_name}"
+                        )
 
             # 导入工作流
             raw_workflows = data.get("workflows")
@@ -472,10 +499,22 @@ class ConfigService:
             # 导入设置 (新增)
             settings_data = data.get("settings", {})
 
-            # 导入全局设置
-            if "global" in settings_data:
+            # 导入全局设置（若导入文件为脱敏导出，空密钥字段不覆盖现有有效凭据）
+            if isinstance(settings_data, dict) and isinstance(settings_data.get("global"), dict):
                 try:
-                    self.save_global_settings(settings_data["global"])
+                    existing_global = self.get_global_settings() or {}
+                    merged_global = dict(settings_data["global"])
+                    for secret_key in (
+                        "telegram_bot_token",
+                        "notify_bark_url",
+                        "notify_webhook_url",
+                        "global_proxy",
+                    ):
+                        if not str(merged_global.get(secret_key) or "").strip() and str(
+                            existing_global.get(secret_key) or ""
+                        ).strip():
+                            merged_global[secret_key] = existing_global[secret_key]
+                    self.save_global_settings(merged_global)
                     result["settings_imported"] += 1
                 except Exception as e:
                     result["errors"].append(f"Failed to import global settings: {e}")
@@ -518,7 +557,7 @@ class ConfigService:
                 # 这里的职责主要是文件操作。清理 cache 是必须的。
                 pass
             except Exception as e:
-                 print(f"Failed to clear cache: {e}")
+                logger.warning("Failed to clear sign task cache after import: %s", e)
 
         except (json.JSONDecodeError, KeyError) as e:
             result["errors"].append(f"Invalid JSON format: {str(e)}")

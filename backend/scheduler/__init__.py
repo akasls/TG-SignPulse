@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime
+import asyncio
+import logging
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -12,7 +15,28 @@ from backend.models.task import Task
 from backend.services.tasks import run_task_once
 from backend.utils.memory import trim_memory
 
+logger = logging.getLogger("backend.scheduler")
 scheduler: AsyncIOScheduler | None = None
+_sync_lock: asyncio.Lock | None = None
+
+
+def _get_sync_lock() -> asyncio.Lock:
+    global _sync_lock
+    if _sync_lock is None:
+        _sync_lock = asyncio.Lock()
+    return _sync_lock
+
+
+def _now_in_configured_tz() -> datetime:
+    try:
+        from backend.core.config import get_settings
+
+        tz_name = str(get_settings().timezone or "").strip()
+        if tz_name:
+            return datetime.now(ZoneInfo(tz_name)).replace(tzinfo=None)
+    except Exception:
+        pass
+    return datetime.now()
 
 
 def _parse_clock_time(value: str):
@@ -91,8 +115,8 @@ async def _job_run_sign_task(account_name: str, task_name: str) -> None:
                     start_time = _parse_clock_time(range_start_str)
                     end_time = _parse_clock_time(range_end_str)
 
-                    # 转换为当前日期的 datetime
-                    now = datetime.now()
+                    # 转换为当前配置时区日期的 datetime
+                    now = _now_in_configured_tz()
                     start_dt = now.replace(
                         hour=start_time.hour,
                         minute=start_time.minute,
@@ -125,6 +149,9 @@ async def _job_run_sign_task(account_name: str, task_name: str) -> None:
 
                         await asyncio.sleep(delay_seconds)
 
+                except asyncio.CancelledError:
+                    logger.info(f"Scheduler: 任务 {task_name} 随机等待被取消")
+                    return
                 except Exception as e:
                     logger.error(f"Scheduler: 计算随机时间段延迟失败: {e}，将立即执行")
 
@@ -135,6 +162,8 @@ async def _job_run_sign_task(account_name: str, task_name: str) -> None:
             logger.info(f"Scheduler: 任务 {task_name} 执行成功")
         else:
             logger.error(f"Scheduler: 任务 {task_name} 执行失败: {result.get('error')}")
+    except asyncio.CancelledError:
+        logger.info(f"Scheduler: 签到任务 {task_name} 已取消")
     except Exception as e:
         logger.error(f"Scheduler: 运行签到任务 {task_name} 失败: {e}", exc_info=True)
     finally:
@@ -143,14 +172,10 @@ async def _job_run_sign_task(account_name: str, task_name: str) -> None:
 
 async def _job_run_workflow(workflow_id: str) -> None:
     """运行定时工作流任务的 Job 包装器"""
-    import asyncio
-    import logging
     import random
-    from datetime import datetime, timedelta
 
     from backend.services.workflows import get_workflow_service
 
-    logger = logging.getLogger("backend.scheduler")
     try:
         wf_service = get_workflow_service()
         wf = wf_service.get_workflow(workflow_id)
@@ -164,7 +189,7 @@ async def _job_run_workflow(workflow_id: str) -> None:
             )
 
             allowed_days = set(normalize_schedule_days_list(wf.get("schedule_days")))
-            now_dt = datetime.now()
+            now_dt = _now_in_configured_tz()
             if allowed_days and now_dt.weekday() not in allowed_days:
                 logger.info("Scheduler: 间隔工作流 %s 今日不在执行周期内，跳过", wf.get("name"))
                 return
@@ -179,7 +204,7 @@ async def _job_run_workflow(workflow_id: str) -> None:
                 try:
                     start_t = _parse_clock_time(start_str)
                     end_t = _parse_clock_time(end_str)
-                    now = datetime.now()
+                    now = _now_in_configured_tz()
                     start_dt = now.replace(hour=start_t.hour, minute=start_t.minute, second=0, microsecond=0)
                     end_dt = now.replace(hour=end_t.hour, minute=end_t.minute, second=0, microsecond=0)
                     if end_dt < start_dt:
@@ -195,11 +220,16 @@ async def _job_run_workflow(workflow_id: str) -> None:
                             int(delay),
                         )
                         await asyncio.sleep(delay)
+                except asyncio.CancelledError:
+                    logger.info("Scheduler: 工作流 %s 随机等待被取消", wf.get("name"))
+                    return
                 except Exception as exc:
                     logger.warning("Scheduler: 计算工作流随机延迟失败: %s", exc)
 
         logger.info("Scheduler: 正在运行定时工作流 %s (%s)", wf.get("name"), workflow_id)
         await wf_service.start_workflow_run(workflow_id)
+    except asyncio.CancelledError:
+        logger.info("Scheduler: 定时工作流 %s 已取消", workflow_id)
     except Exception as exc:
         logger.error("Scheduler: 运行工作流 %s 失败: %s", workflow_id, exc, exc_info=True)
     finally:
@@ -259,7 +289,7 @@ async def _job_maintenance() -> None:
 
         # 清理数据库任务日志（遵循系统设置的保留天数）
         count = cleanup_old_logs(db, days=retention_days)
-        print(f"Maintenance: 已清理 {count} 条数据库任务日志 (保留 {retention_days} 天)")
+        logger.info("Maintenance: 已清理 %d 条数据库任务日志 (保留 %d 天)", count, retention_days)
 
         # 清理签到任务日志
         sign_service = get_sign_task_service()
@@ -271,9 +301,9 @@ async def _job_maintenance() -> None:
 
             wf_removed = get_workflow_service().cleanup_old_runs(retention_days)
             if wf_removed:
-                print(f"Maintenance: 已清理 {wf_removed} 条过期工作流历史记录")
+                logger.info("Maintenance: 已清理 %d 条过期工作流历史记录", wf_removed)
         except Exception as exc:
-            print(f"Maintenance: 清理工作流历史记录失败: {exc}")
+            logger.warning("Maintenance: 清理工作流历史记录失败: %s", exc)
 
         # 清理内存中的过期状态
         sign_service._prune_stale_entries()
@@ -284,11 +314,21 @@ async def _job_maintenance() -> None:
 
 async def sync_jobs() -> None:
     """
-    Sync APScheduler jobs from DB tasks table and file-based sign tasks.
+    Sync APScheduler jobs from DB tasks table, file-based sign tasks, and workflows.
+    Serialized via an asyncio.Lock to avoid concurrent add/remove races.
     """
     if scheduler is None:
         return
 
+    async with _get_sync_lock():
+        if scheduler is None:
+            return
+        _sync_jobs_locked()
+
+
+def _sync_jobs_locked() -> None:
+    if scheduler is None:
+        return
     from backend.services.sign_tasks import get_sign_task_service
 
     db: Session = get_session_local()()
@@ -322,25 +362,22 @@ async def sync_jobs() -> None:
                         replace_existing=True,
                     )
             except Exception as e:
-                print(f"Error scheduling DB task {task.id}: {e}")
+                logger.warning("Error scheduling DB task %s: %s", task.id, e)
 
         # 2. 同步签到任务 (SignTask)
-        # 使用缓存的任务列表，减少 I/O
         sign_task_service = get_sign_task_service()
-        # Expand wildcard tasks for newly added accounts
         sign_task_service._expand_wildcard_tasks()
         sign_tasks = sign_task_service.list_tasks(force_refresh=True)
         for st in sign_tasks:
             account_name = str(st.get("account_name") or "").strip()
             task_name = str(st.get("name") or "").strip()
             if not account_name or not task_name:
-                print(f"Skip scheduling sign task with missing account/name: {st}")
+                logger.warning("Skip scheduling sign task with missing account/name: %s", st)
                 continue
 
             job_id = f"sign-{account_name}-{task_name}"
             desired_ids.add(job_id)
 
-            # SignTask 目前默认都是启用的，或者根据 st['enabled']
             if not st.get("enabled", True):
                 if job_id in existing_ids:
                     scheduler.remove_job(job_id)
@@ -359,7 +396,6 @@ async def sync_jobs() -> None:
                 if job_id in existing_ids:
                     scheduler.reschedule_job(job_id, trigger=trigger)
                 else:
-                    # 使用新的 job wrapper
                     scheduler.add_job(
                         _job_run_sign_task,
                         trigger=trigger,
@@ -368,7 +404,7 @@ async def sync_jobs() -> None:
                         replace_existing=True,
                     )
             except Exception as e:
-                print(f"Error scheduling sign task {task_name}: {e}")
+                logger.warning("Error scheduling sign task %s: %s", task_name, e)
 
         # 3. 同步定时工作流任务 (Workflow)
         try:
@@ -442,9 +478,9 @@ async def sync_jobs() -> None:
                                 replace_existing=True,
                             )
                 except Exception as exc:
-                    print(f"Error scheduling workflow {wf_id}: {exc}")
+                    logger.warning("Error scheduling workflow %s: %s", wf_id, exc)
         except Exception as exc:
-            print(f"Error syncing workflow jobs: {exc}")
+            logger.warning("Error syncing workflow jobs: %s", exc)
 
         # 4. 同步系统级可选定时任务（每日汇总日报 & 账号轻巡检）
         try:
@@ -481,7 +517,7 @@ async def sync_jobs() -> None:
                         replace_existing=True,
                     )
         except Exception as exc:
-            print(f"Error syncing system optional jobs: {exc}")
+            logger.warning("Error syncing system optional jobs: %s", exc)
 
         # remove obsolete jobs
         for job_id in existing_ids - desired_ids:
@@ -552,9 +588,9 @@ def add_or_update_sign_task_job(
             args=[account_name, task_name],
             replace_existing=True,
         )
-        print(f"Scheduler: 已添加/更新任务 {job_id} -> {cron}")
+        logger.info("Scheduler: 已添加/更新任务 %s -> %s", job_id, cron)
     except Exception as e:
-        print(f"Scheduler: 添加任务 {job_id} 失败: {e}")
+        logger.warning("Scheduler: 添加任务 %s 失败: %s", job_id, e)
 
 
 def remove_sign_task_job(account_name: str, task_name: str) -> None:
@@ -567,6 +603,6 @@ def remove_sign_task_job(account_name: str, task_name: str) -> None:
     try:
         if scheduler.get_job(job_id):
             scheduler.remove_job(job_id)
-            print(f"Scheduler: 已移除任务 {job_id}")
+            logger.info("Scheduler: 已移除任务 %s", job_id)
     except Exception as e:
-        print(f"Scheduler: 移除任务 {job_id} 失败: {e}")
+        logger.warning("Scheduler: 移除任务 %s 失败: %s", job_id, e)

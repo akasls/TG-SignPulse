@@ -190,6 +190,23 @@ const handleInsertAt = (idx: number, type: WorkflowStepType) => {
               {{ node.delay_after }}s
             </span>
           </div>
+          <div
+            v-if="node.type === 'condition' && (node.true_step_id || node.false_step_id)"
+            class="flex flex-wrap items-center gap-1.5 pt-1 text-[10px] font-mono"
+          >
+            <span
+              v-if="node.true_step_id"
+              class="px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-400 border border-emerald-500/30"
+            >
+              {{ locale === 'zh' ? '是 →' : 'True →' }} #{{ String(orderedNodes.findIndex((x) => x.id === node.true_step_id) + 1).padStart(2, '0') }}
+            </span>
+            <span
+              v-if="node.false_step_id"
+              class="px-1.5 py-0.5 rounded bg-rose-500/12 text-rose-400 border border-rose-500/30"
+            >
+              {{ locale === 'zh' ? '否 →' : 'False →' }} #{{ String(orderedNodes.findIndex((x) => x.id === node.false_step_id) + 1).padStart(2, '0') }}
+            </span>
+          </div>
         </div>
       </div>
     </template>

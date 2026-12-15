@@ -35,9 +35,9 @@ class ExportTaskResponse(BaseModel):
 
 
 class ImportTaskRequest(BaseModel):
-    config_json: str
-    task_name: Optional[str] = None
-    account_name: Optional[str] = None
+    config_json: str = Field(..., min_length=2, max_length=262_144)
+    task_name: Optional[str] = Field(default=None, max_length=128)
+    account_name: Optional[str] = Field(default=None, max_length=128)
 
 
 class ImportTaskResponse(BaseModel):
@@ -47,7 +47,7 @@ class ImportTaskResponse(BaseModel):
 
 
 class ImportAllRequest(BaseModel):
-    config_json: str
+    config_json: str = Field(..., min_length=2, max_length=2_097_152)
     overwrite: bool = False
 
 

@@ -4,15 +4,17 @@ import asyncio
 import contextlib
 import logging
 import os
+import re
 import sqlite3
+import uuid
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-from fastapi import FastAPI, Response, status
+from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
-from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 
 # Monkeypatch sqlite3.connect to increase default timeout
 _original_sqlite3_connect = sqlite3.connect
@@ -38,6 +40,7 @@ from backend.core.database import (  # noqa: E402
     get_session_local,
     init_engine,
 )
+from backend.core.logging_utils import install_log_redaction  # noqa: E402
 from backend.scheduler import (  # noqa: E402
     init_scheduler,
     shutdown_scheduler,
@@ -45,6 +48,7 @@ from backend.scheduler import (  # noqa: E402
 )
 from backend.services.users import ensure_admin  # noqa: E402
 from backend.utils.paths import ensure_data_dirs  # noqa: E402
+from tg_signer import __version__ as APP_VERSION  # noqa: E402
 from tg_signer.async_utils import create_logged_task  # noqa: E402
 
 
@@ -60,8 +64,11 @@ class HealthCheckFilter(logging.Filter):
 
 
 logging.getLogger("uvicorn.access").addFilter(HealthCheckFilter())
+install_log_redaction()
 
 settings = get_settings()
+_error_logger = logging.getLogger("backend.errors")
+_SAFE_REQ_ID_RE = re.compile(r"^[A-Za-z0-9._-]{4,64}$")
 
 
 @contextlib.asynccontextmanager
@@ -143,13 +150,30 @@ async def lifespan(app_instance: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.1.0",
+    version=APP_VERSION,
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
     lifespan=lifespan,
 )
 app.state.ready = False
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request: Request, exc: Exception):
+    req_id = getattr(request.state, "request_id", None) or uuid.uuid4().hex[:12]
+    _error_logger.exception(
+        "Unhandled server error [req=%s] %s %s: %s",
+        req_id,
+        request.method,
+        request.url.path,
+        exc,
+    )
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": "Internal server error", "request_id": req_id},
+        headers={"X-Request-ID": req_id},
+    )
 
 app.add_middleware(GZipMiddleware, minimum_size=500)
 
@@ -191,6 +215,19 @@ class _SecurityHeadersMiddleware:
             return
 
         is_api = (scope.get("path") or "").startswith("/api/")
+        incoming_req_id = ""
+        for k, v in scope.get("headers") or ():
+            if k.lower() == b"x-request-id":
+                try:
+                    candidate = v.decode("ascii", errors="ignore").strip()
+                    if _SAFE_REQ_ID_RE.match(candidate):
+                        incoming_req_id = candidate
+                except Exception:
+                    pass
+                break
+        req_id = incoming_req_id or uuid.uuid4().hex[:12]
+        scope.setdefault("state", {})["request_id"] = req_id
+        req_id_bytes = req_id.encode("ascii")
 
         async def _send_with_headers(message):
             if message["type"] == "http.response.start":
@@ -199,6 +236,8 @@ class _SecurityHeadersMiddleware:
                 for key, val in self._EXTRA_HEADERS:
                     if key not in existing_keys:
                         headers.append((key, val))
+                if b"x-request-id" not in existing_keys:
+                    headers.append((b"x-request-id", req_id_bytes))
                 if is_api and b"cache-control" not in existing_keys:
                     headers.append((b"cache-control", b"no-store, private"))
                 message = {**message, "headers": headers}
@@ -225,10 +264,33 @@ def health_checkz() -> dict[str, str]:
 
 @app.get("/readyz")
 def ready_check(response: Response) -> dict[str, str]:
-    if app.state.ready:
-        return {"status": "ready"}
+    from backend import scheduler as scheduler_mod
+
+    db_ok = False
+    try:
+        with get_engine().connect() as conn:
+            conn.execute(text("SELECT 1"))
+            db_ok = True
+    except Exception:
+        db_ok = False
+
+    sched = scheduler_mod.scheduler
+    sched_running = bool(sched and getattr(sched, "running", False))
+
+    if app.state.ready and db_ok and sched_running:
+        return {
+            "status": "ready",
+            "db": "ok",
+            "scheduler": "running",
+            "version": APP_VERSION,
+        }
     response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-    return {"status": "starting"}
+    return {
+        "status": "starting" if not app.state.ready else "degraded",
+        "db": "ok" if db_ok else "error",
+        "scheduler": "running" if sched_running else "stopped",
+        "version": APP_VERSION,
+    }
 
 
 # 静态前端托管（Mode A: 单容器，FastAPI 提供静态文件）
@@ -238,15 +300,7 @@ if not web_dir.exists():
     if local_dist.exists():
         web_dir = local_dist
 
-next_static_dir = web_dir / "_next"
 frontend_dev_url = os.getenv("FRONTEND_DEV_SERVER_URL", "http://127.0.0.1:3000")
-
-if next_static_dir.exists():
-    app.mount(
-        "/_next",
-        StaticFiles(directory=str(next_static_dir)),
-        name="nextjs_static",
-    )
 
 
 # Catch-all 路由：处理所有前端路由，返回 index.html

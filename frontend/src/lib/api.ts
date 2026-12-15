@@ -12,9 +12,32 @@ const CACHEABLE_READ_PATHS = new Set([
   "/config/settings",
   "/config/telegram",
   "/config/ai",
-  "/dashboard/runtime-status",
+  "/config/runtime-status",
 ]);
 const SHORT_READ_TTL_MS = 3000;
+const DEFAULT_TIMEOUT_MS = 30_000;
+const LONG_TIMEOUT_MS = 120_000;
+
+export function clearReadCache(): void {
+  shortReadCache.clear();
+}
+
+function resolveRequestTimeoutMs(path: string): number {
+  const prefixes = [
+    "/workflows/ai-generate",
+    "/workflows/inspect-target",
+    "/accounts/status/check",
+    "/accounts/login/",
+    "/accounts/qr/",
+    "/config/import/",
+    "/config/ai/test",
+    "/config/proxy/test",
+  ];
+  if (prefixes.some((p) => path.startsWith(p)) || path.includes("/nl-edit")) {
+    return LONG_TIMEOUT_MS;
+  }
+  return DEFAULT_TIMEOUT_MS;
+}
 
 const toRecord = (headers?: HeadersInit): Record<string, string> => {
   if (!headers) return {};
@@ -39,11 +62,32 @@ async function executeRequest<T>(
   if (token) {
     mergedHeaders["Authorization"] = `Bearer ${token}`;
   }
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: mergedHeaders,
-    cache: "no-store", // 禁用缓存，确保获取最新数据
-  });
+  const controller = !options.signal ? new AbortController() : null;
+  const timeoutMs = resolveRequestTimeoutMs(path);
+  const timerId = controller
+    ? setTimeout(() => controller.abort(), timeoutMs)
+    : null;
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      signal: options.signal ?? controller?.signal,
+      headers: mergedHeaders,
+      cache: "no-store", // 禁用缓存，确保获取最新数据
+    });
+  } catch (e: any) {
+    if (e?.name === "AbortError" && controller) {
+      const err: any = new Error("请求超时，请检查网络连接或稍后重试");
+      err.code = "REQUEST_TIMEOUT";
+      throw err;
+    }
+    throw e;
+  } finally {
+    if (timerId !== null) {
+      clearTimeout(timerId);
+    }
+  }
   if (!res.ok) {
     // 尝试解析 JSON 错误响应
     let errorMessage = "请求失败";
@@ -78,6 +122,7 @@ async function executeRequest<T>(
     // 如果是认证失败 (401) 且请求携带了 token，清除 token 并跳转到登录页
     // 注意：登录相关请求（不带 token）不应触发跳转
     if (res.status === 401 && token) {
+      shortReadCache.clear();
       if (typeof window !== "undefined") {
         const currentToken = localStorage.getItem("tg-signer-token");
         if (currentToken === token) {

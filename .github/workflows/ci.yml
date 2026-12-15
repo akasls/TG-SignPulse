@@ -53,6 +53,10 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Run frontend unit tests (Vitest)
+        working-directory: frontend
+        run: npm test
+
       - name: Typecheck & build production bundle
         working-directory: frontend
         run: npm run build

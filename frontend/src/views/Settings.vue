@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   getGlobalSettings,
@@ -53,6 +53,13 @@ const totpSecret = ref('')
 const totpCode = ref('')
 const totpLoaded = ref(false)
 
+const revokeTotpQrUrl = () => {
+  if (totpQrUrl.value && totpQrUrl.value.startsWith('blob:')) {
+    URL.revokeObjectURL(totpQrUrl.value)
+  }
+  totpQrUrl.value = ''
+}
+
 const loadTotpStatus = async () => {
   const token = localStorage.getItem('tg-signer-token') || ''
   if (!token) return
@@ -63,10 +70,17 @@ const loadTotpStatus = async () => {
     if (!res.enabled && profileTab.value === 'totp' && !totpQrUrl.value) {
       const setupRes = await setupTOTP(token)
       totpSecret.value = setupRes.secret || ''
+      revokeTotpQrUrl()
       totpQrUrl.value = await fetchTOTPQRCode(token)
     }
-  } catch {}
+  } catch (e: any) {
+    showToast(e?.message || t('settings.loadFailed'), true)
+  }
 }
+
+onUnmounted(() => {
+  revokeTotpQrUrl()
+})
 
 const switchProfileTab = async (tab: 'username' | 'password' | 'totp') => {
   profileTab.value = tab
@@ -114,7 +128,7 @@ const handleEnableTOTP = async () => {
   try {
     await enableTOTP(token, totpCode.value)
     totpCode.value = ''
-    totpQrUrl.value = ''
+    revokeTotpQrUrl()
     totpSecret.value = ''
     showToast(t('profile.totpEnableSuccess'))
     await loadTotpStatus()
@@ -608,6 +622,11 @@ const handleImport = async (e: Event) => {
   const target = e.target as HTMLInputElement
   if (!target.files || !target.files[0]) return
   const file = target.files[0]
+  target.value = ''
+  if (file.size > 2 * 1024 * 1024) {
+    showToast(locale.value === 'zh' ? '导入文件不能超过 2MB' : 'Import file exceeds 2MB limit', true)
+    return
+  }
   const reader = new FileReader()
   reader.onload = async (ev) => {
     const jsonStr = ev.target?.result as string
