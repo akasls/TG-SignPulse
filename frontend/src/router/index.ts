@@ -9,7 +9,7 @@ const router = createRouter({
       component: Layout,
       redirect: '/tasks',
       children: [
-        { path: 'dashboard', name: 'dashboard', component: () => import('../views/Dashboard.vue') },
+        { path: 'dashboard', redirect: '/tasks' },
         { path: 'accounts', name: 'accounts', component: () => import('../views/Accounts.vue') },
         { path: 'tasks', name: 'tasks', component: () => import('../views/Tasks.vue') },
         { path: 'chat', redirect: '/tasks' },

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import {
   ChevronDown,
   Plus,
@@ -61,6 +61,25 @@ const draftOverride = ref<WorkflowItem | null>(null)
 const creatingCategory = ref<WorkflowCategory>('scheduled')
 const newSessionSeq = ref(0)
 const openAiOnNextMount = ref(false)
+const canvasDirty = ref(false)
+
+const confirmDiscardIfDirty = async (): Promise<boolean> => {
+  if (!canvasDirty.value) return true
+  return await ask({
+    title: locale.value === 'zh' ? '放弃未保存的更改？' : 'Discard unsaved changes?',
+    message:
+      locale.value === 'zh'
+        ? '当前工作流还有未保存的修改，切换或离开后这些改动将会丢失。'
+        : 'You have unsaved workflow changes. Continuing will discard them.',
+    confirmText: locale.value === 'zh' ? '放弃并继续' : 'Discard',
+    cancelText: locale.value === 'zh' ? '留在此页' : 'Stay',
+    danger: true,
+  })
+}
+
+onBeforeRouteLeave(async () => {
+  return await confirmDiscardIfDirty()
+})
 
 // Bottom-Left Floating Live Log Drawer (Demo Scheme A)
 const logDrawerOpen = ref(false)
@@ -207,12 +226,20 @@ const startLivePolling = (wfId: string) => {
   }, 1200)
 }
 
-const selectWorkflow = (wf: WorkflowItem) => {
+const selectWorkflow = async (wf: WorkflowItem, skipDirtyGuard = false) => {
+  if (!isCreatingNew.value && selectedId.value === wf.id) {
+    switcherOpen.value = false
+    return
+  }
+  if (!skipDirtyGuard && !(await confirmDiscardIfDirty())) {
+    return
+  }
   stopPolling()
   switcherOpen.value = false
   draftOverride.value = null
   isCreatingNew.value = false
   openAiOnNextMount.value = false
+  canvasDirty.value = false
   selectedId.value = wf.id
   liveLogs.value = []
   liveStatus.value = null
@@ -220,7 +247,10 @@ const selectWorkflow = (wf: WorkflowItem) => {
   loadWorkflowDrawerLogs(wf.id)
 }
 
-const startNewCanvasTask = (openAi = false) => {
+const startNewCanvasTask = async (openAi = false, skipDirtyGuard = false) => {
+  if (!skipDirtyGuard && !(await confirmDiscardIfDirty())) {
+    return
+  }
   stopPolling()
   switcherOpen.value = false
   draftOverride.value = null
@@ -228,6 +258,7 @@ const startNewCanvasTask = (openAi = false) => {
   selectedId.value = null
   creatingCategory.value = 'scheduled'
   openAiOnNextMount.value = openAi
+  canvasDirty.value = false
   newSessionSeq.value += 1
   liveLogs.value = []
   liveStatus.value = null
@@ -238,6 +269,7 @@ const handleCanvasSaved = async (saved: WorkflowItem, runDebugAfter: boolean, te
   draftOverride.value = null
   isCreatingNew.value = false
   openAiOnNextMount.value = false
+  canvasDirty.value = false
   selectedId.value = saved.id
   await loadAll(false)
 
@@ -354,7 +386,7 @@ const loadAll = async (autoSelectFirst = true) => {
     if (selectedId.value && workflows.value.some((w) => w.id === selectedId.value)) {
       loadWorkflowDrawerLogs(selectedId.value)
     } else if (workflows.value.length > 0) {
-      selectWorkflow(workflows.value[0])
+      selectWorkflow(workflows.value[0], true)
     } else {
       isCreatingNew.value = true
       selectedId.value = null
@@ -365,7 +397,7 @@ const loadAll = async (autoSelectFirst = true) => {
 onMounted(async () => {
   await loadAll(true)
   if (route.query.action === 'ai') {
-    startNewCanvasTask(true)
+    startNewCanvasTask(true, true)
     router.replace({ path: '/tasks', query: { ...route.query, action: undefined } })
     return
   }
@@ -387,6 +419,7 @@ onUnmounted(() => {
       :openAiOnMount="openAiOnNextMount"
       :isRunning="isDebugging"
       @saved="handleCanvasSaved"
+      @dirty-change="canvasDirty = $event"
     >
       <!-- Top-Left Slot: Glowing Status Dot + Floating Workflow Switcher Popover -->
       <template #switcher>
@@ -466,7 +499,7 @@ onUnmounted(() => {
                   </div>
                   <div class="mt-1 pl-4 flex items-center justify-between gap-2 text-[11px] text-[var(--tg-muted)]">
                     <span class="font-mono truncate">{{ getPrimaryTargetLabel(wf) }}</span>
-                    <div class="hidden group-hover:flex items-center gap-0.5 shrink-0" @click.stop>
+                    <div class="flex md:hidden md:group-hover:flex items-center gap-0.5 shrink-0" @click.stop>
                       <button
                         type="button"
                         @click="handleToggleEnabled(wf)"

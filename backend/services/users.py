@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from backend.core.config import get_settings
 from backend.core.security import hash_password
 from backend.models.user import User
+from backend.utils.secret_box import chmod_private
 
 logger = logging.getLogger("backend.users")
 
@@ -32,7 +33,18 @@ def _get_or_create_bootstrap_password() -> tuple[str, Path]:
 
     password = secrets.token_urlsafe(12)
     password_file.write_text(password, encoding="utf-8")
+    chmod_private(password_file)
     return password, password_file
+
+
+def remove_bootstrap_password_file() -> None:
+    """Delete the plaintext bootstrap password file once the admin updates their password."""
+    password_file = _bootstrap_password_file()
+    try:
+        if password_file.exists():
+            password_file.unlink()
+    except OSError:
+        pass
 
 
 def ensure_admin(db: Session, username: str = "admin", password: str = None):

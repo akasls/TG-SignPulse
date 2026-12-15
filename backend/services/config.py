@@ -14,6 +14,12 @@ from typing import Any, Dict, List, Optional
 
 from backend.core.config import get_settings
 from backend.utils.names import validate_storage_name
+from backend.utils.secret_box import (
+    chmod_private,
+    decrypt_secret,
+    encrypt_secret,
+    is_encrypted_secret,
+)
 from backend.utils.storage import (
     clear_data_dir_override,
     is_writable_dir,
@@ -539,7 +545,24 @@ class ConfigService:
 
         try:
             with open(config_file, "r", encoding="utf-8") as f:
-                return json.load(f)
+                data = json.load(f)
+            if not isinstance(data, dict):
+                return None
+            raw_key = data.get("api_key")
+            if isinstance(raw_key, str) and raw_key:
+                if is_encrypted_secret(raw_key):
+                    decrypted = decrypt_secret(raw_key)
+                    data["api_key"] = decrypted or ""
+                else:
+                    # Transparently migrate legacy plaintext AI API key to encrypted at-rest storage
+                    migrated = dict(data)
+                    migrated["api_key"] = encrypt_secret(raw_key)
+                    try:
+                        atomic_write_json(config_file, migrated, indent=2)
+                        chmod_private(config_file)
+                    except OSError:
+                        pass
+            return data
         except (json.JSONDecodeError, OSError):
             return None
 
@@ -566,7 +589,7 @@ class ConfigService:
         if not final_api_key:
             raise ValueError("API Key 不能为空")
 
-        config = {"api_key": final_api_key}
+        config = {"api_key": encrypt_secret(final_api_key)}
         config["base_url"] = base_url if base_url else None
         config["model"] = model if model else None
 
@@ -574,6 +597,7 @@ class ConfigService:
 
         try:
             atomic_write_json(config_file, config, indent=2)
+            chmod_private(config_file)
             return True
         except OSError:
             return False
@@ -695,6 +719,32 @@ class ConfigService:
                 settings = json.load(f)
                 if not isinstance(settings, dict):
                     return default_settings
+                # Transparently decrypt sensitive global settings and migrate legacy plaintext
+                secret_fields = (
+                    "telegram_bot_token",
+                    "notify_bark_url",
+                    "notify_webhook_url",
+                    "global_proxy",
+                )
+                needs_migration = False
+                for field in secret_fields:
+                    val = settings.get(field)
+                    if isinstance(val, str) and val.strip():
+                        if is_encrypted_secret(val):
+                            settings[field] = decrypt_secret(val) or ""
+                        else:
+                            needs_migration = True
+                if needs_migration:
+                    migrated = dict(settings)
+                    for field in secret_fields:
+                        val = migrated.get(field)
+                        if isinstance(val, str) and val.strip():
+                            migrated[field] = encrypt_secret(val)
+                    try:
+                        atomic_write_json(config_file, migrated, indent=2)
+                        chmod_private(config_file)
+                    except OSError:
+                        pass
                 # 合并默认设置
                 for key, value in default_settings.items():
                     if key not in settings:
@@ -731,8 +781,20 @@ class ConfigService:
             clear_data_dir_override()
             merged["data_dir"] = None
 
+        to_persist = dict(merged)
+        for field in (
+            "telegram_bot_token",
+            "notify_bark_url",
+            "notify_webhook_url",
+            "global_proxy",
+        ):
+            val = to_persist.get(field)
+            if isinstance(val, str) and val.strip():
+                to_persist[field] = encrypt_secret(val.strip())
+
         try:
-            atomic_write_json(config_file, merged, indent=2)
+            atomic_write_json(config_file, to_persist, indent=2)
+            chmod_private(config_file)
         except OSError:
             return False
 
@@ -788,6 +850,20 @@ class ConfigService:
         try:
             with open(config_file, "r", encoding="utf-8") as f:
                 config = json.load(f)
+                if not isinstance(config, dict):
+                    return default_config
+                raw_hash = config.get("api_hash")
+                if isinstance(raw_hash, str) and raw_hash:
+                    if is_encrypted_secret(raw_hash):
+                        config["api_hash"] = decrypt_secret(raw_hash) or ""
+                    else:
+                        migrated = dict(config)
+                        migrated["api_hash"] = encrypt_secret(raw_hash)
+                        try:
+                            atomic_write_json(config_file, migrated, indent=2)
+                            chmod_private(config_file)
+                        except OSError:
+                            pass
                 # 如果有自定义配置，标记为自定义
                 if config.get("api_id") and config.get("api_hash"):
                     config["is_custom"] = True
@@ -810,13 +886,14 @@ class ConfigService:
         """
         config = {
             "api_id": api_id,
-            "api_hash": api_hash,
+            "api_hash": encrypt_secret(api_hash),
         }
 
         config_file = self._get_telegram_config_file()
 
         try:
             atomic_write_json(config_file, config, indent=2)
+            chmod_private(config_file)
             return True
         except OSError:
             return False
@@ -918,10 +995,11 @@ class ConfigService:
             "workflows_count": workflows_count,
             "sign_tasks_count": sign_tasks_count,
             "monitor_tasks_count": monitor_tasks_count,
-            "payload": payload,
+            "payload_enc": encrypt_secret(raw_export, purpose="tg-snapshot-at-rest"),
         }
         target = self._snapshot_file(snapshot_id)
         atomic_write_json(target, envelope, indent=2)
+        chmod_private(target)
         size_bytes = target.stat().st_size if target.exists() else 0
 
         # Prune oldest snapshots beyond MAX_SNAPSHOTS
@@ -952,7 +1030,15 @@ class ConfigService:
             raise FileNotFoundError("SNAPSHOT_NOT_FOUND")
         with open(target, "r", encoding="utf-8") as f:
             envelope = json.load(f)
-        payload = envelope.get("payload") if isinstance(envelope, dict) else None
+        if not isinstance(envelope, dict):
+            raise ValueError("INVALID_SNAPSHOT_PAYLOAD")
+        payload_enc = envelope.get("payload_enc")
+        if isinstance(payload_enc, str) and payload_enc:
+            raw_json = decrypt_secret(payload_enc, purpose="tg-snapshot-at-rest")
+            if not raw_json:
+                raise ValueError("INVALID_SNAPSHOT_PAYLOAD")
+            return self.import_all_configs(raw_json, overwrite=True)
+        payload = envelope.get("payload")
         if not isinstance(payload, dict):
             raise ValueError("INVALID_SNAPSHOT_PAYLOAD")
         raw_json = json.dumps(payload, ensure_ascii=False)

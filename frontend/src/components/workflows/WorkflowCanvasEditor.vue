@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import {
-  ArrowUp,
-  ArrowDown,
   Sparkles,
   Clock,
   Plus,
@@ -27,8 +25,9 @@ import {
 } from 'lucide-vue-next'
 import MultiSelect from '../MultiSelect.vue'
 import CustomSelect from '../CustomSelect.vue'
-import Modal from '../Modal.vue'
 import ChatPickerModal from './ChatPickerModal.vue'
+import WorkflowAiGenerateModal from './WorkflowAiGenerateModal.vue'
+import WorkflowMobileFlowView from './WorkflowMobileFlowView.vue'
 import {
   COL_GAP,
   allNodeMetas,
@@ -44,7 +43,6 @@ import {
   listAccounts,
   previewMonitorRule,
   inspectWorkflowTarget,
-  aiGenerateWorkflow,
   rotateWorkflowWebhookSecret,
   type WorkflowCategory,
   type WorkflowEdge,
@@ -72,6 +70,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'back'): void
   (e: 'saved', wf: WorkflowItem, runAfter: boolean, testAccounts?: string[]): void
+  (e: 'dirty-change', dirty: boolean): void
 }>()
 
 // Desktop node geometry (Demo Scheme A: 240px dark glow cards)
@@ -183,8 +182,6 @@ const inspectLoading = ref(false)
 const inspectResult = ref<WorkflowInspectTargetResult | null>(null)
 const inspectTargetChoice = ref('')
 const showAiModal = ref(false)
-const canvasAiPrompt = ref('')
-const canvasAiLoading = ref(false)
 
 const conditionBranchTargetOptions = computed(() => [
   { value: '', label: locale.value === 'zh' ? '不跳转（结束或线性）' : 'None / Linear' },
@@ -264,31 +261,10 @@ const applyGeneratedDraftToCanvas = (draft: WorkflowItem, summary?: string) => {
   if (summary) toast.success(summary)
 }
 
-const runCanvasAiGenerate = async () => {
-  const prompt = canvasAiPrompt.value.trim()
-  if (!prompt || canvasAiLoading.value) return
-  const token = localStorage.getItem('tg-signer-token') || ''
-  canvasAiLoading.value = true
-  try {
-    const res = await aiGenerateWorkflow(token, {
-      prompt,
-      preferred_category: category.value,
-    })
-    applyGeneratedDraftToCanvas(
-      res.draft,
-      locale.value === 'zh'
-        ? `${res.mode === 'ai' ? 'AI' : '智能解析'}已生成流程：${res.summary}`
-        : `Generated: ${res.summary}`
-    )
-    if (res.warnings?.length) {
-      toast.info(res.warnings[0])
-    }
-    canvasAiPrompt.value = ''
-    showAiModal.value = false
-  } catch (e: any) {
-    toast.error(e.message || (locale.value === 'zh' ? 'AI 生成失败' : 'Generation failed'))
-  } finally {
-    canvasAiLoading.value = false
+const handleAiWorkflowGenerated = (draft: WorkflowItem, summary: string, warnings?: string[]) => {
+  applyGeneratedDraftToCanvas(draft, summary)
+  if (warnings?.length) {
+    toast.info(warnings[0])
   }
 }
 
@@ -715,7 +691,6 @@ const pickerContext = ref<
       y: number
     }
 >(null)
-const mobileInsertIndex = ref<number | null>(null)
 
 const accountOptions = computed(() => [
   ...accountTags.value.map((tg) => ({
@@ -1076,6 +1051,20 @@ watch(
   { deep: true }
 )
 
+const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+  if (!isDirty.value) return
+  e.preventDefault()
+  e.returnValue = ''
+}
+
+watch(
+  isDirty,
+  (val) => {
+    emit('dirty-change', val)
+  },
+  { immediate: true }
+)
+
 onMounted(() => {
   hydrating.value = true
   initCanvas()
@@ -1085,12 +1074,14 @@ onMounted(() => {
   window.addEventListener('pointermove', onPointerMove)
   window.addEventListener('pointerup', onPointerUp)
   window.addEventListener('keydown', handleEditorKeydown)
+  window.addEventListener('beforeunload', handleBeforeUnload)
 })
 
 onUnmounted(() => {
   window.removeEventListener('pointermove', onPointerMove)
   window.removeEventListener('pointerup', onPointerUp)
   window.removeEventListener('keydown', handleEditorKeydown)
+  window.removeEventListener('beforeunload', handleBeforeUnload)
 })
 
 watch(
@@ -1276,7 +1267,6 @@ const onWheel = (e: WheelEvent) => {
 const quickAppendStep = (type: WorkflowStepType) => {
   pushUndoSnapshot()
   pickerContext.value = null
-  mobileInsertIndex.value = null
   const ordered = getOrderedNodes()
   const lastId = ordered.length > 0 ? ordered[ordered.length - 1].id : 'trigger'
   const src = getNodeBox(lastId)
@@ -1294,7 +1284,6 @@ const mobileInsertAt = (index: number, type: WorkflowStepType) => {
   const created = createDefaultNode(type, 40 + (index + 1) * COL_GAP, 140)
   list.splice(index, 0, created)
   rebuildOrderAndLayout(list)
-  mobileInsertIndex.value = null
   selectedNodeId.value = created.id
 }
 
@@ -1765,10 +1754,13 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           type="button"
           @click="submit(false)"
           :disabled="saving"
-          class="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-xl text-xs font-medium bg-[var(--tg-subtle)] dark:bg-white/[0.06] hover:bg-slate-200/80 dark:hover:bg-white/[0.12] text-[var(--tg-text)] border border-[var(--tg-border)] transition-colors disabled:opacity-50"
+          class="relative inline-flex items-center gap-1.5 h-8 px-3.5 rounded-xl text-xs font-medium bg-[var(--tg-subtle)] dark:bg-white/[0.06] hover:bg-slate-200/80 dark:hover:bg-white/[0.12] text-[var(--tg-text)] border transition-colors disabled:opacity-50"
+          :class="isDirty ? 'border-amber-400/60 dark:border-amber-400/50' : 'border-[var(--tg-border)]'"
+          :title="isDirty ? (locale === 'zh' ? '有未保存的更改 (Ctrl+S)' : 'Unsaved changes (Ctrl+S)') : (locale === 'zh' ? '保存 (Ctrl+S)' : 'Save (Ctrl+S)')"
         >
           <Save class="w-3.5 h-3.5" />
           <span>{{ saving ? t('workflows.saving') : t('common.save') }}</span>
+          <span v-if="isDirty && !saving" class="w-1.5 h-1.5 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.9)]"></span>
         </button>
       </div>
     </div>
@@ -1792,8 +1784,15 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           <Play class="w-3 h-3 fill-current" />
           <span>{{ locale === 'zh' ? '调试' : 'Debug' }}</span>
         </button>
-        <button type="button" @click="submit(false)" :disabled="saving" class="h-8 px-2.5 rounded-lg text-xs font-medium border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)]">
-          {{ t('common.save') }}
+        <button
+          type="button"
+          @click="submit(false)"
+          :disabled="saving"
+          class="relative h-8 px-2.5 rounded-lg text-xs font-medium border bg-[var(--tg-subtle)] text-[var(--tg-text)] inline-flex items-center gap-1"
+          :class="isDirty ? 'border-amber-400/60' : 'border-[var(--tg-border)]'"
+        >
+          <span>{{ t('common.save') }}</span>
+          <span v-if="isDirty && !saving" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
         </button>
       </div>
     </div>
@@ -1812,186 +1811,24 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
     <!-- Main Full-Bleed Canvas Stage -->
     <div class="relative flex-1 flex flex-col overflow-hidden">
       <!-- ==================== MOBILE VERTICAL FLOW (< md · Scheme A Dark Glow) ==================== -->
-      <div class="md:hidden flex-1 overflow-y-auto canvas-grid px-3 py-4 pb-8 flex flex-col items-center">
-        <!-- Mobile Trigger Card (Scheme A Dark Glow) -->
-        <button
-          type="button"
-          @click="selectedNodeId = 'trigger'"
-          class="w-full max-w-md text-left rounded-2xl bg-white/95 dark:bg-[#141722]/95 backdrop-blur-md border p-3.5 shadow-lg transition-all space-y-2"
-          :class="[
-            isRunning ? 'node-running-glow' : '',
-            selectedNodeId === 'trigger'
-              ? 'border-violet-500 shadow-[0_0_0_1px_rgba(139,92,246,0.5)]'
-              : 'border-slate-200 dark:border-white/10',
-          ]"
-        >
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2.5 min-w-0">
-              <div class="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-500 dark:text-amber-400 border border-amber-500/35 flex items-center justify-center shrink-0">
-                <component :is="triggerIcon" class="w-4 h-4" />
-              </div>
-              <div class="min-w-0">
-                <div class="text-xs font-semibold text-[var(--tg-text)] truncate">{{ triggerTargetDisplay }}</div>
-                <div class="text-[10px] font-mono text-[var(--tg-muted)]">TRIGGER · #00</div>
-              </div>
-            </div>
-            <span class="px-2 py-0.5 rounded-lg text-[10px] font-mono bg-violet-500/12 text-violet-600 dark:text-violet-300 border border-violet-500/25 shrink-0">
-              {{ triggerScheduleLabel }}
-            </span>
-          </div>
-          <div class="pt-2 border-t border-slate-100 dark:border-white/[0.06] flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--tg-muted)]">
-            <span class="truncate">{{ triggerAccountSummary }}{{ autoStartTarget ? ' · /start' : '' }}</span>
-            <span class="text-emerald-500 dark:text-emerald-400 shrink-0">{{ locale === 'zh' ? '点此配置' : 'Configure' }}</span>
-          </div>
-        </button>
-
-        <!-- Mobile Connected Steps -->
-        <template v-for="(node, idx) in orderedNodes" :key="`m_${node.id}`">
-          <!-- Vertical Wire + Insert (+) -->
-          <div class="flex flex-col items-center my-0.5">
-            <div class="w-px h-3.5 bg-slate-300 dark:bg-white/15"></div>
-            <button
-              type="button"
-              @click="mobileInsertIndex = mobileInsertIndex === idx ? null : idx"
-              class="w-6 h-6 rounded-full bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-violet-400 hover:border-violet-500 flex items-center justify-center shadow-xs"
-              :title="t('workflows.canvas.insertNode')"
-            >
-              <Plus class="w-3 h-3" />
-            </button>
-            <div class="w-px h-3.5 bg-slate-300 dark:bg-white/15"></div>
-          </div>
-
-          <!-- Inline Insert Picker for Mobile -->
-          <div
-            v-if="mobileInsertIndex === idx"
-            class="w-full max-w-md mb-2 p-2.5 rounded-2xl tg-glass grid grid-cols-2 gap-1.5"
-          >
-            <button
-              v-for="item in nodePalette"
-              :key="`mins_${idx}_${item.type}`"
-              type="button"
-              @click="mobileInsertAt(idx, item.type)"
-              class="flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-violet-500/50"
-            >
-              <span class="w-2 h-2 rounded-full shrink-0" :style="{ background: item.hex }"></span>
-              <span class="truncate">{{ t(`workflows.step.${item.type}`) }}</span>
-            </button>
-          </div>
-
-          <!-- Mobile Step Card (Scheme A Dark Glow) -->
-          <div class="w-full max-w-md">
-            <div
-              @click="selectedNodeId = node.id"
-              class="relative rounded-2xl bg-white/95 dark:bg-[#141722]/95 backdrop-blur-md border p-3.5 shadow-md active:scale-[0.99] transition-all cursor-pointer space-y-2"
-              :class="[
-                isRunning && node.enabled !== false ? 'node-running-glow' : '',
-                selectedNodeId === node.id
-                  ? 'border-violet-500 shadow-[0_0_0_1px_rgba(139,92,246,0.5)]'
-                  : 'border-slate-200 dark:border-white/10',
-                !node.enabled ? 'opacity-45' : '',
-              ]"
-            >
-              <div class="flex items-center justify-between gap-2">
-                <div class="flex items-center gap-2.5 min-w-0">
-                  <div
-                    class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
-                    :style="{
-                      background: `${getMeta(node.type).hex}20`,
-                      color: getMeta(node.type).hex,
-                      border: `1px solid ${getMeta(node.type).hex}45`,
-                    }"
-                  >
-                    <component :is="getMeta(node.type).icon" class="w-4 h-4" />
-                  </div>
-                  <div class="min-w-0">
-                    <div class="flex items-center gap-1.5">
-                      <span class="text-xs font-semibold text-[var(--tg-text)] truncate">
-                        {{ t(`workflows.step.${node.type}`) }}
-                      </span>
-                      <span
-                        class="w-1.5 h-1.5 rounded-full shrink-0"
-                        :class="getNodeSummary(node).needsConfig ? 'bg-amber-400' : 'bg-emerald-400'"
-                      ></span>
-                    </div>
-                    <div class="text-[10px] font-mono text-[var(--tg-muted)]">
-                      {{ getMeta(node.type).badge }} · #{{ String(idx + 1).padStart(2, '0') }}
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Quick Mobile Reorder & Delete -->
-                <div @click.stop class="flex items-center gap-0.5 shrink-0">
-                  <button
-                    type="button"
-                    :disabled="idx === 0"
-                    @click="moveStepOrder(idx, -1)"
-                    :aria-label="locale === 'zh' ? '上移步骤' : 'Move step up'"
-                    class="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] disabled:opacity-25"
-                  >
-                    <ArrowUp class="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    :disabled="idx === orderedNodes.length - 1"
-                    @click="moveStepOrder(idx, 1)"
-                    :aria-label="locale === 'zh' ? '下移步骤' : 'Move step down'"
-                    class="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] disabled:opacity-25"
-                  >
-                    <ArrowDown class="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    @click="deleteNode(node.id)"
-                    :aria-label="locale === 'zh' ? '删除步骤' : 'Delete step'"
-                    class="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--tg-muted)] hover:text-rose-400"
-                  >
-                    <Trash2 class="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-
-              <div class="pt-2 border-t border-slate-100 dark:border-white/[0.06] flex items-center justify-between gap-2">
-                <span
-                  class="text-[11px] truncate font-mono"
-                  :class="getNodeSummary(node).needsConfig ? 'text-amber-500 dark:text-amber-400' : 'text-[var(--tg-muted)]'"
-                >
-                  {{ getNodeSummary(node).text }}
-                </span>
-                <span
-                  v-if="node.delay_after"
-                  class="px-2 py-0.5 rounded-full text-[10px] font-mono bg-amber-500/15 text-amber-500 dark:text-amber-300 border border-amber-500/30 shrink-0"
-                >
-                  {{ node.delay_after }}s
-                </span>
-              </div>
-            </div>
-          </div>
-        </template>
-
-        <!-- Bottom Connector into Mobile Add Grid -->
-        <div class="w-px h-5 bg-slate-300 dark:bg-white/15 my-1"></div>
-
-        <div class="w-full max-w-md rounded-2xl tg-glass p-3 space-y-2.5">
-          <div class="text-[11px] font-medium text-[var(--tg-muted)] flex items-center gap-1.5">
-            <Plus class="w-3.5 h-3.5 text-violet-400" />
-            <span>{{ locale === 'zh' ? '添加动作节点' : t('workflows.addStep') }}</span>
-          </div>
-          <div class="grid grid-cols-2 gap-1.5">
-            <button
-              v-for="item in nodePalette"
-              :key="`m_add_${item.type}`"
-              type="button"
-              @click="quickAppendStep(item.type)"
-              class="flex items-center gap-2 px-2.5 py-2 rounded-xl text-left bg-[var(--tg-subtle)] dark:bg-white/[0.04] border border-[var(--tg-border)] hover:border-violet-500/50 transition-colors"
-            >
-              <span class="w-2 h-2 rounded-full shrink-0" :style="{ background: item.hex }"></span>
-              <span class="text-xs font-medium text-[var(--tg-text)] truncate">
-                + {{ t(`workflows.step.${item.type}`) }}
-              </span>
-            </button>
-          </div>
-        </div>
-      </div>
+      <WorkflowMobileFlowView
+        :orderedNodes="orderedNodes"
+        :nodePalette="nodePalette"
+        :selectedNodeId="selectedNodeId"
+        :isRunning="isRunning"
+        :triggerIcon="triggerIcon"
+        :triggerTargetDisplay="triggerTargetDisplay"
+        :triggerScheduleLabel="triggerScheduleLabel"
+        :triggerAccountSummary="triggerAccountSummary"
+        :autoStartTarget="autoStartTarget"
+        :getMeta="getMeta"
+        :getNodeSummary="getNodeSummary"
+        @select-node="selectedNodeId = $event"
+        @insert-at="mobileInsertAt"
+        @move-order="moveStepOrder"
+        @delete-node="deleteNode"
+        @append-step="quickAppendStep"
+      />
 
       <!-- ==================== DESKTOP N8N DOT-GRID CANVAS (md+) ==================== -->
       <div
@@ -2424,7 +2261,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   class="text-left p-2 rounded-xl border transition-colors flex items-center gap-2"
                   :class="
                     triggerMode === 'daily'
-                      ? 'border-violet-600/50 dark:border-violet-400/50 bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff]'
+                      ? 'border-violet-600/50 dark:border-violet-400/50 bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100'
                       : 'border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-violet-600/40'
                   "
                 >
@@ -2437,7 +2274,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   class="text-left p-2 rounded-xl border transition-colors flex items-center gap-2"
                   :class="
                     triggerMode === 'range'
-                      ? 'border-violet-600/50 dark:border-violet-400/50 bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff]'
+                      ? 'border-violet-600/50 dark:border-violet-400/50 bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100'
                       : 'border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-violet-600/40'
                   "
                 >
@@ -2450,7 +2287,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   class="text-left p-2 rounded-xl border transition-colors flex items-center gap-2"
                   :class="
                     triggerMode === 'monitor'
-                      ? 'border-violet-600/50 dark:border-violet-400/50 bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff]'
+                      ? 'border-violet-600/50 dark:border-violet-400/50 bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100'
                       : 'border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-violet-600/40'
                   "
                 >
@@ -2463,7 +2300,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   class="text-left p-2 rounded-xl border transition-colors flex items-center gap-2"
                   :class="
                     triggerMode === 'interval'
-                      ? 'border-violet-600/50 dark:border-violet-400/50 bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff]'
+                      ? 'border-violet-600/50 dark:border-violet-400/50 bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100'
                       : 'border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-violet-600/40'
                   "
                 >
@@ -2476,7 +2313,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   class="text-left p-2 rounded-xl border transition-colors flex items-center gap-2"
                   :class="
                     triggerMode === 'manual'
-                      ? 'border-violet-600/50 dark:border-violet-400/50 bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff]'
+                      ? 'border-violet-600/50 dark:border-violet-400/50 bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100'
                       : 'border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-violet-600/40'
                   "
                 >
@@ -2754,7 +2591,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     class="px-2 py-0.5 rounded-lg text-[10px] font-mono border transition-colors"
                     :class="
                       intervalMinutes === mPreset
-                        ? 'bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff] border-violet-600/50'
+                        ? 'bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100 border-violet-600/50'
                         : 'border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-violet-600/40'
                     "
                   >
@@ -2776,7 +2613,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                       :class="
                         (tp.mode === 'daily' && triggerMode === 'daily' && scheduleTime === tp.time) ||
                         (tp.mode === 'range' && triggerMode === 'range' && rangeStart === tp.start && rangeEnd === tp.end)
-                          ? 'rounded-lg bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff] border-violet-600/50'
+                          ? 'rounded-lg bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100 border-violet-600/50'
                           : 'rounded-lg border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-violet-600/40'
                       "
                     >
@@ -2848,7 +2685,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                       class="h-7 text-[11px] border transition-colors"
                       :class="
                         scheduleDays.includes(wd.id)
-                          ? 'rounded-lg bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff] border-violet-600/50 font-medium'
+                          ? 'rounded-lg bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100 border-violet-600/50 font-medium'
                           : scheduleDays.length === 0
                             ? 'rounded-lg bg-[var(--tg-surface)] text-[var(--tg-text)] border-[var(--tg-border)] hover:border-violet-600/40'
                             : 'rounded-lg bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:border-violet-600/40'
@@ -3436,7 +3273,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     <span class="text-[var(--tg-muted)]">{{ locale === 'zh' ? '提取预览：' : 'Extracted:' }}</span>
                     <span
                       v-if="checkResultLivePreview.extracted !== null"
-                      class="px-2 py-0.5 rounded-lg font-mono bg-violet-50 dark:bg-violet-500/15 text-[#0077b5] dark:text-[#7dd3fc]"
+                      class="px-2 py-0.5 rounded-lg font-mono bg-violet-50 dark:bg-violet-500/15 text-violet-700 dark:text-violet-300"
                     >
                       {{ checkResultLivePreview.varToken }} = {{ checkResultLivePreview.extracted }}
                     </span>
@@ -3982,7 +3819,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     class="px-2 py-0.5 text-[11px] font-mono border transition-colors"
                     :class="
                       (selectedNode.delay_after || '') === preset.value
-                        ? 'rounded-lg bg-violet-50 dark:bg-violet-600 text-[#0077b5] dark:text-[#e8f4ff] border-violet-600/50'
+                        ? 'rounded-lg bg-violet-50 dark:bg-violet-600 text-violet-700 dark:text-violet-100 border-violet-600/50'
                         : 'rounded-lg bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:border-violet-600/40'
                     "
                   >
@@ -4010,46 +3847,11 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
     />
 
     <!-- AI Task-Flow Generator Modal -->
-    <Modal
+    <WorkflowAiGenerateModal
       :isOpen="showAiModal"
+      :preferredCategory="category"
       @close="showAiModal = false"
-      :title="locale === 'zh' ? 'AI 生成任务流' : 'AI Workflow Generator'"
-    >
-      <div class="space-y-3">
-        <p class="text-xs text-[var(--tg-muted)] leading-relaxed">
-          {{ locale === 'zh' ? '用白话描述你想自动执行的签到或监控需求，AI 会直接生成完整画布节点与连线（生成后可在画布微调）。' : 'Describe your automation in plain language and AI will build the workflow nodes on the canvas.' }}
-        </p>
-        <textarea
-          v-model="canvasAiPrompt"
-          rows="4"
-          @keydown.ctrl.enter.prevent="runCanvasAiGenerate"
-          @keydown.meta.enter.prevent="runCanvasAiGenerate"
-          :placeholder="locale === 'zh' ? '例如：每天早上 8:00 给 @EmbySignBot 发送 /checkin，然后点击「每日签到」按钮，检查回复包含「签到成功」' : 'e.g. Daily at 08:00 send /checkin to @EmbySignBot, click Check In button, verify success'"
-          class="w-full p-3 rounded-xl text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-violet-500 resize-none leading-relaxed"
-        ></textarea>
-        <div class="text-[11px] text-[var(--tg-muted)]">
-          {{ locale === 'zh' ? '提示：按 Ctrl + Enter 可直接生成；未配置 AI API 时会自动使用本地智能解析。' : 'Tip: Press Ctrl + Enter to generate.' }}
-        </div>
-      </div>
-      <template #footer>
-        <button
-          type="button"
-          @click="showAiModal = false"
-          class="px-3.5 py-2 rounded-xl text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
-        >
-          {{ locale === 'zh' ? '取消' : 'Cancel' }}
-        </button>
-        <button
-          type="button"
-          @click="runCanvasAiGenerate"
-          :disabled="canvasAiLoading || !canvasAiPrompt.trim()"
-          class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium tg-accent-btn disabled:opacity-45"
-        >
-          <Loader2 v-if="canvasAiLoading" class="w-3.5 h-3.5 animate-spin" />
-          <Sparkles v-else class="w-3.5 h-3.5" />
-          <span>{{ canvasAiLoading ? (locale === 'zh' ? '生成中...' : 'Generating...') : (locale === 'zh' ? '生成任务流' : 'Generate Flow') }}</span>
-        </button>
-      </template>
-    </Modal>
+      @generated="handleAiWorkflowGenerated"
+    />
   </div>
 </template>

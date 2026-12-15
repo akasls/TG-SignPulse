@@ -152,6 +152,10 @@ def change_password(
     current_user.password_hash = hash_password(request.new_password)
     db.commit()
 
+    from backend.services.users import remove_bootstrap_password_file
+
+    remove_bootstrap_password_file()
+
     new_token = create_access_token(
         data={"sub": current_user.username},
         password_hash=current_user.password_hash,

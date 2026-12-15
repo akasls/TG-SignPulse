@@ -43,7 +43,6 @@ const currentPageTitle = computed(() => {
   const cur = mobileNav.find((n) => n.name === route.name)
   if (cur) return locale.value === 'zh' ? cur.shortZh : cur.shortEn
   if (route.name === 'logs') return locale.value === 'zh' ? '执行日志' : 'Logs'
-  if (route.name === 'dashboard') return locale.value === 'zh' ? '概览' : 'Dashboard'
   return 'TG-SignPulse'
 })
 

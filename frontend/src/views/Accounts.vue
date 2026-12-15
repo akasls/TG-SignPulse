@@ -307,7 +307,31 @@ const loadAccounts = async () => {
   }
 }
 
+const NO_AVATAR_CACHE_KEY = 'tg-no-avatar-cache'
+
+const getNoAvatarCache = (): Set<string> => {
+  try {
+    const raw = sessionStorage.getItem(NO_AVATAR_CACHE_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return new Set(Array.isArray(parsed) ? parsed : [])
+  } catch {
+    return new Set()
+  }
+}
+
+const markNoAvatar = (accountName: string) => {
+  try {
+    const set = getNoAvatarCache()
+    set.add(accountName)
+    sessionStorage.setItem(NO_AVATAR_CACHE_KEY, JSON.stringify([...set]))
+  } catch {}
+}
+
 const loadAvatar = async (acc: any, signal?: AbortSignal) => {
+  if (getNoAvatarCache().has(acc.name)) {
+    acc.avatarLoaded = true
+    return
+  }
   const token = localStorage.getItem('tg-signer-token') || ''
   try {
     const res = await fetch(`/api/accounts/${encodeURIComponent(acc.name)}/avatar`, {
@@ -319,6 +343,8 @@ const loadAvatar = async (acc: any, signal?: AbortSignal) => {
       if (!signal?.aborted && blob.size > 0) {
         acc.avatarUrl = URL.createObjectURL(blob)
       }
+    } else if (res.status === 204) {
+      markNoAvatar(acc.name)
     }
   } catch {
     // Keep initials fallback

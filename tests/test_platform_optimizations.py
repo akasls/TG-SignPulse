@@ -3870,6 +3870,117 @@ def test_security_hardening_session_encryption_csp_sqlite_ram_and_sse_wakeup(tmp
         events_route._LOG_SUBSCRIBERS.discard(ev)
 
 
+def test_config_secrets_at_rest_encryption_and_bootstrap_password_cleanup(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from backend.core.auth import create_access_token
+    from backend.core.database import Base, get_db
+    from backend.core.security import hash_password
+    from backend.main import app
+    from backend.models.user import User
+    from backend.services import users as users_mod
+    from backend.services.config import ConfigService
+    from backend.utils.secret_box import SECRET_ENC_PREFIX
+
+    # 1. ConfigService encrypts AI key, TG api_hash, global secrets, and snapshot payloads at rest
+    cfg = ConfigService()
+    cfg.workdir = tmp_path
+    cfg.signs_dir = tmp_path / "signs"
+    cfg.monitors_dir = tmp_path / "monitors"
+    cfg.signs_dir.mkdir(parents=True, exist_ok=True)
+    cfg.monitors_dir.mkdir(parents=True, exist_ok=True)
+
+    assert cfg.save_ai_config("sk-secret-ai-key-999", "https://api.example.com/v1", "gpt-4o-mini") is True
+    ai_raw = cfg._get_ai_config_file().read_text(encoding="utf-8")
+    assert SECRET_ENC_PREFIX in ai_raw
+    assert "sk-secret-ai-key-999" not in ai_raw
+    assert cfg.get_ai_config()["api_key"] == "sk-secret-ai-key-999"
+
+    assert cfg.save_telegram_config("123456", "super_secret_tg_hash_xyz") is True
+    tg_raw = cfg._get_telegram_config_file().read_text(encoding="utf-8")
+    assert SECRET_ENC_PREFIX in tg_raw
+    assert "super_secret_tg_hash_xyz" not in tg_raw
+    assert cfg.get_telegram_config()["api_hash"] == "super_secret_tg_hash_xyz"
+
+    assert cfg.save_global_settings(
+        {
+            "telegram_bot_token": "999:bot_secret_token",
+            "notify_bark_url": "https://api.day.app/secret_bark_key/",
+            "global_proxy": "socks5://user:pass@127.0.0.1:1080",
+        }
+    ) is True
+    gs_raw = cfg._get_global_settings_file().read_text(encoding="utf-8")
+    assert SECRET_ENC_PREFIX in gs_raw
+    assert "999:bot_secret_token" not in gs_raw
+    assert "secret_bark_key" not in gs_raw
+    assert "user:pass" not in gs_raw
+    gs_loaded = cfg.get_global_settings()
+    assert gs_loaded["telegram_bot_token"] == "999:bot_secret_token"
+    assert gs_loaded["notify_bark_url"] == "https://api.day.app/secret_bark_key/"
+    assert gs_loaded["global_proxy"] == "socks5://user:pass@127.0.0.1:1080"
+
+    # Legacy plaintext .openai_config.json migrates transparently on read
+    cfg._get_ai_config_file().write_text(
+        json.dumps({"api_key": "sk-legacy-plain-key", "base_url": None, "model": "gpt-4o"}),
+        encoding="utf-8",
+    )
+    assert cfg.get_ai_config()["api_key"] == "sk-legacy-plain-key"
+    migrated_ai = cfg._get_ai_config_file().read_text(encoding="utf-8")
+    assert SECRET_ENC_PREFIX in migrated_ai
+    assert "sk-legacy-plain-key" not in migrated_ai
+
+    # Local snapshot encrypts payload on disk and restores losslessly
+    snap = cfg.create_config_snapshot("sec-snap")
+    snap_raw = (tmp_path / "backups" / f"{snap['id']}.json").read_text(encoding="utf-8")
+    assert "payload_enc" in snap_raw
+    assert "999:bot_secret_token" not in snap_raw
+    assert "sk-legacy-plain-key" not in snap_raw
+    cfg.save_global_settings({"telegram_bot_token": "000:overwritten"})
+    cfg.restore_config_snapshot(snap["id"])
+    assert cfg.get_global_settings()["telegram_bot_token"] == "999:bot_secret_token"
+
+    # 2. Changing admin password deletes .admin_bootstrap_password automatically
+    boot_file = tmp_path / ".admin_bootstrap_password"
+    boot_file.write_text("temp-bootstrap-secret", encoding="utf-8")
+    monkeypatch.setattr(users_mod, "_bootstrap_password_file", lambda: boot_file)
+
+    eng = create_engine(f"sqlite:///{tmp_path / 'boot_cleanup.db'}", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=eng)
+    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=eng)
+    with SessionLocal() as db:
+        u = User(username="bootadmin", password_hash=hash_password("OldPass123!"))
+        db.add(u)
+        db.commit()
+        db.refresh(u)
+        tok = create_access_token(data={"sub": u.username}, password_hash=u.password_hash)
+
+    def _override_db():
+        s = SessionLocal()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    saved_ov = dict(app.dependency_overrides)
+    app.dependency_overrides[get_db] = _override_db
+    try:
+        from fastapi.testclient import TestClient
+
+        tc = TestClient(app)
+        resp = tc.put(
+            "/api/user/password",
+            json={"old_password": "OldPass123!", "new_password": "NewStrongPass456!"},
+            headers={"Authorization": f"Bearer {tok}"},
+        )
+        assert resp.status_code == 200
+        assert not boot_file.exists()
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(saved_ov)
+        eng.dispose()
+
+
+
 
 
 
