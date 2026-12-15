@@ -600,6 +600,7 @@ const panStartMouse = ref({ x: 0, y: 0 })
 const panStartOffset = ref({ x: 0, y: 0 })
 
 const connectingFrom = ref<string | null>(null)
+const connectingBranch = ref<'true' | 'false' | null>(null)
 const connectCursor = ref({ x: 0, y: 0 })
 const hoveredTargetId = ref<string | null>(null)
 
@@ -609,6 +610,7 @@ const pickerContext = ref<
   | {
       mode: 'append'
       sourceId: string
+      branch?: 'true' | 'false'
       x: number
       y: number
     }
@@ -617,6 +619,7 @@ const pickerContext = ref<
       edgeId: string
       sourceId: string
       targetId: string
+      branch?: 'true' | 'false'
       x: number
       y: number
     }
@@ -741,13 +744,149 @@ const fitView = () => {
   }
 }
 
+const hydrateConditionBranchEdges = () => {
+  const byId = new Map(nodes.value.map((n) => [n.id, n]))
+  // 1. Sync edge.branch -> condition node true_step_id / false_step_id
+  for (const e of edges.value) {
+    const srcNode = byId.get(e.source)
+    if (srcNode?.type === 'condition' && (e.branch === 'true' || e.branch === 'false')) {
+      if (e.branch === 'true' && !srcNode.true_step_id) srcNode.true_step_id = e.target
+      if (e.branch === 'false' && !srcNode.false_step_id) srcNode.false_step_id = e.target
+    }
+  }
+  // 2. Sync condition node true_step_id / false_step_id -> edge.branch
+  for (const n of nodes.value) {
+    if (n.type !== 'condition') continue
+    const pairs: Array<['true' | 'false', string]> = [
+      ['true', (n.true_step_id || '').trim()],
+      ['false', (n.false_step_id || '').trim()],
+    ]
+    for (const [br, tgt] of pairs) {
+      if (!tgt || !byId.has(tgt)) continue
+      const existing = edges.value.find((e) => e.source === n.id && e.target === tgt)
+      if (existing) {
+        existing.branch = br
+      } else {
+        edges.value.push({ id: `e_${n.id}_${br}_${tgt}`, source: n.id, target: tgt, branch: br })
+      }
+    }
+  }
+}
+
+const syncConditionBranchEdge = (condNode: WorkflowStep, branch: 'true' | 'false', targetId: string) => {
+  const cleanTarget = targetId.trim()
+  const key = branch === 'true' ? 'true_step_id' : 'false_step_id'
+  const prevTarget = String(condNode[key] || '').trim()
+  condNode[key] = cleanTarget
+  // Remove previous edge for this branch
+  edges.value = edges.value.filter(
+    (e) =>
+      !(
+        e.source === condNode.id &&
+        (e.branch === branch || (prevTarget && e.target === prevTarget && !e.branch))
+      )
+  )
+  if (cleanTarget && cleanTarget !== condNode.id) {
+    const dup = edges.value.find((e) => e.source === condNode.id && e.target === cleanTarget)
+    if (dup) {
+      dup.branch = branch
+    } else {
+      edges.value.push({
+        id: `e_${condNode.id}_${branch}_${cleanTarget}_${Date.now().toString(36)}`,
+        source: condNode.id,
+        target: cleanTarget,
+        branch,
+      })
+    }
+  }
+  isDirty.value = true
+}
+
 const autoLayout = () => {
-  triggerPos.value = { x: 40, y: 140 }
+  triggerPos.value = { x: 40, y: 160 }
   const ordered = getOrderedNodes()
-  ordered.forEach((n, idx) => {
-    n.x = 40 + (idx + 1) * COL_GAP
-    n.y = 140
-  })
+  if (ordered.length === 0) {
+    requestAnimationFrame(fitView)
+    return
+  }
+
+  const byId = new Map(nodes.value.map((n) => [n.id, n]))
+  const outEdges = new Map<string, WorkflowEdge[]>()
+  for (const e of edges.value) {
+    const arr = outEdges.get(e.source) || []
+    arr.push(e)
+    outEdges.set(e.source, arr)
+  }
+
+  const depth = new Map<string, number>([['trigger', 0]])
+  const targetY = new Map<string, number>([['trigger', 160]])
+  const queue: string[] = ['trigger']
+  const seen = new Set<string>(['trigger'])
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!
+    const curDepth = depth.get(cur) ?? 0
+    const curY = targetY.get(cur) ?? 160
+    const outs = outEdges.get(cur) || []
+    outs.forEach((edge, idx) => {
+      const nextDepth = Math.max(depth.get(edge.target) ?? 0, curDepth + 1)
+      depth.set(edge.target, nextDepth)
+      if (!targetY.has(edge.target)) {
+        let offset = 0
+        if (edge.branch === 'true') offset = -68
+        else if (edge.branch === 'false') offset = 68
+        else if (outs.length > 1) offset = (idx - (outs.length - 1) / 2) * 130
+        targetY.set(edge.target, curY + offset)
+      }
+      if (!seen.has(edge.target) && byId.has(edge.target)) {
+        seen.add(edge.target)
+        queue.push(edge.target)
+      }
+    })
+  }
+
+  let fallbackCol = Math.max(1, ...Array.from(depth.values()))
+  for (const n of ordered) {
+    if (!depth.has(n.id)) {
+      fallbackCol += 1
+      depth.set(n.id, fallbackCol)
+      targetY.set(n.id, 160)
+    }
+  }
+
+  // Group by column and resolve vertical overlaps cleanly
+  const cols = new Map<number, WorkflowStep[]>()
+  for (const n of ordered) {
+    const col = depth.get(n.id) ?? 1
+    const arr = cols.get(col) || []
+    arr.push(n)
+    cols.set(col, arr)
+  }
+
+  const ROW_STEP = NODE_H + 44
+  for (const [col, colNodes] of cols.entries()) {
+    colNodes.sort((a, b) => (targetY.get(a.id) ?? 160) - (targetY.get(b.id) ?? 160))
+    let prevY = -Infinity
+    for (const n of colNodes) {
+      let desired = Math.round(targetY.get(n.id) ?? 160)
+      if (desired < prevY + ROW_STEP) {
+        desired = prevY + ROW_STEP
+      }
+      n.x = 40 + col * COL_GAP
+      n.y = desired
+      prevY = desired
+    }
+  }
+
+  // Shift everything down slightly if any branch went negative
+  const minY = Math.min(triggerPos.value.y, ...nodes.value.map((n) => n.y ?? 160))
+  if (minY < 72) {
+    const shift = 72 - minY
+    triggerPos.value.y += shift
+    for (const n of nodes.value) {
+      n.y = (n.y ?? 160) + shift
+    }
+  }
   requestAnimationFrame(fitView)
 }
 
@@ -865,6 +1004,7 @@ const initCanvas = async () => {
       props.workflow.edges && props.workflow.edges.length > 0
         ? props.workflow.edges.map((e) => ({ ...e }))
         : buildLinearEdges(cloned)
+    hydrateConditionBranchEdges()
     selectedNodeId.value = window.innerWidth >= 1024 ? cloned[0]?.id || 'trigger' : null
   } else {
     const initCat: WorkflowCategory = props.initialCategory || 'workflow'
@@ -880,7 +1020,7 @@ const initCanvas = async () => {
     autoStartTarget.value = false
     accountInterval.value = '2-5'
     triggerMode.value =
-      initCat === 'monitor' ? 'monitor' : initCat === 'scheduled' ? 'daily' : 'manual'
+      initCat === 'monitor' ? 'monitor' : initCat === 'scheduled' ? 'range' : 'manual'
     scheduleTime.value = '08:00'
     rangeStart.value = '08:00'
     rangeEnd.value = '09:30'
@@ -1037,12 +1177,18 @@ const makeBezierPath = (x1: number, y1: number, x2: number, y2: number) => {
   return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
 }
 
+const getBranchPortY = (box: { y: number; h: number }, branch?: 'true' | 'false' | null) => {
+  if (branch === 'true') return box.y + Math.round(box.h * 0.3)
+  if (branch === 'false') return box.y + Math.round(box.h * 0.72)
+  return box.y + box.h / 2
+}
+
 const renderedEdges = computed(() =>
   edges.value.map((e) => {
     const src = getNodeBox(e.source)
     const tgt = getNodeBox(e.target)
     const x1 = src.x + src.w
-    const y1 = src.y + src.h / 2
+    const y1 = getBranchPortY(src, e.branch)
     const x2 = tgt.x
     const y2 = tgt.y + tgt.h / 2
     return {
@@ -1063,15 +1209,37 @@ const leafNodeIds = computed(() => {
   const ids: string[] = []
   if (!hasOut.has('trigger')) ids.push('trigger')
   for (const n of nodes.value) {
+    // Condition nodes use dedicated True/False dual branch ports & buttons
+    if (n.type === 'condition') continue
     if (!hasOut.has(n.id)) ids.push(n.id)
   }
   return ids
 })
 
+const conditionOpenBranches = computed(() => {
+  const result: Array<{ nodeId: string; branch: 'true' | 'false'; x1: number; y1: number; x2: number; y2: number }> = []
+  for (const n of nodes.value) {
+    if (n.type !== 'condition') continue
+    const box = getNodeBox(n.id)
+    const hasTrue = Boolean((n.true_step_id || '').trim()) || edges.value.some((e) => e.source === n.id && e.branch === 'true')
+    const hasFalse = Boolean((n.false_step_id || '').trim()) || edges.value.some((e) => e.source === n.id && e.branch === 'false')
+    if (!hasTrue) {
+      const y1 = getBranchPortY(box, 'true')
+      result.push({ nodeId: n.id, branch: 'true', x1: box.x + box.w, y1, x2: box.x + box.w + 46, y2: y1 - 12 })
+    }
+    if (!hasFalse) {
+      const y1 = getBranchPortY(box, 'false')
+      result.push({ nodeId: n.id, branch: 'false', x1: box.x + box.w, y1, x2: box.x + box.w + 46, y2: y1 + 12 })
+    }
+  }
+  return result
+})
+
 const draftConnectionPath = computed(() => {
   if (!connectingFrom.value) return ''
   const src = getNodeBox(connectingFrom.value)
-  return makeBezierPath(src.x + src.w, src.y + src.h / 2, connectCursor.value.x, connectCursor.value.y)
+  const y1 = getBranchPortY(src, connectingBranch.value)
+  return makeBezierPath(src.x + src.w, y1, connectCursor.value.x, connectCursor.value.y)
 })
 
 const selectedNode = computed(() => {
@@ -1106,10 +1274,11 @@ const startNodeDrag = (id: string, e: PointerEvent) => {
   dragStartPos.value = { x: box.x, y: box.y }
 }
 
-const startConnect = (sourceId: string, e: PointerEvent) => {
+const startConnect = (sourceId: string, e: PointerEvent, branch?: 'true' | 'false') => {
   e.stopPropagation()
   pickerContext.value = null
   connectingFrom.value = sourceId
+  connectingBranch.value = branch ?? null
   connectCursor.value = clientToWorld(e.clientX, e.clientY)
 }
 
@@ -1170,11 +1339,20 @@ const wouldCreateCycle = (src: string, tgt: string): boolean => {
 const finishConnectOnNode = (targetId: string) => {
   if (!connectingFrom.value || targetId === 'trigger') return
   const src = connectingFrom.value
+  const branch = connectingBranch.value
   connectingFrom.value = null
+  connectingBranch.value = null
   hoveredTargetId.value = null
   if (wouldCreateCycle(src, targetId)) return
+  const srcNode = nodes.value.find((n) => n.id === src)
+  if (srcNode?.type === 'condition' && (branch === 'true' || branch === 'false')) {
+    pushUndoSnapshot()
+    syncConditionBranchEdge(srcNode, branch, targetId)
+    return
+  }
   const exists = edges.value.some((e) => e.source === src && e.target === targetId)
   if (!exists) {
+    pushUndoSnapshot()
     edges.value.push({ id: `e_${src}_${targetId}_${Date.now().toString(36)}`, source: src, target: targetId })
   }
 }
@@ -1192,6 +1370,7 @@ const onPointerUp = () => {
       finishConnectOnNode(hoveredTargetId.value)
     } else {
       connectingFrom.value = null
+      connectingBranch.value = null
     }
   }
 }
@@ -1238,14 +1417,16 @@ const moveStepOrder = (index: number, delta: -1 | 1) => {
   rebuildOrderAndLayout(list)
 }
 
-const openAppendPicker = (sourceId: string, e: MouseEvent) => {
+const openAppendPicker = (sourceId: string, e: MouseEvent, branch?: 'true' | 'false') => {
   e.stopPropagation()
   const box = getNodeBox(sourceId)
+  const yOffset = branch === 'true' ? -72 : branch === 'false' ? 48 : -40
   pickerContext.value = {
     mode: 'append',
     sourceId,
-    x: box.x + box.w + 52,
-    y: Math.max(20, box.y - 40),
+    branch,
+    x: box.x + box.w + 56,
+    y: Math.max(20, box.y + yOffset),
   }
 }
 
@@ -1256,6 +1437,7 @@ const openInsertPicker = (edge: WorkflowEdge, midX: number, midY: number, e: Mou
     edgeId: edge.id,
     sourceId: edge.source,
     targetId: edge.target,
+    branch: edge.branch,
     x: midX - 10,
     y: midY + 14,
   }
@@ -1269,13 +1451,20 @@ const selectNodeTypeFromPicker = (type: WorkflowStepType) => {
 
   if (ctx.mode === 'append') {
     const src = getNodeBox(ctx.sourceId)
-    const created = createDefaultNode(type, src.x + COL_GAP, src.y)
+    const yDelta = ctx.branch === 'true' ? -68 : ctx.branch === 'false' ? 68 : 0
+    const created = createDefaultNode(type, src.x + COL_GAP, Math.max(56, src.y + yDelta))
     nodes.value.push(created)
-    edges.value.push({ id: `e_${ctx.sourceId}_${created.id}`, source: ctx.sourceId, target: created.id })
+    const srcNode = nodes.value.find((n) => n.id === ctx.sourceId)
+    if (srcNode?.type === 'condition' && (ctx.branch === 'true' || ctx.branch === 'false')) {
+      syncConditionBranchEdge(srcNode, ctx.branch, created.id)
+    } else {
+      edges.value.push({ id: `e_${ctx.sourceId}_${created.id}`, source: ctx.sourceId, target: created.id })
+    }
     selectedNodeId.value = created.id
   } else {
     const src = getNodeBox(ctx.sourceId)
-    const created = createDefaultNode(type, src.x + COL_GAP, src.y)
+    const yDelta = ctx.branch === 'true' ? -68 : ctx.branch === 'false' ? 68 : 0
+    const created = createDefaultNode(type, src.x + COL_GAP, Math.max(56, src.y + yDelta))
     nodes.value.push(created)
     const downstream = new Set<string>()
     const queue = [ctx.targetId]
@@ -1293,10 +1482,18 @@ const selectNodeTypeFromPicker = (type: WorkflowStepType) => {
       }
     }
     edges.value = edges.value.filter((e) => e.id !== ctx.edgeId)
-    edges.value.push(
-      { id: `e_${ctx.sourceId}_${created.id}`, source: ctx.sourceId, target: created.id },
-      { id: `e_${created.id}_${ctx.targetId}`, source: created.id, target: ctx.targetId }
-    )
+    const srcNode = nodes.value.find((n) => n.id === ctx.sourceId)
+    if (srcNode?.type === 'condition' && (ctx.branch === 'true' || ctx.branch === 'false')) {
+      syncConditionBranchEdge(srcNode, ctx.branch, created.id)
+    } else {
+      edges.value.push({
+        id: `e_${ctx.sourceId}_${created.id}`,
+        source: ctx.sourceId,
+        target: created.id,
+        ...(ctx.branch ? { branch: ctx.branch } : {}),
+      })
+    }
+    edges.value.push({ id: `e_${created.id}_${ctx.targetId}`, source: created.id, target: ctx.targetId })
     selectedNodeId.value = created.id
   }
   requestAnimationFrame(fitView)
@@ -1305,6 +1502,18 @@ const selectNodeTypeFromPicker = (type: WorkflowStepType) => {
 const removeEdge = (edgeId: string, e: MouseEvent) => {
   e.stopPropagation()
   pushUndoSnapshot()
+  const targetEdge = edges.value.find((ed) => ed.id === edgeId)
+  if (targetEdge) {
+    const srcNode = nodes.value.find((n) => n.id === targetEdge.source)
+    if (srcNode?.type === 'condition') {
+      if (targetEdge.branch === 'true' || srcNode.true_step_id === targetEdge.target) {
+        srcNode.true_step_id = ''
+      }
+      if (targetEdge.branch === 'false' || srcNode.false_step_id === targetEdge.target) {
+        srcNode.false_step_id = ''
+      }
+    }
+  }
   edges.value = edges.value.filter((ed) => ed.id !== edgeId)
 }
 
@@ -1313,11 +1522,24 @@ const deleteNode = (nodeId: string) => {
   const incoming = edges.value.filter((e) => e.target === nodeId)
   const outgoing = edges.value.filter((e) => e.source === nodeId)
   edges.value = edges.value.filter((e) => e.source !== nodeId && e.target !== nodeId)
+  // Clear any condition branch reference pointing to the deleted node
+  for (const n of nodes.value) {
+    if (n.type === 'condition') {
+      if (n.true_step_id === nodeId) n.true_step_id = ''
+      if (n.false_step_id === nodeId) n.false_step_id = ''
+    }
+  }
   if (incoming.length === 1 && outgoing.length === 1) {
     const src = incoming[0].source
     const tgt = outgoing[0].target
+    const br = incoming[0].branch
     if (src !== tgt && !edges.value.some((e) => e.source === src && e.target === tgt)) {
-      edges.value.push({ id: `e_${src}_${tgt}`, source: src, target: tgt })
+      const srcNode = nodes.value.find((n) => n.id === src)
+      if (srcNode?.type === 'condition' && (br === 'true' || br === 'false')) {
+        syncConditionBranchEdge(srcNode, br, tgt)
+      } else {
+        edges.value.push({ id: `e_${src}_${tgt}`, source: src, target: tgt })
+      }
     }
   }
   nodes.value = nodes.value.filter((n) => n.id !== nodeId)
@@ -1414,6 +1636,14 @@ const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolea
     case 'condition': {
       const kws = (node.keywords || '').trim()
       if (!kws) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
+      const tId = (node.true_step_id || '').trim()
+      const fId = (node.false_step_id || '').trim()
+      if (tId || fId) {
+        const parts: string[] = []
+        if (tId) parts.push(`是→#${String(nodeStepIndex.value[tId] || '?').padStart(2, '0')}`)
+        if (fId) parts.push(`否→#${String(nodeStepIndex.value[fId] || '?').padStart(2, '0')}`)
+        return { text: `${kws} (${parts.join(' / ')})`, needsConfig: false }
+      }
       const act = node.on_match === 'continue' ? '命中才继续' : '命中即跳过'
       return { text: `${act}: ${kws}`, needsConfig: false }
     }
@@ -1809,7 +2039,15 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 :d="edge.path"
                 fill="none"
                 :stroke-width="isRunning ? 2.5 : 2"
-                :class="isRunning ? 'stroke-blue-500 edge-flowing' : 'stroke-slate-300 dark:stroke-slate-400/30'"
+                :class="
+                  edge.branch === 'true'
+                    ? isRunning ? 'stroke-emerald-400 edge-flowing' : 'stroke-emerald-500/80'
+                    : edge.branch === 'false'
+                      ? isRunning ? 'stroke-rose-400 edge-flowing' : 'stroke-rose-500/80'
+                      : isRunning
+                        ? 'stroke-blue-500 edge-flowing'
+                        : 'stroke-slate-300 dark:stroke-slate-400/30'
+                "
                 marker-end="url(#wf-arrow)"
               />
             </g>
@@ -1826,23 +2064,51 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               />
             </g>
 
+            <!-- Condition Open Branch Stubs (True = Emerald Upper, False = Rose Lower) -->
+            <g v-for="stub in conditionOpenBranches" :key="`cstub_${stub.nodeId}_${stub.branch}`">
+              <path
+                :d="makeBezierPath(stub.x1, stub.y1, stub.x2, stub.y2)"
+                fill="none"
+                stroke-width="1.5"
+                stroke-dasharray="4 4"
+                :class="stub.branch === 'true' ? 'stroke-emerald-500/60' : 'stroke-rose-500/60'"
+              />
+            </g>
+
             <path
               v-if="connectingFrom"
               :d="draftConnectionPath"
               fill="none"
               stroke-width="2"
               stroke-dasharray="5 4"
-              class="stroke-blue-400"
+              :class="
+                connectingBranch === 'true'
+                  ? 'stroke-emerald-400'
+                  : connectingBranch === 'false'
+                    ? 'stroke-rose-400'
+                    : 'stroke-blue-400'
+              "
             />
           </svg>
 
-          <!-- Edge Midpoint Controls (+ Insert / × Disconnect) -->
+          <!-- Edge Midpoint Controls (Branch Tag + Insert / × Disconnect) -->
           <div
             v-for="edge in renderedEdges"
             :key="`ctrl_${edge.id}`"
             class="absolute -translate-x-1/2 -translate-y-1/2 flex items-center gap-0.5 group z-10"
             :style="{ left: `${edge.midX}px`, top: `${edge.midY}px` }"
           >
+            <span
+              v-if="edge.branch === 'true' || edge.branch === 'false'"
+              class="px-1.5 h-5 inline-flex items-center rounded text-[10px] font-semibold border pointer-events-none select-none"
+              :class="
+                edge.branch === 'true'
+                  ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40'
+                  : 'bg-rose-500/15 text-rose-400 border-rose-500/40'
+              "
+            >
+              {{ edge.branch === 'true' ? (locale === 'zh' ? '是' : 'T') : (locale === 'zh' ? '否' : 'F') }}
+            </span>
             <button
               type="button"
               @pointerdown.stop
@@ -2025,8 +2291,23 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               <span>{{ node.delay_after ? `延迟 ${node.delay_after}s` : '+ 延迟' }}</span>
             </button>
 
-            <!-- Right Output Port -->
+            <!-- Right Output Port(s): Dual True/False Ports for Condition, Single Port for Regular Nodes -->
+            <template v-if="node.type === 'condition'">
+              <button
+                type="button"
+                @pointerdown="startConnect(node.id, $event, 'true')"
+                class="absolute -right-1.5 top-[30%] -translate-y-1/2 w-3 h-3 rounded-full bg-[#141722] border-2 border-emerald-400 hover:bg-emerald-400 hover:scale-125 transition-all cursor-crosshair"
+                :title="locale === 'zh' ? '拖拽连线：条件满足 (是)' : 'Drag True branch'"
+              />
+              <button
+                type="button"
+                @pointerdown="startConnect(node.id, $event, 'false')"
+                class="absolute -right-1.5 top-[72%] -translate-y-1/2 w-3 h-3 rounded-full bg-[#141722] border-2 border-rose-400 hover:bg-rose-400 hover:scale-125 transition-all cursor-crosshair"
+                :title="locale === 'zh' ? '拖拽连线：条件不满足 (否)' : 'Drag False branch'"
+              />
+            </template>
             <button
+              v-else
               type="button"
               @pointerdown="startConnect(node.id, $event)"
               class="absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-white dark:bg-[#1E2233] border-2 border-blue-400 hover:border-emerald-400 hover:bg-emerald-400 hover:scale-125 transition-all cursor-crosshair"
@@ -2049,6 +2330,29 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             :title="t('workflows.canvas.addNode')"
           >
             <Plus class="w-4 h-4" />
+          </button>
+
+          <!-- Condition Dual-Branch Quick-Add Buttons (+ 是 / + 否) -->
+          <button
+            v-for="stub in conditionOpenBranches"
+            :key="`cadd_${stub.nodeId}_${stub.branch}`"
+            type="button"
+            @pointerdown.stop
+            @click="openAppendPicker(stub.nodeId, $event, stub.branch)"
+            class="absolute -translate-y-1/2 h-6 px-2 rounded-md border border-dashed text-[10px] font-semibold inline-flex items-center gap-0.5 bg-[var(--tg-surface)] shadow-xs transition-all z-20"
+            :class="
+              stub.branch === 'true'
+                ? 'border-emerald-500/50 text-emerald-400 hover:border-solid hover:bg-emerald-500/15'
+                : 'border-rose-500/50 text-rose-400 hover:border-solid hover:bg-rose-500/15'
+            "
+            :style="{
+              left: `${stub.x2}px`,
+              top: `${stub.y2}px`,
+            }"
+            :title="stub.branch === 'true' ? (locale === 'zh' ? '添加「满足条件 (是)」分支节点' : 'Add True branch step') : (locale === 'zh' ? '添加「不满足条件 (否)」分支节点' : 'Add False branch step')"
+          >
+            <Plus class="w-3 h-3" />
+            <span>{{ stub.branch === 'true' ? (locale === 'zh' ? '是' : 'True') : (locale === 'zh' ? '否' : 'False') }}</span>
           </button>
 
           <!-- Floating Node Picker Popover -->
@@ -2188,8 +2492,8 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                 @update:modelValue="selectTriggerMode($event as WorkflowTriggerMode)"
                 size="xs"
                 :options="[
-                  { value: 'daily', label: locale === 'zh' ? '每日定时' : 'Daily' },
                   { value: 'range', label: locale === 'zh' ? '随机时段' : 'Random Window' },
+                  { value: 'daily', label: locale === 'zh' ? '每日定时' : 'Daily' },
                   { value: 'interval', label: locale === 'zh' ? '间隔循环' : 'Interval' },
                   { value: 'monitor', label: locale === 'zh' ? '关键词监控' : 'Keyword Monitor' },
                   { value: 'manual', label: locale === 'zh' ? '手动执行' : 'Manual' },
@@ -2232,8 +2536,86 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               </div>
             </template>
 
-            <!-- 2B. Scheduled / Manual Core Fields (Target + Time Only) -->
+            <!-- 2B. Scheduled / Manual Core Fields (Schedule + Weekdays Grouped First, Then Target Bot) -->
             <template v-else>
+              <!-- Schedule Time Inputs Directly Below Trigger Mode -->
+              <div v-if="triggerMode === 'range'" class="grid grid-cols-2 gap-2">
+                <div class="space-y-1">
+                  <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ t('workflows.trigger.startTime') }}</label>
+                  <input
+                    v-model="rangeStart"
+                    type="time"
+                    class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+                  />
+                </div>
+                <div class="space-y-1">
+                  <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ t('workflows.trigger.endTime') }}</label>
+                  <input
+                    v-model="rangeEnd"
+                    type="time"
+                    class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div v-else-if="triggerMode === 'daily'" class="space-y-1">
+                <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ t('workflows.trigger.time') }}</label>
+                <input
+                  v-model="scheduleTime"
+                  type="time"
+                  class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+                />
+              </div>
+
+              <div v-else-if="triggerMode === 'interval'" class="grid grid-cols-2 gap-2">
+                <div class="space-y-1">
+                  <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '间隔 (分钟)' : 'Interval (min)' }}</label>
+                  <input
+                    v-model.number="intervalMinutes"
+                    type="number"
+                    min="5"
+                    max="1440"
+                    class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+                  />
+                </div>
+                <div class="space-y-1">
+                  <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '免打扰' : 'Quiet' }}</label>
+                  <input
+                    v-model="scheduleQuietHours"
+                    placeholder="00:00-07:00"
+                    class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
+
+              <!-- Repeat Weekdays Directly Below Time Range / Daily Time -->
+              <div v-if="triggerMode === 'daily' || triggerMode === 'range'" class="space-y-1">
+                <div class="flex items-center justify-between text-[11px] text-[var(--tg-muted)]">
+                  <span>{{ locale === 'zh' ? '重复周期' : 'Weekdays' }}</span>
+                  <span v-if="scheduleDays.length === 0" class="text-[10px]">{{ locale === 'zh' ? '每天' : 'Daily' }}</span>
+                  <button v-else type="button" @click="scheduleDays = []" class="text-[10px] underline hover:text-[var(--tg-text)]">
+                    {{ locale === 'zh' ? '每天' : 'Daily' }}
+                  </button>
+                </div>
+                <div class="grid grid-cols-7 gap-1">
+                  <button
+                    v-for="wd in weekdayOptions"
+                    :key="wd.id"
+                    type="button"
+                    @click="toggleScheduleDay(wd.id)"
+                    class="h-6 text-[10px] rounded border transition-colors"
+                    :class="
+                      scheduleDays.includes(wd.id)
+                        ? 'bg-blue-600 text-white border-blue-500 font-medium'
+                        : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:border-blue-500/50'
+                    "
+                  >
+                    {{ locale === 'zh' ? wd.zh : wd.en }}
+                  </button>
+                </div>
+              </div>
+
+              <!-- Target Bot / Chat -->
               <div class="space-y-2">
                 <div class="flex items-center justify-between gap-2">
                   <label class="text-[11px] font-medium text-[var(--tg-muted)] whitespace-nowrap">
@@ -2286,56 +2668,6 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   </button>
                 </div>
               </div>
-
-              <!-- Clean Time Picker for Daily / Range / Interval -->
-              <div v-if="triggerMode === 'daily'" class="space-y-1">
-                <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ t('workflows.trigger.time') }}</label>
-                <input
-                  v-model="scheduleTime"
-                  type="time"
-                  class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
-                />
-              </div>
-
-              <div v-else-if="triggerMode === 'range'" class="grid grid-cols-2 gap-2">
-                <div class="space-y-1">
-                  <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ t('workflows.trigger.startTime') }}</label>
-                  <input
-                    v-model="rangeStart"
-                    type="time"
-                    class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
-                  />
-                </div>
-                <div class="space-y-1">
-                  <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ t('workflows.trigger.endTime') }}</label>
-                  <input
-                    v-model="rangeEnd"
-                    type="time"
-                    class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
-                  />
-                </div>
-              </div>
-
-              <div v-else-if="triggerMode === 'interval'" class="grid grid-cols-2 gap-2">
-                <div class="space-y-1">
-                  <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '间隔 (分钟)' : 'Interval (min)' }}</label>
-                  <input
-                    v-model.number="intervalMinutes"
-                    type="number"
-                    min="5"
-                    max="1440"
-                    class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
-                  />
-                </div>
-                <div class="space-y-1">
-                  <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '免打扰' : 'Quiet' }}</label>
-                  <input
-                    v-model="scheduleQuietHours"
-                    placeholder="00:00-07:00"
-                    class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
-                  />
-                </div>
-              </div>
             </template>
 
             <!-- 3. Account Multi-Select -->
@@ -2349,8 +2681,8 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
               />
             </div>
 
-            <!-- Single Collapsed Advanced Options (All Secondary Settings Neatly Tucked Away) -->
-            <details class="pt-2 border-t border-[var(--tg-border)]">
+            <!-- More Settings (Expanded by Default, Without Auto /start) -->
+            <details open class="pt-2 border-t border-[var(--tg-border)]">
               <summary class="text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none">
                 {{ locale === 'zh' ? '更多设置' : 'More Settings' }}
               </summary>
@@ -2363,14 +2695,6 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   <span>{{ triggerMode === 'monitor' ? (locale === 'zh' ? '启用实时监控' : 'Enable monitor') : t('workflows.trigger.enabled') }}</span>
                 </label>
 
-                <label
-                  v-if="triggerMode !== 'monitor'"
-                  class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none"
-                >
-                  <input type="checkbox" v-model="autoStartTarget" class="accent-blue-500" />
-                  <span>{{ locale === 'zh' ? '开始时自动发送 /start' : 'Auto send /start' }}</span>
-                </label>
-
                 <!-- Daily Multi-Slots -->
                 <div v-if="triggerMode === 'daily'" class="space-y-1">
                   <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '每日多时段（选填）' : 'Multiple Slots' }}</label>
@@ -2379,32 +2703,6 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                     placeholder="08:00, 12:30, 21:00"
                     class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
                   />
-                </div>
-
-                <!-- Weekday Selector -->
-                <div v-if="triggerMode === 'daily' || triggerMode === 'range'" class="space-y-1">
-                  <div class="flex items-center justify-between text-[11px] text-[var(--tg-muted)]">
-                    <span>{{ locale === 'zh' ? '重复周期' : 'Weekdays' }}</span>
-                    <button v-if="scheduleDays.length > 0" type="button" @click="scheduleDays = []" class="underline hover:text-[var(--tg-text)]">
-                      {{ locale === 'zh' ? '每天' : 'Daily' }}
-                    </button>
-                  </div>
-                  <div class="grid grid-cols-7 gap-1">
-                    <button
-                      v-for="wd in weekdayOptions"
-                      :key="wd.id"
-                      type="button"
-                      @click="toggleScheduleDay(wd.id)"
-                      class="h-6 text-[10px] rounded border transition-colors"
-                      :class="
-                        scheduleDays.includes(wd.id)
-                          ? 'bg-blue-600 text-white border-blue-500 font-medium'
-                          : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:border-blue-500/50'
-                      "
-                    >
-                      {{ locale === 'zh' ? wd.zh : wd.en }}
-                    </button>
-                  </div>
                 </div>
 
                 <!-- Monitor Advanced -->
@@ -3324,45 +3622,45 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
                   class="w-full p-2.5 text-xs rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
                 ></textarea>
               </div>
-              <div class="space-y-1.5">
-                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '条件满足时动作（默认线性模式）' : 'When Matched (Linear)' }}</label>
-                <CustomSelect
-                  v-model="selectedNode.on_match"
-                  size="sm"
-                  :options="[
-                    { value: 'stop_success', label: locale === 'zh' ? '跳过后续节点，直接标记成功结束' : 'Skip remaining steps & finish OK' },
-                    { value: 'continue', label: locale === 'zh' ? '继续执行后续节点（不满足则跳过）' : 'Continue only when matched' },
-                  ]"
-                />
-              </div>
-              <div class="p-3 rounded-md bg-[var(--tg-subtle)]/75 border border-[var(--tg-border)] space-y-2.5">
+              <div class="p-2.5 rounded-md bg-[var(--tg-subtle)]/75 border border-[var(--tg-border)] space-y-2">
                 <div class="text-[11px] font-semibold text-[var(--tg-text)]">
-                  {{ locale === 'zh' ? '双分支跳转（选填，配置后按真/假分流）' : 'True / False Dual Branching (Optional)' }}
+                  {{ locale === 'zh' ? '分叉执行（也可直接在画布点 + 是 / + 否）' : 'True / False Branches' }}
                 </div>
                 <div class="space-y-1">
-                  <label class="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium block">
-                    ✓ {{ locale === 'zh' ? '条件满足 (True) 跳转至节点' : 'If True → Jump to Step' }}
+                  <label class="text-[11px] text-emerald-400 font-medium block">
+                    {{ locale === 'zh' ? '条件满足 (是) → 跳转节点' : 'If True → Step' }}
                   </label>
                   <CustomSelect
                     :modelValue="selectedNode.true_step_id || ''"
-                    @update:modelValue="selectedNode.true_step_id = String($event)"
+                    @update:modelValue="syncConditionBranchEdge(selectedNode, 'true', String($event))"
                     size="xs"
                     triggerClass="!border-emerald-500/35 !bg-[var(--tg-surface)] focus:!border-emerald-500"
                     :options="conditionBranchTargetOptions"
                   />
                 </div>
                 <div class="space-y-1">
-                  <label class="text-[11px] text-rose-600 dark:text-rose-400 font-medium block">
-                    × {{ locale === 'zh' ? '条件不满足 (False) 跳转至节点' : 'If False → Jump to Step' }}
+                  <label class="text-[11px] text-rose-400 font-medium block">
+                    {{ locale === 'zh' ? '条件不满足 (否) → 跳转节点' : 'If False → Step' }}
                   </label>
                   <CustomSelect
                     :modelValue="selectedNode.false_step_id || ''"
-                    @update:modelValue="selectedNode.false_step_id = String($event)"
+                    @update:modelValue="syncConditionBranchEdge(selectedNode, 'false', String($event))"
                     size="xs"
                     triggerClass="!border-rose-500/35 !bg-[var(--tg-surface)] focus:!border-rose-500"
                     :options="conditionBranchTargetOptions"
                   />
                 </div>
+              </div>
+              <div v-if="!selectedNode.true_step_id && !selectedNode.false_step_id" class="space-y-1.5">
+                <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '未连分支时的默认策略' : 'Default Fallback (No Branch)' }}</label>
+                <CustomSelect
+                  v-model="selectedNode.on_match"
+                  size="sm"
+                  :options="[
+                    { value: 'stop_success', label: locale === 'zh' ? '命中时直接成功结束' : 'Stop as success when matched' },
+                    { value: 'continue', label: locale === 'zh' ? '命中才继续，否则结束' : 'Continue only when matched' },
+                  ]"
+                />
               </div>
             </template>
 

@@ -1249,6 +1249,7 @@ export interface WorkflowEdge {
   id: string;
   source: string;
   target: string;
+  branch?: "true" | "false";
 }
 
 export interface WorkflowStep {

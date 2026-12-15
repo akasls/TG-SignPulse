@@ -65,6 +65,7 @@ from backend.services.workflow_modules.resilience import (
     has_explicit_branches,
     is_fatal_auth_error,
     resolve_condition_branch_target,
+    resolve_next_cursor,
 )
 from backend.services.workflow_modules.templates import get_builtin_templates
 from backend.services.workflow_modules.triggers import (
@@ -382,13 +383,15 @@ def normalize_edges(
             if (src, tgt) in seen:
                 continue
             seen.add((src, tgt))
-            cleaned.append(
-                {
-                    "id": str(raw.get("id") or f"e_{src}_{tgt}"),
-                    "source": src,
-                    "target": tgt,
-                }
-            )
+            edge_obj: Dict[str, str] = {
+                "id": str(raw.get("id") or f"e_{src}_{tgt}"),
+                "source": src,
+                "target": tgt,
+            }
+            branch = str(raw.get("branch") or "").strip().lower()
+            if branch in ("true", "false"):
+                edge_obj["branch"] = branch
+            cleaned.append(edge_obj)
     if cleaned:
         return cleaned
 
@@ -1312,6 +1315,11 @@ class WorkflowService:
                 "id": f"e_{id_map.get(e['source'], e['source'])}_{id_map.get(e['target'], e['target'])}",
                 "source": id_map.get(e["source"], e["source"]),
                 "target": id_map.get(e["target"], e["target"]),
+                **(
+                    {"branch": str(e["branch"]).strip().lower()}
+                    if str(e.get("branch") or "").strip().lower() in ("true", "false")
+                    else {}
+                ),
             }
             for e in existing.get("edges", [])
             if e.get("source") in id_map and e.get("target") in id_map
@@ -3333,10 +3341,11 @@ class WorkflowService:
                                 step_index_by_id = {
                                     str(s.get("id") or ""): i for i, s in enumerate(steps) if s.get("id")
                                 }
-                                cursor = 0
+                                wf_edges = list((workflow or {}).get("edges") or [])
+                                cursor: Optional[int] = 0
                                 exec_guard = 0
                                 max_execs = max(len(steps) * 2 + 4, 20)
-                                while 0 <= cursor < len(steps) and exec_guard < max_execs:
+                                while cursor is not None and 0 <= cursor < len(steps) and exec_guard < max_execs:
                                     exec_guard += 1
                                     step = steps[cursor]
                                     idx = cursor + 1
@@ -3378,10 +3387,9 @@ class WorkflowService:
                                         log_fn(f"节点后等待 {after_delay:.1f} 秒...")
                                         await asyncio.sleep(after_delay)
                                     jump_id = ctx.pop("next_step_id", None)
-                                    if jump_id and jump_id in step_index_by_id:
-                                        cursor = step_index_by_id[jump_id]
-                                    else:
-                                        cursor += 1
+                                    cursor = resolve_next_cursor(
+                                        step, cursor, steps, step_index_by_id, wf_edges, jump_id
+                                    )
 
                                 targets_ok += 1
                                 if is_multi_target:
@@ -3582,7 +3590,18 @@ class WorkflowService:
             except Exception:
                 ctx["me"] = None
 
-            for idx, step in enumerate(steps, start=1):
+            step_index_by_id = {
+                str(s.get("id") or ""): i for i, s in enumerate(steps) if s.get("id")
+            }
+            wf_edges = list((wf or {}).get("edges") or [])
+            cursor: Optional[int] = 0
+            exec_guard = 0
+            max_execs = max(len(steps) * 2 + 4, 20)
+            while cursor is not None and 0 <= cursor < len(steps) and exec_guard < max_execs:
+                exec_guard += 1
+                step = steps[cursor]
+                idx = cursor + 1
+                ctx["next_step_id"] = None
                 _log(f"节点 {idx}/{len(steps)}: {self._step_label(step)}")
                 max_retries = max(0, min(int(step.get("retry_count", 0) or 0), 3))
                 on_error = str(step.get("on_error") or "stop").strip().lower()
@@ -3613,6 +3632,10 @@ class WorkflowService:
                 after_delay = parse_delay_seconds(step.get("delay_after"), default=0.0)
                 if after_delay > 0:
                     await asyncio.sleep(after_delay)
+                jump_id = ctx.pop("next_step_id", None)
+                cursor = resolve_next_cursor(
+                    step, cursor, steps, step_index_by_id, wf_edges, jump_id
+                )
             _log("监控动作执行完成 ✓")
         except Exception as exc:
             ok = False

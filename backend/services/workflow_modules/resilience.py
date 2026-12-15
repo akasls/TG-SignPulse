@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 _FATAL_AUTH_MARKERS = (
     "AUTH_KEY_UNREGISTERED",
@@ -58,3 +58,69 @@ def resolve_condition_branch_target(step: Dict[str, Any], matched: bool) -> str:
 
 def has_explicit_branches(step: Dict[str, Any]) -> bool:
     return bool(str(step.get("true_step_id") or "").strip() or str(step.get("false_step_id") or "").strip())
+
+
+def workflow_has_branching(steps: List[Dict[str, Any]], edges: Optional[List[Dict[str, Any]]] = None) -> bool:
+    """Return True when the workflow contains any dual-branch condition or forked graph edges."""
+    if any(str(s.get("type") or "") == "condition" and has_explicit_branches(s) for s in steps):
+        return True
+    if not edges:
+        return False
+    out_counts: Dict[str, int] = {}
+    for e in edges:
+        if not isinstance(e, dict):
+            continue
+        if str(e.get("branch") or "").strip().lower() in ("true", "false"):
+            return True
+        src = str(e.get("source") or "").strip()
+        if src:
+            out_counts[src] = out_counts.get(src, 0) + 1
+            if out_counts[src] > 1:
+                return True
+    return False
+
+
+def resolve_next_cursor(
+    step: Dict[str, Any],
+    cursor: int,
+    steps: List[Dict[str, Any]],
+    step_index_by_id: Dict[str, int],
+    edges: Optional[List[Dict[str, Any]]] = None,
+    jump_id: Optional[str] = None,
+) -> Optional[int]:
+    """Compute the next step cursor for linear or branched DAG workflows.
+
+    - When a condition step sets ``jump_id``, jumps directly to that target (or stops if missing/disabled).
+    - When the workflow has branching and edges, follows the outgoing edge from the current step so
+      branch leaves terminate cleanly instead of falling through into sibling branches.
+    - For pure linear workflows without branching, falls back to ``cursor + 1`` for backward compatibility.
+    """
+    if jump_id:
+        return step_index_by_id.get(jump_id)
+
+    if edges and workflow_has_branching(steps, edges):
+        outgoing: Dict[str, List[str]] = {}
+        for e in edges:
+            if not isinstance(e, dict):
+                continue
+            src = str(e.get("source") or "").strip()
+            tgt = str(e.get("target") or "").strip()
+            if src and tgt:
+                outgoing.setdefault(src, []).append(tgt)
+
+        cur_id = str(step.get("id") or "").strip()
+        visited = {cur_id}
+        queue = list(outgoing.get(cur_id, []))
+        while queue:
+            nxt = queue.pop(0)
+            if nxt in visited:
+                continue
+            visited.add(nxt)
+            if nxt in step_index_by_id:
+                return step_index_by_id[nxt]
+            # Target step may be disabled; continue walking its outgoing edges
+            queue.extend(outgoing.get(nxt, []))
+        return None
+
+    nxt_cursor = cursor + 1
+    return nxt_cursor if 0 <= nxt_cursor < len(steps) else None
