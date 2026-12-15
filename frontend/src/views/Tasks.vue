@@ -473,19 +473,19 @@ onUnmounted(() => {
       @saved="handleCanvasSaved"
       @dirty-change="canvasDirty = $event"
     >
-      <!-- Top-Left Brand Mark (compact 24px, aligned to h-9 = 36px capsule) -->
+      <!-- Top-Left Brand Mark (h-7 w-7 = 28px, exact match with all inner bar items) -->
       <template #brand>
         <div
-          class="w-6 h-6 rounded-lg bg-gradient-to-br from-violet-500 to-cyan-400 text-white flex items-center justify-center shrink-0 shadow-sm shadow-violet-500/25 select-none"
+          class="w-7 h-7 rounded-lg bg-gradient-to-br from-violet-500 to-cyan-400 text-white flex items-center justify-center shrink-0 shadow-sm shadow-violet-500/25 select-none"
           title="TG-SignPulse"
         >
-          <Send class="w-3 h-3 -translate-x-[0.5px] translate-y-[0.5px]" :stroke-width="2.2" />
+          <Send class="w-3.5 h-3.5 -translate-x-[0.5px] translate-y-[0.5px]" :stroke-width="2.2" />
         </div>
       </template>
 
-      <!-- Top-Right Workspace Floating Capsule: 3 Icon-Only Controls (h-9 = 36px) -->
+      <!-- Top-Right Workspace 3 Icon-Only Buttons (inline inside unified h-9 top-right capsule) -->
       <template #workspace-actions>
-        <div class="h-9 flex items-center gap-0.5 tg-glass rounded-xl px-1">
+        <div class="flex items-center gap-0.5">
           <button
             type="button"
             @click="emit('open-overlay', 'accounts')"
@@ -540,7 +540,7 @@ onUnmounted(() => {
           <button
             type="button"
             @click="switcherOpen = !switcherOpen"
-            class="inline-flex items-center gap-1.5 px-2 py-1 rounded-xl hover:bg-[var(--tg-subtle)] dark:hover:bg-white/[0.08] transition-colors"
+            class="inline-flex items-center gap-1 h-7 px-1.5 rounded-lg hover:bg-[var(--tg-subtle)] dark:hover:bg-white/[0.08] transition-colors"
             :title="locale === 'zh' ? '切换或新建工作流' : 'Switch or create workflow'"
           >
             <span class="w-2.5 h-2.5 rounded-full shrink-0" :class="activeStatusDotClass"></span>

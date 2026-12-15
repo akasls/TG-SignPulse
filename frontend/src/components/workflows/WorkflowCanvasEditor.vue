@@ -22,7 +22,6 @@ import {
   Eye,
   Loader2,
   RefreshCw,
-  ChevronUp,
 } from 'lucide-vue-next'
 import MultiSelect from '../MultiSelect.vue'
 import CustomSelect from '../CustomSelect.vue'
@@ -708,15 +707,6 @@ const nodePalette = computed<NodeMeta[]>(() => {
   return order.map((tp) => allNodeMetas.find((m) => m.type === tp)!).filter(Boolean)
 })
 
-const moreDockOpen = ref(false)
-const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1440)
-const handleViewportResize = () => {
-  viewportWidth.value = window.innerWidth
-}
-const primaryDockCount = computed(() => (viewportWidth.value >= 1024 ? 4 : 2))
-const primaryDockNodes = computed<NodeMeta[]>(() => nodePalette.value.slice(0, primaryDockCount.value))
-const extraDockNodes = computed<NodeMeta[]>(() => nodePalette.value.slice(primaryDockCount.value))
-
 const getNodeBox = (id: string) => {
   if (id === 'trigger') {
     return { x: triggerPos.value.x, y: triggerPos.value.y, w: TRIGGER_W, h: TRIGGER_H }
@@ -1026,7 +1016,6 @@ const handleEditorKeydown = (e: KeyboardEvent) => {
     return
   }
   if (e.key === 'Escape') {
-    moreDockOpen.value = false
     pickerContext.value = null
     return
   }
@@ -1095,7 +1084,6 @@ onMounted(() => {
   window.addEventListener('pointerup', onPointerUp)
   window.addEventListener('keydown', handleEditorKeydown)
   window.addEventListener('beforeunload', handleBeforeUnload)
-  window.addEventListener('resize', handleViewportResize)
   window.addEventListener('tg-accounts-updated', refreshCanvasAccounts)
 })
 
@@ -1104,7 +1092,6 @@ onUnmounted(() => {
   window.removeEventListener('pointerup', onPointerUp)
   window.removeEventListener('keydown', handleEditorKeydown)
   window.removeEventListener('beforeunload', handleBeforeUnload)
-  window.removeEventListener('resize', handleViewportResize)
   window.removeEventListener('tg-accounts-updated', refreshCanvasAccounts)
 })
 
@@ -1174,7 +1161,6 @@ const clientToWorld = (clientX: number, clientY: number) => {
 
 const startCanvasPan = (e: PointerEvent) => {
   pickerContext.value = null
-  moreDockOpen.value = false
   selectedNodeId.value = null
   isPanning.value = true
   panStartMouse.value = { x: e.clientX, y: e.clientY }
@@ -1292,7 +1278,6 @@ const onWheel = (e: WheelEvent) => {
 const quickAppendStep = (type: WorkflowStepType) => {
   pushUndoSnapshot()
   pickerContext.value = null
-  moreDockOpen.value = false
   const ordered = getOrderedNodes()
   const lastId = ordered.length > 0 ? ordered[ordered.length - 1].id : 'trigger'
   const src = getNodeBox(lastId)
@@ -1694,10 +1679,10 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
 
 <template>
   <div class="relative flex flex-col h-full w-full canvas-grid overflow-hidden">
-    <!-- ==================== SCHEME A: TOP FLOATING GLASS TOOLBAR (UNIFORM 36px HEIGHT) ==================== -->
+    <!-- ==================== SCHEME A: TOP FLOATING GLASS TOOLBAR (SYMMETRIC 36px OUTER / 28px INNER) ==================== -->
     <div class="hidden md:flex absolute top-3.5 left-3.5 right-3.5 z-30 items-center justify-between gap-2.5 pointer-events-none">
-      <!-- Top-Left Floating Task Info Capsule (h-9 = 36px) -->
-      <div class="pointer-events-auto h-9 flex items-center gap-1.5 tg-glass rounded-xl px-1.5 max-w-[min(58vw,600px)]">
+      <!-- Top-Left Unified Glass Capsule (h-9 = 36px, p-1 = 4px, all children h-7 = 28px) -->
+      <div class="pointer-events-auto h-9 p-1 flex items-center gap-1 tg-glass rounded-xl max-w-[min(56vw,580px)]">
         <slot name="brand"></slot>
 
         <slot name="switcher">
@@ -1707,15 +1692,15 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         <input
           v-model="name"
           :placeholder="t('workflows.namePlaceholder')"
-          class="w-[120px] lg:w-[152px] xl:w-[184px] h-7 px-2 rounded-lg text-xs font-semibold bg-transparent border border-transparent hover:border-[var(--tg-border)] focus:border-violet-500 focus:bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none transition-colors truncate"
+          class="w-[120px] lg:w-[152px] xl:w-[180px] h-7 px-2 rounded-lg text-xs font-semibold bg-transparent border border-transparent hover:border-[var(--tg-border)] focus:border-violet-500 focus:bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none transition-colors truncate"
         />
 
-        <div class="h-3.5 w-px bg-[var(--tg-border)] shrink-0"></div>
+        <div class="h-4 w-px bg-[var(--tg-border)] mx-0.5 shrink-0"></div>
 
         <button
           type="button"
           @click="selectedNodeId = 'trigger'"
-          class="inline-flex items-center gap-1 h-6 text-[11px] px-2 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 border border-emerald-500/20 font-mono shrink-0 hover:border-emerald-400/50 transition-colors"
+          class="inline-flex items-center gap-1 h-7 text-[11px] px-2 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 border border-emerald-500/20 font-mono shrink-0 hover:border-emerald-400/50 transition-colors"
           :title="locale === 'zh' ? '点击配置执行账号与目标' : 'Configure accounts & targets'"
         >
           <span class="truncate max-w-[88px]">{{ triggerAccountSummary }}</span>
@@ -1724,7 +1709,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         <button
           type="button"
           @click="selectedNodeId = 'trigger'"
-          class="hidden xl:inline-flex items-center gap-1 h-6 text-[11px] px-2 rounded-md bg-violet-500/10 text-violet-600 dark:text-violet-300 border border-violet-500/20 shrink-0 hover:border-violet-400/50 transition-colors"
+          class="hidden xl:inline-flex items-center gap-1 h-7 text-[11px] px-2 rounded-lg bg-violet-500/10 text-violet-600 dark:text-violet-300 border border-violet-500/20 shrink-0 hover:border-violet-400/50 transition-colors"
           :title="locale === 'zh' ? '点击配置触发时间' : 'Configure trigger schedule'"
         >
           <component :is="triggerIcon" class="w-3 h-3 shrink-0" />
@@ -1732,66 +1717,66 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         </button>
       </div>
 
-      <!-- Top-Right Floating Controls (h-9 = 36px, exact height match with Top-Left) -->
-      <div class="pointer-events-auto flex items-center gap-2 shrink-0">
-        <div class="h-9 flex items-center gap-1 tg-glass rounded-xl px-1">
-          <div v-if="undoStack.length > 0 || redoStack.length > 0" class="flex items-center gap-0.5 pr-1 border-r border-[var(--tg-border)]">
-            <button
-              type="button"
-              @click="handleUndo"
-              :disabled="undoStack.length === 0"
-              class="inline-flex items-center justify-center w-7 h-7 rounded-lg text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-30"
-              :title="locale === 'zh' ? '撤销 (Ctrl+Z)' : 'Undo (Ctrl+Z)'"
-              :aria-label="locale === 'zh' ? '撤销' : 'Undo'"
-            >
-              <Undo2 class="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              @click="handleRedo"
-              :disabled="redoStack.length === 0"
-              class="inline-flex items-center justify-center w-7 h-7 rounded-lg text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-30"
-              :title="locale === 'zh' ? '重做 (Ctrl+Y)' : 'Redo (Ctrl+Y)'"
-              :aria-label="locale === 'zh' ? '重做' : 'Redo'"
-            >
-              <Redo2 class="w-3.5 h-3.5" />
-            </button>
-          </div>
-
+      <!-- Top-Right Unified Glass Capsule (exact mirror: h-9 = 36px, p-1 = 4px, all children h-7 = 28px) -->
+      <div class="pointer-events-auto h-9 p-1 flex items-center gap-1 tg-glass rounded-xl shrink-0">
+        <div v-if="undoStack.length > 0 || redoStack.length > 0" class="flex items-center gap-0.5 pr-1 border-r border-[var(--tg-border)]">
           <button
             type="button"
-            @click="showAiModal = true"
-            class="inline-flex items-center gap-1 h-7 px-2 lg:px-2.5 rounded-lg text-[11px] font-medium bg-violet-500/12 text-violet-600 dark:text-violet-300 border border-violet-500/25 hover:bg-violet-500/20 hover:border-violet-400/50 transition-colors"
-            :title="locale === 'zh' ? 'AI 一句话建任务' : 'AI Flow Generator'"
+            @click="handleUndo"
+            :disabled="undoStack.length === 0"
+            class="inline-flex items-center justify-center w-7 h-7 rounded-lg text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-30"
+            :title="locale === 'zh' ? '撤销 (Ctrl+Z)' : 'Undo (Ctrl+Z)'"
+            :aria-label="locale === 'zh' ? '撤销' : 'Undo'"
           >
-            <Sparkles class="w-3 h-3" />
-            <span class="hidden lg:inline">{{ locale === 'zh' ? 'AI 生成' : 'AI' }}</span>
+            <Undo2 class="w-3.5 h-3.5" />
           </button>
-
           <button
             type="button"
-            @click="submit(true)"
-            :disabled="saving"
-            class="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-medium tg-accent-btn disabled:opacity-50"
-            :title="locale === 'zh' ? '保存并试运行调试' : 'Save & debug run'"
+            @click="handleRedo"
+            :disabled="redoStack.length === 0"
+            class="inline-flex items-center justify-center w-7 h-7 rounded-lg text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-30"
+            :title="locale === 'zh' ? '重做 (Ctrl+Y)' : 'Redo (Ctrl+Y)'"
+            :aria-label="locale === 'zh' ? '重做' : 'Redo'"
           >
-            <Play class="w-3 h-3 fill-current" />
-            <span>{{ locale === 'zh' ? '调试' : 'Debug' }}</span>
-          </button>
-
-          <button
-            type="button"
-            @click="submit(false)"
-            :disabled="saving"
-            class="relative inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-medium bg-[var(--tg-subtle)] dark:bg-white/[0.06] hover:bg-slate-200/80 dark:hover:bg-white/[0.12] text-[var(--tg-text)] border transition-colors disabled:opacity-50"
-            :class="isDirty ? 'border-amber-400/60 dark:border-amber-400/50' : 'border-[var(--tg-border)]'"
-            :title="isDirty ? (locale === 'zh' ? '有未保存的更改 (Ctrl+S)' : 'Unsaved changes (Ctrl+S)') : (locale === 'zh' ? '保存 (Ctrl+S)' : 'Save (Ctrl+S)')"
-          >
-            <Save class="w-3 h-3" />
-            <span>{{ saving ? t('workflows.saving') : t('common.save') }}</span>
-            <span v-if="isDirty && !saving" class="w-1.5 h-1.5 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.9)]"></span>
+            <Redo2 class="w-3.5 h-3.5" />
           </button>
         </div>
+
+        <button
+          type="button"
+          @click="showAiModal = true"
+          class="inline-flex items-center gap-1 h-7 px-2 lg:px-2.5 rounded-lg text-[11px] font-medium bg-violet-500/12 text-violet-600 dark:text-violet-300 border border-violet-500/25 hover:bg-violet-500/20 hover:border-violet-400/50 transition-colors"
+          :title="locale === 'zh' ? 'AI 一句话建任务' : 'AI Flow Generator'"
+        >
+          <Sparkles class="w-3 h-3" />
+          <span class="hidden lg:inline">{{ locale === 'zh' ? 'AI 生成' : 'AI' }}</span>
+        </button>
+
+        <button
+          type="button"
+          @click="submit(true)"
+          :disabled="saving"
+          class="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-medium tg-accent-btn !shadow-none disabled:opacity-50"
+          :title="locale === 'zh' ? '保存并试运行调试' : 'Save & debug run'"
+        >
+          <Play class="w-3 h-3 fill-current" />
+          <span>{{ locale === 'zh' ? '调试' : 'Debug' }}</span>
+        </button>
+
+        <button
+          type="button"
+          @click="submit(false)"
+          :disabled="saving"
+          class="relative inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-medium bg-[var(--tg-subtle)] dark:bg-white/[0.06] hover:bg-slate-200/80 dark:hover:bg-white/[0.12] text-[var(--tg-text)] border transition-colors disabled:opacity-50"
+          :class="isDirty ? 'border-amber-400/60 dark:border-amber-400/50' : 'border-[var(--tg-border)]'"
+          :title="isDirty ? (locale === 'zh' ? '有未保存的更改 (Ctrl+S)' : 'Unsaved changes (Ctrl+S)') : (locale === 'zh' ? '保存 (Ctrl+S)' : 'Save (Ctrl+S)')"
+        >
+          <Save class="w-3 h-3" />
+          <span>{{ saving ? t('workflows.saving') : t('common.save') }}</span>
+          <span v-if="isDirty && !saving" class="w-1.5 h-1.5 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.9)]"></span>
+        </button>
+
+        <div class="h-4 w-px bg-[var(--tg-border)] mx-0.5 shrink-0"></div>
 
         <slot name="workspace-actions"></slot>
       </div>
@@ -2172,138 +2157,57 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           </div>
         </div>
 
-        <!-- ==================== SCHEME A: UNIFIED BOTTOM FLOATING BAR (UNIFORM 36px HEIGHT) ==================== -->
+        <!-- ==================== SCHEME A: CLEAN BOTTOM-LEFT CONTROLS (NO REDUNDANT RIGHT DOCK) ==================== -->
         <div
           @pointerdown.stop
-          class="absolute bottom-3.5 left-3.5 right-3.5 z-30 flex items-end justify-between gap-2.5 pointer-events-none"
+          class="absolute bottom-3.5 left-3.5 z-30 flex flex-col gap-2 items-start pointer-events-none"
         >
-          <!-- Bottom-Left: Collapsible Log Drawer + Zoom & Log Toggle (h-9 = 36px) -->
-          <div class="flex flex-col gap-2 items-start shrink-0">
-            <slot name="log-drawer"></slot>
+          <slot name="log-drawer"></slot>
 
-            <div class="pointer-events-auto flex items-center gap-2">
-              <div class="h-9 flex items-center tg-glass rounded-xl px-1 text-[11px] text-[var(--tg-text)]">
-                <button
-                  type="button"
-                  @click="zoom = Math.max(0.5, Number((zoom - 0.1).toFixed(2)))"
-                  class="w-7 h-7 rounded-lg hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
-                  :aria-label="locale === 'zh' ? '缩小画布' : 'Zoom out'"
-                  :title="locale === 'zh' ? '缩小画布' : 'Zoom out'"
-                >
-                  <ZoomOut class="w-3.5 h-3.5" />
-                </button>
-                <span class="hidden lg:inline-block px-1 font-mono text-[11px] text-[var(--tg-muted)] w-10 text-center">
-                  {{ Math.round(zoom * 100) }}%
-                </span>
-                <button
-                  type="button"
-                  @click="zoom = Math.min(1.5, Number((zoom + 0.1).toFixed(2)))"
-                  class="w-7 h-7 rounded-lg hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
-                  :aria-label="locale === 'zh' ? '放大画布' : 'Zoom in'"
-                  :title="locale === 'zh' ? '放大画布' : 'Zoom in'"
-                >
-                  <ZoomIn class="w-3.5 h-3.5" />
-                </button>
-                <div class="w-px h-3.5 bg-[var(--tg-border)] mx-0.5"></div>
-                <button
-                  type="button"
-                  @click="fitView"
-                  class="px-2 h-7 rounded-lg hover:bg-[var(--tg-subtle)] text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] whitespace-nowrap"
-                  :title="locale === 'zh' ? '重置视图' : 'Reset view'"
-                >
-                  {{ locale === 'zh' ? '重置' : 'Reset' }}
-                </button>
-                <button
-                  type="button"
-                  @click="autoLayout"
-                  class="px-2 h-7 rounded-lg hover:bg-[var(--tg-subtle)] text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] inline-flex items-center gap-1 whitespace-nowrap"
-                  :title="t('workflows.canvas.autoLayout')"
-                >
-                  <LayoutGrid class="w-3 h-3" />
-                  <span class="hidden xl:inline">{{ locale === 'zh' ? '对齐' : 'Align' }}</span>
-                </button>
-              </div>
-
-              <slot name="log-toggle"></slot>
-            </div>
-          </div>
-
-          <!-- Bottom-Right: Compact Floating Node-Add Capsule (h-9 = 36px, exact height match with Bottom-Left) -->
-          <div class="pointer-events-auto relative shrink-0" @click.stop>
-            <!-- Upward Popover for Additional Nodes -->
-            <Transition
-              enter-active-class="transition duration-140 ease-out"
-              enter-from-class="opacity-0 translate-y-2 scale-95"
-              enter-to-class="opacity-100 translate-y-0 scale-100"
-              leave-active-class="transition duration-100 ease-in"
-              leave-from-class="opacity-100 translate-y-0 scale-100"
-              leave-to-class="opacity-0 translate-y-2 scale-95"
-            >
-              <div
-                v-if="moreDockOpen"
-                class="absolute bottom-full right-0 mb-2 w-[336px] max-w-[calc(100vw-32px)] tg-glass rounded-xl p-2 z-40"
-              >
-                <div class="px-1 pb-1.5 mb-1.5 border-b border-[var(--tg-border)] flex items-center justify-between">
-                  <span class="text-[11px] font-medium text-[var(--tg-muted)]">
-                    {{ locale === 'zh' ? '更多动作节点' : 'More Action Nodes' }}
-                  </span>
-                  <span class="text-[10px] font-mono text-[var(--tg-muted)]/75">
-                    {{ extraDockNodes.length }} {{ locale === 'zh' ? '个' : 'items' }}
-                  </span>
-                </div>
-                <div class="grid grid-cols-2 gap-1">
-                  <button
-                    v-for="item in extraDockNodes"
-                    :key="`extra_${item.type}`"
-                    type="button"
-                    @click="quickAppendStep(item.type)"
-                    class="flex items-start gap-2 p-1.5 rounded-lg text-left bg-[var(--tg-subtle)]/70 dark:bg-white/[0.04] hover:bg-violet-500/10 border border-transparent hover:border-violet-500/35 transition-colors"
-                  >
-                    <span class="w-1.5 h-1.5 rounded-full shrink-0 mt-1.5" :style="{ background: item.hex }"></span>
-                    <div class="min-w-0">
-                      <div class="text-[11px] font-medium text-[var(--tg-text)] truncate">
-                        {{ t(`workflows.step.${item.type}`) }}
-                      </div>
-                      <div class="text-[10px] text-[var(--tg-muted)] line-clamp-1 mt-0.5">
-                        {{ locale === 'zh' ? item.hintZh : item.hintEn }}
-                      </div>
-                    </div>
-                  </button>
-                </div>
-              </div>
-            </Transition>
-
-            <div class="h-9 flex items-center gap-0.5 tg-glass rounded-xl px-1">
-              <button
-                v-for="item in primaryDockNodes"
-                :key="`dock_${item.type}`"
-                type="button"
-                @click="quickAppendStep(item.type)"
-                class="inline-flex items-center gap-1.5 h-7 px-2 rounded-lg text-[11px] text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] dark:hover:bg-white/[0.08] border border-transparent hover:border-[var(--tg-border)] transition-colors shrink-0 whitespace-nowrap"
-                :title="locale === 'zh' ? item.hintZh : item.hintEn"
-              >
-                <span class="w-1.5 h-1.5 rounded-full shrink-0" :style="{ background: item.hex }"></span>
-                <span>+ {{ t(`workflows.step.${item.type}`) }}</span>
-              </button>
-
-              <div class="w-px h-3.5 bg-[var(--tg-border)] mx-0.5 shrink-0"></div>
-
+          <div class="pointer-events-auto flex items-center gap-2">
+            <div class="h-9 p-1 flex items-center tg-glass rounded-xl text-[11px] text-[var(--tg-text)]">
               <button
                 type="button"
-                @click="moreDockOpen = !moreDockOpen"
-                class="inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] font-medium transition-colors shrink-0 whitespace-nowrap border"
-                :class="
-                  moreDockOpen
-                    ? 'bg-violet-500/15 text-violet-500 dark:text-violet-300 border-violet-500/35'
-                    : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] dark:hover:bg-white/[0.08] border-transparent'
-                "
-                :title="locale === 'zh' ? '展开全部节点' : 'More nodes'"
+                @click="zoom = Math.max(0.5, Number((zoom - 0.1).toFixed(2)))"
+                class="w-7 h-7 rounded-lg hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
+                :aria-label="locale === 'zh' ? '缩小画布' : 'Zoom out'"
+                :title="locale === 'zh' ? '缩小画布' : 'Zoom out'"
               >
-                <span>{{ locale === 'zh' ? '更多' : 'More' }}</span>
-                <span class="text-[10px] font-mono opacity-75">({{ extraDockNodes.length }})</span>
-                <ChevronUp class="w-3 h-3 transition-transform" :class="{ 'rotate-180': moreDockOpen }" />
+                <ZoomOut class="w-3.5 h-3.5" />
+              </button>
+              <span class="hidden lg:inline-block px-1 font-mono text-[11px] text-[var(--tg-muted)] w-10 text-center">
+                {{ Math.round(zoom * 100) }}%
+              </span>
+              <button
+                type="button"
+                @click="zoom = Math.min(1.5, Number((zoom + 0.1).toFixed(2)))"
+                class="w-7 h-7 rounded-lg hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
+                :aria-label="locale === 'zh' ? '放大画布' : 'Zoom in'"
+                :title="locale === 'zh' ? '放大画布' : 'Zoom in'"
+              >
+                <ZoomIn class="w-3.5 h-3.5" />
+              </button>
+              <div class="w-px h-4 bg-[var(--tg-border)] mx-0.5"></div>
+              <button
+                type="button"
+                @click="fitView"
+                class="px-2 h-7 rounded-lg hover:bg-[var(--tg-subtle)] text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] whitespace-nowrap"
+                :title="locale === 'zh' ? '重置视图' : 'Reset view'"
+              >
+                {{ locale === 'zh' ? '重置' : 'Reset' }}
+              </button>
+              <button
+                type="button"
+                @click="autoLayout"
+                class="px-2 h-7 rounded-lg hover:bg-[var(--tg-subtle)] text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] inline-flex items-center gap-1 whitespace-nowrap"
+                :title="t('workflows.canvas.autoLayout')"
+              >
+                <LayoutGrid class="w-3 h-3" />
+                <span class="hidden xl:inline">{{ locale === 'zh' ? '对齐' : 'Align' }}</span>
               </button>
             </div>
+
+            <slot name="log-toggle"></slot>
           </div>
         </div>
       </div>
