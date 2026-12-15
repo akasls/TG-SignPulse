@@ -223,3 +223,13 @@ async def test_scheduler_sync_jobs_handles_concurrent_calls_safely(monkeypatch):
 
     monkeypatch.setattr(sched_mod, "scheduler", _FakeScheduler())
     await asyncio.gather(sched_mod.sync_jobs(), sched_mod.sync_jobs(), sched_mod.sync_jobs())
+
+
+def test_webhook_rejects_invalid_secret_before_body_content_type_parsing(auth_client):
+    client, headers, _, _, _ = auth_client
+    # Plain curl-style POST without Content-Type must return 403 (not 422) for bad secret
+    res = client.post(
+        "/api/workflows/webhook/wf_nonexistent/wrong_secret_123456",
+        content=b"plain-text-or-json-without-content-type",
+    )
+    assert res.status_code == 403

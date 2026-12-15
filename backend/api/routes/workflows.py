@@ -724,12 +724,11 @@ async def trigger_workflow_by_webhook(
     workflow_id: str,
     webhook_secret: str,
     request: Request,
-    payload: Optional[Dict[str, Any]] = Body(default=None),
 ):
-    """Signed inbound webhook trigger (rate-limited & authenticated via per-workflow high-entropy secret)."""
+    """Signed inbound webhook trigger (rate-limited & authenticated before reading body)."""
     import json
 
-    # Guard against oversized inbound webhook payloads (max 64 KB)
+    # Fast header guard before reading stream
     raw_len = request.headers.get("content-length", "").strip()
     if raw_len.isdigit() and int(raw_len) > 65536:
         raise HTTPException(
@@ -772,14 +771,27 @@ async def trigger_workflow_by_webhook(
             detail="工作流已暂停或处于熔断状态，请先启用后再触发",
         )
 
+    # Read and validate body strictly after authentication succeeds
+    raw_body = await request.body()
+    if len(raw_body) > 65536:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Webhook 请求体超过 64KB 上限",
+        )
+
+    payload: Optional[Dict[str, Any]] = None
+    if raw_body and raw_body.strip():
+        try:
+            parsed = json.loads(raw_body.decode("utf-8"))
+            if isinstance(parsed, dict):
+                payload = parsed
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            # Allow plain-text / non-JSON webhook pings without failing 422
+            payload = {"raw": raw_body.decode("utf-8", errors="replace")[:2000]}
+
     extra_vars: Dict[str, str] = {}
     if isinstance(payload, dict):
         serialized = json.dumps(payload, ensure_ascii=False)
-        if len(serialized.encode("utf-8")) > 65536:
-            raise HTTPException(
-                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                detail="Webhook 请求体超过 64KB 上限",
-            )
         extra_vars["webhook_payload"] = serialized[:2000]
         for k, v in list(payload.items())[:25]:
             key = str(k or "").strip()

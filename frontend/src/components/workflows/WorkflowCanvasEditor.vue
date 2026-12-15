@@ -2459,7 +2459,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
       <!-- Compact Floating Right Inspector Card (lg+) / Bottom Sheet (< lg) -->
       <aside
         v-if="selectedNodeId"
-        class="fixed inset-x-0 bottom-0 z-50 max-h-[80vh] rounded-t-lg border-t shadow-2xl lg:absolute lg:inset-auto lg:top-14 lg:right-3.5 lg:bottom-auto lg:max-h-[calc(100vh-76px)] lg:z-30 lg:w-[256px] lg:rounded-lg tg-glass flex flex-col overflow-hidden"
+        class="fixed inset-x-0 bottom-0 z-50 max-h-[80vh] rounded-t-lg border-t shadow-2xl lg:absolute lg:inset-auto lg:top-14 lg:right-3.5 lg:bottom-auto lg:max-h-[calc(100vh-120px)] lg:z-30 lg:w-[256px] lg:rounded-lg tg-glass flex flex-col overflow-hidden"
       >
         <!-- Mobile Drag Handle Indicator -->
         <div class="flex justify-center pt-2 pb-0.5 lg:hidden bg-[var(--tg-surface)]">
