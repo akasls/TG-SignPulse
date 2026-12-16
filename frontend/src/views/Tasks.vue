@@ -21,6 +21,7 @@ import {
   Play,
   SlidersHorizontal,
   X,
+  List,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -815,87 +816,28 @@ onUnmounted(() => {
       @dirty-change="canvasDirty = $event"
       @stop-debug="handleStopDebug"
     >
-      <!-- Top-Right Workspace 2 Icon-Only Buttons (Accounts / Settings, dark-only) -->
-      <template #workspace-actions>
-        <div class="flex items-center gap-0.5">
-          <button
-            type="button"
-            @click="emit('open-overlay', 'accounts')"
-            class="relative inline-flex items-center justify-center w-7 h-7 rounded border transition-colors"
-            :class="
-              props.activeOverlay === 'accounts'
-                ? 'bg-blue-500/15 text-blue-300 border-blue-500/35'
-                : 'border-transparent text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-white/[0.08]'
-            "
-            :title="locale === 'zh' ? 'Telegram 账号管理' : 'Telegram Accounts'"
-            :aria-label="locale === 'zh' ? 'Telegram 账号管理' : 'Telegram Accounts'"
-          >
-            <Users class="w-3.5 h-3.5 shrink-0" />
-            <span
-              v-if="props.expiredAccountsCount > 0"
-              class="absolute -top-0.5 -right-0.5 min-w-[13px] h-[13px] px-0.5 rounded-full text-[8px] font-mono font-bold bg-rose-500 text-white flex items-center justify-center"
-            >
-              {{ props.expiredAccountsCount > 9 ? '9+' : props.expiredAccountsCount }}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            @click="emit('open-overlay', 'settings')"
-            class="inline-flex items-center justify-center w-7 h-7 rounded border transition-colors"
-            :class="
-              props.activeOverlay === 'settings'
-                ? 'bg-blue-500/15 text-blue-300 border-blue-500/35'
-                : 'border-transparent text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-white/[0.08]'
-            "
-            :title="locale === 'zh' ? '系统设置' : 'Settings'"
-            :aria-label="locale === 'zh' ? '系统设置' : 'Settings'"
-          >
-            <Settings class="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </template>
-
-      <!-- Mobile Toolbar Workspace Buttons (Accounts / Settings, zero separate mobile top bar) -->
-      <template #mobile-workspace>
-        <div class="flex items-center gap-1 pl-1 border-l border-[var(--tg-border)]">
-          <button
-            type="button"
-            @click="emit('open-overlay', 'accounts')"
-            class="relative inline-flex items-center justify-center w-7 h-7 rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
-            :title="locale === 'zh' ? 'Telegram 账号管理' : 'Telegram Accounts'"
-            :aria-label="locale === 'zh' ? 'Telegram 账号管理' : 'Telegram Accounts'"
-          >
-            <Users class="w-3.5 h-3.5" />
-            <span
-              v-if="props.expiredAccountsCount > 0"
-              class="absolute -top-0.5 -right-0.5 min-w-[13px] h-[13px] px-0.5 rounded-full text-[8px] font-mono font-bold bg-rose-500 text-white flex items-center justify-center"
-            >
-              {{ props.expiredAccountsCount > 9 ? '9+' : props.expiredAccountsCount }}
-            </span>
-          </button>
-          <button
-            type="button"
-            @click="emit('open-overlay', 'settings')"
-            class="inline-flex items-center justify-center w-7 h-7 rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
-            :title="locale === 'zh' ? '系统设置' : 'Settings'"
-            :aria-label="locale === 'zh' ? '系统设置' : 'Settings'"
-          >
-            <Settings class="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </template>
-      <!-- Top-Left Slot: Glowing Status Dot + Floating Workflow Switcher Popover -->
+      <!-- Top-Left Slot: Clear "任务列表" Trigger + Floating Workflow Switcher Popover -->
       <template #switcher>
-        <div class="relative flex items-center" @click.stop>
+        <div class="relative flex items-center shrink-0" @click.stop>
           <button
             type="button"
             @click="switcherOpen = !switcherOpen"
-            class="inline-flex items-center gap-1 h-7 px-1.5 rounded hover:bg-[var(--tg-subtle)] dark:hover:bg-white/[0.08] transition-colors"
-            :title="locale === 'zh' ? '切换或新建工作流' : 'Switch or create workflow'"
+            class="inline-flex items-center gap-1.5 h-7 px-2 rounded border transition-colors whitespace-nowrap shrink-0"
+            :class="
+              switcherOpen
+                ? 'bg-blue-500/15 text-blue-300 border-blue-500/35'
+                : 'bg-[var(--tg-subtle)]/80 hover:bg-white/[0.08] text-[var(--tg-text)] border-[var(--tg-border)]'
+            "
+            :title="locale === 'zh' ? '打开任务列表（切换 / 新建 / 导入）' : 'Open task list'"
           >
-            <span class="w-2.5 h-2.5 rounded-full shrink-0" :class="activeStatusDotClass"></span>
-            <ChevronDown class="w-3.5 h-3.5 text-[var(--tg-muted)] transition-transform" :class="{ 'rotate-180': switcherOpen }" />
+            <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="activeStatusDotClass"></span>
+            <List class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" :class="switcherOpen ? 'text-blue-400' : ''" />
+            <span class="text-[11px] font-medium">{{ locale === 'zh' ? '任务列表' : 'Tasks' }}</span>
+            <span
+              v-if="workflows.length > 0"
+              class="text-[10px] font-mono text-[var(--tg-muted)]"
+            >({{ workflows.length }})</span>
+            <ChevronDown class="w-3 h-3 text-[var(--tg-muted)] transition-transform shrink-0" :class="{ 'rotate-180': switcherOpen }" />
           </button>
 
           <!-- Floating Workflow List Popover -->
@@ -1033,20 +975,6 @@ onUnmounted(() => {
             </div>
           </Transition>
         </div>
-      </template>
-
-      <!-- Mobile Toolbar Log Button -->
-      <template #mobile-log>
-        <button
-          type="button"
-          @click="toggleLogDrawer"
-          class="relative h-7 w-7 rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] flex items-center justify-center transition-colors"
-          :class="logDrawerOpen ? 'border-blue-500/45 bg-blue-500/10 text-blue-300' : ''"
-          :aria-label="locale === 'zh' ? '历史日志' : 'History Logs'"
-        >
-          <Terminal class="w-3.5 h-3.5" />
-          <span class="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full" :class="activeLogDotClass"></span>
-        </button>
       </template>
 
       <!-- Bottom-Right Slot: Collapsible History & Live Log Drawer -->
@@ -1260,25 +1188,109 @@ onUnmounted(() => {
         </Transition>
       </template>
 
-      <!-- Bottom-Right Slot: Log Drawer Toggle Button (h-9 = 36px, exact height match with bottom-left zoom bar) -->
+      <!-- Bottom-Right Slot: Unified Utility Dock (账号 · 设置 | 日志, h-9 = 36px matching bottom-left zoom bar) -->
       <template #log-toggle>
-        <button
-          type="button"
-          @click="toggleLogDrawer"
-          class="px-2.5 h-9 rounded-md tg-glass hover:border-blue-500/40 text-[11px] text-[var(--tg-text)] flex items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap"
-          :class="logDrawerOpen ? 'border-blue-500/45 text-blue-300' : ''"
-        >
-          <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="activeLogDotClass"></span>
-          <Terminal class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" :class="logDrawerOpen ? 'text-blue-400' : ''" />
-          <span>{{ locale === 'zh' ? '日志' : 'Logs' }}</span>
-        </button>
+        <div class="h-9 p-1 rounded-md tg-glass flex items-center gap-0.5">
+          <button
+            type="button"
+            @click="emit('open-overlay', 'accounts')"
+            class="relative h-7 px-2.5 rounded text-[11px] leading-none inline-flex items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap"
+            :class="
+              props.activeOverlay === 'accounts'
+                ? 'bg-blue-500/15 text-blue-300'
+                : 'text-[var(--tg-text)] hover:bg-white/[0.08]'
+            "
+            :title="locale === 'zh' ? 'Telegram 账号管理' : 'Telegram Accounts'"
+          >
+            <Users class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" :class="props.activeOverlay === 'accounts' ? 'text-blue-400' : ''" />
+            <span>{{ locale === 'zh' ? '账号' : 'Accounts' }}</span>
+            <span
+              v-if="props.expiredAccountsCount > 0"
+              class="min-w-[14px] h-[14px] px-1 rounded-full text-[9px] font-mono font-bold bg-rose-500 text-white inline-flex items-center justify-center"
+            >
+              {{ props.expiredAccountsCount > 9 ? '9+' : props.expiredAccountsCount }}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            @click="emit('open-overlay', 'settings')"
+            class="h-7 px-2.5 rounded text-[11px] leading-none inline-flex items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap"
+            :class="
+              props.activeOverlay === 'settings'
+                ? 'bg-blue-500/15 text-blue-300'
+                : 'text-[var(--tg-text)] hover:bg-white/[0.08]'
+            "
+            :title="locale === 'zh' ? '系统设置' : 'Settings'"
+          >
+            <Settings class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" :class="props.activeOverlay === 'settings' ? 'text-blue-400' : ''" />
+            <span>{{ locale === 'zh' ? '设置' : 'Settings' }}</span>
+          </button>
+
+          <div class="w-px h-4 bg-[var(--tg-border)] mx-0.5 shrink-0"></div>
+
+          <button
+            type="button"
+            @click="toggleLogDrawer"
+            class="h-7 px-2.5 rounded text-[11px] leading-none inline-flex items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap"
+            :class="
+              logDrawerOpen
+                ? 'bg-blue-500/15 text-blue-300'
+                : 'text-[var(--tg-text)] hover:bg-white/[0.08]'
+            "
+            :title="locale === 'zh' ? '查看历史日志与预检' : 'History Logs & Check'"
+          >
+            <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="activeLogDotClass"></span>
+            <Terminal class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" :class="logDrawerOpen ? 'text-blue-400' : ''" />
+            <span>{{ locale === 'zh' ? '日志' : 'Logs' }}</span>
+          </button>
+        </div>
       </template>
     </WorkflowCanvasEditor>
 
-    <!-- Mobile Floating Log Drawer (< md) -->
+    <!-- Mobile Bottom-Right Unified Utility Dock (< md · mirrors Desktop: 账号 · 设置 | 日志) -->
+    <div class="md:hidden fixed bottom-3 right-3 z-30 h-9 p-1 rounded-md tg-glass flex items-center gap-0.5 shadow-xl">
+      <button
+        type="button"
+        @click="emit('open-overlay', 'accounts')"
+        class="relative h-7 px-2 rounded text-[11px] leading-none inline-flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
+        :class="props.activeOverlay === 'accounts' ? 'bg-blue-500/15 text-blue-300' : 'text-[var(--tg-text)] hover:bg-white/[0.08]'"
+      >
+        <Users class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" :class="props.activeOverlay === 'accounts' ? 'text-blue-400' : ''" />
+        <span>{{ locale === 'zh' ? '账号' : 'Accounts' }}</span>
+        <span
+          v-if="props.expiredAccountsCount > 0"
+          class="min-w-[14px] h-[14px] px-1 rounded-full text-[9px] font-mono font-bold bg-rose-500 text-white inline-flex items-center justify-center"
+        >
+          {{ props.expiredAccountsCount > 9 ? '9+' : props.expiredAccountsCount }}
+        </span>
+      </button>
+      <button
+        type="button"
+        @click="emit('open-overlay', 'settings')"
+        class="h-7 px-2 rounded text-[11px] leading-none inline-flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
+        :class="props.activeOverlay === 'settings' ? 'bg-blue-500/15 text-blue-300' : 'text-[var(--tg-text)] hover:bg-white/[0.08]'"
+      >
+        <Settings class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" :class="props.activeOverlay === 'settings' ? 'text-blue-400' : ''" />
+        <span>{{ locale === 'zh' ? '设置' : 'Settings' }}</span>
+      </button>
+      <div class="w-px h-4 bg-[var(--tg-border)] mx-0.5 shrink-0"></div>
+      <button
+        type="button"
+        @click="toggleLogDrawer"
+        class="h-7 px-2 rounded text-[11px] leading-none inline-flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
+        :class="logDrawerOpen ? 'bg-blue-500/15 text-blue-300' : 'text-[var(--tg-text)] hover:bg-white/[0.08]'"
+      >
+        <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="activeLogDotClass"></span>
+        <Terminal class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" :class="logDrawerOpen ? 'text-blue-400' : ''" />
+        <span>{{ locale === 'zh' ? '日志' : 'Logs' }}</span>
+      </button>
+    </div>
+
+    <!-- Mobile Floating Log Drawer (< md, sits cleanly above the bottom-right dock) -->
     <div
       v-if="logDrawerOpen"
-      class="md:hidden fixed inset-x-3 bottom-3 z-40 tg-glass rounded-lg overflow-hidden"
+      class="md:hidden fixed inset-x-3 bottom-14 z-40 tg-glass rounded-lg overflow-hidden"
     >
       <div class="px-3 h-9 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-white/[0.02]">
         <div class="flex items-center gap-2 text-xs font-medium text-[var(--tg-text)] min-w-0">

@@ -55,7 +55,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
 </script>
 
 <template>
-  <div class="md:hidden flex-1 overflow-y-auto canvas-grid px-3 py-4 pb-8 flex flex-col items-center">
+  <div class="md:hidden flex-1 overflow-y-auto canvas-grid px-3 py-4 pb-20 flex flex-col items-center">
     <!-- Mobile Trigger Card (Scheme A Dark Glow) -->
     <button
       type="button"

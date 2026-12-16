@@ -1900,16 +1900,18 @@ watch(
     <!-- ==================== SCHEME A: TOP FLOATING GLASS TOOLBAR (SYMMETRIC 36px OUTER / 28px INNER) ==================== -->
     <div class="hidden md:flex absolute top-3.5 left-3.5 right-3.5 z-30 items-center justify-between gap-2.5 pointer-events-none">
       <!-- Top-Left Unified Glass Capsule (h-9 = 36px, p-1 = 4px, all children h-7 = 28px) -->
-      <div class="pointer-events-auto h-9 p-1 flex items-center gap-1 tg-glass rounded-md max-w-[min(46vw,340px)]">
+      <div class="pointer-events-auto h-9 p-1 flex items-center gap-1 tg-glass rounded-md max-w-[min(54vw,430px)]">
         <slot name="switcher">
           <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
         </slot>
+
+        <div class="h-4 w-px bg-[var(--tg-border)] mx-0.5 shrink-0"></div>
 
         <input
           v-model="name"
           @keydown.enter.prevent="($event.target as HTMLInputElement)?.blur()"
           :placeholder="t('workflows.namePlaceholder')"
-          class="w-[160px] lg:w-[210px] xl:w-[240px] h-7 px-2 rounded text-xs font-semibold bg-transparent border border-transparent hover:border-[var(--tg-border)] focus:border-blue-500 focus:bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none transition-colors truncate"
+          class="w-[150px] lg:w-[190px] xl:w-[220px] h-7 px-2 rounded text-xs font-semibold bg-transparent border border-transparent hover:border-[var(--tg-border)] focus:border-blue-500 focus:bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none transition-colors truncate"
         />
       </div>
 
@@ -1982,14 +1984,10 @@ watch(
           <span>{{ saving ? t('workflows.saving') : t('common.save') }}</span>
           <span v-if="isDirty && !saving" class="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-amber-400"></span>
         </button>
-
-        <div class="h-4 w-px bg-[var(--tg-border)] mx-0.5 shrink-0"></div>
-
-        <slot name="workspace-actions"></slot>
       </div>
     </div>
 
-    <!-- Single-Row Mobile Toolbar (< md · No separate top header) -->
+    <!-- Single-Row Mobile Toolbar (< md · Task List + Name + AI / Debug / Save) -->
     <div class="md:hidden flex items-center justify-between gap-1.5 px-2.5 py-2 border-b border-[var(--tg-border)] bg-[var(--tg-surface)] shrink-0 z-30">
       <div class="flex items-center gap-1 min-w-0 flex-1">
         <slot name="switcher"></slot>
@@ -2001,7 +1999,6 @@ watch(
         />
       </div>
       <div class="flex items-center gap-1 shrink-0">
-        <slot name="mobile-log"></slot>
         <button type="button" @click="showAiModal = true" class="h-7 w-7 rounded bg-blue-500/12 text-blue-300 border border-blue-500/25 flex items-center justify-center" :aria-label="locale === 'zh' ? 'AI 生成' : 'AI'">
           <Sparkles class="w-3.5 h-3.5" />
         </button>
@@ -2034,7 +2031,6 @@ watch(
           <span>{{ t('common.save') }}</span>
           <span v-if="isDirty && !saving" class="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-amber-400"></span>
         </button>
-        <slot name="mobile-workspace"></slot>
       </div>
     </div>
 
