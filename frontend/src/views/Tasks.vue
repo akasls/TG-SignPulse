@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   Play,
   SlidersHorizontal,
+  X,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -771,7 +772,15 @@ const loadAll = async (autoSelectFirst = true) => {
   }
 }
 
+const handleTasksKeydown = (e: KeyboardEvent) => {
+  if (e.key === 'Escape') {
+    if (switcherOpen.value) switcherOpen.value = false
+    if (logDrawerOpen.value) logDrawerOpen.value = false
+  }
+}
+
 onMounted(async () => {
+  window.addEventListener('keydown', handleTasksKeydown)
   await loadAll(true)
   if (route.query.action === 'ai') {
     startNewCanvasTask(true, true)
@@ -786,6 +795,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('keydown', handleTasksKeydown)
   stopPolling()
 })
 </script>
@@ -800,8 +810,10 @@ onUnmounted(() => {
       :embedded="true"
       :openAiOnMount="openAiOnNextMount"
       :isRunning="isDebugging"
+      :logDrawerOpen="logDrawerOpen"
       @saved="handleCanvasSaved"
       @dirty-change="canvasDirty = $event"
+      @stop-debug="handleStopDebug"
     >
       <!-- Top-Right Workspace 2 Icon-Only Buttons (Accounts / Settings, dark-only) -->
       <template #workspace-actions>
@@ -809,7 +821,7 @@ onUnmounted(() => {
           <button
             type="button"
             @click="emit('open-overlay', 'accounts')"
-            class="relative inline-flex items-center justify-center w-7 h-7 rounded-lg border transition-colors"
+            class="relative inline-flex items-center justify-center w-7 h-7 rounded border transition-colors"
             :class="
               props.activeOverlay === 'accounts'
                 ? 'bg-blue-500/15 text-blue-300 border-blue-500/35'
@@ -830,7 +842,7 @@ onUnmounted(() => {
           <button
             type="button"
             @click="emit('open-overlay', 'settings')"
-            class="inline-flex items-center justify-center w-7 h-7 rounded-lg border transition-colors"
+            class="inline-flex items-center justify-center w-7 h-7 rounded border transition-colors"
             :class="
               props.activeOverlay === 'settings'
                 ? 'bg-blue-500/15 text-blue-300 border-blue-500/35'
@@ -850,7 +862,7 @@ onUnmounted(() => {
           <button
             type="button"
             @click="emit('open-overlay', 'accounts')"
-            class="relative inline-flex items-center justify-center w-7 h-7 rounded-lg border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
+            class="relative inline-flex items-center justify-center w-7 h-7 rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
             :title="locale === 'zh' ? 'Telegram 账号管理' : 'Telegram Accounts'"
             :aria-label="locale === 'zh' ? 'Telegram 账号管理' : 'Telegram Accounts'"
           >
@@ -865,7 +877,7 @@ onUnmounted(() => {
           <button
             type="button"
             @click="emit('open-overlay', 'settings')"
-            class="inline-flex items-center justify-center w-7 h-7 rounded-lg border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
+            class="inline-flex items-center justify-center w-7 h-7 rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
             :title="locale === 'zh' ? '系统设置' : 'Settings'"
             :aria-label="locale === 'zh' ? '系统设置' : 'Settings'"
           >
@@ -879,7 +891,7 @@ onUnmounted(() => {
           <button
             type="button"
             @click="switcherOpen = !switcherOpen"
-            class="inline-flex items-center gap-1 h-7 px-1.5 rounded-lg hover:bg-[var(--tg-subtle)] dark:hover:bg-white/[0.08] transition-colors"
+            class="inline-flex items-center gap-1 h-7 px-1.5 rounded hover:bg-[var(--tg-subtle)] dark:hover:bg-white/[0.08] transition-colors"
             :title="locale === 'zh' ? '切换或新建工作流' : 'Switch or create workflow'"
           >
             <span class="w-2.5 h-2.5 rounded-full shrink-0" :class="activeStatusDotClass"></span>
@@ -1051,7 +1063,7 @@ onUnmounted(() => {
             v-if="logDrawerOpen"
             class="pointer-events-auto w-[360px] max-w-[90vw] tg-glass rounded-lg overflow-hidden"
           >
-            <div class="px-3 py-2 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-white/[0.02]">
+            <div class="px-3 h-9 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-white/[0.02]">
               <div class="flex items-center gap-2 text-xs font-medium text-[var(--tg-text)] min-w-0">
                 <span class="w-2 h-2 rounded-full shrink-0" :class="activeLogDotClass"></span>
                 <span class="truncate">{{ selectedWorkflow?.name || (locale === 'zh' ? '历史日志' : 'History Logs') }}</span>
@@ -1061,7 +1073,7 @@ onUnmounted(() => {
                   v-if="selectedWorkflow && !isDebugging"
                   type="button"
                   @click="drawerMode === 'check' ? (drawerMode = 'logs') : runWorkflowCheck()"
-                  class="px-2 py-0.5 rounded-md text-[11px] inline-flex items-center gap-1 transition-colors"
+                  class="h-6 px-2 rounded text-[11px] leading-none inline-flex items-center justify-center gap-1 transition-colors"
                   :class="
                     drawerMode === 'check'
                       ? 'bg-blue-500/15 text-blue-300'
@@ -1069,51 +1081,54 @@ onUnmounted(() => {
                   "
                   :title="locale === 'zh' ? '配置预检、失败诊断与模拟演练' : 'Health check, diagnosis & dry-run'"
                 >
-                  <ShieldCheck class="w-3 h-3" />
+                  <ShieldCheck class="w-3 h-3 shrink-0" />
                   <span>{{ drawerMode === 'check' ? (locale === 'zh' ? '看日志' : 'Logs') : (locale === 'zh' ? '预检' : 'Check') }}</span>
                 </button>
                 <button
                   v-if="isDebugging"
                   type="button"
                   @click="handleStopDebug"
-                  class="px-2 py-0.5 rounded-md text-[11px] text-rose-400 hover:bg-rose-500/15 inline-flex items-center gap-1"
+                  class="h-6 px-2 rounded text-[11px] leading-none text-rose-400 hover:bg-rose-500/15 inline-flex items-center justify-center gap-1 transition-colors"
                 >
-                  <Square class="w-2.5 h-2.5 fill-current" />
+                  <Square class="w-2.5 h-2.5 fill-current shrink-0" />
                   <span>{{ locale === 'zh' ? '停止' : 'Stop' }}</span>
                 </button>
                 <button
                   v-else-if="hasFailedAccountsToRetry"
                   type="button"
                   @click="handleRetryFailedAccounts"
-                  class="px-2 py-0.5 rounded-md text-[11px] text-amber-400 hover:bg-amber-500/15 inline-flex items-center gap-1 transition-colors"
+                  class="h-6 px-2 rounded text-[11px] leading-none text-amber-400 hover:bg-amber-500/15 inline-flex items-center justify-center gap-1 transition-colors"
                   :title="locale === 'zh' ? '仅重试上次执行失败的账号' : 'Retry failed accounts only'"
                 >
-                  <RotateCcw class="w-2.5 h-2.5" />
-                  <span>{{ locale === 'zh' ? '重试失败' : 'Retry Failed' }}</span>
+                  <RotateCcw class="w-2.5 h-2.5 shrink-0" />
+                  <span>{{ locale === 'zh' ? '重试失败' : 'Retry' }}</span>
                 </button>
                 <button
                   type="button"
                   @click="refreshLogDrawer"
-                  class="p-1 rounded-md text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
+                  class="h-6 w-6 rounded text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] inline-flex items-center justify-center transition-colors"
                   :title="locale === 'zh' ? '刷新日志' : 'Refresh'"
+                  :aria-label="locale === 'zh' ? '刷新日志' : 'Refresh'"
                 >
-                  <RefreshCw class="w-3 h-3" :class="loadingRecentLogs ? 'animate-spin' : ''" />
+                  <RefreshCw class="w-3 h-3 shrink-0" :class="loadingRecentLogs ? 'animate-spin' : ''" />
                 </button>
                 <button
                   type="button"
                   @click="openFullLogsModal"
-                  class="px-2 py-0.5 rounded-md text-[11px] text-[var(--tg-muted)] hover:text-blue-400 hover:bg-[var(--tg-subtle)] inline-flex items-center gap-1 transition-colors"
+                  class="h-6 px-2 rounded text-[11px] leading-none text-[var(--tg-muted)] hover:text-blue-400 hover:bg-[var(--tg-subtle)] inline-flex items-center justify-center gap-1 transition-colors"
                   :title="locale === 'zh' ? '查看全部历史日志' : 'View all history logs'"
                 >
-                  <Maximize2 class="w-3 h-3" />
+                  <Maximize2 class="w-3 h-3 shrink-0" />
                   <span>{{ locale === 'zh' ? '全部' : 'All' }}</span>
                 </button>
                 <button
                   type="button"
                   @click="logDrawerOpen = false"
-                  class="text-[var(--tg-muted)] hover:text-[var(--tg-text)] text-xs px-1.5 py-0.5 rounded hover:bg-[var(--tg-subtle)]"
+                  class="h-6 w-6 rounded text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] inline-flex items-center justify-center transition-colors"
+                  :title="locale === 'zh' ? '收起 (Esc)' : 'Close (Esc)'"
+                  :aria-label="locale === 'zh' ? '收起日志' : 'Close logs'"
                 >
-                  {{ locale === 'zh' ? '收起' : 'Hide' }}
+                  <X class="w-3.5 h-3.5 shrink-0" />
                 </button>
               </div>
             </div>
@@ -1265,30 +1280,97 @@ onUnmounted(() => {
       v-if="logDrawerOpen"
       class="md:hidden fixed inset-x-3 bottom-3 z-40 tg-glass rounded-lg overflow-hidden"
     >
-      <div class="px-3 py-2 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-white/[0.02]">
+      <div class="px-3 h-9 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-white/[0.02]">
         <div class="flex items-center gap-2 text-xs font-medium text-[var(--tg-text)] min-w-0">
           <span class="w-2 h-2 rounded-full shrink-0" :class="activeLogDotClass"></span>
           <span class="truncate">{{ selectedWorkflow?.name || (locale === 'zh' ? '历史日志' : 'History Logs') }}</span>
         </div>
         <div class="flex items-center gap-1 shrink-0">
           <button
+            v-if="selectedWorkflow && !isDebugging"
+            type="button"
+            @click="drawerMode === 'check' ? (drawerMode = 'logs') : runWorkflowCheck()"
+            class="h-6 px-2 rounded text-[11px] leading-none inline-flex items-center justify-center gap-1 transition-colors"
+            :class="drawerMode === 'check' ? 'bg-blue-500/15 text-blue-300' : 'text-[var(--tg-muted)] hover:text-blue-400'"
+          >
+            <ShieldCheck class="w-3 h-3 shrink-0" />
+            <span>{{ drawerMode === 'check' ? (locale === 'zh' ? '日志' : 'Logs') : (locale === 'zh' ? '预检' : 'Check') }}</span>
+          </button>
+          <button
+            v-if="isDebugging"
+            type="button"
+            @click="handleStopDebug"
+            class="h-6 px-2 rounded text-[11px] leading-none text-rose-400 hover:bg-rose-500/15 inline-flex items-center justify-center gap-1"
+          >
+            <Square class="w-2.5 h-2.5 fill-current shrink-0" />
+            <span>{{ locale === 'zh' ? '停止' : 'Stop' }}</span>
+          </button>
+          <button
+            v-else-if="hasFailedAccountsToRetry"
+            type="button"
+            @click="handleRetryFailedAccounts"
+            class="h-6 px-2 rounded text-[11px] leading-none text-amber-400 hover:bg-amber-500/15 inline-flex items-center justify-center gap-1"
+          >
+            <RotateCcw class="w-2.5 h-2.5 shrink-0" />
+            <span>{{ locale === 'zh' ? '重试' : 'Retry' }}</span>
+          </button>
+          <button
+            type="button"
+            @click="refreshLogDrawer"
+            class="h-6 w-6 rounded text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] inline-flex items-center justify-center"
+            :aria-label="locale === 'zh' ? '刷新日志' : 'Refresh'"
+          >
+            <RefreshCw class="w-3 h-3 shrink-0" :class="loadingRecentLogs ? 'animate-spin' : ''" />
+          </button>
+          <button
             type="button"
             @click="openFullLogsModal"
-            class="text-[11px] text-blue-400 px-1.5 py-0.5 rounded hover:bg-[var(--tg-subtle)]"
+            class="h-6 px-2 rounded text-[11px] leading-none text-blue-400 hover:bg-[var(--tg-subtle)] inline-flex items-center justify-center"
           >
             {{ locale === 'zh' ? '全部' : 'All' }}
           </button>
           <button
             type="button"
             @click="logDrawerOpen = false"
-            class="text-xs text-[var(--tg-muted)] px-1.5 py-0.5 rounded hover:bg-[var(--tg-subtle)]"
+            class="h-6 w-6 rounded text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] inline-flex items-center justify-center"
+            :aria-label="locale === 'zh' ? '收起日志' : 'Close logs'"
           >
-            {{ locale === 'zh' ? '收起' : 'Hide' }}
+            <X class="w-3.5 h-3.5 shrink-0" />
           </button>
         </div>
       </div>
       <div class="p-2.5 h-44 overflow-y-auto text-[11px] text-[var(--tg-muted)]">
-        <div v-if="liveLogs.length > 0" class="font-mono space-y-1">
+        <div v-if="drawerMode === 'check'" class="space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[10px] font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '静态预检与失败诊断' : 'Health & Diagnosis' }}</span>
+            <button
+              type="button"
+              :disabled="runningDryRun"
+              @click="handleDryRun"
+              class="inline-flex items-center gap-1 h-6 px-2 rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[10px] text-[var(--tg-text)] disabled:opacity-50"
+            >
+              <Play class="w-2.5 h-2.5" />
+              <span>{{ runningDryRun ? (locale === 'zh' ? '演练中...' : 'Running...') : (locale === 'zh' ? '模拟演练' : 'Dry Run') }}</span>
+            </button>
+          </div>
+          <div v-if="checkingHealth" class="py-6 text-center">{{ locale === 'zh' ? '正在预检...' : 'Checking...' }}</div>
+          <template v-else>
+            <div v-for="(chk, cIdx) in healthReport?.checks || []" :key="`mchk_${cIdx}`" class="px-2 py-1 rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)]/70">
+              <div class="flex items-center gap-1.5">
+                <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="chk.level === 'error' ? 'bg-rose-400' : chk.level === 'warning' ? 'bg-amber-400' : 'bg-emerald-400'"></span>
+                <span class="font-medium text-[var(--tg-text)]">{{ chk.title }}</span>
+              </div>
+              <div v-if="chk.detail" class="mt-0.5 pl-3 text-[10px]">{{ chk.detail }}</div>
+            </div>
+            <div v-if="dryRunResult" class="space-y-1 pt-1 border-t border-[var(--tg-border)]">
+              <div v-for="st in dryRunResult.steps" :key="`mdr_${st.index}`" class="px-2 py-1 rounded bg-[var(--tg-subtle)]/70 font-mono text-[10px] flex items-center justify-between gap-2">
+                <span class="truncate text-[var(--tg-text)]">#{{ st.index }} {{ st.summary || st.type }}</span>
+                <span :class="st.status === 'error' ? 'text-rose-400' : st.status === 'stopped' ? 'text-amber-400' : 'text-emerald-400'">{{ st.status }}</span>
+              </div>
+            </div>
+          </template>
+        </div>
+        <div v-else-if="liveLogs.length > 0" class="font-mono space-y-1">
           <div v-for="(line, idx) in liveLogs" :key="`m_${idx}`" class="leading-relaxed break-all">{{ line }}</div>
         </div>
         <div v-else-if="recentHistoryLogs.length > 0" class="space-y-1">

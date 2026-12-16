@@ -5,6 +5,7 @@ import {
   Clock,
   Plus,
   Play,
+  Square,
   Save,
   LayoutGrid,
   ZoomIn,
@@ -60,12 +61,14 @@ const props = defineProps<{
   embedded?: boolean
   openAiOnMount?: boolean
   isRunning?: boolean
+  logDrawerOpen?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'back'): void
   (e: 'saved', wf: WorkflowItem, runAfter: boolean, testAccounts?: string[]): void
   (e: 'dirty-change', dirty: boolean): void
+  (e: 'stop-debug'): void
 }>()
 
 // Desktop node geometry (compact Scheme A dark glow cards)
@@ -1768,6 +1771,28 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
     return
   }
 
+  // Auto-open trigger panel if scheduled/manual workflow needs a target bot/chat
+  const hasIndependentTargetStep = ordered.some(
+    (s) =>
+      s.enabled !== false &&
+      (s.type === 'switch_target' ||
+        s.type === 'join_chat' ||
+        s.type === 'http_request' ||
+        Boolean(String(s.target || '').trim()))
+  )
+  if (
+    triggerMode.value !== 'monitor' &&
+    targetBots.value.length === 0 &&
+    !hasIndependentTargetStep
+  ) {
+    selectedNodeId.value = 'trigger'
+    errorMsg.value =
+      locale.value === 'zh'
+        ? '请先在右侧「开始设置」填写目标机器人或群组'
+        : 'Please add a target bot or chat in Trigger settings'
+    return
+  }
+
   // Pre-save health check: highlight and focus first incomplete enabled node
   for (let i = 0; i < ordered.length; i++) {
     const stepNode = ordered[i]
@@ -1858,6 +1883,16 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
     saving.value = false
   }
 }
+
+// Prevent overlap between the right inspector and bottom-right log drawer on compact viewports
+watch(
+  () => props.logDrawerOpen,
+  (opened) => {
+    if (opened && typeof window !== 'undefined' && window.innerHeight < 920 && selectedNodeId.value) {
+      selectedNodeId.value = null
+    }
+  }
+)
 </script>
 
 <template>
@@ -1865,37 +1900,17 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
     <!-- ==================== SCHEME A: TOP FLOATING GLASS TOOLBAR (SYMMETRIC 36px OUTER / 28px INNER) ==================== -->
     <div class="hidden md:flex absolute top-3.5 left-3.5 right-3.5 z-30 items-center justify-between gap-2.5 pointer-events-none">
       <!-- Top-Left Unified Glass Capsule (h-9 = 36px, p-1 = 4px, all children h-7 = 28px) -->
-      <div class="pointer-events-auto h-9 p-1 flex items-center gap-1 tg-glass rounded-md max-w-[min(56vw,580px)]">
+      <div class="pointer-events-auto h-9 p-1 flex items-center gap-1 tg-glass rounded-md max-w-[min(46vw,340px)]">
         <slot name="switcher">
           <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
         </slot>
 
         <input
           v-model="name"
+          @keydown.enter.prevent="($event.target as HTMLInputElement)?.blur()"
           :placeholder="t('workflows.namePlaceholder')"
-          class="w-[120px] lg:w-[152px] xl:w-[180px] h-7 px-2 rounded-lg text-xs font-semibold bg-transparent border border-transparent hover:border-[var(--tg-border)] focus:border-blue-500 focus:bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none transition-colors truncate"
+          class="w-[160px] lg:w-[210px] xl:w-[240px] h-7 px-2 rounded text-xs font-semibold bg-transparent border border-transparent hover:border-[var(--tg-border)] focus:border-blue-500 focus:bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none transition-colors truncate"
         />
-
-        <div class="h-4 w-px bg-[var(--tg-border)] mx-0.5 shrink-0"></div>
-
-        <button
-          type="button"
-          @click="selectedNodeId = 'trigger'"
-          class="inline-flex items-center gap-1 h-7 text-[11px] px-2 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 border border-emerald-500/20 font-mono shrink-0 hover:border-emerald-400/50 transition-colors"
-          :title="locale === 'zh' ? '点击配置执行账号与目标' : 'Configure accounts & targets'"
-        >
-          <span class="truncate max-w-[88px]">{{ triggerAccountSummary }}</span>
-        </button>
-
-        <button
-          type="button"
-          @click="selectedNodeId = 'trigger'"
-          class="hidden xl:inline-flex items-center gap-1 h-7 text-[11px] px-2 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-300 border border-blue-500/20 shrink-0 hover:border-blue-400/50 transition-colors"
-          :title="locale === 'zh' ? '点击配置触发时间' : 'Configure trigger schedule'"
-        >
-          <component :is="triggerIcon" class="w-3 h-3 shrink-0" />
-          <span class="truncate max-w-[110px]">{{ triggerScheduleLabel }}</span>
-        </button>
       </div>
 
       <!-- Top-Right Unified Glass Capsule (exact mirror: h-9 = 36px, p-1 = 4px, all children h-7 = 28px) -->
@@ -1905,7 +1920,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             type="button"
             @click="handleUndo"
             :disabled="undoStack.length === 0"
-            class="inline-flex items-center justify-center w-7 h-7 rounded-lg text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-30"
+            class="inline-flex items-center justify-center w-7 h-7 rounded text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-30"
             :title="locale === 'zh' ? '撤销 (Ctrl+Z)' : 'Undo (Ctrl+Z)'"
             :aria-label="locale === 'zh' ? '撤销' : 'Undo'"
           >
@@ -1915,7 +1930,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             type="button"
             @click="handleRedo"
             :disabled="redoStack.length === 0"
-            class="inline-flex items-center justify-center w-7 h-7 rounded-lg text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-30"
+            class="inline-flex items-center justify-center w-7 h-7 rounded text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-30"
             :title="locale === 'zh' ? '重做 (Ctrl+Y)' : 'Redo (Ctrl+Y)'"
             :aria-label="locale === 'zh' ? '重做' : 'Redo'"
           >
@@ -1926,7 +1941,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         <button
           type="button"
           @click="showAiModal = true"
-          class="inline-flex items-center gap-1 h-7 px-2 lg:px-2.5 rounded-lg text-[11px] font-medium bg-blue-500/12 text-blue-600 dark:text-blue-300 border border-blue-500/25 hover:bg-blue-500/20 hover:border-blue-400/50 transition-colors"
+          class="inline-flex items-center gap-1 h-7 px-2 lg:px-2.5 rounded text-[11px] font-medium bg-blue-500/12 text-blue-600 dark:text-blue-300 border border-blue-500/25 hover:bg-blue-500/20 hover:border-blue-400/50 transition-colors"
           :title="locale === 'zh' ? 'AI 一句话建任务' : 'AI Flow Generator'"
         >
           <Sparkles class="w-3 h-3" />
@@ -1934,10 +1949,21 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         </button>
 
         <button
+          v-if="props.isRunning"
+          type="button"
+          @click="emit('stop-debug')"
+          class="inline-flex items-center gap-1 h-7 px-2.5 rounded text-[11px] font-medium bg-rose-500/15 text-rose-300 border border-rose-500/35 hover:bg-rose-500/25 transition-colors"
+          :title="locale === 'zh' ? '停止当前调试运行' : 'Stop debug run'"
+        >
+          <Square class="w-2.5 h-2.5 fill-current" />
+          <span>{{ locale === 'zh' ? '停止' : 'Stop' }}</span>
+        </button>
+        <button
+          v-else
           type="button"
           @click="submit(true)"
           :disabled="saving"
-          class="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-medium tg-accent-btn !shadow-none disabled:opacity-50"
+          class="inline-flex items-center gap-1 h-7 px-2.5 rounded text-[11px] font-medium tg-accent-btn !shadow-none disabled:opacity-50"
           :title="locale === 'zh' ? '保存并试运行调试' : 'Save & debug run'"
         >
           <Play class="w-3 h-3 fill-current" />
@@ -1948,13 +1974,13 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           type="button"
           @click="submit(false)"
           :disabled="saving"
-          class="relative inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-medium bg-[var(--tg-subtle)] dark:bg-white/[0.06] hover:bg-slate-200/80 dark:hover:bg-white/[0.12] text-[var(--tg-text)] border transition-colors disabled:opacity-50"
+          class="relative inline-flex items-center gap-1 h-7 px-2.5 rounded text-[11px] font-medium bg-[var(--tg-subtle)] dark:bg-white/[0.06] hover:bg-slate-200/80 dark:hover:bg-white/[0.12] text-[var(--tg-text)] border transition-colors disabled:opacity-50"
           :class="isDirty ? 'border-amber-400/60 dark:border-amber-400/50' : 'border-[var(--tg-border)]'"
           :title="isDirty ? (locale === 'zh' ? '有未保存的更改 (Ctrl+S)' : 'Unsaved changes (Ctrl+S)') : (locale === 'zh' ? '保存 (Ctrl+S)' : 'Save (Ctrl+S)')"
         >
           <Save class="w-3 h-3" />
           <span>{{ saving ? t('workflows.saving') : t('common.save') }}</span>
-          <span v-if="isDirty && !saving" class="w-1.5 h-1.5 rounded-full bg-amber-400 "></span>
+          <span v-if="isDirty && !saving" class="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-amber-400"></span>
         </button>
 
         <div class="h-4 w-px bg-[var(--tg-border)] mx-0.5 shrink-0"></div>
@@ -1969,16 +1995,32 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         <slot name="switcher"></slot>
         <input
           v-model="name"
+          @keydown.enter.prevent="($event.target as HTMLInputElement)?.blur()"
           :placeholder="t('workflows.namePlaceholder')"
-          class="min-w-0 flex-1 h-7 px-1.5 rounded-lg text-xs font-semibold bg-transparent border border-transparent focus:border-blue-500 text-[var(--tg-text)] outline-none"
+          class="min-w-0 flex-1 h-7 px-1.5 rounded text-xs font-semibold bg-transparent border border-transparent focus:border-blue-500 text-[var(--tg-text)] outline-none"
         />
       </div>
       <div class="flex items-center gap-1 shrink-0">
         <slot name="mobile-log"></slot>
-        <button type="button" @click="showAiModal = true" class="h-7 w-7 rounded-lg bg-blue-500/12 text-blue-300 border border-blue-500/25 flex items-center justify-center" :aria-label="locale === 'zh' ? 'AI 生成' : 'AI'">
+        <button type="button" @click="showAiModal = true" class="h-7 w-7 rounded bg-blue-500/12 text-blue-300 border border-blue-500/25 flex items-center justify-center" :aria-label="locale === 'zh' ? 'AI 生成' : 'AI'">
           <Sparkles class="w-3.5 h-3.5" />
         </button>
-        <button type="button" @click="submit(true)" :disabled="saving" class="h-7 px-2 rounded-lg text-[11px] font-medium tg-accent-btn !shadow-none inline-flex items-center gap-1">
+        <button
+          v-if="props.isRunning"
+          type="button"
+          @click="emit('stop-debug')"
+          class="h-7 px-2 rounded text-[11px] font-medium bg-rose-500/15 text-rose-300 border border-rose-500/35 inline-flex items-center gap-1"
+        >
+          <Square class="w-2.5 h-2.5 fill-current" />
+          <span>{{ locale === 'zh' ? '停止' : 'Stop' }}</span>
+        </button>
+        <button
+          v-else
+          type="button"
+          @click="submit(true)"
+          :disabled="saving"
+          class="h-7 px-2 rounded text-[11px] font-medium tg-accent-btn !shadow-none inline-flex items-center gap-1"
+        >
           <Play class="w-3 h-3 fill-current" />
           <span>{{ locale === 'zh' ? '调试' : 'Debug' }}</span>
         </button>
@@ -1986,11 +2028,11 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
           type="button"
           @click="submit(false)"
           :disabled="saving"
-          class="relative h-7 px-2 rounded-lg text-[11px] font-medium border bg-[var(--tg-subtle)] text-[var(--tg-text)] inline-flex items-center gap-1"
+          class="relative h-7 px-2 rounded text-[11px] font-medium border bg-[var(--tg-subtle)] text-[var(--tg-text)] inline-flex items-center gap-1"
           :class="isDirty ? 'border-amber-400/60' : 'border-[var(--tg-border)]'"
         >
           <span>{{ t('common.save') }}</span>
-          <span v-if="isDirty && !saving" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+          <span v-if="isDirty && !saving" class="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-amber-400"></span>
         </button>
         <slot name="mobile-workspace"></slot>
       </div>
@@ -2423,19 +2465,24 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             <button
               type="button"
               @click="zoom = Math.max(0.5, Number((zoom - 0.1).toFixed(2)))"
-              class="w-7 h-7 rounded-md hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
+              class="w-7 h-7 rounded hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] transition-colors"
               :aria-label="locale === 'zh' ? '缩小画布' : 'Zoom out'"
               :title="locale === 'zh' ? '缩小画布' : 'Zoom out'"
             >
               <ZoomOut class="w-3.5 h-3.5" />
             </button>
-            <span class="hidden lg:inline-block px-1 font-mono text-[11px] text-[var(--tg-muted)] w-10 text-center">
+            <button
+              type="button"
+              @click="fitView"
+              class="h-7 px-1.5 rounded hover:bg-[var(--tg-subtle)] font-mono text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] min-w-[42px] inline-flex items-center justify-center transition-colors"
+              :title="locale === 'zh' ? '点击重置缩放与居中' : 'Click to reset zoom & fit view'"
+            >
               {{ Math.round(zoom * 100) }}%
-            </span>
+            </button>
             <button
               type="button"
               @click="zoom = Math.min(1.5, Number((zoom + 0.1).toFixed(2)))"
-              class="w-7 h-7 rounded-md hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
+              class="w-7 h-7 rounded hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] transition-colors"
               :aria-label="locale === 'zh' ? '放大画布' : 'Zoom in'"
               :title="locale === 'zh' ? '放大画布' : 'Zoom in'"
             >
@@ -2444,16 +2491,8 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
             <div class="w-px h-4 bg-[var(--tg-border)] mx-0.5"></div>
             <button
               type="button"
-              @click="fitView"
-              class="px-2 h-7 rounded-md hover:bg-[var(--tg-subtle)] text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] whitespace-nowrap"
-              :title="locale === 'zh' ? '重置视图' : 'Reset view'"
-            >
-              {{ locale === 'zh' ? '重置' : 'Reset' }}
-            </button>
-            <button
-              type="button"
               @click="autoLayout"
-              class="px-2 h-7 rounded-md hover:bg-[var(--tg-subtle)] text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] inline-flex items-center gap-1 whitespace-nowrap"
+              class="px-2 h-7 rounded hover:bg-[var(--tg-subtle)] text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] inline-flex items-center gap-1 whitespace-nowrap transition-colors"
               :title="t('workflows.canvas.autoLayout')"
             >
               <LayoutGrid class="w-3 h-3" />
