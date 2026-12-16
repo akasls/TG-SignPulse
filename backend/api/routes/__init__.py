@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from backend.api.routes import (
     accounts,
+    agent,
     auth,
     config,
     logs,
@@ -22,3 +23,4 @@ router.include_router(workflows.router, prefix="/workflows", tags=["workflows"])
 router.include_router(web_chat.router, prefix="/web-chat", tags=["web-chat"])
 router.include_router(logs.router, prefix="/logs", tags=["logs"])
 router.include_router(config.router, prefix="/config", tags=["config"])
+router.include_router(agent.router, prefix="/agent", tags=["agent"])

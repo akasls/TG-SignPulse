@@ -230,7 +230,8 @@ class _SecurityHeadersMiddleware:
             await self.app(scope, receive, send)
             return
 
-        is_api = (scope.get("path") or "").startswith("/api/")
+        path_str = scope.get("path") or ""
+        is_api = path_str.startswith("/api/") or path_str == "/mcp"
         incoming_req_id = ""
         content_length: int | None = None
         forwarded_proto = ""
@@ -322,6 +323,11 @@ app.add_middleware(_SecurityHeadersMiddleware)
 
 # API 路由必须在静态文件挂载之前注册，并使用 /api 前缀
 app.include_router(api_router, prefix="/api")
+
+# Native MCP Streamable HTTP 端点 (/mcp)，供 Claude / Cursor / Windsurf / Antigravity 等 AI 客户端直连
+from backend.api.routes.agent import mcp_router as _mcp_router  # noqa: E402
+
+app.include_router(_mcp_router, tags=["mcp"])
 
 
 @app.get("/health")

@@ -1895,3 +1895,45 @@ export const rotateWorkflowWebhookSecret = (token: string, workflowId: string) =
     { method: "POST" },
     token
   );
+
+// ============ AI 智能体 API / MCP 密钥管理 ============
+
+export type AgentTokenScope = "read" | "control" | "write";
+
+export interface AgentTokenInfo {
+  id: string;
+  name: string;
+  prefix: string;
+  scope: AgentTokenScope | string;
+  created_at: string;
+  last_used_at?: string | null;
+  expires_at?: string | null;
+  expired: boolean;
+}
+
+export interface CreateAgentTokenResponse extends AgentTokenInfo {
+  token: string;
+}
+
+export const listAgentTokens = (token: string) =>
+  request<AgentTokenInfo[]>("/agent/tokens", {}, token);
+
+export const createAgentToken = (
+  token: string,
+  payload: { name: string; scope: AgentTokenScope; expires_days: number }
+) =>
+  request<CreateAgentTokenResponse>(
+    "/agent/tokens",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+
+export const revokeAgentToken = (token: string, tokenId: string) =>
+  request<{ ok: boolean; id: string }>(
+    `/agent/tokens/${encodeURIComponent(tokenId)}`,
+    { method: "DELETE" },
+    token
+  );

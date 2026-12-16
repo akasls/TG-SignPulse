@@ -10,6 +10,8 @@ _REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     # Bearer JWT or opaque tokens
     (re.compile(r"(Bearer\s+)[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+", re.IGNORECASE), r"\1[REDACTED_JWT]"),
     (re.compile(r"(Bearer\s+)[A-Za-z0-9\-_.=]{20,}", re.IGNORECASE), r"\1[REDACTED_TOKEN]"),
+    # TG-SignPulse Agent / MCP API keys
+    (re.compile(r"\btgsp_[A-Za-z0-9\-_]{16,}\b"), "tgsp_[REDACTED_AGENT_KEY]"),
     # Fernet encrypted secrets at rest
     (re.compile(r"enc:v1:[A-Za-z0-9\-_=]{16,}"), "enc:v1:[REDACTED]"),
     # Telegram Bot API tokens (e.g. 123456789:AAH...)

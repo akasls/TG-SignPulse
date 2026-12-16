@@ -1,0 +1,573 @@
+"""Native zero-dependency Model Context Protocol (MCP) JSON-RPC 2.0 server.
+
+Implements MCP Streamable HTTP specification (2025-03-26 / 2024-11-05):
+- `initialize`, `notifications/initialized`, `ping`
+- `tools/list`, `tools/call` (strictly filtered & enforced by API token scope)
+- `resources/list`, `resources/read` (live system overview, workflows, accounts, logs)
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+from typing import Any, Dict, List, Optional, Tuple
+
+from backend.services.agent_ops import (
+    op_create_workflow,
+    op_delete_workflow,
+    op_diagnose_workflow,
+    op_get_overview,
+    op_get_points_ledger,
+    op_get_recent_logs,
+    op_get_workflow,
+    op_get_workflow_history,
+    op_get_workflow_run_status,
+    op_list_accounts,
+    op_list_workflows,
+    op_retry_failed_accounts,
+    op_run_workflow,
+    op_stop_workflow,
+    op_toggle_workflow,
+    op_update_workflow,
+)
+from backend.services.api_tokens import scope_allows
+from tg_signer import __version__ as APP_VERSION
+
+SUPPORTED_PROTOCOL_VERSIONS = ("2025-03-26", "2024-11-05")
+DEFAULT_PROTOCOL_VERSION = "2025-03-26"
+
+MCP_TOOLS: List[Dict[str, Any]] = [
+    # ---- READ SCOPE ----
+    {
+        "name": "get_system_overview",
+        "scope": "read",
+        "description": "获取 TG-SignPulse 系统运行状态概览（内存、磁盘、定时排程、运行中任务、异常任务与失效账号）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_workflows",
+        "scope": "read",
+        "description": "列出所有自动化工作流及其启用状态、触发方式、目标机器人、下次预计执行时间和最近运行结果。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "按任务名称、ID 或目标关键词模糊搜索（可选）"},
+                "enabled": {"type": "boolean", "description": "仅筛选启用(true)或暂停(false)的任务（可选）"},
+                "trigger_mode": {
+                    "type": "string",
+                    "enum": ["range", "daily", "interval", "monitor", "manual"],
+                    "description": "按触发方式筛选（可选）",
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_workflow",
+        "scope": "read",
+        "description": "查询指定工作流的完整步骤编排、触发配置与当前实时运行状态（支持传工作流 ID 或名称）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workflow": {"type": "string", "description": "工作流 ID 或名称（支持模糊匹配唯一名称）"},
+            },
+            "required": ["workflow"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_workflow_run_status",
+        "scope": "read",
+        "description": "查询指定工作流的当前执行状态、成功/失败账号数及最新实时日志。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workflow": {"type": "string", "description": "工作流 ID 或名称"},
+            },
+            "required": ["workflow"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_workflow_history",
+        "scope": "read",
+        "description": "获取指定工作流最近 N 次历史运行记录与各账号执行详情。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workflow": {"type": "string", "description": "工作流 ID 或名称"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 10},
+            },
+            "required": ["workflow"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_accounts",
+        "scope": "read",
+        "description": "列出已登录的 Telegram 账号安全状态摘要（名称、备注、分组标签、在线状态、绑定任务数；绝不返回 Session 凭据）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_recent_logs",
+        "scope": "read",
+        "description": "查询全局最近的任务执行日志，可按账号名、成功/失败状态或日期过滤。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 30},
+                "account_name": {"type": "string", "description": "按 Telegram 账号名筛选（可选）"},
+                "success": {"type": "boolean", "description": "仅看成功(true)或失败(false)记录（可选）"},
+                "date": {"type": "string", "description": "按日期筛选，格式 YYYY-MM-DD（可选）"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_points_ledger",
+        "scope": "read",
+        "description": "查询签到积分/余额提取账本、连签天数及较上次变化。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "account_name": {"type": "string", "description": "按账号名筛选（可选）"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50},
+            },
+            "additionalProperties": False,
+        },
+    },
+    # ---- CONTROL SCOPE ----
+    {
+        "name": "run_workflow",
+        "scope": "control",
+        "description": "立即启动运行指定工作流，可选指定部分账号列表进行调试运行。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workflow": {"type": "string", "description": "工作流 ID 或名称"},
+                "account_names": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "可选：仅对指定账号列表执行",
+                },
+            },
+            "required": ["workflow"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "stop_workflow",
+        "scope": "control",
+        "description": "立即请求停止正在运行中的工作流。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workflow": {"type": "string", "description": "工作流 ID 或名称"},
+            },
+            "required": ["workflow"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "retry_failed_accounts",
+        "scope": "control",
+        "description": "仅重试指定工作流上次执行中失败的账号。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workflow": {"type": "string", "description": "工作流 ID 或名称"},
+            },
+            "required": ["workflow"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "toggle_workflow",
+        "scope": "control",
+        "description": "启用或暂停指定工作流，并立即同步后台定时排程与监控状态。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workflow": {"type": "string", "description": "工作流 ID 或名称"},
+                "enabled": {"type": "boolean", "description": "true=启用，false=暂停"},
+            },
+            "required": ["workflow", "enabled"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "diagnose_workflow",
+        "scope": "control",
+        "description": "对指定工作流执行静态健康预检、历史失败原因诊断，以及可选的无副作用模拟演练（dry-run）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workflow": {"type": "string", "description": "工作流 ID 或名称"},
+                "include_dry_run": {"type": "boolean", "default": False, "description": "是否同时运行模拟演练（不发送真实消息）"},
+                "sample_reply": {"type": "string", "default": "", "description": "模拟演练时机器人返回的示例文本（可选）"},
+            },
+            "required": ["workflow"],
+            "additionalProperties": False,
+        },
+    },
+    # ---- WRITE SCOPE ----
+    {
+        "name": "create_workflow",
+        "scope": "write",
+        "description": "创建一条新的自动化工作流并同步定时调度（需要 write 权限密钥）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "任务名称"},
+                "description": {"type": "string"},
+                "target_bot": {"type": "string", "description": "目标机器人/群组 @username 或链接"},
+                "target_bots": {"type": "array", "items": {"type": "string"}},
+                "account_names": {"type": "array", "items": {"type": "string"}, "description": "账号列表或 ['*']"},
+                "trigger_mode": {"type": "string", "enum": ["range", "daily", "interval", "monitor", "manual"], "default": "range"},
+                "schedule_time": {"type": "string", "default": "08:00"},
+                "range_start": {"type": "string", "default": "08:00"},
+                "range_end": {"type": "string", "default": "09:30"},
+                "interval_minutes": {"type": "integer", "minimum": 5, "maximum": 1440},
+                "enabled": {"type": "boolean", "default": True},
+                "steps": {"type": "array", "items": {"type": "object"}, "description": "工作流动作步骤数组"},
+            },
+            "required": ["name", "steps"],
+        },
+    },
+    {
+        "name": "update_workflow",
+        "scope": "write",
+        "description": "修改指定工作流的配置字段（如名称、定时、目标、步骤或启用状态，需要 write 权限密钥）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workflow": {"type": "string", "description": "要修改的工作流 ID 或名称"},
+                "updates": {"type": "object", "description": "要更新的字段字典"},
+            },
+            "required": ["workflow", "updates"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "delete_workflow",
+        "scope": "write",
+        "description": "永久删除指定工作流并同步移除定时任务（需要 write 权限密钥）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workflow": {"type": "string", "description": "要删除的工作流 ID 或名称"},
+            },
+            "required": ["workflow"],
+            "additionalProperties": False,
+        },
+    },
+]
+
+_TOOL_MAP: Dict[str, Dict[str, Any]] = {t["name"]: t for t in MCP_TOOLS}
+
+MCP_RESOURCES: List[Dict[str, Any]] = [
+    {
+        "uri": "tg-signpulse://overview",
+        "name": "System Runtime Overview",
+        "description": "实时系统状态、内存与磁盘、异常任务和失效账号汇总。",
+        "mimeType": "application/json",
+    },
+    {
+        "uri": "tg-signpulse://workflows",
+        "name": "All Workflows",
+        "description": "全部自动化工作流列表与最近执行摘要。",
+        "mimeType": "application/json",
+    },
+    {
+        "uri": "tg-signpulse://accounts",
+        "name": "Telegram Accounts Health",
+        "description": "已登录 Telegram 账号的健康状态列表（不含敏感凭据）。",
+        "mimeType": "application/json",
+    },
+    {
+        "uri": "tg-signpulse://logs/recent",
+        "name": "Recent Execution Logs",
+        "description": "最近 30 条自动化签到与任务执行日志。",
+        "mimeType": "application/json",
+    },
+]
+
+
+def _jsonrpc_result(req_id: Any, result: Any) -> Dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+
+def _jsonrpc_error(req_id: Any, code: int, message: str, data: Any = None) -> Dict[str, Any]:
+    err: Dict[str, Any] = {"code": code, "message": message}
+    if data is not None:
+        err["data"] = data
+    return {"jsonrpc": "2.0", "id": req_id, "error": err}
+
+
+def _tool_text_result(payload: Any, *, is_error: bool = False) -> Dict[str, Any]:
+    text = (
+        payload
+        if isinstance(payload, str)
+        else json.dumps(payload, ensure_ascii=False, indent=2)
+    )
+    res: Dict[str, Any] = {"content": [{"type": "text", "text": text}]}
+    if is_error:
+        res["isError"] = True
+    return res
+
+
+async def _execute_tool(name: str, arguments: Dict[str, Any], granted_scope: str) -> Dict[str, Any]:
+    meta = _TOOL_MAP.get(name)
+    if not meta:
+        return _tool_text_result({"error": f"Unknown tool: {name}"}, is_error=True)
+
+    required_scope = str(meta.get("scope") or "read")
+    if not scope_allows(granted_scope, required_scope):
+        return _tool_text_result(
+            {
+                "error": "INSUFFICIENT_SCOPE",
+                "message": f"工具 `{name}` 需要 `{required_scope}` 权限，当前 API 密钥权限为 `{granted_scope}`",
+            },
+            is_error=True,
+        )
+
+    args = arguments if isinstance(arguments, dict) else {}
+    try:
+        if name == "get_system_overview":
+            return _tool_text_result(op_get_overview())
+        if name == "list_workflows":
+            return _tool_text_result(
+                op_list_workflows(
+                    query=str(args.get("query") or ""),
+                    enabled=args.get("enabled") if isinstance(args.get("enabled"), bool) else None,
+                    trigger_mode=args.get("trigger_mode"),
+                )
+            )
+        if name == "get_workflow":
+            return _tool_text_result(op_get_workflow(str(args.get("workflow") or "")))
+        if name == "get_workflow_run_status":
+            return _tool_text_result(op_get_workflow_run_status(str(args.get("workflow") or "")))
+        if name == "get_workflow_history":
+            return _tool_text_result(
+                op_get_workflow_history(
+                    str(args.get("workflow") or ""),
+                    limit=int(args.get("limit") or 10),
+                )
+            )
+        if name == "list_accounts":
+            return _tool_text_result(op_list_accounts())
+        if name == "get_recent_logs":
+            return _tool_text_result(
+                op_get_recent_logs(
+                    limit=int(args.get("limit") or 30),
+                    account_name=args.get("account_name"),
+                    success=args.get("success") if isinstance(args.get("success"), bool) else None,
+                    date=args.get("date"),
+                )
+            )
+        if name == "get_points_ledger":
+            return _tool_text_result(
+                op_get_points_ledger(
+                    account_name=args.get("account_name"),
+                    limit=int(args.get("limit") or 50),
+                )
+            )
+        if name == "run_workflow":
+            return _tool_text_result(
+                await op_run_workflow(
+                    str(args.get("workflow") or ""),
+                    account_names=args.get("account_names"),
+                )
+            )
+        if name == "stop_workflow":
+            return _tool_text_result(await op_stop_workflow(str(args.get("workflow") or "")))
+        if name == "retry_failed_accounts":
+            return _tool_text_result(await op_retry_failed_accounts(str(args.get("workflow") or "")))
+        if name == "toggle_workflow":
+            if "enabled" not in args or not isinstance(args.get("enabled"), bool):
+                raise ValueError("参数 `enabled` 必须为布尔值 (true/false)")
+            return _tool_text_result(
+                await op_toggle_workflow(str(args.get("workflow") or ""), bool(args["enabled"]))
+            )
+        if name == "diagnose_workflow":
+            return _tool_text_result(
+                op_diagnose_workflow(
+                    str(args.get("workflow") or ""),
+                    include_dry_run=bool(args.get("include_dry_run", False)),
+                    sample_reply=str(args.get("sample_reply") or ""),
+                )
+            )
+        if name == "create_workflow":
+            return _tool_text_result(await op_create_workflow(args))
+        if name == "update_workflow":
+            updates = args.get("updates")
+            if not isinstance(updates, dict):
+                raise ValueError("参数 `updates` 必须为对象字典")
+            return _tool_text_result(await op_update_workflow(str(args.get("workflow") or ""), updates))
+        if name == "delete_workflow":
+            return _tool_text_result(await op_delete_workflow(str(args.get("workflow") or "")))
+    except LookupError as exc:
+        return _tool_text_result({"error": "NOT_FOUND", "message": str(exc)}, is_error=True)
+    except ValueError as exc:
+        return _tool_text_result({"error": "INVALID_ARGUMENT", "message": str(exc)}, is_error=True)
+    except Exception as exc:
+        return _tool_text_result({"error": "EXECUTION_ERROR", "message": str(exc)}, is_error=True)
+
+    return _tool_text_result({"error": f"Unhandled tool: {name}"}, is_error=True)
+
+
+async def handle_mcp_jsonrpc(
+    payload: Any,
+    *,
+    granted_scope: str,
+    incoming_session_id: Optional[str] = None,
+) -> Tuple[Optional[Any], Dict[str, str]]:
+    """Process a single JSON-RPC 2.0 request/notification or batch.
+
+    Returns (response_body_or_None_for_202, extra_headers).
+    """
+    extra_headers: Dict[str, str] = {}
+
+    if isinstance(payload, list):
+        if not payload:
+            return _jsonrpc_error(None, -32600, "Invalid Request: empty batch"), extra_headers
+        responses = []
+        for item in payload:
+            resp, hdrs = await _handle_single_rpc(
+                item,
+                granted_scope=granted_scope,
+                incoming_session_id=incoming_session_id,
+            )
+            extra_headers.update(hdrs)
+            if resp is not None:
+                responses.append(resp)
+        return (responses if responses else None), extra_headers
+
+    return await _handle_single_rpc(
+        payload,
+        granted_scope=granted_scope,
+        incoming_session_id=incoming_session_id,
+    )
+
+
+async def _handle_single_rpc(
+    msg: Any,
+    *,
+    granted_scope: str,
+    incoming_session_id: Optional[str],
+) -> Tuple[Optional[Dict[str, Any]], Dict[str, str]]:
+    headers: Dict[str, str] = {}
+    if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
+        req_id = msg.get("id") if isinstance(msg, dict) else None
+        return _jsonrpc_error(req_id, -32600, "Invalid JSON-RPC 2.0 Request"), headers
+
+    method = msg["method"]
+    params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+    has_id = "id" in msg and msg["id"] is not None
+    req_id = msg.get("id")
+
+    # Notifications (no id) -> 202 Accepted with empty body
+    if method.startswith("notifications/"):
+        return None, headers
+
+    if method == "initialize":
+        requested = str(params.get("protocolVersion") or "").strip()
+        negotiated = (
+            requested
+            if requested in SUPPORTED_PROTOCOL_VERSIONS
+            else DEFAULT_PROTOCOL_VERSION
+        )
+        session_id = incoming_session_id or f"mcp_{secrets.token_urlsafe(18)}"
+        headers["Mcp-Session-Id"] = session_id
+        return (
+            _jsonrpc_result(
+                req_id,
+                {
+                    "protocolVersion": negotiated,
+                    "capabilities": {
+                        "tools": {"listChanged": False},
+                        "resources": {"subscribe": False, "listChanged": False},
+                    },
+                    "serverInfo": {
+                        "name": "tg-signpulse",
+                        "title": "TG-SignPulse Automation Studio",
+                        "version": APP_VERSION,
+                    },
+                    "instructions": (
+                        "TG-SignPulse MCP server lets you inspect system status, list/diagnose workflows, "
+                        "read execution logs and points ledgers, and start/stop/toggle Telegram automation tasks."
+                    ),
+                },
+            ),
+            headers,
+        )
+
+    if method == "ping":
+        return (_jsonrpc_result(req_id, {}) if has_id else None), headers
+
+    if method == "tools/list":
+        visible_tools = [
+            {
+                "name": t["name"],
+                "description": t["description"],
+                "inputSchema": t["inputSchema"],
+            }
+            for t in MCP_TOOLS
+            if scope_allows(granted_scope, str(t.get("scope") or "read"))
+        ]
+        return _jsonrpc_result(req_id, {"tools": visible_tools}), headers
+
+    if method == "tools/call":
+        tool_name = str(params.get("name") or "").strip()
+        if not tool_name:
+            return _jsonrpc_error(req_id, -32602, "Missing required param: name"), headers
+        arguments = params.get("arguments")
+        if arguments is None:
+            arguments = {}
+        if not isinstance(arguments, dict):
+            return _jsonrpc_error(req_id, -32602, "Param `arguments` must be an object"), headers
+        res = await _execute_tool(tool_name, arguments, granted_scope=granted_scope)
+        return _jsonrpc_result(req_id, res), headers
+
+    if method == "resources/list":
+        return _jsonrpc_result(req_id, {"resources": MCP_RESOURCES}), headers
+
+    if method == "resources/read":
+        uri = str(params.get("uri") or "").strip()
+        if uri == "tg-signpulse://overview":
+            data = op_get_overview()
+        elif uri == "tg-signpulse://workflows":
+            data = op_list_workflows()
+        elif uri == "tg-signpulse://accounts":
+            data = op_list_accounts()
+        elif uri == "tg-signpulse://logs/recent":
+            data = op_get_recent_logs(limit=30)
+        else:
+            return _jsonrpc_error(req_id, -32002, f"Resource not found: {uri}"), headers
+        return (
+            _jsonrpc_result(
+                req_id,
+                {
+                    "contents": [
+                        {
+                            "uri": uri,
+                            "mimeType": "application/json",
+                            "text": json.dumps(data, ensure_ascii=False, indent=2),
+                        }
+                    ]
+                },
+            ),
+            headers,
+        )
+
+    if not has_id:
+        return None, headers
+    return _jsonrpc_error(req_id, -32601, f"Method not found: {method}"), headers

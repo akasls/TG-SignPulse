@@ -6,6 +6,7 @@ import MultiSelect from '../components/MultiSelect.vue'
 import WorkflowTriggerInspector from '../components/workflows/WorkflowTriggerInspector.vue'
 import WorkflowStepInspector from '../components/workflows/WorkflowStepInspector.vue'
 import SettingsBackupSection from '../components/settings/SettingsBackupSection.vue'
+import SettingsAgentApiSection from '../components/settings/SettingsAgentApiSection.vue'
 import { redactDiagnosticText } from '../lib/redact'
 
 describe('Core UI Component SSR Smoke & Contract Tests', () => {
@@ -205,5 +206,17 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
     expect(html).toContain('SQLite 数据库自动热备')
     expect(html).toContain('立即热备')
     expect(html).toContain('安全保护')
+  })
+
+  it('renders SettingsAgentApiSection with MCP endpoint, REST API, and scoped key form', async () => {
+    const html = await renderToString(
+      createSSRApp({
+        render: () => h(SettingsAgentApiSection),
+      })
+    )
+    expect(html).toContain('AI 智能体 API / MCP 接入')
+    expect(html).toContain('/mcp')
+    expect(html).toContain('/api/agent')
+    expect(html).toContain('复制 MCP 配置')
   })
 })

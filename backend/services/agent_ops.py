@@ -1,0 +1,490 @@
+"""Sanitized domain operations shared by /api/agent/* REST routes and /mcp tools.
+
+All responses strictly redact secrets (webhook_secret, proxy passwords, API keys,
+Telegram sessions) so AI agents can monitor and control workflows safely.
+"""
+
+from __future__ import annotations
+
+import copy
+from typing import Any, Dict, List, Optional
+
+from backend.core.logging_utils import redact_sensitive_text
+from backend.services.workflows import get_workflow_service
+
+
+async def _sync_all_runtime() -> None:
+    from backend.scheduler import sync_jobs
+
+    await sync_jobs()
+    try:
+        from backend.services.keyword_monitor import get_keyword_monitor_service
+
+        await get_keyword_monitor_service().restart_from_tasks()
+    except Exception:
+        pass
+
+
+def sanitize_workflow(wf: Dict[str, Any]) -> Dict[str, Any]:
+    """Return a copy of a workflow dict safe for external AI agents."""
+    clean = copy.deepcopy(wf)
+    clean.pop("webhook_secret", None)
+    steps = clean.get("steps")
+    if isinstance(steps, list):
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            if isinstance(step.get("url"), str):
+                step["url"] = redact_sensitive_text(step["url"])
+            headers = step.get("headers")
+            if isinstance(headers, dict):
+                redacted_headers: Dict[str, Any] = {}
+                for k, v in headers.items():
+                    kl = str(k or "").lower()
+                    if any(s in kl for s in ("auth", "token", "secret", "key", "cookie")):
+                        redacted_headers[k] = "[REDACTED]"
+                    else:
+                        redacted_headers[k] = redact_sensitive_text(str(v))
+                step["headers"] = redacted_headers
+            elif isinstance(headers, str):
+                step["headers"] = redact_sensitive_text(headers)
+    return clean
+
+
+def _sanitize_run_status(st: Dict[str, Any]) -> Dict[str, Any]:
+    clean = copy.deepcopy(st)
+    if isinstance(clean.get("logs"), list):
+        clean["logs"] = [redact_sensitive_text(str(line)) for line in clean["logs"][-120:]]
+    if isinstance(clean.get("account_results"), list):
+        for item in clean["account_results"]:
+            if isinstance(item, dict):
+                if item.get("error"):
+                    item["error"] = redact_sensitive_text(str(item["error"]))
+                if item.get("extracted"):
+                    item["extracted"] = redact_sensitive_text(str(item["extracted"]))
+    return clean
+
+
+def resolve_workflow(identifier: str) -> Dict[str, Any]:
+    """Resolve a workflow by exact ID, exact name (case-insensitive), or unique partial name."""
+    raw = str(identifier or "").strip()
+    if not raw:
+        raise ValueError("请提供工作流 ID 或名称")
+
+    svc = get_workflow_service()
+    wfs = svc.list_workflows()
+    needle = raw.lower()
+
+    # 1. Exact ID match
+    for wf in wfs:
+        if str(wf.get("id") or "").lower() == needle:
+            return wf
+
+    # 2. Exact name match
+    for wf in wfs:
+        if str(wf.get("name") or "").strip().lower() == needle:
+            return wf
+
+    # 3. Partial name match (only if unambiguous)
+    partial = [wf for wf in wfs if needle in str(wf.get("name") or "").lower()]
+    if len(partial) == 1:
+        return partial[0]
+    if len(partial) > 1:
+        names = ", ".join(f"{w.get('name')} ({w.get('id')})" for w in partial[:5])
+        raise ValueError(f"匹配到多个工作流，请使用精确名称或 ID：{names}")
+
+    raise LookupError(f"未找到工作流：{raw}")
+
+
+def op_get_overview() -> Dict[str, Any]:
+    from backend.api.routes.config import _collect_runtime_status
+    from backend.services.telegram import get_telegram_service
+
+    rt = _collect_runtime_status()
+    wfs = get_workflow_service().list_workflows()
+    accounts = get_telegram_service().list_accounts()
+
+    running_wfs = [
+        {"id": w.get("id"), "name": w.get("name")}
+        for w in wfs
+        if w.get("is_running") or (w.get("last_run") or {}).get("state") == "running"
+    ]
+    failed_wfs = [
+        {
+            "id": w.get("id"),
+            "name": w.get("name"),
+            "failed_count": (w.get("last_run") or {}).get("failed_count", 0),
+        }
+        for w in wfs
+        if w.get("last_run")
+        and not w["last_run"].get("success")
+        and w["last_run"].get("state") not in ("running", "cancelled")
+    ]
+    expired_accounts = [
+        str(a.get("name"))
+        for a in accounts
+        if a.get("needs_relogin") or a.get("status") == "error"
+    ]
+
+    return {
+        "status": "ok",
+        "runtime": {
+            "rss_mb": rt.rss_mb,
+            "storage_mb": rt.storage_mb,
+            "uptime_seconds": rt.uptime_seconds,
+            "scheduled_jobs": rt.scheduled_jobs,
+            "active_monitor_workflows": rt.active_monitor_workflows,
+            "total_workflows": len(wfs),
+            "enabled_workflows": sum(1 for w in wfs if w.get("enabled", True)),
+            "running_workflows_count": len(running_wfs),
+            "failed_workflows_count": rt.failed_workflows_count,
+            "total_accounts": len(accounts),
+            "expired_accounts_count": rt.expired_accounts_count,
+        },
+        "running_workflows": running_wfs,
+        "failed_workflows": failed_wfs[:15],
+        "expired_accounts": expired_accounts,
+    }
+
+
+def op_list_workflows(
+    *,
+    query: str = "",
+    enabled: Optional[bool] = None,
+    trigger_mode: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    wfs = get_workflow_service().list_workflows()
+    q = str(query or "").strip().lower()
+    mode_filter = str(trigger_mode or "").strip().lower()
+
+    out: List[Dict[str, Any]] = []
+    for wf in wfs:
+        if enabled is not None and bool(wf.get("enabled", True)) != enabled:
+            continue
+        if mode_filter and str(wf.get("trigger_mode") or "").lower() != mode_filter:
+            continue
+        if q:
+            hay = " ".join(
+                [
+                    str(wf.get("id") or ""),
+                    str(wf.get("name") or ""),
+                    str(wf.get("description") or ""),
+                    str(wf.get("target_bot") or ""),
+                    " ".join(str(t) for t in (wf.get("target_bots") or [])),
+                ]
+            ).lower()
+            if q not in hay:
+                continue
+        clean = sanitize_workflow(wf)
+        out.append(
+            {
+                "id": clean.get("id"),
+                "name": clean.get("name"),
+                "description": clean.get("description") or "",
+                "category": clean.get("category"),
+                "enabled": clean.get("enabled", True),
+                "pinned": bool(clean.get("pinned", False)),
+                "trigger_mode": clean.get("trigger_mode"),
+                "schedule_time": clean.get("schedule_time"),
+                "range_start": clean.get("range_start"),
+                "range_end": clean.get("range_end"),
+                "interval_minutes": clean.get("interval_minutes"),
+                "target_bots": clean.get("target_bots") or ([clean["target_bot"]] if clean.get("target_bot") else []),
+                "account_names": clean.get("account_names") or ["*"],
+                "steps_count": len(clean.get("steps") or []),
+                "is_running": bool(clean.get("is_running", False)),
+                "next_run_at": clean.get("next_run_at"),
+                "last_run": clean.get("last_run"),
+                "updated_at": clean.get("updated_at"),
+            }
+        )
+    return out
+
+
+def op_get_workflow(identifier: str) -> Dict[str, Any]:
+    wf = resolve_workflow(identifier)
+    wf_id = str(wf["id"])
+    clean = sanitize_workflow(wf)
+    clean["live_status"] = _sanitize_run_status(get_workflow_service().get_run_status(wf_id))
+    return clean
+
+
+def op_get_workflow_run_status(identifier: str) -> Dict[str, Any]:
+    wf = resolve_workflow(identifier)
+    wf_id = str(wf["id"])
+    st = _sanitize_run_status(get_workflow_service().get_run_status(wf_id))
+    st["workflow_id"] = wf_id
+    st["workflow_name"] = wf.get("name")
+    return st
+
+
+def op_get_workflow_history(identifier: str, limit: int = 10) -> Dict[str, Any]:
+    wf = resolve_workflow(identifier)
+    wf_id = str(wf["id"])
+    safe_limit = max(1, min(int(limit or 10), 50))
+    rows = get_workflow_service().get_history(wf_id, limit=safe_limit)
+    sanitized_rows = []
+    for r in rows:
+        item = copy.deepcopy(r)
+        if isinstance(item.get("logs"), list):
+            item["logs"] = [redact_sensitive_text(str(x)) for x in item["logs"][-40:]]
+        sanitized_rows.append(item)
+    return {
+        "workflow_id": wf_id,
+        "workflow_name": wf.get("name"),
+        "history": sanitized_rows,
+    }
+
+
+def op_list_accounts() -> List[Dict[str, Any]]:
+    from backend.services.telegram import get_telegram_service
+
+    accounts = get_telegram_service().list_accounts()
+    wfs = get_workflow_service().list_workflows()
+
+    # Count bound workflows per account without leaking secrets
+    bound_counts: Dict[str, int] = {}
+    for wf in wfs:
+        acc_list = wf.get("account_names") or ["*"]
+        if "*" in acc_list:
+            for a in accounts:
+                aname = str(a.get("name") or "")
+                bound_counts[aname] = bound_counts.get(aname, 0) + 1
+        else:
+            for a in accounts:
+                aname = str(a.get("name") or "")
+                tags = {f"@tag:{t}" for t in (a.get("tags") or [])}
+                if aname in acc_list or bool(tags.intersection(acc_list)):
+                    bound_counts[aname] = bound_counts.get(aname, 0) + 1
+
+    safe_accounts: List[Dict[str, Any]] = []
+    for a in accounts:
+        aname = str(a.get("name") or "")
+        safe_accounts.append(
+            {
+                "name": aname,
+                "remark": a.get("remark") or "",
+                "tags": list(a.get("tags") or []),
+                "status": a.get("status") or "unknown",
+                "status_message": redact_sensitive_text(str(a.get("status_message") or "")),
+                "needs_relogin": bool(a.get("needs_relogin", False)),
+                "has_proxy": bool(str(a.get("proxy") or "").strip()),
+                "bound_workflows": bound_counts.get(aname, 0),
+                "status_checked_at": a.get("status_checked_at"),
+            }
+        )
+    return safe_accounts
+
+
+def op_get_recent_logs(
+    *,
+    limit: int = 30,
+    account_name: Optional[str] = None,
+    success: Optional[bool] = None,
+    date: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    safe_limit = max(1, min(int(limit or 30), 200))
+    rows = get_workflow_service().get_unified_history_logs(
+        account_name=account_name or None,
+        date=date or None,
+        limit=safe_limit * 2 if success is not None else safe_limit,
+        include_flow_logs=False,
+    )
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        ok = bool(r.get("success", False))
+        if success is not None and ok != success:
+            continue
+        out.append(
+            {
+                "account_name": r.get("account_name") or "",
+                "task_name": r.get("task_name") or "",
+                "success": ok,
+                "summary": redact_sensitive_text(str(r.get("summary") or r.get("message") or "")),
+                "bot_message": redact_sensitive_text(str(r.get("bot_message") or "")),
+                "created_at": r.get("time") or "",
+            }
+        )
+        if len(out) >= safe_limit:
+            break
+    return out
+
+
+def op_get_points_ledger(
+    *,
+    account_name: Optional[str] = None,
+    limit: int = 50,
+) -> List[Dict[str, Any]]:
+    safe_limit = max(1, min(int(limit or 50), 200))
+    return get_workflow_service().get_extracted_ledger(
+        account_name=account_name or None,
+        limit=safe_limit,
+    )
+
+
+async def op_run_workflow(
+    identifier: str,
+    account_names: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    wf = resolve_workflow(identifier)
+    wf_id = str(wf["id"])
+    res = await get_workflow_service().start_workflow_run(
+        wf_id,
+        account_names=account_names or None,
+    )
+    return {
+        "ok": True,
+        "workflow_id": wf_id,
+        "workflow_name": wf.get("name"),
+        "run": _sanitize_run_status(res),
+    }
+
+
+async def op_stop_workflow(identifier: str) -> Dict[str, Any]:
+    wf = resolve_workflow(identifier)
+    wf_id = str(wf["id"])
+    res = await get_workflow_service().stop_workflow_run(wf_id)
+    return {
+        "ok": True,
+        "workflow_id": wf_id,
+        "workflow_name": wf.get("name"),
+        "run": _sanitize_run_status(res),
+    }
+
+
+async def op_retry_failed_accounts(identifier: str) -> Dict[str, Any]:
+    wf = resolve_workflow(identifier)
+    wf_id = str(wf["id"])
+    res = await get_workflow_service().retry_failed_accounts(wf_id)
+    return {
+        "ok": True,
+        "workflow_id": wf_id,
+        "workflow_name": wf.get("name"),
+        "run": _sanitize_run_status(res),
+    }
+
+
+async def op_toggle_workflow(identifier: str, enabled: bool) -> Dict[str, Any]:
+    wf = resolve_workflow(identifier)
+    wf_id = str(wf["id"])
+    updated = get_workflow_service().update_workflow(wf_id, enabled=bool(enabled))
+    if not updated:
+        raise LookupError(f"未找到工作流：{identifier}")
+    await _sync_all_runtime()
+    return {
+        "ok": True,
+        "workflow_id": wf_id,
+        "workflow_name": updated.get("name"),
+        "enabled": bool(updated.get("enabled", True)),
+        "next_run_at": updated.get("next_run_at"),
+    }
+
+
+def op_diagnose_workflow(
+    identifier: str,
+    *,
+    include_dry_run: bool = False,
+    sample_reply: str = "",
+) -> Dict[str, Any]:
+    wf = resolve_workflow(identifier)
+    wf_id = str(wf["id"])
+    svc = get_workflow_service()
+    health = svc.validate_workflow_health(wf_id)
+    diagnosis = svc.diagnose_workflow_failures(wf_id)
+    result: Dict[str, Any] = {
+        "workflow_id": wf_id,
+        "workflow_name": wf.get("name"),
+        "health": health,
+        "diagnosis": diagnosis,
+    }
+    if include_dry_run:
+        result["dry_run"] = svc.simulate_workflow_dry_run(
+            wf_id,
+            sample_reply=sample_reply,
+        )
+    return result
+
+
+async def op_create_workflow(payload: Dict[str, Any]) -> Dict[str, Any]:
+    svc = get_workflow_service()
+    created = svc.create_workflow(
+        name=str(payload.get("name") or "").strip(),
+        description=str(payload.get("description") or ""),
+        category=payload.get("category"),
+        account_names=payload.get("account_names") or ["*"],
+        account_interval=str(payload.get("account_interval") or "2-5"),
+        target_bot=str(payload.get("target_bot") or ""),
+        target_bots=payload.get("target_bots"),
+        target_interval=str(payload.get("target_interval") or "2-5"),
+        continue_on_target_error=bool(payload.get("continue_on_target_error", True)),
+        auto_start_target=bool(payload.get("auto_start_target", False)),
+        steps=payload.get("steps") or [],
+        edges=payload.get("edges"),
+        trigger_mode=str(payload.get("trigger_mode") or "range"),
+        schedule_time=str(payload.get("schedule_time") or "08:00"),
+        daily_times=payload.get("daily_times"),
+        range_start=str(payload.get("range_start") or "08:00"),
+        range_end=str(payload.get("range_end") or "09:30"),
+        interval_minutes=int(payload.get("interval_minutes") or 60),
+        quiet_hours=str(payload.get("quiet_hours") or ""),
+        schedule_days=payload.get("schedule_days") or [],
+        retry_failed_after_minutes=int(payload.get("retry_failed_after_minutes") or 0),
+        max_consecutive_failures=int(payload.get("max_consecutive_failures") or 0),
+        webhook_enabled=bool(payload.get("webhook_enabled", False)),
+        monitor_config=payload.get("monitor_config"),
+        enabled=bool(payload.get("enabled", True)),
+        pinned=bool(payload.get("pinned", False)),
+    )
+    await _sync_all_runtime()
+    return sanitize_workflow(created)
+
+
+async def op_update_workflow(identifier: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    wf = resolve_workflow(identifier)
+    wf_id = str(wf["id"])
+    allowed_fields = {
+        "name",
+        "description",
+        "category",
+        "account_names",
+        "account_interval",
+        "target_bot",
+        "target_bots",
+        "target_interval",
+        "continue_on_target_error",
+        "auto_start_target",
+        "steps",
+        "edges",
+        "trigger_mode",
+        "schedule_time",
+        "daily_times",
+        "range_start",
+        "range_end",
+        "interval_minutes",
+        "quiet_hours",
+        "schedule_days",
+        "retry_failed_after_minutes",
+        "max_consecutive_failures",
+        "webhook_enabled",
+        "monitor_config",
+        "enabled",
+        "pinned",
+    }
+    updates = {k: v for k, v in payload.items() if k in allowed_fields and v is not None}
+    if not updates:
+        raise ValueError("未提供可更新的有效字段")
+    updated = get_workflow_service().update_workflow(wf_id, **updates)
+    if not updated:
+        raise LookupError(f"未找到工作流：{identifier}")
+    await _sync_all_runtime()
+    return sanitize_workflow(updated)
+
+
+async def op_delete_workflow(identifier: str) -> Dict[str, Any]:
+    wf = resolve_workflow(identifier)
+    wf_id = str(wf["id"])
+    deleted = get_workflow_service().delete_workflow(wf_id)
+    if not deleted:
+        raise LookupError(f"未找到工作流：{identifier}")
+    await _sync_all_runtime()
+    return {"ok": True, "workflow_id": wf_id, "workflow_name": wf.get("name")}

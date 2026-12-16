@@ -15,6 +15,7 @@ import {
 } from '../lib/api'
 import CustomSelect from '../components/CustomSelect.vue'
 import SettingsSecuritySection from '../components/settings/SettingsSecuritySection.vue'
+import SettingsAgentApiSection from '../components/settings/SettingsAgentApiSection.vue'
 import SettingsBackupSection from '../components/settings/SettingsBackupSection.vue'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
@@ -312,6 +313,9 @@ const testAi = async () => {
   <div class="max-w-4xl mx-auto pb-4 space-y-3.5 sm:space-y-4">
     <!-- 账号与安全 -->
     <SettingsSecuritySection />
+
+    <!-- AI 智能体 API / MCP 接入 -->
+    <SettingsAgentApiSection />
 
     <!-- 常规与网络 -->
     <section class="rounded-lg tg-panel p-4 sm:p-5">
