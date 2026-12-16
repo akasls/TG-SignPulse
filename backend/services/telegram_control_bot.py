@@ -21,6 +21,7 @@ class TelegramControlBotService:
         self._task: Optional[asyncio.Task] = None
         self._signature: Optional[tuple[str, str]] = None
         self._offset: int = 0
+        self._lock = asyncio.Lock()
 
     def is_running(self) -> bool:
         return self._task is not None and not self._task.done()
@@ -154,6 +155,20 @@ class TelegramControlBotService:
     async def _poll_loop(self, bot_token: str, allowed_chat_id: str) -> None:
         url = f"https://api.telegram.org/bot{bot_token}/getUpdates"
         async with httpx.AsyncClient(timeout=httpx.Timeout(35.0, connect=10.0)) as client:
+            # On cold start, drain stale queued updates so hours-old /run commands are never replayed
+            if self._offset == 0:
+                try:
+                    drain = await client.get(
+                        url,
+                        params={"offset": -1, "timeout": 0, "allowed_updates": '["message"]'},
+                    )
+                    if drain.status_code == 200:
+                        ddata = drain.json()
+                        if ddata.get("ok") and isinstance(ddata.get("result"), list) and ddata["result"]:
+                            self._offset = int(ddata["result"][-1].get("update_id") or 0) + 1
+                except Exception:
+                    pass
+
             while True:
                 try:
                     resp = await client.get(
@@ -180,12 +195,23 @@ class TelegramControlBotService:
                                 except Exception as exc:
                                     logger.warning("ControlBot command error: %s", exc)
                     else:
+                        logger.warning("ControlBot getUpdates returned HTTP %d", resp.status_code)
                         await asyncio.sleep(5)
                 except asyncio.CancelledError:
                     break
                 except Exception as exc:
                     logger.debug("ControlBot poll error: %s", exc)
                     await asyncio.sleep(5)
+
+    async def _stop_unlocked(self) -> None:
+        self._signature = None
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+        self._task = None
 
     async def sync_from_settings(self, settings: Optional[Dict[str, Any]] = None) -> None:
         if settings is None:
@@ -196,32 +222,30 @@ class TelegramControlBotService:
         token = str(settings.get("telegram_bot_token") or "").strip()
         chat_id = str(settings.get("telegram_bot_chat_id") or "").strip()
 
-        if not enabled or not token or not chat_id:
-            await self.stop()
-            return
+        async with self._lock:
+            if not enabled or not token or not chat_id:
+                await self._stop_unlocked()
+                return
 
-        sig = (token, chat_id)
-        if self._signature == sig and self.is_running():
-            return
+            sig = (token, chat_id)
+            if self._signature == sig and self.is_running():
+                return
 
-        await self.stop()
-        self._signature = sig
-        self._task = create_logged_task(
-            self._poll_loop(token, chat_id),
-            logger=logger,
-            description="telegram control bot poll loop",
-        )
-        logger.info("Telegram Control Bot started (whitelisted chat_id=%s)", chat_id)
+            prev_token = self._signature[0] if self._signature else None
+            await self._stop_unlocked()
+            if prev_token != token:
+                self._offset = 0
+            self._signature = sig
+            self._task = create_logged_task(
+                self._poll_loop(token, chat_id),
+                logger=logger,
+                description="telegram control bot poll loop",
+            )
+            logger.info("Telegram Control Bot started (whitelisted chat_id=%s)", chat_id)
 
     async def stop(self) -> None:
-        self._signature = None
-        if self._task is not None and not self._task.done():
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
-        self._task = None
+        async with self._lock:
+            await self._stop_unlocked()
 
 
 _control_bot_service: Optional[TelegramControlBotService] = None

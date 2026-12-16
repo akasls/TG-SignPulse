@@ -173,7 +173,7 @@ const handleSave = async () => {
             type="button"
             @click="addTag()"
             :disabled="!tagInput.trim()"
-            class="px-3 py-1.5 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-blue-600 disabled:opacity-40"
+            class="px-3 py-1.5 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-blue-500 disabled:opacity-40"
           >
             {{ locale === 'zh' ? '添加' : 'Add' }}
           </button>
@@ -184,7 +184,7 @@ const handleSave = async () => {
             :key="preset"
             type="button"
             @click="addTag(preset)"
-            class="px-2 py-0.5 rounded-full text-[11px] bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-blue-600 hover:border-blue-600/50 transition-colors"
+            class="px-2 py-0.5 rounded-full text-[11px] bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-blue-400 hover:border-blue-500/60 transition-colors"
           >
             + {{ preset }}
           </button>

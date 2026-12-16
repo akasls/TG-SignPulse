@@ -215,8 +215,9 @@ class WorkflowAIGeneratorMixin:
 
         if not is_monitor:
             is_pm = any(w in text for w in ("下午", "晚上", "傍晚", "晚间"))
+            # Require at least one explicit clock delimiter (: / ： / 点 / 时) so "2-5 秒" is never misparsed as 02:00-05:00
             rng_m = re.search(
-                r"(\d{1,2})(?:[:：](\d{1,2})|[点时](半|\d{1,2})?)?\s*(?:到|至|-|~|—)\s*(\d{1,2})(?:[:：](\d{1,2})|[点时](半|\d{1,2})?)?",
+                r"(\d{1,2})(?:[:：](\d{1,2})|[点时](半|\d{1,2})?)\s*(?:到|至|-|~|—)\s*(\d{1,2})(?:[:：](\d{1,2})|[点时](半|\d{1,2})?)?",
                 text,
             )
             if rng_m and ("随机" in text or "之间" in text or "时段" in text or category == "scheduled"):
@@ -522,7 +523,7 @@ class WorkflowAIGeneratorMixin:
         )
         warnings: List[str] = []
         raw_mode = str(raw.get("trigger_mode") or "").strip().lower()
-        if raw_mode not in {"manual", "daily", "range", "monitor"}:
+        if raw_mode not in {"manual", "daily", "range", "interval", "monitor"}:
             raw_cat = str(raw.get("category") or preferred_category or "workflow").strip().lower()
             raw_mode = "monitor" if raw_cat == "monitor" else ("daily" if raw_cat == "scheduled" else "manual")
 
@@ -534,7 +535,7 @@ class WorkflowAIGeneratorMixin:
                 raw.get("range_end"),
             )
         except ValueError:
-            mode, t_sched, t_start, t_end = (raw_mode if raw_mode in {"manual", "daily", "range", "monitor"} else "manual", "08:00", "08:00", "09:30")
+            mode, t_sched, t_start, t_end = (raw_mode if raw_mode in {"manual", "daily", "range", "interval", "monitor"} else "manual", "08:00", "08:00", "09:30")
 
         category = infer_workflow_category(raw.get("category"), mode)
         if category == "monitor":
@@ -603,6 +604,10 @@ class WorkflowAIGeneratorMixin:
         description = str(raw.get("description") or original_prompt[:120]).strip()[:300]
         summary = str(raw.get("summary") or "").strip() or f"已生成「{name}」，包含 {len(clean_steps)} 个可执行步骤。"
 
+        try:
+            retry_mins = max(0, min(int(raw.get("retry_failed_after_minutes") or 0), 120))
+        except (TypeError, ValueError):
+            retry_mins = 0
         draft = {
             "id": "",
             "name": name,
@@ -620,7 +625,7 @@ class WorkflowAIGeneratorMixin:
             "range_start": t_start,
             "range_end": t_end,
             "schedule_days": normalize_schedule_days(raw.get("schedule_days")),
-            "retry_failed_after_minutes": max(0, min(int(raw.get("retry_failed_after_minutes") or 0), 120)),
+            "retry_failed_after_minutes": retry_mins,
             "monitor_config": mon_cfg,
             "enabled": True,
             "steps": clean_steps,
@@ -833,8 +838,9 @@ class WorkflowAIGeneratorMixin:
             changes.append("切换为手动触发")
         elif wf.get("trigger_mode") != "monitor":
             is_pm = any(w in text for w in ("下午", "晚上", "傍晚", "晚间"))
+            # Require at least one explicit clock delimiter (: / ： / 点 / 时) so "2-5 秒" is never misparsed as 02:00-05:00
             rng_m = re.search(
-                r"(\d{1,2})(?:[:：](\d{1,2})|[点时](半|\d{1,2})?)?\s*(?:到|至|-|~|—)\s*(\d{1,2})(?:[:：](\d{1,2})|[点时](半|\d{1,2})?)?",
+                r"(\d{1,2})(?:[:：](\d{1,2})|[点时](半|\d{1,2})?)\s*(?:到|至|-|~|—)\s*(\d{1,2})(?:[:：](\d{1,2})|[点时](半|\d{1,2})?)?",
                 text,
             )
             if rng_m:

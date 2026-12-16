@@ -30,25 +30,36 @@ const codeSent = ref(false)
 // QR login specific
 const qrImage = ref('')
 const loginId = ref('')
-let pollInterval: any = null
+let pollInterval: ReturnType<typeof setInterval> | null = null
+let codeSentTimer: ReturnType<typeof setTimeout> | null = null
 
-const reset = async () => {
+const cancelActiveQr = (lid: string) => {
+  if (!lid) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (token) {
+    cancelQrLogin(token, lid).catch(() => {})
+  }
+}
+
+const reset = () => {
   if (pollInterval) {
     clearInterval(pollInterval)
     pollInterval = null
   }
-  if (loginId.value) {
-    try {
-      const token = localStorage.getItem('tg-signer-token') || ''
-      if (token) await cancelQrLogin(token, loginId.value)
-    } catch (e) {}
+  if (codeSentTimer) {
+    clearTimeout(codeSentTimer)
+    codeSentTimer = null
+  }
+  const activeLoginId = loginId.value
+  loginId.value = ''
+  if (activeLoginId) {
+    cancelActiveQr(activeLoginId)
   }
   form.value = { account_name: props.initialAccountName || '', remark: '', phone_number: '', phone_code: '', password: '', proxy: '' }
   phoneCodeHash.value = ''
   error.value = ''
   codeSent.value = false
   qrImage.value = ''
-  loginId.value = ''
   loading.value = false
 }
 
@@ -74,7 +85,6 @@ watch(loginMethod, () => {
 })
 
 const handleClose = () => {
-  reset()
   emit('close')
 }
 
@@ -84,8 +94,11 @@ const pollStatus = async (token: string, lid: string) => {
   try {
     const res = await getQrLoginStatus(token, lid)
     if (res.status === 'success') {
-      clearInterval(pollInterval)
-      pollInterval = null
+      if (pollInterval) {
+        clearInterval(pollInterval)
+        pollInterval = null
+      }
+      loginId.value = ''
       if (form.value.remark) {
         try {
           await updateAccount(token, form.value.account_name, { remark: form.value.remark })
@@ -97,17 +110,17 @@ const pollStatus = async (token: string, lid: string) => {
     } else if (res.status === 'waiting_for_password' || res.status === 'password_required') {
       // 如果已经填了密码，自动提交
       if (form.value.password) {
-        clearInterval(pollInterval)
+        if (pollInterval) clearInterval(pollInterval)
         pollInterval = null
         handleQrPasswordSubmit(token, lid)
       } else {
         error.value = t('addAccount.needPassword')
-        clearInterval(pollInterval)
+        if (pollInterval) clearInterval(pollInterval)
         pollInterval = null
         loading.value = false
       }
     } else if (res.status === 'failed' || res.status === 'expired') {
-      clearInterval(pollInterval)
+      if (pollInterval) clearInterval(pollInterval)
       pollInterval = null
       error.value = res.message || t('addAccount.qrFailed')
       loading.value = false
@@ -127,6 +140,11 @@ const handleQrPasswordSubmit = async (token: string, lid: string) => {
     })
     // 如果后端直接返回 success，说明登录已完成，无需再轮询
     if (res.success) {
+      if (pollInterval) {
+        clearInterval(pollInterval)
+        pollInterval = null
+      }
+      loginId.value = ''
       if (form.value.remark) {
         try {
           await updateAccount(token, form.value.account_name, { remark: form.value.remark })
@@ -194,7 +212,11 @@ const handleSendCode = async () => {
     phoneCodeHash.value = res.phone_code_hash
     codeSent.value = true
     error.value = t('addAccount.codeSent')
-    setTimeout(() => { if (error.value === t('addAccount.codeSent')) error.value = '' }, 3000)
+    if (codeSentTimer) clearTimeout(codeSentTimer)
+    codeSentTimer = setTimeout(() => {
+      codeSentTimer = null
+      if (error.value === t('addAccount.codeSent')) error.value = ''
+    }, 3000)
   } catch (e: any) {
     error.value = e.message || t('addAccount.sendCodeFailed')
   } finally {
@@ -269,7 +291,18 @@ const handleSave = async () => {
 }
 
 onUnmounted(() => {
-  if (pollInterval) clearInterval(pollInterval)
+  if (pollInterval) {
+    clearInterval(pollInterval)
+    pollInterval = null
+  }
+  if (codeSentTimer) {
+    clearTimeout(codeSentTimer)
+    codeSentTimer = null
+  }
+  if (loginId.value) {
+    cancelActiveQr(loginId.value)
+    loginId.value = ''
+  }
 })
 </script>
 
@@ -325,7 +358,7 @@ onUnmounted(() => {
             <button 
               @click="handleSendCode"
               :disabled="loading || !form.account_name || !form.phone_number"
-              class="px-4 py-2 text-sm bg-[var(--tg-subtle)] text-blue-600 dark:text-blue-400 hover:border-blue-600 transition-colors border border-[var(--tg-border)] rounded-md whitespace-nowrap disabled:opacity-50"
+              class="px-4 py-2 text-sm bg-[var(--tg-subtle)] text-blue-400 hover:border-blue-500 transition-colors border border-[var(--tg-border)] rounded-md whitespace-nowrap disabled:opacity-50"
             >
               {{ codeSent ? t('addAccount.resendCode') : t('addAccount.getCode') }}
             </button>
@@ -361,7 +394,7 @@ onUnmounted(() => {
           <button 
             @click="handleGetQr"
             :disabled="loading"
-            class="px-3 py-1.5 text-xs bg-[var(--tg-surface)] hover:border-blue-600 text-[var(--tg-text)] rounded-md border border-[var(--tg-border)] transition-colors disabled:opacity-50"
+            class="px-3 py-1.5 text-xs bg-[var(--tg-surface)] hover:border-blue-500 text-[var(--tg-text)] rounded-md border border-[var(--tg-border)] transition-colors disabled:opacity-50"
           >
             {{ t('addAccount.getQr') }}
           </button>

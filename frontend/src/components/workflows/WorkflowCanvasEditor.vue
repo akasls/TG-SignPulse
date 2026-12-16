@@ -16,6 +16,7 @@ import {
   Shuffle,
   Hand,
   Radio,
+  RefreshCw,
   Undo2,
   Redo2,
 } from 'lucide-vue-next'
@@ -62,6 +63,7 @@ const props = defineProps<{
   openAiOnMount?: boolean
   isRunning?: boolean
   logDrawerOpen?: boolean
+  overlayOpen?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -118,7 +120,7 @@ const handleCopyWebhookUrl = async () => {
     await navigator.clipboard.writeText(webhookTriggerUrl.value)
     toast.success(locale.value === 'zh' ? '已复制 Webhook 触发地址' : 'Webhook URL copied')
   } catch {
-    toast.info(webhookTriggerUrl.value)
+    toast.error(locale.value === 'zh' ? '复制失败，请手动从输入框复制' : 'Copy failed; please copy from the input')
   }
 }
 
@@ -210,7 +212,7 @@ const applyGeneratedDraftToCanvas = (draft: WorkflowItem, summary?: string) => {
     draft.category ||
     (triggerMode.value === 'monitor'
       ? 'monitor'
-      : triggerMode.value === 'daily' || triggerMode.value === 'range'
+      : triggerMode.value === 'daily' || triggerMode.value === 'range' || triggerMode.value === 'interval'
         ? 'scheduled'
         : 'workflow')
   scheduleTime.value = draft.schedule_time || '08:00'
@@ -557,7 +559,10 @@ const handleInspectTarget = async () => {
     toast.error(locale.value === 'zh' ? '请先在触发节点设置目标机器人或填写覆盖目标' : 'Please set target bot first')
     return
   }
-  const acc = (!allAccountsMode.value && selectedAccounts.value[0]) || accounts.value[0] || ''
+  const explicitAcc = !allAccountsMode.value
+    ? selectedAccounts.value.find((a) => !a.toLowerCase().startsWith('@tag:') && accounts.value.includes(a))
+    : undefined
+  const acc = explicitAcc || accounts.value[0] || ''
   if (!acc) {
     toast.error(locale.value === 'zh' ? '请先登录至少一个 Telegram 账号' : 'Please login a Telegram account first')
     return
@@ -907,6 +912,7 @@ const rebuildOrderAndLayout = (list: WorkflowStep[]) => {
     y: 140,
   }))
   edges.value = buildLinearEdges(nodes.value)
+  hydrateConditionBranchEdges()
 }
 
 const refreshCanvasAccounts = async () => {
@@ -951,7 +957,7 @@ const initCanvas = async () => {
       props.workflow.category ||
       (triggerMode.value === 'monitor'
         ? 'monitor'
-        : triggerMode.value === 'daily' || triggerMode.value === 'range'
+        : triggerMode.value === 'daily' || triggerMode.value === 'range' || triggerMode.value === 'interval'
           ? 'scheduled'
           : 'workflow')
     scheduleTime.value = props.workflow.schedule_time || '08:00'
@@ -1060,6 +1066,9 @@ const initCanvas = async () => {
 }
 
 const handleEditorKeydown = (e: KeyboardEvent) => {
+  if (props.overlayOpen || showAiModal.value || chatPicker.value.isOpen || document.querySelector('[data-tg-modal="open"]')) {
+    return
+  }
   const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase()
   const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select'
   const mod = e.ctrlKey || e.metaKey
@@ -1105,6 +1114,9 @@ watch(
     targetInterval,
     continueOnTargetError,
     autoStartTarget,
+    selectedAccounts,
+    allAccountsMode,
+    accountInterval,
     triggerMode,
     scheduleTime,
     dailyTimesText,
@@ -1580,6 +1592,7 @@ const duplicateNode = (node: WorkflowStep) => {
   const created: WorkflowStep = {
     ...node,
     id: makeId(),
+    ...(node.type === 'condition' ? { true_step_id: '', false_step_id: '' } : {}),
     x: (node.x ?? 300) + 40,
     y: (node.y ?? 140) + 96,
   }
@@ -1742,6 +1755,7 @@ const triggerIcon = computed(() => {
   if (triggerMode.value === 'monitor') return Radio
   if (triggerMode.value === 'daily') return Clock
   if (triggerMode.value === 'range') return Shuffle
+  if (triggerMode.value === 'interval') return RefreshCw
   return Hand
 })
 
@@ -1832,7 +1846,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
   const finalCategory: WorkflowCategory =
     triggerMode.value === 'monitor'
       ? 'monitor'
-      : triggerMode.value === 'daily' || triggerMode.value === 'range'
+      : triggerMode.value === 'daily' || triggerMode.value === 'range' || triggerMode.value === 'interval'
         ? 'scheduled'
         : 'workflow'
 
@@ -2585,7 +2599,7 @@ watch(
     <ChatPickerModal
       :isOpen="chatPicker.isOpen"
       :accounts="accounts"
-      :defaultAccount="(!allAccountsMode && selectedAccounts[0]) || accounts[0] || ''"
+      :defaultAccount="(!allAccountsMode && selectedAccounts.find((a) => !a.toLowerCase().startsWith('@tag:') && accounts.includes(a))) || accounts[0] || ''"
       :multi="chatPicker.multi"
       :allowMe="chatPicker.allowMe"
       :title="chatPicker.title"

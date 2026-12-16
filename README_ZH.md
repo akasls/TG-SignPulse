@@ -21,7 +21,8 @@
 - **AI 白话一键生成任务流**：在画布顶部点击「AI 生成」，输入自然语言即可自动构建节点与连线（未配置 AI API 时自动降级本地智能解析）；支持单任务一键调试运行并实时观测输出。
 - **多账号与自定义变量管理**：支持扫码 / 验证码 / Session String 导入登录（**永久禁止导出 Session 凭据**），支持账号分组标签（`@tag:组名`）、每账号独立代理与一键测活、自定义键值变量（`{var.key}`）、连续失败自动熔断暂停与授权吊销早停保护。
 - **多渠道通知与远程控制**：原生支持 Telegram Bot / Bark / Webhook 多渠道并行推送，内置 7 种 Webhook 模板（自定义 JSON、Server酱、PushPlus、ntfy、企业微信、飞书、钉钉）、失败告警冷却去重，以及可选的轻量 Telegram 控制 Bot（默认关闭 0 内存开销）。
-- **配置快照与审计账本**：内置本地加密快照一键备份/回滚、手动导出自动脱敏（剥离全部密钥与凭据）、执行日志导出、积分账本统计与管理员登录审计。
+- **AI 智能体开放 API 与原生 MCP 服务**：在「设置 → AI 智能体 API / MCP」签发带权限作用域（`read` / `control` / `write`）与有效期的 `tgsp_...` 密钥；原生支持 Streamable HTTP MCP（`/mcp`，16 个作用域工具 + 4 个只读资源）、本地 Stdio 桥接（`python -m backend.mcp_stdio`）及 OpenAPI 3.1 REST 接口（`/api/agent/*`、`/api/agent/openapi.json`），可直接接入 Claude Desktop、Cursor 等智能体，全量脱敏且绝不暴露账号凭据。
+- **配置快照、数据库热备与审计账本**：内置本地加密快照一键备份/回滚、每日 SQLite 滚动热备（保留 7 天）、手动导出自动脱敏（剥离全部密钥与凭据）、执行日志/积分账本 CSV 导出、2FA 一次性恢复码、全设备会话一键注销与管理员登录审计。
 
 ---
 
@@ -76,9 +77,9 @@ pytest tests -q
 ## 安全与低配 VPS 优化
 
 - **纵深安全防护**：
-  - **账号零泄露**：永久禁止 API/前端导出 Session String，配置导出自动脱敏；`.session_string`、AI Key、Telegram API Hash、通知凭据与本地快照均基于 `APP_SECRET_KEY` 进行 Fernet 透明加密落盘并收紧 `0600` 权限。
+  - **账号零泄露**：永久禁止 API/前端导出 Session String，配置导出与 Agent API/MCP 返回均自动脱敏；`.session_string`、AI Key、Telegram API Hash、通知凭据与本地快照均基于 `APP_SECRET_KEY` 进行 Fernet 透明加密落盘并收紧 `0600` 权限。
   - **最小暴露面**：下线全部 WebChat 消息收发与媒体读写路由（返回 `410 Gone`），仅保留画布选 Bot/群组所需的只读会话检索。
-  - **全面 Web 与运行时加固**：严格 `Content-Security-Policy` / `nosniff` / `DENY` / `COOP` / API `no-store` 响应头、`X-Request-ID` 全链路追踪与脱敏全局 500 异常处理、日志凭据自动脱敏（JWT / Bot Token / OpenAI Key / 代理密码）、登录/改密/2FA/Webhook 全链路爆破限流、TOTP 二维码仅允许 Header 鉴权、修改密码即时吊销旧 JWT 并销毁初始密码文件、SSRF/ReDoS/路径穿越与导入体量护栏、`/readyz` 真实数据库与调度器就绪探针，以及非特权用户（`appuser`）Docker 运行。
+  - **全面 Web 与运行时加固**：严格 `Content-Security-Policy`（含 `form-action 'self'`）/ `nosniff` / `DENY` / `COOP` / API `no-store` 响应头、`X-Request-ID` 全链路追踪与脱敏全局 500 异常处理、日志与堆栈凭据自动脱敏（JWT / `tgsp_` 密钥 / Bot Token / OpenAI Key / 代理密码）、登录/改密/2FA/Webhook/Agent API/MCP 全链路爆破限流、TOTP 二维码仅允许绑定前 Header 鉴权并支持一次性恢复码、全设备会话注销与改密即时吊销旧 JWT、自动销毁初始密码文件、SSRF/ReDoS/路径穿越与导入体量护栏、`/readyz` 真实数据库与调度器就绪探针，以及非特权用户（`appuser`）Docker 运行。
 - **低内存友好**：SQLite WAL 模式 + 单连接 8MB 缓存上限（`cache_size=-8000`）+ 索引化执行历史、SSE 事件驱动唤醒（空闲零 DB 轮询）、文件 `mtime` 缓存、GZip 压缩、前端路由按需拆包与 3 秒读微缓存，`mem_limit: 512m` 即可平稳运行。
 
 ---

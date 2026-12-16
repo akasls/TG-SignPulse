@@ -579,6 +579,8 @@ class ConfigService:
                 try:
                     existing_global = self.get_global_settings() or {}
                     merged_global = dict(settings_data["global"])
+                    # Never allow imported backup JSON to hijack local filesystem data_dir
+                    merged_global.pop("data_dir", None)
                     for secret_key in (
                         "telegram_bot_token",
                         "notify_bark_url",
@@ -703,8 +705,15 @@ class ConfigService:
         if not final_api_key:
             raise ValueError("API Key 不能为空")
 
+        clean_base_url = str(base_url or "").strip() or None
+        if clean_base_url:
+            from backend.utils.url_safety import is_safe_outbound_url
+
+            if not is_safe_outbound_url(clean_base_url):
+                raise ValueError("AI Base URL 地址不安全或格式无效")
+
         config = {"api_key": encrypt_secret(final_api_key)}
-        config["base_url"] = base_url if base_url else None
+        config["base_url"] = clean_base_url
         config["model"] = model if model else None
 
         config_file = self._get_ai_config_file()
@@ -753,6 +762,13 @@ class ConfigService:
         if not api_key:
             return {"success": False, "message": "API Key 为空"}
 
+        if base_url:
+            from backend.utils.url_safety import is_safe_outbound_url_async
+
+            if not await is_safe_outbound_url_async(str(base_url)):
+                return {"success": False, "message": "AI Base URL 地址不安全，已拦截连接"}
+
+        client = None
         try:
             from openai import AsyncOpenAI
 
@@ -770,7 +786,6 @@ class ConfigService:
                 "message": f"连接成功！模型响应: {response.choices[0].message.content}",
                 "model_used": model,
             }
-
         except ImportError:
             return {
                 "success": False,
@@ -778,6 +793,12 @@ class ConfigService:
             }
         except Exception as e:
             return {"success": False, "message": f"连接失败: {str(e)}"}
+        finally:
+            if client is not None:
+                try:
+                    await client.close()
+                except Exception:
+                    pass
 
     # ============ 全局设置 ============
 

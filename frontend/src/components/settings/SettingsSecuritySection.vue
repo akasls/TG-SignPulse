@@ -17,11 +17,13 @@ import {
 import { useI18n } from '../../composables/useI18n'
 import { useToast } from '../../composables/useToast'
 import { useConfirm } from '../../composables/useConfirm'
+import { useAuthStore } from '../../stores/auth'
 
 const { t, locale } = useI18n()
 const router = useRouter()
 const toast = useToast()
 const { ask } = useConfirm()
+const authStore = useAuthStore()
 
 const profileTab = ref<'username' | 'password' | 'totp'>('username')
 const profileLoading = ref(false)
@@ -35,6 +37,7 @@ const totpQrUrl = ref('')
 const totpSecret = ref('')
 const totpCode = ref('')
 const totpLoaded = ref(false)
+let unmounted = false
 
 const revokeTotpQrUrl = () => {
   if (totpQrUrl.value && totpQrUrl.value.startsWith('blob:')) {
@@ -48,17 +51,26 @@ const loadTotpStatus = async () => {
   if (!token) return
   try {
     const res = await getTOTPStatus(token)
+    if (unmounted) return
     totpEnabled.value = Boolean(res.enabled)
     totpRecoveryRemaining.value = Number(res.recovery_codes_remaining || 0)
     totpLoaded.value = true
     if (!res.enabled && profileTab.value === 'totp' && !totpQrUrl.value) {
       const setupRes = await setupTOTP(token)
+      if (unmounted) return
       totpSecret.value = setupRes.secret || ''
+      const nextUrl = await fetchTOTPQRCode(token)
+      if (unmounted) {
+        if (nextUrl.startsWith('blob:')) URL.revokeObjectURL(nextUrl)
+        return
+      }
       revokeTotpQrUrl()
-      totpQrUrl.value = await fetchTOTPQRCode(token)
+      totpQrUrl.value = nextUrl
     }
   } catch (e: any) {
-    toast.error(e?.message || t('settings.loadFailed'))
+    if (!unmounted) {
+      toast.error(e?.message || t('settings.loadFailed'))
+    }
   }
 }
 
@@ -67,6 +79,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  unmounted = true
   revokeTotpQrUrl()
 })
 
@@ -83,7 +96,7 @@ const handleUsernameChange = async () => {
   profileLoading.value = true
   try {
     const res = await changeUsername(token, usernameForm.value.new_username, usernameForm.value.password)
-    if (res.access_token) localStorage.setItem('tg-signer-token', res.access_token)
+    if (res.access_token) authStore.setToken(res.access_token)
     usernameForm.value = { new_username: '', password: '' }
     toast.success(t('profile.usernameChanged'))
   } catch (e: any) {
@@ -99,7 +112,7 @@ const handlePasswordChange = async () => {
   profileLoading.value = true
   try {
     const res = await changePassword(token, passwordForm.value.old_password, passwordForm.value.new_password)
-    if (res.access_token) localStorage.setItem('tg-signer-token', res.access_token)
+    if (res.access_token) authStore.setToken(res.access_token)
     passwordForm.value = { old_password: '', new_password: '' }
     toast.success(t('profile.passwordChanged'))
   } catch (e: any) {
@@ -191,7 +204,7 @@ const handleLogout = async (allSessions = false) => {
     await logoutSession(token, allSessions).catch(() => {})
   }
   clearReadCache()
-  localStorage.removeItem('tg-signer-token')
+  authStore.clearToken()
   router.push('/login')
 }
 </script>

@@ -1,12 +1,13 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
+import { isJwtTokenValid } from '../lib/jwt'
 
 const TOKEN_KEY = 'tg-signer-token'
 
 export const useAuthStore = defineStore('auth', () => {
   const token = ref<string | null>(localStorage.getItem(TOKEN_KEY))
 
-  const isAuthenticated = computed(() => !!token.value)
+  const isAuthenticated = computed(() => isJwtTokenValid(token.value))
 
   function setToken(newToken: string) {
     token.value = newToken
@@ -25,13 +26,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   // Check token expiry (client-side only, server validates on each request)
   function isTokenExpired(): boolean {
-    if (!token.value) return true
-    try {
-      const payload = JSON.parse(atob(token.value.split('.')[1]))
-      return payload.exp && payload.exp * 1000 < Date.now()
-    } catch {
-      return false
-    }
+    return !isJwtTokenValid(token.value)
   }
 
   return { token, isAuthenticated, setToken, clearToken, logout, isTokenExpired }

@@ -293,11 +293,12 @@ def atomic_write_json(file_path, data, **kwargs) -> None:
     import json
     import os
     import time
+    import uuid
     from pathlib import Path
 
     path = Path(file_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp_file = path.with_suffix(f".tmp.{os.getpid()}.{time.time_ns()}")
+    temp_file = path.with_suffix(f".tmp.{os.getpid()}.{time.time_ns()}.{uuid.uuid4().hex[:8]}")
     try:
         kwargs.setdefault("ensure_ascii", False)
         with open(temp_file, "w", encoding="utf-8") as f:
@@ -315,11 +316,12 @@ def atomic_write_text(file_path, text: str, encoding: str = "utf-8") -> None:
     import contextlib
     import os
     import time
+    import uuid
     from pathlib import Path
 
     path = Path(file_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp_file = path.with_suffix(f".tmp.{os.getpid()}.{time.time_ns()}")
+    temp_file = path.with_suffix(f".tmp.{os.getpid()}.{time.time_ns()}.{uuid.uuid4().hex[:8]}")
     try:
         with open(temp_file, "w", encoding=encoding) as f:
             f.write(text)

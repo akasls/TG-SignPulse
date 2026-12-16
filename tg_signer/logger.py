@@ -35,9 +35,11 @@ def configure_logger(
     log_file: str | pathlib.Path = None,
     max_bytes: int = 1024 * 1024 * 3,
 ):
-    level = log_level.strip().upper()
-    level_no: int = logging.getLevelName(level)
+    level = (log_level or "INFO").strip().upper()
+    raw_level = logging.getLevelName(level)
+    level_no: int = raw_level if isinstance(raw_level, int) else logging.INFO
     logger = logging.getLogger(name)
+    logger.setLevel(level_no)
     for h in list(logger.handlers):
         try:
             h.close()
@@ -94,6 +96,7 @@ def configure_logger(
         logger.addHandler(error_file_handler)
     if os.environ.get("PYROGRAM_LOG_ON", "0") == "1":
         pyrogram_logger = logging.getLogger("pyrogram")
-        pyrogram_logger.setLevel(level)
-        pyrogram_logger.addHandler(console_handler)
+        pyrogram_logger.setLevel(level_no)
+        if not any(isinstance(h, logging.StreamHandler) for h in pyrogram_logger.handlers):
+            pyrogram_logger.addHandler(console_handler)
     return logger

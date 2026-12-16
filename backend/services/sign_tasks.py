@@ -383,23 +383,23 @@ class SignTaskService:
                             if not candidate:
                                 continue
 
-                        message_time = getattr(message, "date", None)
-                        from_user = getattr(message, "from_user", None)
-                        is_self = bool(getattr(from_user, "is_self", False))
+                            message_time = getattr(message, "date", None)
+                            from_user = getattr(message, "from_user", None)
+                            is_self = bool(getattr(from_user, "is_self", False))
 
-                        if not is_self:
-                            if best_timestamp is None or (
-                                message_time is not None and message_time > best_timestamp
+                            if not is_self:
+                                if best_timestamp is None or (
+                                    message_time is not None and message_time > best_timestamp
+                                ):
+                                    best_text = candidate
+                                    best_timestamp = message_time
+                                break
+
+                            if fallback_timestamp is None or (
+                                message_time is not None and message_time > fallback_timestamp
                             ):
-                                best_text = candidate
-                                best_timestamp = message_time
-                            break
-
-                        if fallback_timestamp is None or (
-                            message_time is not None and message_time > fallback_timestamp
-                        ):
-                            fallback_text = candidate
-                            fallback_timestamp = message_time
+                                fallback_text = candidate
+                                fallback_timestamp = message_time
                     except Exception:
                         continue
         except Exception:
@@ -408,14 +408,15 @@ class SignTaskService:
 
         return best_text or fallback_text
 
-    def _cleanup_old_logs(self):
-        """清理超过 3 天的日志"""
+    def _cleanup_old_logs(self, retention_days: int = 7):
+        """清理超过保留天数的历史日志"""
         from datetime import datetime, timedelta
 
         if not self.run_history_dir.exists():
             return
 
-        limit = datetime.now() - timedelta(days=3)
+        keep_days = max(1, int(retention_days or 7))
+        limit = datetime.now() - timedelta(days=keep_days)
         for log_file in self.run_history_dir.glob("*.json"):
             if log_file.stat().st_mtime < limit.timestamp():
                 try:
@@ -2987,14 +2988,36 @@ class SignTaskService:
                         retry_kwargs["in_memory"] = True
                         retry_kwargs["no_updates"] = True
                         client = get_client(**retry_kwargs)
-                        chats = await _fetch_chats(client)
+                        try:
+                            chats = await _fetch_chats(client)
+                        except Exception as retry_err:
+                            if self._is_invalid_session_error(retry_err):
+                                from backend.utils.tg_session import set_account_status
+
+                                set_account_status(
+                                    account_name,
+                                    status="invalid",
+                                    message="登录已失效，请重新登录",
+                                    code="SESSION_INVALID",
+                                    needs_relogin=True,
+                                )
+                                raise ValueError(f"账号 {account_name} 登录已失效，请重新登录") from retry_err
+                            raise
                     else:
                         logger.warning(
                             "Session invalid for %s: %s",
                             account_name,
                             e,
                         )
-                        await self._cleanup_invalid_session(account_name)
+                        from backend.utils.tg_session import set_account_status
+
+                        set_account_status(
+                            account_name,
+                            status="invalid",
+                            message="登录已失效，请重新登录",
+                            code="SESSION_INVALID",
+                            needs_relogin=True,
+                        )
                         raise ValueError(f"账号 {account_name} 登录已失效，请重新登录")
                 else:
                     raise
@@ -3110,7 +3133,8 @@ class SignTaskService:
 
         task_key = self._task_key(account_name, task_name)
         existing_status = self._run_statuses.get(task_key)
-        if self._active_tasks.get(task_key):
+        bg_task = self._background_run_tasks.get(task_key)
+        if self._active_tasks.get(task_key) or (bg_task is not None and not bg_task.done()):
             if existing_status:
                 return dict(existing_status)
             return {

@@ -96,6 +96,7 @@ const handleSaveAccountVars = async () => {
   }
 }
 const showAddMenu = ref(false)
+const addMenuRef = ref<HTMLElement | null>(null)
 const initialMethod = ref<'code' | 'qr'>('code')
 const initialAccountName = ref('')
 const editingAccount = ref<any>(null)
@@ -352,11 +353,19 @@ const loadAvatar = async (acc: any, signal?: AbortSignal) => {
   acc.avatarLoaded = true
 }
 
+const handleOutsideMenuClick = (e: MouseEvent) => {
+  if (showAddMenu.value && addMenuRef.value && !addMenuRef.value.contains(e.target as Node)) {
+    showAddMenu.value = false
+  }
+}
+
 onMounted(() => {
   loadAccounts()
+  document.addEventListener('click', handleOutsideMenuClick)
 })
 
 onUnmounted(() => {
+  document.removeEventListener('click', handleOutsideMenuClick)
   revokeAvatarUrls()
 })
 
@@ -531,7 +540,7 @@ const goTasks = (name: string) => {
           <CheckCheck class="w-3.5 h-3.5 text-blue-400" :class="{ 'animate-pulse': batchChecking }" />
           <span>{{ batchChecking ? (locale === 'zh' ? '检测中...' : 'Checking...') : (locale === 'zh' ? '检测状态' : 'Check All') }}</span>
         </button>
-        <div class="relative flex-1 sm:flex-none">
+        <div ref="addMenuRef" class="relative flex-1 sm:flex-none">
           <button
             type="button"
             @click="showAddMenu = !showAddMenu"
@@ -635,18 +644,18 @@ const goTasks = (name: string) => {
           type="button"
           :disabled="!selectedAccounts.length"
           @click="showBatchTagModal = true"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-600 disabled:opacity-45"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-500 disabled:opacity-45"
         >
-          <Tag class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+          <Tag class="w-3.5 h-3.5 text-blue-400" />
           <span>{{ locale === 'zh' ? '批量标签' : 'Batch Tags' }}</span>
         </button>
         <button
           type="button"
           :disabled="!selectedAccounts.length"
           @click="showBatchProxyModal = true"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-600 disabled:opacity-45"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-500 disabled:opacity-45"
         >
-          <Globe class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+          <Globe class="w-3.5 h-3.5 text-blue-400" />
           <span>{{ locale === 'zh' ? '批量代理' : 'Batch Proxy' }}</span>
         </button>
       </div>
@@ -664,6 +673,18 @@ const goTasks = (name: string) => {
       </div>
       <p class="text-sm text-[var(--tg-text)] font-medium mb-1">{{ t('accounts.empty') }}</p>
       <p class="text-xs text-[var(--tg-muted)] max-w-xs">{{ t('accounts.emptyHint') }}</p>
+    </div>
+
+    <!-- Empty Search/Filter State -->
+    <div v-else-if="filteredAccounts.length === 0" class="flex flex-col items-center justify-center py-12 text-center space-y-2">
+      <p class="text-sm text-[var(--tg-text)] font-medium">{{ locale === 'zh' ? '没有匹配的账号' : 'No matching accounts' }}</p>
+      <button
+        type="button"
+        @click="searchQuery = ''; statusFilter = 'all'; tagFilter = ''"
+        class="px-3 py-1.5 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-blue-400 hover:border-blue-500 transition-colors"
+      >
+        {{ locale === 'zh' ? '清除筛选条件' : 'Reset filters' }}
+      </button>
     </div>
 
     <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pb-4">
@@ -768,7 +789,7 @@ const goTasks = (name: string) => {
             v-for="tg in acc.tags"
             :key="tg"
             type="button"
-            @click="tagFilter = tagFilter === tg ? '' : tg"
+            @click.stop="tagFilter = tagFilter === tg ? '' : tg"
             class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-blue-500/10 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 hover:opacity-85 transition-opacity"
           >
             #{{ tg }}
@@ -776,7 +797,7 @@ const goTasks = (name: string) => {
         </div>
 
         <!-- Actions (2-row balanced layout: 4 primary + compact tools bar) -->
-        <div class="mt-auto pt-3 border-t border-[var(--tg-border)] space-y-2">
+        <div @click.stop class="mt-auto pt-3 border-t border-[var(--tg-border)] space-y-2">
           <div class="grid grid-cols-3 gap-1.5">
             <button @click="handleCheck(acc.name)" :disabled="checkingAccount === acc.name" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-blue-500 dark:hover:text-blue-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-md transition-colors disabled:opacity-50" :title="t('accounts.checkStatus')">
               <svg v-if="checkingAccount === acc.name" class="animate-spin w-3.5 h-3.5" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>

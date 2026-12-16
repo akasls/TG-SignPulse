@@ -455,17 +455,17 @@ def _export_session_string_from_file(session_dir: Path, account_name: str) -> Op
         if not auth_key or not user_id:
             return None
 
-        # Pack into pyrogram session string format (version 1)
+        # Pack into standard Pyrogram/Kurigram v2 session string format: ">BI?256sQ?" (271 bytes, no prefix)
         packed = struct.pack(
-            ">B?256sQ?",
-            dc_id,
+            ">BI?256sQ?",
+            int(dc_id),
+            int(api_id or 0),
             bool(test_mode),
             auth_key,
-            user_id,
+            int(user_id),
             bool(is_bot),
         )
         session_string = base64.urlsafe_b64encode(packed).decode("ascii").rstrip("=")
-        session_string = "1" + session_string  # Version prefix
 
         # Cache it encrypted to .session_string file for future use
         try:
@@ -481,15 +481,21 @@ def _export_session_string_from_file(session_dir: Path, account_name: str) -> Op
 def save_session_string_file(
     session_dir: Path, account_name: str, session_string: str
 ) -> None:
+    import uuid
+
     session_dir.mkdir(parents=True, exist_ok=True)
     path = session_string_file_path(session_dir, account_name)
     cleaned = session_string.strip()
     encrypted = _encrypt_session_string(cleaned)
-    tmp_path = path.with_name(f"{path.name}.tmp")
-    tmp_path.write_text(encrypted, encoding="utf-8")
-    _chmod_private(tmp_path)
-    os.replace(tmp_path, path)
-    _chmod_private(path)
+    tmp_path = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp_path.write_text(encrypted, encoding="utf-8")
+        _chmod_private(tmp_path)
+        os.replace(tmp_path, path)
+        _chmod_private(path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def delete_session_string_file(session_dir: Path, account_name: str) -> None:

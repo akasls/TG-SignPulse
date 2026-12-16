@@ -439,6 +439,8 @@ async def handle_mcp_jsonrpc(
     if isinstance(payload, list):
         if not payload:
             return _jsonrpc_error(None, -32600, "Invalid Request: empty batch"), extra_headers
+        if len(payload) > 20:
+            return _jsonrpc_error(None, -32600, "Invalid Request: batch size exceeds limit (max 20)"), extra_headers
         responses = []
         for item in payload:
             resp, hdrs = await _handle_single_rpc(

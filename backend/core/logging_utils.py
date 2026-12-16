@@ -36,7 +36,7 @@ def redact_sensitive_text(text: str) -> str:
 
 
 class SecretRedactionFilter(logging.Filter):
-    """Logging filter that scrubs sensitive credentials before log emission."""
+    """Logging filter that scrubs sensitive credentials from messages and tracebacks."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         try:
@@ -45,6 +45,12 @@ class SecretRedactionFilter(logging.Filter):
             if redacted != rendered:
                 record.msg = redacted
                 record.args = ()
+            if record.exc_info and not record.exc_text:
+                import traceback
+
+                record.exc_text = "".join(traceback.format_exception(*record.exc_info))
+            if record.exc_text:
+                record.exc_text = redact_sensitive_text(record.exc_text)
         except Exception:
             pass
         return True

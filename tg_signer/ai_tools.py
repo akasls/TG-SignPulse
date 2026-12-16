@@ -71,9 +71,18 @@ class OpenAIConfigManager:
         if config_file.exists():
             with open(config_file, "r", encoding="utf-8") as fp:
                 c = json.load(fp)
-            # 简单验证必需字段
-            if "api_key" in c:
-                return c
+            if isinstance(c, dict) and "api_key" in c:
+                raw_key = c.get("api_key")
+                if isinstance(raw_key, str) and raw_key.startswith("enc:v1:"):
+                    try:
+                        from backend.utils.secret_box import decrypt_secret
+
+                        decrypted = decrypt_secret(raw_key)
+                        c["api_key"] = decrypted or ""
+                    except Exception:
+                        c["api_key"] = ""
+                if c.get("api_key"):
+                    return c
         return None
 
     def save_config(self, api_key: str, base_url: str = None, model: str = None):
@@ -148,6 +157,8 @@ class AITools:
     ) -> int:
         sys_prompt = (system_prompt or "").strip() or DEFAULT_CHOOSE_OPTION_BY_IMAGE_PROMPT
         client = client or self.client
+        if client is None:
+            raise RuntimeError("OpenAI client is not configured")
         model = model or self.default_model
         text_query = f"问题为：{query}, 选项为：{json.dumps(options)}。"
         messages = [
@@ -174,7 +185,9 @@ class AITools:
             temperature=temperature,
         )
         message = completion.choices[0].message
-        result = json_repair.loads(message.content)
+        result = json_repair.loads(message.content or "")
+        if not isinstance(result, dict) or "option" not in result:
+            raise ValueError(f"Unexpected LLM JSON output: {result!r}")
         return int(result["option"])
 
     async def choose_options_by_image(
@@ -189,6 +202,8 @@ class AITools:
     ) -> list[int]:
         sys_prompt = (system_prompt or "").strip() or DEFAULT_CHOOSE_OPTIONS_BY_IMAGE_PROMPT
         client = client or self.client
+        if client is None:
+            raise RuntimeError("OpenAI client is not configured")
         model = model or self.default_model
         text_query = (
             f"Question/caption:\n{query}\n\n"
@@ -216,7 +231,9 @@ class AITools:
             stream=False,
             temperature=temperature,
         )
-        result = json_repair.loads(completion.choices[0].message.content)
+        result = json_repair.loads(completion.choices[0].message.content or "")
+        if not isinstance(result, dict):
+            return []
         raw_options = result.get("options")
         if raw_options is None:
             raw_options = [result.get("option")]
@@ -241,6 +258,8 @@ class AITools:
     ) -> str:
         sys_prompt = (system_prompt or "").strip() or DEFAULT_EXTRACT_TEXT_BY_IMAGE_PROMPT
         client = client or self.client
+        if client is None:
+            raise RuntimeError("OpenAI client is not configured")
         model = model or self.default_model
         text_query = query or "Extract the key text from this image."
         messages = [
@@ -277,6 +296,8 @@ class AITools:
         sys_prompt = (system_prompt or "").strip() or DEFAULT_CALCULATE_PROBLEM_PROMPT
         model = model or self.default_model
         client = client or self.client
+        if client is None:
+            raise RuntimeError("OpenAI client is not configured")
         text = f"问题是: {query}\n\n只需要给出答案，不要解释，不要输出任何其他内容。The answer is:"
         # noinspection PyTypeChecker
         completion = await client.chat.completions.create(
@@ -288,7 +309,7 @@ class AITools:
             stream=False,
             temperature=temperature,
         )
-        return completion.choices[0].message.content.strip()
+        return (completion.choices[0].message.content or "").strip()
 
     async def get_reply(
         self,
@@ -299,6 +320,8 @@ class AITools:
     ) -> str:
         model = model or self.default_model
         client = client or self.client
+        if client is None:
+            raise RuntimeError("OpenAI client is not configured")
         messages = [
             {
                 "role": "system",

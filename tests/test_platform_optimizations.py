@@ -1123,6 +1123,7 @@ async def test_security_hardening_totp_jwt_revocation_media_ssrf_and_ratelimit(t
     from backend.services import workflows as wf_mod
 
     # 1. Rate-limit X-Forwarded-For spoofing defense
+    monkeypatch.setenv("APP_TRUST_PROXY_HEADERS", "true")
     public_req = SimpleNamespace(
         client=SimpleNamespace(host="203.0.113.9"),
         headers={"x-forwarded-for": "1.2.3.4"},
@@ -1133,6 +1134,8 @@ async def test_security_hardening_totp_jwt_revocation_media_ssrf_and_ratelimit(t
         headers={"x-forwarded-for": "198.51.100.7"},
     )
     assert get_client_identifier(private_proxy_req) == "198.51.100.7"
+    monkeypatch.setenv("APP_TRUST_PROXY_HEADERS", "false")
+    assert get_client_identifier(private_proxy_req) == "127.0.0.1"
 
     # 2. SSRF metadata block in push notifications & proxy test
     assert push_mod._is_valid_url("http://169.254.169.254/latest/meta-data/") is False
@@ -3375,6 +3378,14 @@ async def test_flexible_triggers_webhook_account_vars_circuit_breaker_and_dual_b
     assert captured_extra.get("webhook.code") == "PROMO888"
 
     # 2. Milestone 2: Per-account custom variables CRUD & dry-run injection
+    from backend.api.routes import accounts as acc_route_mod
+    monkeypatch.setattr(acc_route_mod.get_telegram_service(), "account_exists", lambda name: name == "acc_alpha")
+    r_vars_missing = client.put(
+        "/api/accounts/nonexistent_acc/vars",
+        json={"vars": {"uid": "1"}},
+        headers=headers,
+    )
+    assert r_vars_missing.status_code == 404
     r_vars = client.put(
         "/api/accounts/acc_alpha/vars",
         json={"vars": {"uid": "998877", "bad key!": "ignored", "code": "VIP"}},
@@ -3689,14 +3700,28 @@ def test_security_performance_and_workflow_logic_hardening(tmp_path, monkeypatch
     exported = wf_service.export_workflows()
     assert all("webhook_secret" not in item for item in exported)
 
-    # 5. validate_workflow_health detects self-loop & missing branch targets
+    # 5. create_workflow blocks self-loops; validate_workflow_health detects legacy self-loops & missing branch targets
+    with pytest.raises(ValueError, match="循环回路"):
+        wf_service.create_workflow(
+            name="自环拦截检查",
+            target_bot="@demo_bot",
+            steps=[
+                {"id": "c1", "type": "condition", "operator": "contains", "keywords": "ok", "true_step_id": "c1"},
+            ],
+        )
     bad_wf = wf_service.create_workflow(
         name="异常分支检查",
         target_bot="@demo_bot",
         steps=[
-            {"id": "c1", "type": "condition", "operator": "contains", "keywords": "ok", "true_step_id": "c1", "false_step_id": "missing_node"},
+            {"id": "c1", "type": "condition", "operator": "contains", "keywords": "ok", "false_step_id": "missing_node"},
         ],
     )
+    # Simulate legacy persisted workflow containing a self-loop to verify health checker still flags it
+    store_data = wf_service._load_store_unlocked()
+    for item in store_data.get("workflows", []):
+        if item.get("id") == bad_wf["id"]:
+            item["steps"][0]["true_step_id"] = "c1"
+    wf_service._save_store_unlocked(store_data)
     health = wf_service.validate_workflow_health(bad_wf["id"])
     assert health is not None
     assert health["ok"] is False

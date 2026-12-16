@@ -499,13 +499,15 @@ class MatchConfig(BaseJSONConfig):
             or ("me" in self.from_user_set and message.from_user.is_self)
         )
 
-    def match_text(self, text: str) -> bool:
+    def match_text(self, text: Optional[str]) -> bool:
         """
         根据`rule`校验`text`是否匹配
         """
         rule_value = self.rule_value
         if self.rule == "all":
             return True
+        if text is None or rule_value is None:
+            return False
         if self.rule == "exact":
             if self.ignore_case:
                 return rule_value.lower() == text.lower()
@@ -522,7 +524,9 @@ class MatchConfig(BaseJSONConfig):
     def match_chat(self, chat: "Chat"):
         if isinstance(self.chat_id, int):
             return self.chat_id == chat.id
-        return self.chat_id == chat.username
+        target = str(self.chat_id or "").lstrip("@").lower()
+        uname = str(getattr(chat, "username", None) or "").lstrip("@").lower()
+        return bool(target and uname and target == uname)
 
     def match(self, message: "Message"):
         return self.match_chat(message.chat) and bool(

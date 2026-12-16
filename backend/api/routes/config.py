@@ -499,6 +499,7 @@ class TestPushRequest(BaseModel):
     telegram_bot_message_thread_id: Optional[int] = None
     notify_bark_url: Optional[str] = None
     notify_webhook_url: Optional[str] = None
+    notify_webhook_preset: Optional[str] = None
 
 
 @router.get("/settings", response_model=GlobalSettingsResponse)
@@ -638,6 +639,7 @@ async def test_push_notification(
                 "telegram_bot_message_thread_id",
                 "notify_bark_url",
                 "notify_webhook_url",
+                "notify_webhook_preset",
             ):
                 val = getattr(request, key, None)
                 if val is not None:
@@ -647,9 +649,11 @@ async def test_push_notification(
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
+        from backend.core.logging_utils import redact_sensitive_text
+
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"测试推送失败: {str(e)}",
+            detail=f"测试推送失败: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -785,9 +789,19 @@ def _collect_runtime_status() -> RuntimeStatusResponse:
     )
 
 
-def _collect_storage_stats() -> StorageStatsResponse:
-    """Scan active workdir & sessions dir with bounded traversal for lightweight VPS visibility."""
+_STORAGE_STATS_CACHE: tuple[float, Optional[StorageStatsResponse]] = (0.0, None)
+_STORAGE_STATS_TTL_SECONDS = 30.0
+
+
+def _collect_storage_stats(*, force: bool = False) -> StorageStatsResponse:
+    """Scan active workdir & sessions dir with bounded traversal and short TTL cache."""
+    global _STORAGE_STATS_CACHE
     from pathlib import Path
+
+    now_mono = time.monotonic()
+    cached_ts, cached_val = _STORAGE_STATS_CACHE
+    if not force and cached_val is not None and (now_mono - cached_ts) < _STORAGE_STATS_TTL_SECONDS:
+        return cached_val
 
     cfg_svc = get_config_service()
     workdir = Path(cfg_svc.workdir)
@@ -798,7 +812,6 @@ def _collect_storage_stats() -> StorageStatsResponse:
             r = cand.resolve()
             key = str(r).lower()
             if r.exists() and r.is_dir() and key not in seen_roots:
-                # Skip if already inside another scanned root
                 if any(str(r).lower().startswith(existing + "\\") or str(r).lower().startswith(existing + "/") for existing in seen_roots):
                     continue
                 seen_roots.add(key)
@@ -834,23 +847,26 @@ def _collect_storage_stats() -> StorageStatsResponse:
                 if not path.is_file():
                     continue
                 size = int(path.stat().st_size)
-            except OSError:
+                rel_parts = [p.lower() for p in path.relative_to(root).parts[:-1]]
+            except (OSError, ValueError):
                 continue
 
             total_bytes += size
             file_count += 1
             name_low = path.name.lower()
-            parts_low = [p.lower() for p in path.parts]
 
-            if name_low.endswith((".session", ".session-journal", ".session-wal", ".session-shm")):
+            if name_low.endswith((".session", ".session-journal", ".session-wal", ".session-shm", ".session_string")):
                 cat = "sessions"
-            elif "backups" in parts_low:
+            elif "backups" in rel_parts:
                 cat = "backups"
-            elif "avatar" in parts_low or "cache" in parts_low or name_low.endswith((".tmp", ".bak")):
+            elif (
+                any(d in ("avatars", "avatar_cache", "cache") for d in rel_parts)
+                or name_low.endswith((".tmp", ".bak"))
+            ):
                 cat = "cache"
                 reclaimable += size
             elif (
-                "history" in parts_low
+                "history" in rel_parts
                 or name_low.endswith(".log")
                 or "record" in name_low
                 or "history" in name_low
@@ -871,7 +887,7 @@ def _collect_storage_stats() -> StorageStatsResponse:
         )
         for k in ("sessions", "logs_history", "backups", "cache", "configs_db")
     ]
-    return StorageStatsResponse(
+    res = StorageStatsResponse(
         workdir=str(workdir),
         total_bytes=total_bytes,
         total_mb=round(total_bytes / (1024.0 * 1024.0), 2),
@@ -879,12 +895,14 @@ def _collect_storage_stats() -> StorageStatsResponse:
         reclaimable_bytes=reclaimable,
         categories=categories,
     )
+    _STORAGE_STATS_CACHE = (now_mono, res)
+    return res
 
 
 @router.get("/storage-stats", response_model=StorageStatsResponse)
 def get_storage_stats(current_user: User = Depends(get_current_user)):
     del current_user
-    return _collect_storage_stats()
+    return _collect_storage_stats(force=True)
 
 
 @router.post("/storage-cleanup", response_model=StorageCleanupResponse)
@@ -897,33 +915,32 @@ def run_storage_cleanup(
     from pathlib import Path
 
     req = payload or StorageCleanupRequest()
-    before_stats = _collect_storage_stats()
+    before_stats = _collect_storage_stats(force=True)
     removed_files = 0
     pruned_entries = 0
     vacuumed = False
 
-    workdir = Path(get_config_service().workdir)
+    workdir = Path(get_config_service().workdir).resolve()
+    stale_tmp_cutoff = time.time() - 300.0  # Never delete active atomic-write temp files (<5 min old)
 
-    # 1. Clear safe cache/tmp files (never touch .session, .db, active configs)
+    # 1. Clear safe cache/stale-tmp files strictly inside relative cache dirs (never touch sessions, db, or configs)
     if req.clear_cache and workdir.exists():
         for path in list(workdir.rglob("*")):
             try:
                 if not path.is_file():
                     continue
+                rel_parts = [p.lower() for p in path.relative_to(workdir).parts[:-1]]
                 name_low = path.name.lower()
-                parts_low = [p.lower() for p in path.parts]
-                if name_low.endswith((".session", ".db", ".sqlite", ".sqlite3")):
+                if name_low.endswith(
+                    (".session", ".session_string", ".db", ".sqlite", ".sqlite3", ".json")
+                ) or name_low.startswith(".app_"):
                     continue
-                is_cache = (
-                    "avatars" in parts_low
-                    or "avatar_cache" in parts_low
-                    or "cache" in parts_low
-                    or name_low.endswith((".tmp", ".bak"))
-                )
-                if is_cache:
+                in_cache_dir = any(d in ("avatars", "avatar_cache", "cache") for d in rel_parts)
+                is_stale_tmp = name_low.endswith((".tmp", ".bak")) and path.stat().st_mtime < stale_tmp_cutoff
+                if in_cache_dir or is_stale_tmp:
                     path.unlink()
                     removed_files += 1
-            except OSError:
+            except (OSError, ValueError):
                 continue
 
     # 2. Optionally prune workflow history entries older than trim_history_days
@@ -977,7 +994,7 @@ def run_storage_cleanup(
     except Exception:
         pass
 
-    after_stats = _collect_storage_stats()
+    after_stats = _collect_storage_stats(force=True)
     freed = max(0, before_stats.total_bytes - after_stats.total_bytes)
     return StorageCleanupResponse(
         ok=True,
@@ -1049,26 +1066,24 @@ async def test_proxy_connectivity(
     if not raw_proxy:
         return ProxyTestResponse(ok=False, message="请先填写代理地址（如 socks5://127.0.0.1:1080）")
 
-    parsed = urlparse(raw_proxy)
-    scheme = (parsed.scheme or "").lower()
+    try:
+        parsed = urlparse(raw_proxy)
+        scheme = (parsed.scheme or "").lower()
+        host = (parsed.hostname or "").strip()
+        port = parsed.port or (1080 if scheme.startswith("socks") else 8080)
+    except ValueError:
+        return ProxyTestResponse(ok=False, message="代理地址或端口格式无效")
     if scheme not in ("http", "https", "socks5", "socks5h", "socks4"):
         return ProxyTestResponse(
             ok=False,
             message=f"不支持的代理协议「{scheme or '空'}」，仅支持 http / https / socks5 / socks4",
         )
-    host = (parsed.hostname or "").strip()
-    port = parsed.port or (1080 if scheme.startswith("socks") else 8080)
     if not host:
         return ProxyTestResponse(ok=False, message="代理主机地址格式无效")
-    if host.lower() in (
-        "169.254.169.254",
-        "169.254.170.2",
-        "fd00:ec2::254",
-        "100.100.100.200",
-        "metadata.google.internal",
-        "metadata.goog",
-    ):
-        return ProxyTestResponse(ok=False, message="禁止探测云服务元数据地址")
+    from backend.utils.url_safety import is_safe_proxy_host_async
+
+    if not await is_safe_proxy_host_async(host, port):
+        return ProxyTestResponse(ok=False, message="禁止探测云服务元数据或链路本地地址")
 
     start = time.monotonic()
     try:
@@ -1166,10 +1181,16 @@ def save_telegram_config(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="api_id and api_hash are required",
             )
+        clean_api_id = str(request.api_id).strip()
+        if not clean_api_id.isdigit() or int(clean_api_id) <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="api_id 必须为正整数",
+            )
 
         success = get_config_service().save_telegram_config(
-            api_id=request.api_id,
-            api_hash=request.api_hash,
+            api_id=clean_api_id,
+            api_hash=str(request.api_hash).strip(),
         )
         if not success:
             raise HTTPException(

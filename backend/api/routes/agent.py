@@ -79,6 +79,11 @@ def _authenticate_agent_request(
 
     limiter = get_rate_limiter()
     fail_key = compose_rate_limit_key(request, "agent")
+    limiter.check_blocked(
+        scope="agent.auth_fail",
+        key=fail_key,
+        detail="API 密钥认证失败次数过多，请稍后重试",
+    )
 
     # 1. Scoped Agent API Token (tgsp_...)
     if raw.startswith(TOKEN_PREFIX):
@@ -361,7 +366,7 @@ async def agent_create_workflow(
 ):
     try:
         return await op_create_workflow(payload)
-    except ValueError as exc:
+    except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
@@ -375,7 +380,7 @@ async def agent_update_workflow(
         return await op_update_workflow(workflow, payload)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
+    except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 

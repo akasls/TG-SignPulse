@@ -34,8 +34,9 @@ def sanitize_workflow(wf: Dict[str, Any]) -> Dict[str, Any]:
         for step in steps:
             if not isinstance(step, dict):
                 continue
-            if isinstance(step.get("url"), str):
-                step["url"] = redact_sensitive_text(step["url"])
+            for field in ("url", "body", "text", "payload", "params"):
+                if isinstance(step.get(field), str):
+                    step[field] = redact_sensitive_text(step[field])
             headers = step.get("headers")
             if isinstance(headers, dict):
                 redacted_headers: Dict[str, Any] = {}
@@ -123,7 +124,7 @@ def op_get_overview() -> Dict[str, Any]:
     expired_accounts = [
         str(a.get("name"))
         for a in accounts
-        if a.get("needs_relogin") or a.get("status") == "error"
+        if a.get("needs_relogin") or a.get("status") in ("invalid", "error")
     ]
 
     return {
@@ -228,6 +229,13 @@ def op_get_workflow_history(identifier: str, limit: int = 10) -> Dict[str, Any]:
         item = copy.deepcopy(r)
         if isinstance(item.get("logs"), list):
             item["logs"] = [redact_sensitive_text(str(x)) for x in item["logs"][-40:]]
+        if isinstance(item.get("account_results"), list):
+            for acc_res in item["account_results"]:
+                if isinstance(acc_res, dict):
+                    if acc_res.get("error"):
+                        acc_res["error"] = redact_sensitive_text(str(acc_res["error"]))
+                    if acc_res.get("extracted"):
+                        acc_res["extracted"] = redact_sensitive_text(str(acc_res["extracted"]))
         sanitized_rows.append(item)
     return {
         "workflow_id": wf_id,

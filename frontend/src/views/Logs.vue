@@ -46,7 +46,7 @@ const filterDate = ref('')
 const filterStatus = ref<'' | 'success' | 'error'>('')
 
 const PAGE_SIZE = 100
-const logs = ref<any[]>([])
+const rawTaskLogs = ref<any[]>([])
 const taskLogsOffset = ref(0)
 const hasMoreTaskLogs = ref(false)
 const loadingMoreTasks = ref(false)
@@ -87,8 +87,8 @@ const formatTime = (isoString: string) => {
   return d.toLocaleString(loc, { hour12: false })
 }
 
-const mapTaskLogRows = (rows: any[]) => {
-  let filtered = rows
+const logs = computed(() => {
+  let filtered = rawTaskLogs.value
   if (filterTask.value.trim()) {
     const needle = filterTask.value.trim().toLowerCase()
     filtered = filtered.filter((l: any) => String(l.task_name || '').toLowerCase().includes(needle))
@@ -108,7 +108,7 @@ const mapTaskLogRows = (rows: any[]) => {
     text: l.bot_message || (l.message && l.message !== 'Task succeeded' && l.message !== 'Task failed' ? l.message : (l.success ? `${t('logs.taskPrefix')}${l.task_name} ${t('logs.success')}` : `${t('logs.taskPrefix')}${l.task_name} ${t('logs.failed')}`)),
     flow_line_count: l.flow_line_count || 0
   }))
-}
+})
 
 const loadTaskLogs = async (append = false) => {
   const token = localStorage.getItem('tg-signer-token') || ''
@@ -128,11 +128,10 @@ const loadTaskLogs = async (append = false) => {
       date: filterDate.value || undefined
     })
 
-    const mapped = mapTaskLogRows(res)
     if (append) {
-      logs.value = [...logs.value, ...mapped]
+      rawTaskLogs.value = [...rawTaskLogs.value, ...res]
     } else {
-      logs.value = mapped
+      rawTaskLogs.value = res
     }
     taskLogsOffset.value = (append ? taskLogsOffset.value : 0) + res.length
     hasMoreTaskLogs.value = res.length >= PAGE_SIZE
@@ -370,12 +369,14 @@ const goToTaskPage = () => {
   router.push('/tasks')
 }
 
+let initialized = false
+
 watch(activeTab, () => {
-  loadLogs()
+  if (initialized) loadLogs()
 })
 
-watch([filterTask, filterAccount, filterDate, filterStatus], () => {
-  loadLogs()
+watch([filterAccount, filterDate], () => {
+  if (initialized) loadLogs()
 })
 
 const applyRouteQuery = () => {
@@ -402,6 +403,7 @@ watch(
 
 onMounted(() => {
   applyRouteQuery()
+  initialized = true
   loadAccounts()
   loadLogs()
 })
@@ -461,7 +463,7 @@ onMounted(() => {
         <button
           type="button"
           @click="loadLogs"
-          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs text-[var(--tg-text)] border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] transition-colors"
+          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs text-[var(--tg-text)] border border-[var(--tg-border)] hover:border-blue-500 bg-[var(--tg-surface)] transition-colors"
         >
           <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': pageLoading }" />
           <span>{{ locale === 'zh' ? '刷新' : 'Refresh' }}</span>
@@ -552,7 +554,7 @@ onMounted(() => {
             <button
               type="button"
               @click="handleDeleteTaskLog(log, $event)"
-              class="opacity-0 group-hover:opacity-100 p-1 text-[var(--tg-muted)] hover:text-rose-500 transition-opacity shrink-0"
+              class="sm:opacity-0 sm:group-hover:opacity-100 p-1 text-[var(--tg-muted)] hover:text-rose-500 transition-opacity shrink-0"
               :title="locale === 'zh' ? '删除该条记录' : 'Delete'"
             >
               <Trash2 class="w-3.5 h-3.5" />
@@ -640,33 +642,41 @@ onMounted(() => {
       </div>
 
       <div v-else class="font-mono text-xs space-y-1.5">
-        <div v-for="log in loginLogs" :key="log.id" class="group flex items-start gap-4 rounded-lg hover:bg-[var(--tg-subtle)] px-2.5 py-1.5 transition-colors">
-          <span class="text-[var(--tg-muted)] shrink-0">{{ log.time }}</span>
-          <span class="text-[var(--tg-text)]/80 shrink-0 w-24 truncate">{{ log.username }}</span>
-          <span class="text-[var(--tg-muted)] shrink-0 w-32 truncate">{{ log.ip }}</span>
-          
-          <div class="shrink-0 w-4 flex items-center justify-center mt-0.5">
-            <div v-if="log.status === 'success'" class="w-1.5 h-1.5 rounded-full bg-emerald-500"></div>
-            <div v-else class="w-1.5 h-1.5 rounded-full bg-rose-500"></div>
+        <div v-if="loginLogs.length === 0" class="flex flex-col items-center justify-center py-16 text-center font-sans">
+          <div class="w-11 h-11 rounded-lg bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-center mb-3 text-[var(--tg-muted)]">
+            <ShieldCheck class="w-5 h-5" />
           </div>
+          <p class="text-sm text-[var(--tg-text)] font-medium">{{ locale === 'zh' ? '暂无登录审计记录' : 'No login audit logs yet' }}</p>
+        </div>
+        <div v-else class="overflow-x-auto">
+          <div v-for="log in loginLogs" :key="log.id" class="group flex items-start gap-4 rounded-lg hover:bg-[var(--tg-subtle)] px-2.5 py-1.5 transition-colors whitespace-nowrap min-w-max">
+            <span class="text-[var(--tg-muted)] shrink-0">{{ log.time }}</span>
+            <span class="text-[var(--tg-text)]/80 shrink-0 w-24 truncate">{{ log.username }}</span>
+            <span class="text-[var(--tg-muted)] shrink-0 w-32 truncate">{{ log.ip }}</span>
+            
+            <div class="shrink-0 w-4 flex items-center justify-center mt-0.5">
+              <div v-if="log.status === 'success'" class="w-1.5 h-1.5 rounded-full bg-emerald-500"></div>
+              <div v-else class="w-1.5 h-1.5 rounded-full bg-rose-500"></div>
+            </div>
 
-          <span 
-            class="truncate flex-1"
-            :class="{
-              'text-[var(--tg-text)]': log.status === 'success',
-              'text-rose-600 dark:text-rose-400/90': log.status === 'error'
-            }"
-          >
-            {{ log.text }}
-          </span>
-          <button
-            type="button"
-            @click="handleDeleteLoginLog(log.id)"
-            class="opacity-0 group-hover:opacity-100 p-1 text-[var(--tg-muted)] hover:text-rose-500 transition-opacity shrink-0"
-            :title="locale === 'zh' ? '删除该条记录' : 'Delete'"
-          >
-            <Trash2 class="w-3.5 h-3.5" />
-          </button>
+            <span 
+              class="truncate max-w-[360px] flex-1"
+              :class="{
+                'text-[var(--tg-text)]': log.status === 'success',
+                'text-rose-600 dark:text-rose-400/90': log.status === 'error'
+              }"
+            >
+              {{ log.text }}
+            </span>
+            <button
+              type="button"
+              @click="handleDeleteLoginLog(log.id)"
+              class="sm:opacity-0 sm:group-hover:opacity-100 p-1 text-[var(--tg-muted)] hover:text-rose-500 transition-opacity shrink-0"
+              :title="locale === 'zh' ? '删除该条记录' : 'Delete'"
+            >
+              <Trash2 class="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
         <div v-if="hasMoreLoginLogs" class="pt-3 flex justify-center font-sans">
           <button
@@ -693,7 +703,7 @@ onMounted(() => {
             <button
               type="button"
               @click="copyDiagnosticSummary"
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-blue-600 transition-colors"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-blue-500 transition-colors"
               :title="locale === 'zh' ? '自动脱敏后复制排错摘要' : 'Copy redacted diagnostic summary'"
             >
               <Copy class="w-3 h-3" />
@@ -703,7 +713,7 @@ onMounted(() => {
               v-if="selectedLog.status === 'error'"
               type="button"
               @click="goToTaskPage"
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-blue-600"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-blue-500"
             >
               <span>{{ locale === 'zh' ? '去任务页排查' : 'Open Tasks' }}</span>
               <ArrowUpRight class="w-3 h-3" />

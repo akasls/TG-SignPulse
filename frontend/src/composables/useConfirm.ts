@@ -28,6 +28,12 @@ export const useConfirm = () => {
     const normalized: ConfirmOptions =
       typeof options === 'string' ? { message: options } : options
 
+    const prevResolver = confirmState.value.resolve
+    if (prevResolver) {
+      confirmState.value.resolve = null
+      prevResolver(false)
+    }
+
     return new Promise((resolve) => {
       confirmState.value = {
         isOpen: true,

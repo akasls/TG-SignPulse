@@ -115,16 +115,23 @@ const displayValue = computed(() => {
 
 <template>
   <div class="relative" ref="pickerRef">
-    <button type="button" @click="toggle"
-      class="w-full flex items-center justify-between h-9 sm:h-10 px-3 rounded-md text-sm border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500 dark:focus:border-blue-400 transition-colors">
-      <span class="truncate" :class="!modelValue ? 'text-[var(--tg-muted)]' : ''">{{ displayValue || placeholder || (locale === 'zh' ? '选择日期' : 'Select date') }}</span>
-      <div class="flex items-center gap-1">
-        <button v-if="modelValue" type="button" @click="clear" class="p-0.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)]">
-          <X class="w-3 h-3" />
-        </button>
-        <ChevronDown class="w-4 h-4 text-[var(--tg-muted)] transition-transform" :class="isOpen ? 'rotate-180' : ''" />
-      </div>
-    </button>
+    <div class="relative flex items-center">
+      <button type="button" @click="toggle"
+        class="w-full flex items-center justify-between h-9 sm:h-10 pl-3 rounded-md text-sm border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500 dark:focus:border-blue-400 transition-colors"
+        :class="modelValue ? 'pr-12' : 'pr-3'">
+        <span class="truncate" :class="!modelValue ? 'text-[var(--tg-muted)]' : ''">{{ displayValue || placeholder || (locale === 'zh' ? '选择日期' : 'Select date') }}</span>
+        <ChevronDown class="w-4 h-4 text-[var(--tg-muted)] transition-transform shrink-0" :class="isOpen ? 'rotate-180' : ''" />
+      </button>
+      <button
+        v-if="modelValue"
+        type="button"
+        @click="clear"
+        :aria-label="locale === 'zh' ? '清除日期' : 'Clear date'"
+        class="absolute right-7 p-1 rounded text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
+      >
+        <X class="w-3 h-3" />
+      </button>
+    </div>
 
     <div v-if="isOpen" class="absolute z-[60] mt-1.5 rounded-lg bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl p-3 w-[264px] right-0">
       <!-- Month navigation -->

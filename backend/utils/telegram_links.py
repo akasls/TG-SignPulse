@@ -340,10 +340,17 @@ def _iter_entity_urls_and_mentions(message: Any) -> List[str]:
                 isinstance(content, str)
                 and isinstance(offset, int)
                 and isinstance(length, int)
+                and offset >= 0
                 and length > 0
                 and ("url" in ent_type or "mention" in ent_type)
             ):
-                snippet = content[offset : offset + length].strip()
+                # Telegram MessageEntity offset/length are measured in UTF-16 code units
+                utf16 = content.encode("utf-16-le")
+                snippet = (
+                    utf16[offset * 2 : (offset + length) * 2]
+                    .decode("utf-16-le", errors="ignore")
+                    .strip()
+                )
                 if snippet:
                     candidates.append(snippet)
     return candidates

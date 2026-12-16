@@ -104,7 +104,12 @@ class InMemoryRateLimiter:
             self._blocked_until.clear()
             self._persist_blocks_locked(now)
 
+    _MAX_ATTEMPT_BUCKETS = 10_000
+    _MIN_PRUNE_INTERVAL = 30.0
+
     def _prune_expired_locked(self, now: float) -> None:
+        if now - self._last_prune < self._MIN_PRUNE_INTERVAL:
+            return
         if now - self._last_prune < 300 and len(self._attempts) < 500:
             return
         self._last_prune = now
@@ -117,6 +122,16 @@ class InMemoryRateLimiter:
         for b in expired_buckets:
             self._attempts.pop(b, None)
 
+        # Hard memory ceiling: evict oldest buckets if under high-cardinality spray
+        if len(self._attempts) > self._MAX_ATTEMPT_BUCKETS:
+            overflow = len(self._attempts) - self._MAX_ATTEMPT_BUCKETS
+            oldest = sorted(
+                self._attempts.items(),
+                key=lambda kv: kv[1][-1] if kv[1] else 0.0,
+            )[:overflow]
+            for b, _ in oldest:
+                self._attempts.pop(b, None)
+
         expired_blocks = [
             b for b, blocked_time in self._blocked_until.items()
             if blocked_time <= now
@@ -125,6 +140,21 @@ class InMemoryRateLimiter:
             self._blocked_until.pop(b, None)
         if expired_blocks:
             self._persist_blocks_locked(now)
+
+    def check_blocked(self, *, scope: str, key: str, detail: str) -> None:
+        """Reject immediately with HTTP 429 if this bucket is currently locked out (without counting a hit)."""
+        bucket = (scope, key)
+        now = time.monotonic()
+        with self._lock:
+            self._ensure_loaded_locked(now)
+            blocked_until = self._blocked_until.get(bucket, 0.0)
+            if blocked_until > now:
+                retry_after = max(int(math.ceil(blocked_until - now)), 1)
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=detail,
+                    headers={"Retry-After": str(retry_after)},
+                )
 
     def hit(
         self,
@@ -192,18 +222,22 @@ _TRUSTED_PROXY_NETWORKS = (
 )
 
 
-def _is_trusted_proxy_peer(peer_host: str) -> bool:
-    """Trust forwarded IP headers only when traffic arrives from a local/private reverse proxy."""
-    if os.getenv("APP_TRUST_PROXY_HEADERS", "").strip().lower() in ("1", "true", "yes"):
-        return True
-    host = (peer_host or "").strip()
-    if not host or host in ("testclient", "localhost"):
-        return True
+def _is_trusted_proxy_ip(ip_str: str) -> bool:
     try:
-        addr = ipaddress.ip_address(host)
+        addr = ipaddress.ip_address(ip_str)
         return any(addr in net for net in _TRUSTED_PROXY_NETWORKS)
     except ValueError:
         return False
+
+
+def _is_trusted_proxy_peer(peer_host: str) -> bool:
+    """Trust forwarded IP headers only when explicitly opted in via APP_TRUST_PROXY_HEADERS=true."""
+    if os.getenv("APP_TRUST_PROXY_HEADERS", "").strip().lower() not in ("1", "true", "yes"):
+        return False
+    host = (peer_host or "").strip()
+    if not host or host in ("testclient", "localhost"):
+        return True
+    return _is_trusted_proxy_ip(host)
 
 
 def get_client_identifier(request: Request) -> str:
@@ -211,9 +245,15 @@ def get_client_identifier(request: Request) -> str:
     if _is_trusted_proxy_peer(direct_host):
         forwarded_for = request.headers.get("x-forwarded-for", "")
         if forwarded_for:
-            first_hop = forwarded_for.split(",", 1)[0].strip()
-            if _is_valid_ip(first_hop):
-                return first_hop
+            # Parse right-to-left: reverse proxies append the true client IP on the right,
+            # preventing attackers from spoofing the leftmost entry.
+            hops = [part.strip() for part in forwarded_for.split(",") if part.strip()]
+            valid_hops = [h for h in hops if _is_valid_ip(h)]
+            for hop in reversed(valid_hops):
+                if not _is_trusted_proxy_ip(hop):
+                    return hop
+            if valid_hops:
+                return valid_hops[-1]
 
         real_ip = request.headers.get("x-real-ip", "").strip()
         if _is_valid_ip(real_ip):

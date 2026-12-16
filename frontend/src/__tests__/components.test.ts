@@ -8,6 +8,7 @@ import WorkflowStepInspector from '../components/workflows/WorkflowStepInspector
 import SettingsBackupSection from '../components/settings/SettingsBackupSection.vue'
 import SettingsAgentApiSection from '../components/settings/SettingsAgentApiSection.vue'
 import { redactDiagnosticText } from '../lib/redact'
+import { decodeJwtPayload, isJwtTokenValid } from '../lib/jwt'
 
 describe('Core UI Component SSR Smoke & Contract Tests', () => {
   it('renders MultiSelect all-accounts mode and specific-selection mode cleanly', async () => {
@@ -182,6 +183,8 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
   it('redacts sensitive tokens and proxy credentials from diagnostic summaries', () => {
     const raw = [
       'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.abc.def',
+      'AgentKey: tgsp_abc1234567890_DEFGHIJK_0123456789',
+      'Webhook: https://panel.example.com/api/workflows/webhook/wf_123/secretToken9876543210',
       'Bot: 123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw',
       'OpenAI: sk-proj-1234567890abcdef123456',
       'Cipher: enc:v1:gAAAAABk_fake_fernet_blob_123456',
@@ -189,12 +192,30 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
     ].join('\n')
     const safe = redactDiagnosticText(raw)
     expect(safe).not.toContain('eyJhbGci')
+    expect(safe).not.toContain('tgsp_abc123')
+    expect(safe).not.toContain('secretToken9876543210')
     expect(safe).not.toContain('AAHdqTcv')
     expect(safe).not.toContain('1234567890abcdef')
     expect(safe).not.toContain('gAAAAABk')
     expect(safe).not.toContain('supersecret')
+    expect(safe).toContain('tgsp_[REDACTED]')
+    expect(safe).toContain('/api/workflows/webhook/wf_123/[REDACTED]')
     expect(safe).toContain('[REDACTED]')
     expect(safe).toContain('[BOT_TOKEN_REDACTED]')
+  })
+
+  it('decodes Base64URL JWT payloads containing - and _ without padding', () => {
+    // Construct a payload whose base64url encoding contains '-' and '_' and no '=' padding
+    const futureExp = Math.floor(Date.now() / 1000) + 3600
+    const payloadObj = { sub: 'admin?>>_test', exp: futureExp }
+    const b64url = btoa(JSON.stringify(payloadObj))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/g, '')
+    const token = `eyJhbGciOiJIUzI1NiJ9.${b64url}.sig`
+    expect(decodeJwtPayload(token)?.sub).toBe('admin?>>_test')
+    expect(isJwtTokenValid(token)).toBe(true)
+    expect(isJwtTokenValid('malformed.not_base64!!!.sig')).toBe(false)
   })
 
   it('renders SettingsBackupSection with SQLite rolling backup controls', async () => {

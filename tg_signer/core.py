@@ -489,10 +489,9 @@ class Client(BaseClient):
                     await self.stop()
                 except Exception:
                     pass
-                # Remove from cache when no longer in use to prevent memory growth
+                # Remove client instance & ref count, but keep lock entry to avoid race with concurrent waiters
                 _CLIENT_INSTANCES.pop(self.key, None)
                 _CLIENT_REFS.pop(self.key, None)
-                _CLIENT_ASYNC_LOCKS.pop(self.key, None)
                 trim_memory()
 
     @property
@@ -500,14 +499,34 @@ class Client(BaseClient):
         return self.workdir / (self.name + ".session_string")
 
     async def save_session_string(self):
-        with open(self.session_string_file, "w") as fp:
-            fp.write(await self.export_session_string())
+        raw = await self.export_session_string()
+        try:
+            from backend.utils.tg_session import save_session_string_file
+
+            save_session_string_file(self.workdir, self.name, raw)
+        except Exception:
+            from tg_signer.utils import atomic_write_text
+
+            atomic_write_text(self.session_string_file, raw)
+            try:
+                os.chmod(self.session_string_file, 0o600)
+            except OSError:
+                pass
 
     def load_session_string(self):
         logger.info("Loading session_string from local file.")
         if self.session_string_file.is_file():
-            with open(self.session_string_file, "r") as fp:
-                self.session_string = fp.read()
+            with open(self.session_string_file, "r", encoding="utf-8") as fp:
+                raw = fp.read().strip()
+            if raw.startswith("enc:v1:"):
+                try:
+                    from backend.utils.secret_box import decrypt_secret
+
+                    raw = decrypt_secret(raw) or ""
+                except Exception:
+                    raw = ""
+            if raw:
+                self.session_string = raw
                 logger.info("The session_string has been loaded.")
         return self.session_string
 
@@ -613,32 +632,32 @@ async def close_client_by_name(name: str, workdir: Union[str, pathlib.Path] = ".
 
     for key in keys_to_clean:
         lock = _CLIENT_ASYNC_LOCKS.get(key)
+        acquired = False
         if lock:
             try:
                 await asyncio.wait_for(lock.acquire(), timeout=5.0)
-                _CLIENT_REFS[key] = 0
-                lock.release()
-            except Exception:
-                _CLIENT_REFS[key] = 0
-
-        client = _CLIENT_INSTANCES.get(key)
-        if client:
-            try:
-                await client.clear_client_cache()
+                acquired = True
             except Exception:
                 pass
-            try:
-                if getattr(client, "is_connected", False):
-                    await client.stop()
-            except Exception as e:
-                logger.warning(f"Error stopping client {name}: {e}")
-            finally:
-                _CLIENT_INSTANCES.pop(key, None)
-
-        if key in _CLIENT_ASYNC_LOCKS:
-            _CLIENT_ASYNC_LOCKS.pop(key, None)
-        if key in _CLIENT_REFS:
+        try:
+            _CLIENT_REFS[key] = 0
+            client = _CLIENT_INSTANCES.get(key)
+            if client:
+                try:
+                    await client.clear_client_cache()
+                except Exception:
+                    pass
+                try:
+                    if getattr(client, "is_connected", False):
+                        await client.stop()
+                except Exception as e:
+                    logger.warning(f"Error stopping client {name}: {e}")
+                finally:
+                    _CLIENT_INSTANCES.pop(key, None)
             _CLIENT_REFS.pop(key, None)
+        finally:
+            if acquired and lock is not None:
+                lock.release()
 
     trim_memory()
 
@@ -1733,8 +1752,12 @@ class UserSigner(BaseUserWorker[SignConfigV3]):
                                 # Already terminated - ignore
                                 pass
 
-                except (OSError, errors.Unauthorized) as e:
+                except errors.Unauthorized:
+                    raise
+                except OSError as e:
                     logger.exception(e)
+                    if only_once:
+                        raise
                     await asyncio.sleep(30)
                     continue
 
@@ -3338,7 +3361,7 @@ class UserMonitor(BaseUserWorker[MonitorConfig]):
         if cfg.requires_ai:
             self.ensure_ai_cfg()
 
-        self.app.add_handler(
+        handler_ref = self.app.add_handler(
             MessageHandler(self.on_message, filters.text & filters.chat(cfg.chat_ids)),
         )
         try:
@@ -3346,6 +3369,10 @@ class UserMonitor(BaseUserWorker[MonitorConfig]):
                 self.log("开始监控...")
                 await idle()
         finally:
+            try:
+                self.app.remove_handler(*handler_ref)
+            except Exception:
+                pass
             trim_memory()
 
 

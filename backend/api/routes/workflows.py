@@ -738,6 +738,11 @@ async def trigger_workflow_by_webhook(
 
     limiter = get_rate_limiter()
     fail_key = compose_rate_limit_key(request, workflow_id)
+    limiter.check_blocked(
+        scope="workflow.webhook.auth_fail",
+        key=fail_key,
+        detail="Webhook 鉴权失败次数过多，请稍后重试",
+    )
 
     svc = get_workflow_service()
     try:
@@ -881,9 +886,11 @@ async def workflow_logs_ws(
     websocket: WebSocket,
     workflow_id: str,
     ticket: Optional[str] = Query(default=None),
-    db: Session = Depends(get_db),
 ):
-    user = await authenticate_websocket(websocket, db, ticket=ticket)
+    from backend.core.database import get_session_local
+
+    with get_session_local()() as db:
+        user = await authenticate_websocket(websocket, db, ticket=ticket)
     if not user:
         return
     last_log_idx = 0

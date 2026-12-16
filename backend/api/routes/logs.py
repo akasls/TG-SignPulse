@@ -251,8 +251,10 @@ def export_task_logs_csv(
     current_user: User = Depends(get_current_user),
 ):
     """Export filtered task execution logs as Excel-compatible UTF-8 BOM CSV."""
+    safe_limit = max(1, min(int(limit or 500), 500))
+    fetch_limit = 500 if (task_name or status_filter) else safe_limit
     items = get_task_logs(
-        limit=limit,
+        limit=fetch_limit,
         account_name=account_name,
         date=date,
         current_user=current_user,
@@ -264,6 +266,7 @@ def export_task_logs_csv(
         items = [it for it in items if it.success]
     elif status_filter == "error":
         items = [it for it in items if not it.success]
+    items = items[:safe_limit]
 
     buf = io.StringIO()
     buf.write("\ufeff")
@@ -395,7 +398,15 @@ def get_daily_task_stats(
     """Aggregate real daily success/failure counts across SignTasks and Workflows."""
     del current_user
     safe_days = max(3, min(int(days or 7), 30))
-    today = datetime.now().date()
+    try:
+        from zoneinfo import ZoneInfo
+        from backend.core.config import get_settings
+
+        app_tz = ZoneInfo(get_settings().timezone)
+        today = datetime.now(app_tz).date()
+    except Exception:
+        app_tz = None
+        today = datetime.now().date()
     buckets: dict[str, dict[str, int]] = {}
     ordered_dates: list[str] = []
     for offset in range(safe_days - 1, -1, -1):
@@ -415,7 +426,7 @@ def get_daily_task_stats(
         from backend.services.workflows import get_workflow_service
 
         all_entries.extend(
-            get_workflow_service().get_unified_history_logs(limit=1000) or []
+            get_workflow_service().get_unified_history_logs(limit=1000, include_flow_logs=False) or []
         )
     except Exception:
         pass
@@ -424,13 +435,17 @@ def get_daily_task_stats(
         raw_t = str(item.get("time") or "").strip()
         if not raw_t:
             continue
-        day_key = raw_t[:10]
-        if day_key not in buckets:
-            try:
-                parsed = datetime.fromisoformat(raw_t.replace("Z", "+00:00"))
+        day_key = ""
+        try:
+            parsed = datetime.fromisoformat(raw_t.replace("Z", "+00:00"))
+            if parsed.tzinfo is not None and app_tz is not None:
+                day_key = parsed.astimezone(app_tz).strftime("%Y-%m-%d")
+            elif parsed.tzinfo is not None:
                 day_key = parsed.astimezone().strftime("%Y-%m-%d")
-            except Exception:
-                continue
+            else:
+                day_key = parsed.strftime("%Y-%m-%d")
+        except Exception:
+            day_key = raw_t[:10]
         if day_key in buckets:
             if bool(item.get("success", False)):
                 buckets[day_key]["success"] += 1

@@ -6,6 +6,7 @@ const API_BASE = import.meta.env.VITE_API_BASE || "/api";
 // static metadata routes (auto-cleared on any mutating request) for snappy tab switches.
 const inFlightGetRequests = new Map<string, Promise<any>>();
 const shortReadCache = new Map<string, { exp: number; data: any }>();
+let cacheVersion = 0;
 const CACHEABLE_READ_PATHS = new Set([
   "/accounts",
   "/workflows",
@@ -19,6 +20,7 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const LONG_TIMEOUT_MS = 120_000;
 
 export function clearReadCache(): void {
+  cacheVersion += 1;
   shortReadCache.clear();
 }
 
@@ -122,7 +124,7 @@ async function executeRequest<T>(
     // 如果是认证失败 (401) 且请求携带了 token，清除 token 并跳转到登录页
     // 注意：登录相关请求（不带 token）不应触发跳转
     if (res.status === 401 && token) {
-      shortReadCache.clear();
+      clearReadCache();
       if (typeof window !== "undefined") {
         const currentToken = localStorage.getItem("tg-signer-token");
         if (currentToken === token) {
@@ -152,7 +154,7 @@ async function request<T>(
 ): Promise<T> {
   const method = (options.method || "GET").toUpperCase();
   if (method !== "GET") {
-    shortReadCache.clear();
+    clearReadCache();
   }
   const canDedupe = method === "GET" && !options.signal && !options.body;
   if (!canDedupe) {
@@ -169,9 +171,10 @@ async function request<T>(
   if (existing) {
     return existing as Promise<T>;
   }
+  const requestCacheVersion = cacheVersion;
   const promise = executeRequest<T>(path, options, token)
     .then((data) => {
-      if (CACHEABLE_READ_PATHS.has(path)) {
+      if (CACHEABLE_READ_PATHS.has(path) && requestCacheVersion === cacheVersion) {
         shortReadCache.set(key, { exp: Date.now() + SHORT_READ_TTL_MS, data });
       }
       return data;
@@ -353,12 +356,12 @@ export const checkAccountsStatus = (token: string, data: AccountStatusCheckReque
   }, token);
 
 export const deleteAccount = (token: string, accountName: string) =>
-  request<{ success: boolean; message: string }>(`/accounts/${accountName}`, {
+  request<{ success: boolean; message: string }>(`/accounts/${encodeURIComponent(accountName)}`, {
     method: "DELETE",
   }, token);
 
 export const checkAccountExists = (token: string, accountName: string) =>
-  request<{ exists: boolean; account_name: string }>(`/accounts/${accountName}/exists`, {}, token);
+  request<{ exists: boolean; account_name: string }>(`/accounts/${encodeURIComponent(accountName)}/exists`, {}, token);
 
 export const updateAccount = (
   token: string,
@@ -370,7 +373,7 @@ export const updateAccount = (
     tags?: string[] | null;
   }
 ) =>
-  request<{ success: boolean; message: string; account?: AccountInfo | null }>(`/accounts/${accountName}`, {
+  request<{ success: boolean; message: string; account?: AccountInfo | null }>(`/accounts/${encodeURIComponent(accountName)}`, {
     method: "PATCH",
     body: JSON.stringify(data),
   }, token);
@@ -738,6 +741,7 @@ export const testPushNotification = (
     telegram_bot_message_thread_id?: number | null;
     notify_bark_url?: string | null;
     notify_webhook_url?: string | null;
+    notify_webhook_preset?: string | null;
   }
 ) =>
   request<{ success: boolean; message: string }>(
@@ -790,7 +794,7 @@ export interface AccountLog {
 }
 
 export const getAccountLogs = (token: string, accountName: string, limit: number = 100) =>
-  request<AccountLog[]>(`/accounts/${accountName}/logs?limit=${limit}`, {}, token);
+  request<AccountLog[]>(`/accounts/${encodeURIComponent(accountName)}/logs?limit=${limit}`, {}, token);
 
 export const getRecentAccountLogs = (token: string, limit: number = 50) =>
   request<AccountLog[]>(`/accounts/logs/recent?limit=${limit}`, {}, token);
@@ -804,13 +808,13 @@ export const clearRecentAccountLogs = (token: string) =>
 
 export const clearAccountLogs = (token: string, accountName: string) =>
   request<{ success: boolean; cleared: number; message: string; code?: string }>(
-    `/accounts/${accountName}/logs/clear`,
+    `/accounts/${encodeURIComponent(accountName)}/logs/clear`,
     { method: "POST" },
     token
   );
 
 export const exportAccountLogs = async (token: string, accountName: string) => {
-  const res = await fetch(`${API_BASE}/accounts/${accountName}/logs/export`, {
+  const res = await fetch(`${API_BASE}/accounts/${encodeURIComponent(accountName)}/logs/export`, {
     headers: {
       Authorization: `Bearer ${token}`,
     },

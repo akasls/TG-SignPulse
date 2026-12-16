@@ -144,7 +144,11 @@ class TelegramService:
 
         for login_id, value in list(_qr_login_sessions.items()):
             created_ts = float(value.get("created_at") or 0.0)
-            if created_ts and (time.time() - created_ts) >= _QR_LOGIN_HARD_TTL_SECONDS:
+            force_reap = ttl_seconds <= 0
+            expired_by_age = created_ts > 0 and (time.time() - created_ts) >= min(
+                _QR_LOGIN_HARD_TTL_SECONDS, max(60, int(ttl_seconds))
+            )
+            if force_reap or expired_by_age or created_ts == 0.0:
                 try:
                     await self._cleanup_qr_login(login_id, preserve_session=False)
                 except Exception:
@@ -1333,8 +1337,9 @@ class TelegramService:
             _release_account_lock()
             raise ValueError("验证码已过期，请重新获取")
         except ValueError as e:
-            # 如果是 2FA 错误，不清理 session
-            if "两步验证" not in str(e):
+            # 如果是 2FA 错误，不清理 session，允许用户重试输入两步验证密码
+            err_msg = str(e)
+            if "两步验证" not in err_msg and "2FA" not in err_msg:
                 try:
                     await client.disconnect()
                 except Exception:
@@ -1647,6 +1652,11 @@ class TelegramService:
                 token_bytes
             ).decode("utf-8")
 
+            if len(_qr_login_sessions) >= _MAX_PENDING_LOGIN_SESSIONS:
+                await self.reap_expired_login_sessions()
+                if len(_qr_login_sessions) >= _MAX_PENDING_LOGIN_SESSIONS:
+                    raise ValueError("当前待扫码登录会话过多，请稍后再试")
+
             login_id = secrets.token_urlsafe(16)
 
             session_data = {
@@ -1654,6 +1664,7 @@ class TelegramService:
                 "proxy": proxy,
                 "client": client,
                 "token": token_bytes,
+                "created_at": time.time(),
                 "expires_ts": expires_ts,
                 "expires_at": expires_at,
                 "status": "waiting_scan",
@@ -1717,6 +1728,8 @@ class TelegramService:
             }
 
         except FloodWait as e:
+            if "login_id" in locals():
+                _qr_login_sessions.pop(login_id, None)
             try:
                 await client.disconnect()
             except Exception:
@@ -1724,6 +1737,8 @@ class TelegramService:
             _release_account_lock()
             raise ValueError(f"请求过于频繁，请等待 {e.value} 秒后重试")
         except Exception as e:
+            if "login_id" in locals():
+                _qr_login_sessions.pop(login_id, None)
             try:
                 await client.disconnect()
             except Exception:

@@ -100,7 +100,7 @@ def _save_revocations_locked() -> None:
 def revoke_token(token: str) -> bool:
     """Immediately revoke a specific JWT by its jti until its natural expiry."""
     try:
-        payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
+        payload = jwt.decode(token, get_settings().secret_key, algorithms=["HS256"])
     except JWTError:
         return False
     jti = str(payload.get("jti") or "").strip()
@@ -141,7 +141,7 @@ def is_token_revoked(payload: dict) -> bool:
             _revoked_jtis.pop(jti, None)
         if username and username in _user_revoked_before:
             revoked_before = _user_revoked_before[username]
-            if not isinstance(iat, (int, float)) or float(iat) <= revoked_before:
+            if not isinstance(iat, (int, float)) or float(iat) < revoked_before:
                 return True
     return False
 
@@ -187,8 +187,9 @@ def create_access_token(
     to_encode = data.copy()
     if password_hash:
         to_encode["pfp"] = compute_password_fingerprint(password_hash)
+    cur_settings = get_settings()
     expire = utc_now() + (
-        expires_delta or timedelta(hours=settings.access_token_expire_hours)
+        expires_delta or timedelta(hours=cur_settings.access_token_expire_hours)
     )
     to_encode.update(
         {
@@ -197,7 +198,7 @@ def create_access_token(
             "jti": secrets.token_hex(12),
         }
     )
-    return jwt.encode(to_encode, settings.secret_key, algorithm="HS256")
+    return jwt.encode(to_encode, cur_settings.secret_key, algorithm="HS256")
 
 
 _TOTP_CRYPTO_PURPOSE = "tg-totp-at-rest"
@@ -319,7 +320,7 @@ def get_current_user(
         headers={"WWW-Authenticate": "Bearer"},
     )
     try:
-        payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
+        payload = jwt.decode(token, get_settings().secret_key, algorithms=["HS256"])
         username: str = payload.get("sub")  # type: ignore[assignment]
         if username is None or is_token_revoked(payload):
             raise credentials_exception
@@ -355,7 +356,7 @@ def get_current_user_optional(
 def verify_token(token: str, db: Session) -> Optional[User]:
     """验证 Token 并返回用户对象"""
     try:
-        payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
+        payload = jwt.decode(token, get_settings().secret_key, algorithms=["HS256"])
         username: str = payload.get("sub")  # type: ignore[assignment]
         if username is None or is_token_revoked(payload):
             return None

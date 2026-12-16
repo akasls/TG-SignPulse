@@ -60,7 +60,9 @@ from backend.services.workflow_modules.diagnostics import (
 )
 from backend.services.workflow_modules.dry_run import run_workflow_dry_run
 from backend.services.workflow_modules.history_index import (
+    clear_all_indexed_workflow_history,
     delete_indexed_workflow_history,
+    delete_indexed_workflow_history_entry,
     index_workflow_run_entry,
     prune_indexed_workflow_history,
     query_indexed_workflow_history,
@@ -745,6 +747,9 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         self._store_cache_data: Optional[Dict[str, Any]] = None
         self._latest_history_cache: Dict[str, tuple[str, int, int, Optional[Dict[str, Any]]]] = {}
         self._history_entries_cache: Dict[str, tuple[str, int, int, List[Dict[str, Any]]]] = {}
+        self._history_lock = Lock()
+        self._cached_ai_sig: Optional[tuple] = None
+        self._cached_ai_tools: Optional[Any] = None
 
     def _workflows_dir(self) -> Path:
         settings = get_settings()
@@ -1045,7 +1050,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         )
         normalized_edges = normalize_edges(edges, normalized_steps)
         cycle = detect_workflow_cycle(normalized_steps, normalized_edges)
-        if cycle and len(cycle) >= 3:
+        if cycle:
             raise ValueError(f"工作流连线存在循环回路（{' → '.join(cycle)}），请断开闭环后再保存")
         now = utc_now_iso()
         wh_enabled = bool(webhook_enabled)
@@ -1217,13 +1222,13 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 target["steps"] = normalized_steps
                 next_edges = normalize_edges(edges, normalized_steps)
                 cycle = detect_workflow_cycle(normalized_steps, next_edges)
-                if cycle and len(cycle) >= 3:
+                if cycle:
                     raise ValueError(f"工作流连线存在循环回路（{' → '.join(cycle)}），请断开闭环后再保存")
                 target["edges"] = next_edges
             elif edges is not None:
                 next_edges = normalize_edges(edges, target.get("steps", []))
                 cycle = detect_workflow_cycle(target.get("steps", []), next_edges)
-                if cycle and len(cycle) >= 3:
+                if cycle:
                     raise ValueError(f"工作流连线存在循环回路（{' → '.join(cycle)}），请断开闭环后再保存")
                 target["edges"] = next_edges
 
@@ -1389,14 +1394,16 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
 
     def _save_history_entry(self, workflow_id: str, entry: Dict[str, Any]) -> None:
         path = self._history_file(workflow_id)
-        existing = self.get_history(workflow_id, limit=self._history_max_entries)
-        existing.insert(0, entry)
-        existing = existing[: self._history_max_entries]
-        try:
-            atomic_write_json(path, existing, indent=2)
-            self._latest_history_cache.pop(workflow_id, None)
-        except Exception as exc:
-            logger.warning("Failed to save workflow history for %s: %s", workflow_id, exc)
+        with self._history_lock:
+            existing = self.get_history(workflow_id, limit=self._history_max_entries)
+            existing.insert(0, entry)
+            existing = existing[: self._history_max_entries]
+            try:
+                atomic_write_json(path, existing, indent=2)
+                self._latest_history_cache.pop(workflow_id, None)
+                self._history_entries_cache.pop(workflow_id, None)
+            except Exception as exc:
+                logger.warning("Failed to save workflow history for %s: %s", workflow_id, exc)
         try:
             wf_meta = self.get_workflow(workflow_id)
             wf_name = str((wf_meta or {}).get("name") or workflow_id)
@@ -2003,12 +2010,17 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                     "edges": raw.get("edges") if isinstance(raw.get("edges"), list) else [],
                     "trigger_mode": str(raw.get("trigger_mode") or "manual"),
                     "schedule_time": str(raw.get("schedule_time") or "08:00"),
+                    "daily_times": raw.get("daily_times") if isinstance(raw.get("daily_times"), list) else None,
                     "range_start": str(raw.get("range_start") or "08:00"),
                     "range_end": str(raw.get("range_end") or "09:30"),
+                    "interval_minutes": int(raw.get("interval_minutes") or 60),
+                    "quiet_hours": str(raw.get("quiet_hours") or ""),
                     "schedule_days": raw.get("schedule_days") if isinstance(raw.get("schedule_days"), list) else [],
                     "retry_failed_after_minutes": int(raw.get("retry_failed_after_minutes") or 0),
+                    "max_consecutive_failures": int(raw.get("max_consecutive_failures") or 0),
                     "monitor_config": raw.get("monitor_config") if isinstance(raw.get("monitor_config"), dict) else None,
                     "enabled": raw.get("enabled", True) is not False,
+                    "pinned": bool(raw.get("pinned", False)),
                 }
 
                 if conflict is not None:
@@ -2372,9 +2384,12 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                         raw.get("range_start", "08:00"),
                         raw.get("range_end", "09:00"),
                     )
-                    target_bot = str(raw.get("target_bot") or "").strip()
-                    if target_bot:
-                        parse_bot_url(target_bot)
+                    normalized_targets = normalize_target_bots(
+                        raw.get("target_bots"),
+                        str(raw.get("target_bot") or ""),
+                        validate=True,
+                    )
+                    target_bot = normalized_targets[0] if normalized_targets else ""
                     wf_id = str(raw.get("id") or "").strip()
                     if wf_id:
                         wf_id = validate_storage_name(wf_id, field_name="workflow_id")
@@ -2390,6 +2405,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
 
                     now = utc_now_iso()
                     resolved_cat = infer_workflow_category(raw.get("category"), mode)
+                    norm_daily_times = normalize_daily_times(raw.get("daily_times"), t_sched, strict=False)
                     wf_obj = {
                         "id": existing[existing_idx]["id"] if existing_idx is not None else wf_id,
                         "name": name[:100],
@@ -2398,17 +2414,26 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                         "account_names": self._normalize_account_names(raw.get("account_names")),
                         "account_interval": str(raw.get("account_interval") or "2-5").strip() or "2-5",
                         "target_bot": target_bot,
+                        "target_bots": normalized_targets,
+                        "target_interval": str(raw.get("target_interval") or "2-5").strip() or "2-5",
+                        "continue_on_target_error": bool(raw.get("continue_on_target_error", True)),
                         "auto_start_target": bool(raw.get("auto_start_target", False)),
                         "trigger_mode": mode,
                         "schedule_time": t_sched,
+                        "daily_times": norm_daily_times,
                         "range_start": t_start,
                         "range_end": t_end,
+                        "interval_minutes": normalize_interval_minutes(raw.get("interval_minutes"), 60),
+                        "quiet_hours": str(raw.get("quiet_hours") or "").strip()[:15],
                         "schedule_days": normalize_schedule_days(raw.get("schedule_days")),
+                        "retry_failed_after_minutes": max(0, min(int(raw.get("retry_failed_after_minutes") or 0), 120)),
+                        "max_consecutive_failures": max(0, min(int(raw.get("max_consecutive_failures") or 0), 20)),
                         "monitor_config": normalize_monitor_config(
                             raw.get("monitor_config"),
                             require_keywords=(mode == "monitor"),
                         ),
                         "enabled": bool(raw.get("enabled", True)),
+                        "pinned": bool(raw.get("pinned", False)),
                         "steps": normalized_steps,
                         "edges": normalize_edges(raw.get("edges"), normalized_steps),
                         "created_at": str(raw.get("created_at") or now),
@@ -2471,27 +2496,33 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             except Exception as exc:
                 logger.warning("Failed to prune workflow history %s: %s", path.name, exc)
         try:
-            removed += prune_indexed_workflow_history(days)
+            idx_removed = prune_indexed_workflow_history(days)
+            if removed == 0:
+                removed = idx_removed
         except Exception:
             pass
         return removed
 
     def clear_all_history_logs(self) -> int:
-        """Delete all saved workflow run history files."""
+        """Delete all saved workflow run history files, SQLite index rows, and in-memory caches."""
         removed = 0
         hist_dir = self._history_dir()
-        if not hist_dir.exists():
-            return 0
-        for path in hist_dir.glob("*.json"):
-            try:
-                items = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(items, list):
-                    removed += len(items)
-                path.unlink()
-            except Exception:
-                pass
+        with self._history_lock:
+            if hist_dir.exists():
+                for path in hist_dir.glob("*.json"):
+                    try:
+                        items = json.loads(path.read_text(encoding="utf-8"))
+                        if isinstance(items, list):
+                            removed += len(items)
+                        path.unlink()
+                    except Exception:
+                        pass
+            self._latest_history_cache.clear()
+            self._history_entries_cache.clear()
         try:
-            removed += prune_indexed_workflow_history(days)
+            idx_removed = clear_all_indexed_workflow_history()
+            if removed == 0:
+                removed = idx_removed
         except Exception:
             pass
         return removed
@@ -2640,6 +2671,27 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         records.sort(key=lambda item: str(item.get("time") or ""), reverse=True)
         return records[: max(1, limit)]
 
+    @staticmethod
+    def _timestamps_match(ts_a: str, ts_b: str) -> bool:
+        a = str(ts_a or "").strip()
+        b = str(ts_b or "").strip()
+        if not a or not b:
+            return False
+        if a == b:
+            return True
+        try:
+            from datetime import datetime, timezone
+
+            da = datetime.fromisoformat(a.replace("Z", "+00:00"))
+            db = datetime.fromisoformat(b.replace("Z", "+00:00"))
+            if da.tzinfo is None:
+                da = da.replace(tzinfo=timezone.utc)
+            if db.tzinfo is None:
+                db = db.replace(tzinfo=timezone.utc)
+            return abs((da - db).total_seconds()) <= 2.0
+        except ValueError:
+            return False
+
     def get_unified_history_log_detail(
         self,
         *,
@@ -2650,8 +2702,8 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         target_time = str(created_at or "").strip()
         if not target_time:
             return None
-        for item in self.get_unified_history_logs(account_name=account_name, limit=500):
-            if item.get("task_name") == task_name and item.get("time") == target_time:
+        for item in self.get_unified_history_logs(account_name=account_name, limit=500, include_flow_logs=True):
+            if item.get("task_name") == task_name and self._timestamps_match(str(item.get("time") or ""), target_time):
                 return item
         return None
 
@@ -2662,68 +2714,78 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         task_name: str,
         created_at: str,
     ) -> bool:
-        """Delete a single account record (or entire run if last account) from workflow history JSON."""
+        """Delete a single account record (or entire run if last account) from workflow history JSON & SQLite."""
         target_time = str(created_at or "").strip()
         target_acc = str(account_name or "").strip()
         target_task = str(task_name or "").strip()
         if not target_time or not target_task:
             return False
         hist_dir = self._history_dir()
-        if not hist_dir.exists():
-            return False
+        deleted_any = False
         name_map = self._workflow_name_map()
-        for path in hist_dir.glob("*.json"):
-            wf_id = path.stem
-            wf_name = name_map.get(wf_id) or wf_id
-            if wf_name != target_task and wf_id != target_task:
-                continue
-            try:
-                entries = json.loads(path.read_text(encoding="utf-8"))
-                if not isinstance(entries, list):
-                    continue
-            except Exception:
-                continue
-            changed = False
-            new_entries: List[Dict[str, Any]] = []
-            for entry in entries:
-                if not isinstance(entry, dict):
-                    continue
-                entry_time = str(entry.get("finished_at") or entry.get("started_at") or "").strip()
-                if entry_time != target_time:
-                    new_entries.append(entry)
-                    continue
-                acc_results = entry.get("account_results") or []
-                if isinstance(acc_results, list) and acc_results:
-                    kept = [
-                        r
-                        for r in acc_results
-                        if not (isinstance(r, dict) and str(r.get("account_name") or "") == target_acc)
-                    ]
-                    if len(kept) != len(acc_results):
-                        changed = True
-                        if kept:
-                            updated = dict(entry)
-                            updated["account_results"] = kept
-                            updated["total_accounts"] = len(kept)
-                            updated["success_count"] = sum(
-                                1 for r in kept if isinstance(r, dict) and r.get("status") == "success"
-                            )
-                            updated["failed_count"] = sum(
-                                1 for r in kept if isinstance(r, dict) and r.get("status") == "failed"
-                            )
-                            new_entries.append(updated)
+        with self._history_lock:
+            if hist_dir.exists():
+                for path in hist_dir.glob("*.json"):
+                    wf_id = path.stem
+                    wf_name = name_map.get(wf_id) or wf_id
+                    if wf_name != target_task and wf_id != target_task:
                         continue
-                else:
-                    changed = True
-                    continue
-                new_entries.append(entry)
-            if changed:
-                try:
-                    atomic_write_json(path, new_entries, indent=2)
-                    return True
-                except Exception:
-                    return False
-        return False
+                    try:
+                        entries = json.loads(path.read_text(encoding="utf-8"))
+                        if not isinstance(entries, list):
+                            continue
+                    except Exception:
+                        continue
+                    changed = False
+                    new_entries: List[Dict[str, Any]] = []
+                    for entry in entries:
+                        if not isinstance(entry, dict):
+                            continue
+                        entry_time = str(entry.get("finished_at") or entry.get("started_at") or "").strip()
+                        acc_results = entry.get("account_results") or []
+                        if isinstance(acc_results, list) and acc_results:
+                            kept = []
+                            removed_from_entry = False
+                            for r in acc_results:
+                                if isinstance(r, dict) and str(r.get("account_name") or "") == target_acc:
+                                    r_time = str(r.get("finished_at") or entry_time).strip()
+                                    if self._timestamps_match(r_time, target_time) or self._timestamps_match(entry_time, target_time):
+                                        removed_from_entry = True
+                                        continue
+                                kept.append(r)
+                            if removed_from_entry:
+                                changed = True
+                                if kept:
+                                    updated = dict(entry)
+                                    updated["account_results"] = kept
+                                    updated["total_accounts"] = len(kept)
+                                    updated["success_count"] = sum(
+                                        1 for r in kept if isinstance(r, dict) and r.get("status") == "success"
+                                    )
+                                    updated["failed_count"] = sum(
+                                        1 for r in kept if isinstance(r, dict) and r.get("status") == "failed"
+                                    )
+                                    new_entries.append(updated)
+                                continue
+                        elif self._timestamps_match(entry_time, target_time):
+                            changed = True
+                            continue
+                        new_entries.append(entry)
+                    if changed:
+                        try:
+                            atomic_write_json(path, new_entries, indent=2)
+                            self._latest_history_cache.pop(wf_id, None)
+                            self._history_entries_cache.pop(wf_id, None)
+                            deleted_any = True
+                            break
+                        except Exception:
+                            return False
+        idx_deleted = delete_indexed_workflow_history_entry(
+            account_name=target_acc,
+            workflow_name=target_task,
+            created_at=target_time,
+        )
+        return deleted_any or idx_deleted > 0
 
     def _resolve_execution_accounts(
         self,
@@ -2776,17 +2838,55 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             pass
         return None
 
+    def _load_decrypted_ai_cfg(self) -> Optional[Dict[str, Any]]:
+        import os
+
+        env_key = os.environ.get("OPENAI_API_KEY", "").strip()
+        if env_key:
+            return {
+                "api_key": env_key,
+                "base_url": os.environ.get("OPENAI_BASE_URL") or None,
+                "model": os.environ.get("OPENAI_MODEL") or None,
+            }
+        try:
+            from backend.services.config import get_config_service
+
+            cfg = get_config_service().get_ai_config()
+            if cfg and str(cfg.get("api_key") or "").strip():
+                return cfg
+        except Exception:
+            pass
+        try:
+            from tg_signer.ai_tools import OpenAIConfigManager
+
+            cfg = OpenAIConfigManager(get_settings().resolve_workdir()).load_config()
+            if cfg and str(cfg.get("api_key") or "").strip():
+                return dict(cfg)
+        except Exception:
+            pass
+        return None
+
+    def _has_ai_config(self) -> bool:
+        if self._ai_tools_factory is not None:
+            return self._ai_tools_factory() is not None
+        return self._load_decrypted_ai_cfg() is not None
+
     def _get_ai_tools(self) -> Optional[Any]:
         if self._ai_tools_factory is not None:
             return self._ai_tools_factory()
         try:
-            from tg_signer.ai_tools import AITools, OpenAIConfigManager
+            from tg_signer.ai_tools import AITools
 
-            workdir = get_settings().resolve_workdir()
-            cfg = OpenAIConfigManager(workdir).load_config()
+            cfg = self._load_decrypted_ai_cfg()
             if not cfg or not cfg.get("api_key"):
                 return None
-            return AITools(cfg)
+            sig = (cfg.get("api_key"), cfg.get("base_url"), cfg.get("model"))
+            if self._cached_ai_tools is not None and self._cached_ai_sig == sig:
+                return self._cached_ai_tools
+            tools = AITools(cfg)  # type: ignore[arg-type]
+            self._cached_ai_sig = sig
+            self._cached_ai_tools = tools
+            return tools
         except Exception as exc:
             logger.debug("Failed to load AI tools for workflow: %s", exc)
             return None
@@ -3179,7 +3279,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             all_accounts=all_accounts,
             resolved_accounts=resolved_accounts,
             targets=targets,
-            has_ai_tools=self._get_ai_tools() is not None,
+            has_ai_tools=self._has_ai_config(),
             global_settings_getter=lambda: get_config_service().get_global_settings(),
         )
 
@@ -3237,7 +3337,8 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
     ) -> List[Dict[str, Any]]:
         """Aggregate extracted points/balances & check-in streaks per (account, workflow)."""
         acc_filter = str(account_name or "").strip()
-        workflows = self._load_store_unlocked().get("workflows", [])
+        with _WORKFLOW_STORE_LOCK:
+            workflows = list(self._load_store_unlocked().get("workflows", []))
         wf_name_map = {str(w.get("id") or ""): str(w.get("name") or w.get("id") or "") for w in workflows}
         rows: List[Dict[str, Any]] = []
 
@@ -3365,7 +3466,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             wf=wf,
             resolved_accounts=self._resolve_execution_accounts(wf),
             targets=normalize_target_bots(wf.get("target_bots"), wf.get("target_bot"), validate=False),
-            has_ai_tools=self._get_ai_tools() is not None,
+            has_ai_tools=self._has_ai_config(),
             render_template=_render_wf_template,
             match_monitor=match_monitor_message,
             sample_reply=sample_reply,

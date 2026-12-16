@@ -32,7 +32,6 @@ dependencies = [
     "python-jose[cryptography]",
     "python-multipart",
     "pyotp",
-    "passlib[bcrypt]",
     "bcrypt",
     "qrcode[pil]",
 ]

@@ -5,7 +5,7 @@ export const resolveWorkflowCategory = (wf: WorkflowItem): WorkflowCategory => {
     return wf.category;
   }
   if (wf.trigger_mode === "monitor") return "monitor";
-  if (wf.trigger_mode === "daily" || wf.trigger_mode === "range") return "scheduled";
+  if (wf.trigger_mode === "daily" || wf.trigger_mode === "range" || wf.trigger_mode === "interval") return "scheduled";
   return "workflow";
 };
 

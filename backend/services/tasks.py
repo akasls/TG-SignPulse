@@ -115,14 +115,15 @@ def _create_log_file(task: Task) -> Path:
 
 async def run_task_once(db: Session, task: Task) -> TaskLog:
     if is_task_running(task.id):
-        # 如果已经在运行，返回最新的运行记录（或者抛出异常）
         last_log = (
             db.query(TaskLog)
             .filter(TaskLog.task_id == task.id)
             .order_by(TaskLog.id.desc())
             .first()
         )
-        return last_log
+        if last_log is not None:
+            return last_log
+        raise ValueError(f"Task {task.id} is already running")
 
     account: Account = task.account  # type: ignore[assignment]
     log_file = _create_log_file(task)
@@ -169,8 +170,9 @@ async def run_task_once(db: Session, task: Task) -> TaskLog:
         task_log.finished_at = utc_now_naive()
         task_log.status = "success" if returncode == 0 else "failed"
         if returncode != 0:
+            err_tail = (stderr or stdout or "").strip()
             task_log.output = (
-                stderr[-1000:] if stderr else "Failed with exit code " + str(returncode)
+                err_tail[-1000:] if err_tail else "Failed with exit code " + str(returncode)
             )
         else:
             task_log.output = "Success"
@@ -189,6 +191,7 @@ async def run_task_once(db: Session, task: Task) -> TaskLog:
     except Exception as e:
         msg = f"Error running task: {e}"
         _active_logs[task.id].append(msg)
+        task_log.finished_at = utc_now_naive()
         task_log.status = "failed"
         task_log.output = msg[-1000:]
         db.commit()

@@ -109,18 +109,37 @@ def backup_sqlite_database(
     target_dir = (backup_dir or (settings.resolve_base_dir() / "backups")).resolve()
     target_dir.mkdir(parents=True, exist_ok=True)
 
+    import uuid
+
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
-    tmp_path = target_dir / f".app_{stamp}.sqlite3.tmp"
+    tmp_path = target_dir / f".app_{stamp}_{uuid.uuid4().hex[:8]}.sqlite3.tmp"
     final_path = target_dir / f"app_{stamp}.sqlite3"
 
-    src_conn = sqlite3.connect(str(src_path), timeout=30)
-    dst_conn = sqlite3.connect(str(tmp_path), timeout=30)
+    src_conn = None
+    dst_conn = None
     try:
+        src_conn = sqlite3.connect(str(src_path), timeout=30)
+        dst_conn = sqlite3.connect(str(tmp_path), timeout=30)
         src_conn.backup(dst_conn)
+    except Exception:
+        if dst_conn is not None:
+            try:
+                dst_conn.close()
+            except Exception:
+                pass
+            dst_conn = None
+        tmp_path.unlink(missing_ok=True)
+        raise
     finally:
-        dst_conn.close()
-        src_conn.close()
+        if dst_conn is not None:
+            dst_conn.close()
+        if src_conn is not None:
+            src_conn.close()
 
+    try:
+        os.chmod(tmp_path, 0o600)
+    except OSError:
+        pass
     tmp_path.replace(final_path)
     try:
         os.chmod(final_path, 0o600)

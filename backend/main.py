@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import FastAPI, Request, Response, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
@@ -147,6 +148,12 @@ async def lifespan(app_instance: FastAPI):
         except Exception:
             pass
         try:
+            from backend.services.push_notifications import close_http_client
+
+            await close_http_client()
+        except Exception:
+            pass
+        try:
             from tg_signer.core import close_all_clients
 
             await close_all_clients()
@@ -168,8 +175,22 @@ app = FastAPI(
 app.state.ready = False
 
 
+@app.exception_handler(RequestValidationError)
+async def _validation_exception_handler(request: Request, exc: RequestValidationError):
+    if isinstance(exc.__cause__, _RequestTooLargeError) or isinstance(
+        exc.__context__, _RequestTooLargeError
+    ):
+        raise _RequestTooLargeError()
+    return JSONResponse(
+        status_code=422,
+        content={"detail": exc.errors()},
+    )
+
+
 @app.exception_handler(Exception)
 async def _unhandled_exception_handler(request: Request, exc: Exception):
+    if isinstance(exc, _RequestTooLargeError):
+        raise exc
     req_id = getattr(request.state, "request_id", None) or uuid.uuid4().hex[:12]
     _error_logger.exception(
         "Unhandled server error [req=%s] %s %s: %s",
@@ -218,7 +239,7 @@ class _SecurityHeadersMiddleware:
             b"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
             b"img-src 'self' data: blob:; font-src 'self' data:; "
             b"connect-src 'self' ws: wss:; worker-src 'self'; "
-            b"frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+            b"frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",
         ),
     )
 
@@ -291,32 +312,37 @@ class _SecurityHeadersMiddleware:
 
         received_bytes = 0
         response_started = False
+        too_large = False
 
         async def _tracking_send(message):
             nonlocal response_started
+            if too_large:
+                return
             if message["type"] == "http.response.start":
                 response_started = True
             await _send_with_headers(message)
 
         async def _bounded_receive():
-            nonlocal received_bytes
+            nonlocal received_bytes, too_large
             message = await receive()
             if message.get("type") == "http.request":
                 chunk = message.get("body") or b""
                 received_bytes += len(chunk)
                 if received_bytes > self._MAX_REQUEST_BODY_BYTES:
+                    too_large = True
                     raise _RequestTooLargeError()
             return message
 
         try:
             await self.app(scope, _bounded_receive, _tracking_send)
         except _RequestTooLargeError:
-            if not response_started:
-                resp = JSONResponse(
-                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                    content={"detail": "Request body too large (max 4 MiB)", "request_id": req_id},
-                )
-                await resp(scope, receive, _send_with_headers)
+            pass
+        if too_large and not response_started:
+            resp = JSONResponse(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                content={"detail": "Request body too large (max 4 MiB)", "request_id": req_id},
+            )
+            await resp(scope, receive, _send_with_headers)
 
 
 app.add_middleware(_SecurityHeadersMiddleware)

@@ -237,6 +237,7 @@ const stopPolling = () => {
   }
   if (liveWs) {
     try {
+      liveWs.onopen = null
       liveWs.onclose = null
       liveWs.onerror = null
       liveWs.onmessage = null
@@ -257,6 +258,7 @@ const loadWorkflowDrawerLogs = async (wfId: string) => {
     }
     if (st && st.state === 'running') {
       isDebugging.value = true
+      startLivePolling(wfId)
       return
     }
     isDebugging.value = false
@@ -315,7 +317,6 @@ const startLivePolling = (wfId: string) => {
       const wsUrl = `${wsProto}//${window.location.host}/api/workflows/ws/${encodeURIComponent(wfId)}`
       const ws = new WebSocket(wsUrl)
       liveWs = ws
-      let receivedStreamData = false
 
       ws.onopen = () => {
         try {
@@ -332,7 +333,6 @@ const startLivePolling = (wfId: string) => {
         }
         try {
           const msg = JSON.parse(String(event.data || '{}'))
-          receivedStreamData = true
           if (msg.type === 'update') {
             if (Array.isArray(msg.logs) && msg.logs.length > 0) {
               liveLogs.value = [...liveLogs.value, ...msg.logs].slice(-80)
@@ -367,7 +367,7 @@ const startLivePolling = (wfId: string) => {
 
       ws.onclose = () => {
         if (liveWs === ws) liveWs = null
-        if (isDebugging.value && selectedId.value === wfId && !receivedStreamData) {
+        if (isDebugging.value && selectedId.value === wfId) {
           startHttpFallbackPolling(wfId)
         }
       }
@@ -750,6 +750,7 @@ const loadAll = async (autoSelectFirst = true) => {
 
 const handleTasksKeydown = (e: KeyboardEvent) => {
   if (e.key === 'Escape') {
+    if (props.activeOverlay || showLogsModal.value || document.querySelector('[data-tg-modal="open"]')) return
     if (switcherOpen.value) switcherOpen.value = false
     if (logDrawerOpen.value) logDrawerOpen.value = false
   }
@@ -787,6 +788,7 @@ onUnmounted(() => {
       :openAiOnMount="openAiOnNextMount"
       :isRunning="isDebugging"
       :logDrawerOpen="logDrawerOpen"
+      :overlayOpen="Boolean(props.activeOverlay) || showLogsModal"
       @saved="handleCanvasSaved"
       @dirty-change="canvasDirty = $event"
       @stop-debug="handleStopDebug"
@@ -1222,11 +1224,11 @@ onUnmounted(() => {
     </WorkflowCanvasEditor>
 
     <!-- Mobile Bottom-Right Unified Utility Dock (< md · mirrors Desktop: 账号 · 设置 | 日志) -->
-    <div class="md:hidden fixed bottom-3 right-3 z-30 h-9 p-1 rounded-md tg-glass flex items-center gap-0.5 shadow-xl">
+    <div class="md:hidden fixed bottom-3 right-2 sm:right-3 z-30 h-9 p-1 rounded-md tg-glass flex items-center gap-0.5 shadow-xl">
       <button
         type="button"
         @click="emit('open-overlay', 'accounts')"
-        class="relative h-7 px-2 rounded text-[11px] leading-none inline-flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
+        class="relative h-7 px-1.5 sm:px-2 rounded text-[11px] leading-none inline-flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
         :class="props.activeOverlay === 'accounts' ? 'bg-blue-500/15 text-blue-300' : 'text-[var(--tg-text)] hover:bg-white/[0.08]'"
       >
         <Users class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" :class="props.activeOverlay === 'accounts' ? 'text-blue-400' : ''" />
@@ -1241,7 +1243,7 @@ onUnmounted(() => {
       <button
         type="button"
         @click="emit('open-overlay', 'settings')"
-        class="h-7 px-2 rounded text-[11px] leading-none inline-flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
+        class="h-7 px-1.5 sm:px-2 rounded text-[11px] leading-none inline-flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
         :class="props.activeOverlay === 'settings' ? 'bg-blue-500/15 text-blue-300' : 'text-[var(--tg-text)] hover:bg-white/[0.08]'"
       >
         <Settings class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" :class="props.activeOverlay === 'settings' ? 'text-blue-400' : ''" />
@@ -1251,7 +1253,7 @@ onUnmounted(() => {
       <button
         type="button"
         @click="toggleLogDrawer"
-        class="h-7 px-2 rounded text-[11px] leading-none inline-flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
+        class="h-7 px-1.5 sm:px-2 rounded text-[11px] leading-none inline-flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
         :class="logDrawerOpen ? 'bg-blue-500/15 text-blue-300' : 'text-[var(--tg-text)] hover:bg-white/[0.08]'"
       >
         <Terminal class="w-3.5 h-3.5 shrink-0" :class="isDebugging ? 'text-blue-400 animate-pulse' : logDrawerOpen ? 'text-blue-400' : 'text-[var(--tg-muted)]'" />
@@ -1346,9 +1348,30 @@ onUnmounted(() => {
               </div>
               <div v-if="chk.detail" class="mt-0.5 pl-3 text-[10px]">{{ chk.detail }}</div>
             </div>
+            <div v-if="diagnosisReport?.findings?.length" class="space-y-1 pt-1 border-t border-[var(--tg-border)]">
+              <div
+                v-for="finding in diagnosisReport.findings"
+                :key="`mfind_${finding.code}`"
+                class="px-2 py-1.5 rounded-md border border-amber-500/25 bg-amber-500/5 space-y-1"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-medium text-amber-300">{{ finding.title }} ({{ finding.occurrences }})</span>
+                  <button
+                    v-if="finding.patch_id"
+                    type="button"
+                    :disabled="applyingPatchId === finding.patch_id"
+                    @click="handleApplyAutoFix(finding.patch_id)"
+                    class="px-1.5 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-[10px] text-white shrink-0 disabled:opacity-50"
+                  >
+                    {{ finding.patch_label || (locale === 'zh' ? '一键修复' : 'Auto-fix') }}
+                  </button>
+                </div>
+                <div class="text-[10px] text-[var(--tg-muted)]">{{ finding.explanation }}</div>
+              </div>
+            </div>
             <div v-if="dryRunResult" class="space-y-1 pt-1 border-t border-[var(--tg-border)]">
               <div v-for="st in dryRunResult.steps" :key="`mdr_${st.index}`" class="px-2 py-1 rounded bg-[var(--tg-subtle)]/70 font-mono text-[10px] flex items-center justify-between gap-2">
-                <span class="truncate text-[var(--tg-text)]">#{{ st.index }} {{ st.summary || st.type }}</span>
+                <span class="truncate text-[var(--tg-text)]">#{{ st.index + 1 }} {{ st.summary || st.type }}</span>
                 <span :class="st.status === 'error' ? 'text-rose-400' : st.status === 'stopped' ? 'text-amber-400' : 'text-emerald-400'">{{ st.status }}</span>
               </div>
             </div>

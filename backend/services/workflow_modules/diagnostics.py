@@ -331,7 +331,7 @@ def validate_workflow_health_data(
             has_channel = bool(
                 gs.get("notify_bark_url")
                 or gs.get("notify_webhook_url")
-                or (gs.get("bot_token") and gs.get("bot_chat_id"))
+                or (gs.get("telegram_bot_token") and gs.get("telegram_bot_chat_id"))
             )
             if not has_channel:
                 checks.append({

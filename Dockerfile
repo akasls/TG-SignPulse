@@ -68,7 +68,7 @@ EXPOSE 8080
 VOLUME ["/data"]
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
-  CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.getenv(\"PORT\", \"8080\")}/healthz').read()"
+  CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.getenv(\"PORT\", \"8080\")}/readyz').read()"
 
 # Use exec so uvicorn becomes PID 1 and handles SIGTERM gracefully (flushing scheduler & Telegram clients)
-CMD ["sh", "-c", "exec uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8080} --proxy-headers"]
+CMD ["sh", "-c", "PROXY_FLAG=''; case \"${APP_TRUST_PROXY_HEADERS:-false}\" in 1|true|TRUE|yes|YES) PROXY_FLAG='--proxy-headers';; esac; exec uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8080} ${PROXY_FLAG}"]

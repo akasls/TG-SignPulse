@@ -180,7 +180,7 @@ const emit = defineEmits<{
       <button
         type="button"
         @click="emit('add-var-row')"
-        class="w-full py-1.5 rounded-md text-xs text-[var(--tg-muted)] hover:text-blue-600 border border-dashed border-[var(--tg-border)] hover:border-blue-600 transition-colors"
+        class="w-full py-1.5 rounded-md text-xs text-[var(--tg-muted)] hover:text-blue-400 border border-dashed border-[var(--tg-border)] hover:border-blue-500 transition-colors"
       >
         + {{ locale === 'zh' ? '添加变量' : 'Add Variable' }}
       </button>

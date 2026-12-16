@@ -936,14 +936,29 @@ class KeywordMonitorService:
     def _get_ai_tools(self):
         from tg_signer.ai_tools import AITools, OpenAIConfigManager
 
-        for workdir in (settings.resolve_session_dir(), settings.resolve_workdir()):
-            cfg = OpenAIConfigManager(workdir).load_config()
-            if cfg:
-                signature = self._build_ai_cfg_signature(cfg)
-                if self._ai_tools is None or self._ai_cfg_signature != signature:
-                    self._ai_tools = AITools(cfg)
-                    self._ai_cfg_signature = signature
-                return self._ai_tools
+        cfg = None
+        if os.environ.get("OPENAI_API_KEY"):
+            cfg = {
+                "api_key": os.environ["OPENAI_API_KEY"],
+                "base_url": os.environ.get("OPENAI_BASE_URL") or None,
+                "model": os.environ.get("OPENAI_MODEL") or None,
+            }
+        if not cfg:
+            try:
+                cfg = get_config_service().get_ai_config()
+            except Exception:
+                cfg = None
+        if not cfg:
+            for workdir in (settings.resolve_session_dir(), settings.resolve_workdir()):
+                cfg = OpenAIConfigManager(workdir).load_config()
+                if cfg:
+                    break
+        if cfg and cfg.get("api_key"):
+            signature = self._build_ai_cfg_signature(cfg)
+            if self._ai_tools is None or self._ai_cfg_signature != signature:
+                self._ai_tools = AITools(cfg)
+                self._ai_cfg_signature = signature
+            return self._ai_tools
         raise RuntimeError("OpenAI config is required for keyword monitor AI actions")
 
     async def _warm_chat(self, client: Any, chat_id: Union[int, str]) -> None:
@@ -1786,9 +1801,24 @@ class KeywordMonitorService:
             rules = self._load_rules()
             wf_rules = self._load_workflow_rules()
             key = f"{self._rules_key(rules)}###{self._workflow_rules_signature(wf_rules)}"
+            wf_accounts_connected = (
+                not wf_rules
+                or (
+                    bool(self._active_workflow_ids)
+                    and {
+                        item["account_name"] for item in wf_rules
+                    }.issubset(
+                        {
+                            acc
+                            for acc, cli, _ in self._handler_refs
+                            if getattr(cli, "is_connected", False)
+                        }
+                    )
+                )
+            )
             if key == self._active_key and (
                 (not rules or self._handlers_are_active_for(rules))
-                and (not wf_rules or bool(self._active_workflow_ids))
+                and wf_accounts_connected
             ):
                 for rule in rules:
                     if not self._task_logs.get(
@@ -1801,7 +1831,7 @@ class KeywordMonitorService:
                         )
                 return
 
-            await self.stop()
+            await self._stop_unlocked()
             self._rules = rules
             self._workflow_rules = wf_rules
             if not rules and not wf_rules:
@@ -1858,12 +1888,28 @@ class KeywordMonitorService:
                         session_string = get_account_session_string(
                             account_name
                         ) or load_session_string_file(session_dir, account_name)
-                        in_memory = bool(session_string)
+                        if not session_string:
+                            logger.warning(
+                                "Keyword monitor account %s has no local session file or session_string",
+                                account_name,
+                            )
+                            for rule in account_rules:
+                                self._append_rule_log(
+                                    rule,
+                                    "关键词后台监听启动失败：账号本地会话文件不存在，请先登录该账号",
+                                    active=False,
+                                )
+                            continue
+                        in_memory = True
 
                 lock = get_account_lock(account_name)
                 async with lock:
                     client_key = str(session_dir.joinpath(account_name).resolve())
-                    existing = _CLIENT_INSTANCES.get(client_key)
+                    existing = (
+                        _CLIENT_INSTANCES.get(f"{client_key}::memory")
+                        if in_memory
+                        else None
+                    ) or _CLIENT_INSTANCES.get(client_key)
                     if (
                         existing is not None
                         and getattr(existing, "_tg_signpulse_no_updates", None) is True
@@ -1947,7 +1993,7 @@ class KeywordMonitorService:
 
             self._active_key = key if started_accounts == set(accounts) else ""
 
-    async def stop(self) -> None:
+    async def _stop_unlocked(self) -> None:
         for rule in self._rules:
             self._append_rule_log(
                 rule,
@@ -1978,6 +2024,10 @@ class KeywordMonitorService:
         self._active_workflow_ids = set()
         self._active_key = ""
         trim_memory()
+
+    async def stop(self) -> None:
+        async with self._lock:
+            await self._stop_unlocked()
 
 
 _keyword_monitor_service: Optional[KeywordMonitorService] = None

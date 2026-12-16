@@ -148,6 +148,11 @@ async def _job_run_sign_task(account_name: str, task_name: str) -> None:
                         )
 
                         await asyncio.sleep(delay_seconds)
+                        # Re-verify task still exists and is enabled after long random sleep
+                        fresh_cfg = sign_task_service.get_task(task_name, account_name)
+                        if not fresh_cfg or fresh_cfg.get("enabled") is False:
+                            logger.info(f"Scheduler: 任务 {task_name} 在随机等待期间已被暂停或删除，取消执行")
+                            return
 
                 except asyncio.CancelledError:
                     logger.info(f"Scheduler: 任务 {task_name} 随机等待被取消")
@@ -220,6 +225,11 @@ async def _job_run_workflow(workflow_id: str) -> None:
                             int(delay),
                         )
                         await asyncio.sleep(delay)
+                        # Re-verify workflow still exists and is enabled after random window sleep
+                        wf = wf_service.get_workflow(workflow_id)
+                        if not wf or not wf.get("enabled", True):
+                            logger.info("Scheduler: 工作流 %s 在随机等待期间已被暂停或删除，跳过执行", workflow_id)
+                            return
                 except asyncio.CancelledError:
                     logger.info("Scheduler: 工作流 %s 随机等待被取消", wf.get("name"))
                     return
@@ -319,7 +329,7 @@ async def _job_maintenance() -> None:
 
         # 清理签到任务日志
         sign_service = get_sign_task_service()
-        sign_service._cleanup_old_logs()
+        sign_service._cleanup_old_logs(retention_days)
 
         # 清理工作流历史日志
         try:
@@ -340,22 +350,24 @@ async def _job_maintenance() -> None:
         except Exception as exc:
             logger.warning("Maintenance: 清理过期登录会话失败: %s", exc)
 
-        # SQLite WAL 截断、查询规划器统计优化及每日轮转热备
-        try:
-            with get_engine().connect() as conn:
-                conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE)"))
-                conn.execute(text("PRAGMA optimize"))
-        except Exception as exc:
-            logger.warning("Maintenance: SQLite 维护优化失败: %s", exc)
+        # SQLite WAL 截断、查询规划器统计优化及每日轮转热备（放到后台线程避免阻塞事件循环）
+        def _sqlite_maintenance_and_backup():
+            try:
+                with get_engine().connect() as conn:
+                    conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE)"))
+                    conn.execute(text("PRAGMA optimize"))
+            except Exception as exc:
+                logger.warning("Maintenance: SQLite 维护优化失败: %s", exc)
+            try:
+                from backend.core.database import backup_sqlite_database
 
-        try:
-            from backend.core.database import backup_sqlite_database
+                backup_file = backup_sqlite_database(max_backups=7)
+                if backup_file:
+                    logger.info("Maintenance: 已创建 SQLite 热备快照 %s", backup_file.name)
+            except Exception as exc:
+                logger.warning("Maintenance: SQLite 轮转热备失败: %s", exc)
 
-            backup_file = backup_sqlite_database(max_backups=7)
-            if backup_file:
-                logger.info("Maintenance: 已创建 SQLite 热备快照 %s", backup_file.name)
-        except Exception as exc:
-            logger.warning("Maintenance: SQLite 轮转热备失败: %s", exc)
+        await asyncio.to_thread(_sqlite_maintenance_and_backup)
     finally:
         db.close()
         trim_memory()

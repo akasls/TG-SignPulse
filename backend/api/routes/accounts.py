@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -221,8 +222,8 @@ class AccountUpdateResponse(BaseModel):
 class AccountStatusCheckRequest(BaseModel):
     """批量账号状态检测请求"""
 
-    account_names: Optional[list[str]] = None
-    timeout_seconds: float = 6.0
+    account_names: Optional[list[str]] = Field(default=None, max_length=200)
+    timeout_seconds: float = Field(default=6.0, ge=1.0, le=30.0)
 
 
 class AccountStatusItem(BaseModel):
@@ -295,7 +296,6 @@ async def start_account_login(
             phone_number=request.phone_number,
             proxy=request.proxy,
         )
-        rate_limiter.reset("accounts.login.start", limit_key)
 
         return LoginStartResponse(**result)
 
@@ -379,7 +379,6 @@ async def start_qr_login(
         result = await get_telegram_service().start_qr_login(
             account_name=request.account_name, proxy=request.proxy
         )
-        rate_limiter.reset("accounts.qr.start", limit_key)
 
         qr_image = None
         try:
@@ -705,6 +704,7 @@ def check_account_exists(
         account_name = validate_storage_name(account_name, field_name="account_name")
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
     exists = get_telegram_service().account_exists(account_name)
     return {"exists": exists, "account_name": account_name}
 
@@ -723,6 +723,9 @@ async def get_account_avatar(
         account_name = validate_storage_name(account_name, field_name="account_name")
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+    if not get_telegram_service().account_exists(account_name):
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     settings = get_settings()
     avatar_cache_dir = settings.resolve_workdir() / "avatars"
@@ -918,6 +921,11 @@ def update_account_custom_vars(
         safe_name = validate_storage_name(account_name, field_name="account_name")
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if not get_telegram_service().account_exists(safe_name):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Account {safe_name} not found",
+        )
     set_account_profile(safe_name, vars=payload.vars)
     get_telegram_service().list_accounts(force_refresh=True)
     return {"ok": True, "account_name": safe_name, "vars": get_account_vars(safe_name)}
@@ -1081,9 +1089,13 @@ def get_accounts_diagnostics(current_user: User = Depends(get_current_user)):
 
         size_kb = 0.0
         try:
-            sess_path = service.sessions_dir / f"{name}.session"
-            if sess_path.exists():
-                size_kb = round(sess_path.stat().st_size / 1024.0, 1)
+            sess_dir = getattr(service, "session_dir", None) or getattr(service, "sessions_dir", None)
+            if sess_dir is not None:
+                sess_path = Path(sess_dir) / f"{name}.session"
+                if not sess_path.exists():
+                    sess_path = Path(sess_dir) / f"{name}.session_string"
+                if sess_path.exists():
+                    size_kb = round(sess_path.stat().st_size / 1024.0, 1)
         except Exception:
             pass
 

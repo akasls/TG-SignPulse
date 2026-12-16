@@ -121,6 +121,7 @@ watch(activeOverlay, (next, prev) => {
 
 const handleGlobalShortcutKey = (e: KeyboardEvent) => {
   if (e.key === 'Escape' && activeOverlay.value && !showCommandPalette.value && !showShortcutsModal.value) {
+    if (document.querySelector('[data-tg-modal="open"]')) return
     e.preventDefault()
     closeOverlay()
     return

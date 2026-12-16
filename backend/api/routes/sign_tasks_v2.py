@@ -611,22 +611,23 @@ async def get_chat_avatar(
             try:
                 import shutil
                 shutil.copy2(legacy_cache_file, cache_file)
+                return FileResponse(cache_file, media_type="image/jpeg")
             except Exception:
-                pass
-            return FileResponse(cache_file, media_type="image/jpeg")
+                return FileResponse(legacy_cache_file, media_type="image/jpeg")
 
-    # Try to download avatar - first with the requested account, then fall back
+    # Try to download avatar - first with the requested account, then bounded fallback
     from backend.services.telegram import get_telegram_service
     from backend.utils.tg_session import list_account_names
 
     telegram_service = get_telegram_service()
     accounts_to_try = [account_name]
-    # Add other accounts as fallback
     try:
         all_accounts = list_account_names()
         for acc in all_accounts:
             if acc and acc != account_name and acc not in accounts_to_try:
                 accounts_to_try.append(acc)
+            if len(accounts_to_try) >= 3:
+                break
     except Exception:
         pass
 
@@ -657,9 +658,11 @@ async def sign_task_logs_ws(
     task_name: str,
     account_name: str | None = Query(None),
     ticket: str | None = Query(None),
-    db: Session = Depends(get_db),
 ):
-    user = await authenticate_websocket(websocket, db, ticket=ticket)
+    from backend.core.database import get_session_local
+
+    with get_session_local()() as db:
+        user = await authenticate_websocket(websocket, db, ticket=ticket)
     if not user:
         return
 

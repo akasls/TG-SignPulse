@@ -321,12 +321,12 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
     </div>
 
     <!-- Mobile Bottom-Left Zoom Controls (h-9 = 36px, mirrors desktop zoom & mobile bottom-right dock) -->
-    <div class="fixed bottom-3 left-3 z-30 h-9 p-1 rounded-md tg-glass flex items-center text-[11px] text-[var(--tg-text)] shadow-xl">
+    <div class="fixed bottom-3 left-2 sm:left-3 z-30 h-9 p-1 rounded-md tg-glass flex items-center text-[11px] text-[var(--tg-text)] shadow-xl">
       <button
         type="button"
         @click="zoomOutMobile"
         :disabled="mobileZoom <= 0.7"
-        class="w-7 h-7 rounded hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] disabled:opacity-30 transition-colors"
+        class="w-6 h-7 sm:w-7 rounded hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] disabled:opacity-30 transition-colors"
         :aria-label="locale === 'zh' ? '缩小视图' : 'Zoom out'"
         :title="locale === 'zh' ? '缩小视图' : 'Zoom out'"
       >
@@ -335,7 +335,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
       <button
         type="button"
         @click="resetMobileZoom"
-        class="h-7 px-1 rounded hover:bg-[var(--tg-subtle)] font-mono text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] min-w-[38px] inline-flex items-center justify-center transition-colors"
+        class="h-7 px-1 rounded hover:bg-[var(--tg-subtle)] font-mono text-[10px] sm:text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] min-w-[34px] sm:min-w-[38px] inline-flex items-center justify-center transition-colors"
         :title="locale === 'zh' ? '点击重置缩放为 100%' : 'Reset zoom to 100%'"
       >
         {{ Math.round(mobileZoom * 100) }}%
@@ -344,7 +344,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
         type="button"
         @click="zoomInMobile"
         :disabled="mobileZoom >= 1.2"
-        class="w-7 h-7 rounded hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] disabled:opacity-30 transition-colors"
+        class="w-6 h-7 sm:w-7 rounded hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] disabled:opacity-30 transition-colors"
         :aria-label="locale === 'zh' ? '放大视图' : 'Zoom in'"
         :title="locale === 'zh' ? '放大视图' : 'Zoom in'"
       >

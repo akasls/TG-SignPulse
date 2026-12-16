@@ -1,19 +1,6 @@
 import re
-from typing import Optional
 
 from httpx import AsyncClient
-
-_sc_client: Optional[AsyncClient] = None
-
-
-def _get_sc_client() -> AsyncClient:
-    global _sc_client
-    if _sc_client is None or _sc_client.is_closed:
-        _sc_client = AsyncClient(
-            headers={"Content-Type": "application/json;charset=utf-8"},
-            timeout=10,
-        )
-    return _sc_client
 
 
 async def sc_send(sendkey, title, desp="", options=None):
@@ -30,6 +17,13 @@ async def sc_send(sendkey, title, desp="", options=None):
     else:
         url = f"https://sctapi.ftqq.com/{sendkey}.send"
     params = {"title": title, "desp": desp, **options}
-    client = _get_sc_client()
-    response = await client.post(url, json=params)
-    return response.json()
+    async with AsyncClient(
+        headers={"Content-Type": "application/json;charset=utf-8"},
+        timeout=10,
+    ) as client:
+        response = await client.post(url, json=params)
+        response.raise_for_status()
+        try:
+            return response.json()
+        except ValueError:
+            return {"status_code": response.status_code, "text": response.text[:300]}

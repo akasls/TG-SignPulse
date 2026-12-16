@@ -574,7 +574,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
             :key="`http_${chip.token}`"
             type="button"
             @click="emit('append-var', 'body', chip.token)"
-            class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600"
+            class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-500"
           >
             {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
           </button>
@@ -1012,7 +1012,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
               :class="
                 (selectedNode.delay_after || '') === preset.value
                   ? 'rounded-lg bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100 border-blue-600/50'
-                  : 'rounded-lg bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:border-blue-600/40'
+                  : 'rounded-lg bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:border-blue-500/50'
               "
             >
               {{ preset.label }}

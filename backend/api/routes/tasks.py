@@ -136,12 +136,14 @@ async def task_logs_ws(
     websocket: WebSocket,
     task_id: int,
     ticket: str | None = Query(None),
-    db: Session = Depends(get_db),
 ):
     """
     WebSocket 实时推送数据库任务日志（支持单次票据或首帧鉴权，避免 URL 泄露 JWT）
     """
-    user = await authenticate_websocket(websocket, db, ticket=ticket)
+    from backend.core.database import get_session_local
+
+    with get_session_local()() as db:
+        user = await authenticate_websocket(websocket, db, ticket=ticket)
     if not user:
         return
 
@@ -212,8 +214,11 @@ def get_log_output(
         return {"output": log.output or "No detailed log file available."}
 
     try:
-        with open(target_path, "r", encoding="utf-8") as f:
-            content = f.read()
+        max_chars = 2 * 1024 * 1024  # Cap single log read at 2 MiB to protect memory
+        with open(target_path, "r", encoding="utf-8", errors="replace") as f:
+            content = f.read(max_chars + 1)
+        if len(content) > max_chars:
+            content = content[:max_chars] + "\n... [truncated]"
         return {"output": content}
     except Exception as e:
         raise HTTPException(

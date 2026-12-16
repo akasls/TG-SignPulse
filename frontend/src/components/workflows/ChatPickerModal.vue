@@ -94,8 +94,10 @@ watch(
         (props.defaultAccount && props.accounts.includes(props.defaultAccount)
           ? props.defaultAccount
           : props.accounts[0]) || ''
+      const changed = selectedAccount.value !== fallbackAcc
       selectedAccount.value = fallbackAcc
-      if (fallbackAcc) {
+      // If selectedAccount changed, the watcher below triggers loadChats()
+      if (fallbackAcc && !changed) {
         loadChats()
       }
     }
@@ -206,10 +208,10 @@ const iconForType = (type: string) => {
         v-if="allowMe"
         type="button"
         @click="handlePickValue('me')"
-        class="w-full px-3 py-2 rounded-md text-left flex items-center justify-between gap-2 border border-[var(--tg-border)] bg-[var(--tg-subtle)]/70 hover:border-blue-600 transition-colors"
+        class="w-full px-3 py-2 rounded-md text-left flex items-center justify-between gap-2 border border-[var(--tg-border)] bg-[var(--tg-subtle)]/70 hover:border-blue-500 transition-colors"
       >
         <div class="flex items-center gap-2 text-xs text-[var(--tg-text)]">
-          <Bookmark class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+          <Bookmark class="w-3.5 h-3.5 text-blue-400" />
           <span class="font-medium">{{ locale === 'zh' ? '收藏夹 (Saved Messages)' : 'Saved Messages' }}</span>
         </div>
         <span class="text-[11px] font-mono text-[var(--tg-muted)]">me</span>
@@ -218,7 +220,7 @@ const iconForType = (type: string) => {
       <!-- Dialogs List -->
       <div class="rounded-lg border border-[var(--tg-border)] overflow-hidden max-h-72 overflow-y-auto divide-y divide-[var(--tg-border)]/60">
         <div v-if="loading" class="flex items-center justify-center py-10 text-xs text-[var(--tg-muted)] gap-2">
-          <Loader2 class="w-4 h-4 animate-spin text-blue-600" />
+          <Loader2 class="w-4 h-4 animate-spin text-blue-400" />
           <span>{{ locale === 'zh' ? '正在按需读取会话列表...' : 'Loading dialogs...' }}</span>
         </div>
         <div v-else-if="errorMsg" class="p-4 text-xs text-rose-600 dark:text-rose-400 text-center">

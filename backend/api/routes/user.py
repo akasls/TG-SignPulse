@@ -163,6 +163,11 @@ def change_password(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="新密码长度至少为 8 个字符",
         )
+    if len(new_pwd.encode("utf-8")) > 72:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="新密码长度不能超过 72 字节",
+        )
     if new_pwd.isdigit() or new_pwd.lower() in {
         "password",
         "password123",
@@ -281,9 +286,12 @@ def setup_totp(current_user: User = Depends(get_current_user)):
 def get_totp_qrcode(
     current_user: User = Depends(get_current_user),
 ):
-    secret = get_pending_totp_secret(current_user.id) or decrypt_totp_secret(
-        current_user.totp_secret
-    )
+    if current_user.totp_secret:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="2FA 已启用，出于安全原因不再展示配置二维码",
+        )
+    secret = get_pending_totp_secret(current_user.id)
     if not secret:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

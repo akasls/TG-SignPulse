@@ -1,21 +1,46 @@
 <script setup lang="ts">
+import { watch, onUnmounted } from 'vue'
 import { X } from 'lucide-vue-next'
 
-defineProps<{
+const props = defineProps<{
   title: string
   isOpen: boolean
   maxWidthClass?: string
 }>()
 
-defineEmits<{
+const emit = defineEmits<{
   (e: 'close'): void
 }>()
+
+const handleEscape = (e: KeyboardEvent) => {
+  if (e.key === 'Escape' && props.isOpen) {
+    e.preventDefault()
+    e.stopPropagation()
+    emit('close')
+  }
+}
+
+watch(
+  () => props.isOpen,
+  (open) => {
+    if (open) {
+      window.addEventListener('keydown', handleEscape)
+    } else {
+      window.removeEventListener('keydown', handleEscape)
+    }
+  },
+  { immediate: true },
+)
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleEscape)
+})
 </script>
 
 <template>
   <Teleport to="body">
     <Transition name="modal">
-      <div v-if="isOpen" class="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div v-if="isOpen" data-tg-modal="open" class="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4">
         <!-- Backdrop -->
         <div class="absolute inset-0 bg-black/70 backdrop-blur-[3px]" @click="$emit('close')"></div>
 

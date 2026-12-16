@@ -538,7 +538,7 @@ class WorkflowExecutorMixin:
                             try:
                                 set_account_status(
                                     account_name,
-                                    "invalid",
+                                    status="invalid",
                                     message=f"会话已失效: {step_exc}",
                                     needs_relogin=True,
                                 )
@@ -958,8 +958,17 @@ class WorkflowExecutorMixin:
                 return False
             try:
                 buf = await client.download_media(msg.photo.file_id, in_memory=True)
-                buf.seek(0)
-                img_bytes = buf.read()
+                if buf is None:
+                    log_fn("下载验证码图片失败（返回为空）")
+                    return False
+                try:
+                    buf.seek(0)
+                    img_bytes = buf.read()
+                finally:
+                    try:
+                        buf.close()
+                    except Exception:
+                        pass
                 if clickable:
                     options = [(idx, label) for idx, (_, _, label) in enumerate(clickable, start=1)]
                     log_fn("AI 正在识别图片验证码并匹配验证按钮...")
@@ -1767,11 +1776,13 @@ class WorkflowExecutorMixin:
                     for skw in success_kws:
                         if skw.lower() in joined_text:
                             _try_extract(joined_raw)
+                            ctx["last_callback_answer"] = ""
                             log_fn(f"结果验证通过，命中成功关键词「{skw}」✓")
                             return
                 else:
                     if last_seen_reply or time.perf_counter() >= deadline:
                         _try_extract(joined_raw)
+                        ctx["last_callback_answer"] = ""
                         log_fn(f"结果验证完成，最新回复: {last_seen_reply[:120] or '无'}")
                         return
 
@@ -2070,8 +2081,6 @@ class WorkflowExecutorMixin:
             trigger_vars = ctx.setdefault("trigger_vars", {})
             method = str(step.get("method") or "POST").strip().upper()
             url = _render_wf_template(str(step.get("url") or "").strip(), trigger_vars)
-            if not is_safe_outbound_url(url):
-                raise RuntimeError(f"拒绝不安全的外部请求地址: {url}")
 
             headers_raw = _render_wf_template(str(step.get("headers") or "").strip(), trigger_vars)
             req_headers: Dict[str, str] = {}
@@ -2134,17 +2143,22 @@ class WorkflowExecutorMixin:
             save_var = sanitize_var_name(step.get("save_as"), default="http_value")
             extracted_val = ""
             if extract_path:
+                is_json_resp = False
                 try:
                     parsed_json = json.loads(full_resp_text)
+                    is_json_resp = True
                     extracted_val = extract_json_path(parsed_json, extract_path)
                 except Exception:
                     extracted_val = ""
-                if not extracted_val:
+                if not extracted_val and not is_json_resp:
                     try:
+                        from backend.utils.url_safety import validate_safe_regex
+
+                        validate_safe_regex(extract_path)
                         m = re.search(extract_path, resp_text)
                         if m:
                             extracted_val = (m.group(1) if m.groups() else m.group(0)).strip()
-                    except re.error:
+                    except (re.error, ValueError):
                         pass
             if extracted_val:
                 trigger_vars[save_var] = extracted_val

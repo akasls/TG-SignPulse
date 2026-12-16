@@ -3,19 +3,13 @@ import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { FileQuestion, ArrowLeft, Github, Globe } from 'lucide-vue-next'
 import { useI18n } from '../composables/useI18n'
+import { isJwtTokenValid } from '../lib/jwt'
 
 const router = useRouter()
 const { locale, toggleLanguage, t } = useI18n()
 
 const isAuthed = computed(() => {
-  const token = localStorage.getItem('tg-signer-token')
-  if (!token) return false
-  try {
-    const payload = JSON.parse(atob(token.split('.')[1]))
-    return !payload.exp || payload.exp * 1000 >= Date.now()
-  } catch {
-    return false
-  }
+  return isJwtTokenValid(localStorage.getItem('tg-signer-token'))
 })
 
 const handleRedirect = () => {
@@ -27,7 +21,7 @@ const handleRedirect = () => {
 }
 
 const openGithub = () => {
-  window.open('https://github.com/akasls/TG-SignPulse', '_blank')
+  window.open('https://github.com/akasls/TG-SignPulse', '_blank', 'noopener,noreferrer')
 }
 </script>
 

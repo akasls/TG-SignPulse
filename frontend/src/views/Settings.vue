@@ -31,9 +31,6 @@ const settings = ref({
   dataDir: '',
   proxy: '',
   concurrency: 1,
-  webChatDialogLimit: 25,
-  webChatMessageLimit: 20,
-  webChatIdleTtl: 90,
   botEnabled: false,
   botLoginNotify: false,
   botTaskFailure: false,
@@ -93,9 +90,6 @@ const loadAllSettings = async () => {
     settings.value.dataDir = res.data_dir || ''
     settings.value.proxy = res.global_proxy || ''
     settings.value.concurrency = res.tg_global_concurrency || 1
-    settings.value.webChatDialogLimit = res.web_chat_dialog_limit || 25
-    settings.value.webChatMessageLimit = res.web_chat_message_limit || 20
-    settings.value.webChatIdleTtl = res.web_chat_idle_ttl_seconds || 90
     settings.value.botEnabled = res.telegram_bot_notify_enabled || false
     settings.value.botLoginNotify = res.telegram_bot_login_notify_enabled || false
     settings.value.botTaskFailure = res.telegram_bot_task_failure_enabled ?? true
@@ -143,13 +137,10 @@ const saveSettings = async () => {
   try {
     await saveGlobalSettings(token, {
       sign_interval: settings.value.checkInterval ? parseInt(settings.value.checkInterval) : null,
-      log_retention_days: settings.value.logDays,
+      log_retention_days: Math.max(1, Number(settings.value.logDays || 7)),
       data_dir: settings.value.dataDir || null,
       global_proxy: settings.value.proxy || null,
       tg_global_concurrency: settings.value.concurrency || 1,
-      web_chat_dialog_limit: settings.value.webChatDialogLimit || 25,
-      web_chat_message_limit: settings.value.webChatMessageLimit || 20,
-      web_chat_idle_ttl_seconds: settings.value.webChatIdleTtl || 90,
     })
     showToast(t('settings.saveSuccess'))
   } catch (e: any) {
@@ -236,6 +227,7 @@ const handleTestPush = async () => {
       telegram_bot_message_thread_id: settings.value.botThreadId ? parseInt(settings.value.botThreadId) : null,
       notify_bark_url: settings.value.notifyBarkUrl || null,
       notify_webhook_url: settings.value.notifyWebhookUrl || null,
+      notify_webhook_preset: settings.value.notifyWebhookPreset || 'custom',
     })
     showToast(res.message || (locale.value === 'zh' ? '测试推送已发送' : 'Test push sent'))
   } catch (e: any) {
@@ -330,7 +322,7 @@ const testAi = async () => {
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div class="space-y-1.5">
                 <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.logRetention') }}</label>
-                <input v-model="settings.logDays" type="number" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
+                <input v-model.number="settings.logDays" type="number" min="1" max="365" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
               </div>
               <div class="space-y-1.5">
                 <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.concurrency') }}</label>
@@ -382,7 +374,7 @@ const testAi = async () => {
               <input v-model="tgConfig.api_hash" type="password" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
             </div>
             <div class="p-2.5 rounded-md bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-300 leading-relaxed">
-              <p>建议申请自有 Telegram 开发者 API 以提升账号权重，申请地址：<a href="https://my.telegram.org/auth" target="_blank" rel="noopener" class="underline hover:opacity-80 font-medium break-all">https://my.telegram.org/auth</a></p>
+              <p>建议申请自有 Telegram 开发者 API 以提升账号权重，申请地址：<a href="https://my.telegram.org/auth" target="_blank" rel="noopener noreferrer" class="underline hover:opacity-80 font-medium break-all">https://my.telegram.org/auth</a></p>
             </div>
             <div class="pt-1 mt-auto">
               <button @click="saveTgConfig" :disabled="tgLoading || !tgConfig.api_id || !tgConfig.api_hash" class="w-full h-9 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50">{{ tgLoading ? t('settings.saving') : t('settings.saveTgConfig') }}</button>
@@ -634,14 +626,14 @@ const testAi = async () => {
                     <button
                       type="button"
                       @click="settings.notifyQuietHours = '23:00-07:00'"
-                      class="px-1.5 py-0.5 rounded-md text-[10px] font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:border-blue-600 hover:text-blue-600"
+                      class="px-1.5 py-0.5 rounded-md text-[10px] font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:border-blue-500 hover:text-blue-400"
                     >
                       23-07
                     </button>
                     <button
                       type="button"
                       @click="settings.notifyQuietHours = ''"
-                      class="px-1.5 py-0.5 rounded-md text-[10px] bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:border-blue-600"
+                      class="px-1.5 py-0.5 rounded-md text-[10px] bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:border-blue-500"
                     >
                       {{ locale === 'zh' ? '关' : 'Off' }}
                     </button>

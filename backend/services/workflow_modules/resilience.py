@@ -97,7 +97,29 @@ def resolve_next_cursor(
     - For pure linear workflows without branching, falls back to ``cursor + 1`` for backward compatibility.
     """
     if jump_id:
-        return step_index_by_id.get(jump_id)
+        if jump_id in step_index_by_id:
+            return step_index_by_id[jump_id]
+        # Target step may be disabled; traverse outgoing edges from jump_id to find next enabled step
+        if edges:
+            outgoing: Dict[str, List[str]] = {}
+            for e in edges:
+                if not isinstance(e, dict):
+                    continue
+                src = str(e.get("source") or "").strip()
+                tgt = str(e.get("target") or "").strip()
+                if src and tgt:
+                    outgoing.setdefault(src, []).append(tgt)
+            visited = {jump_id}
+            queue = list(outgoing.get(jump_id, []))
+            while queue:
+                nxt = queue.pop(0)
+                if nxt in visited:
+                    continue
+                visited.add(nxt)
+                if nxt in step_index_by_id:
+                    return step_index_by_id[nxt]
+                queue.extend(outgoing.get(nxt, []))
+        return None
 
     if edges and workflow_has_branching(steps, edges):
         outgoing: Dict[str, List[str]] = {}

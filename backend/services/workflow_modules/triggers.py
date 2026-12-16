@@ -127,13 +127,15 @@ def compute_next_run_display(
     if trigger_mode == "interval":
         step_mins = normalize_interval_minutes(interval_minutes, 60)
         candidate = (base_now + timedelta(minutes=step_mins)).replace(second=0, microsecond=0)
-        # Advance out of quiet hours or disallowed weekdays (bounded search <= 7 days)
-        for _ in range(min(400, (7 * 24 * 60) // max(5, step_mins) + 2)):
-            day_ok = (not allowed_days) or (candidate.weekday() in allowed_days)
-            quiet_blocked = is_hhmm_in_quiet_hours(quiet_hours, candidate)
-            if day_ok and not quiet_blocked:
-                return candidate.strftime("%Y-%m-%d %H:%M")
-            candidate += timedelta(minutes=step_mins)
+        # Advance out of disallowed weekdays or quiet hours efficiently (bounded <= 8 days)
+        for _ in range(400):
+            if allowed_days and candidate.weekday() not in allowed_days:
+                candidate = (candidate + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+                continue
+            if is_hhmm_in_quiet_hours(quiet_hours, candidate):
+                candidate += timedelta(minutes=step_mins)
+                continue
+            return candidate.strftime("%Y-%m-%d %H:%M")
         return candidate.strftime("%Y-%m-%d %H:%M")
 
     if trigger_mode == "daily":

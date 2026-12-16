@@ -67,6 +67,7 @@ const logContainer = ref<HTMLElement | null>(null)
 
 let ws: WebSocket | null = null
 let pollTimer: ReturnType<typeof setInterval> | null = null
+let disposed = false
 
 const scrollLogsToBottom = () => {
   nextTick(() => {
@@ -110,7 +111,13 @@ const applyStatus = (data: any, appendLogs = false) => {
 
 const disconnect = () => {
   if (ws) {
-    ws.close()
+    ws.onopen = null
+    ws.onmessage = null
+    ws.onerror = null
+    ws.onclose = null
+    try {
+      ws.close()
+    } catch {}
     ws = null
   }
   if (pollTimer) {
@@ -120,12 +127,16 @@ const disconnect = () => {
 }
 
 const startPolling = () => {
-  if (pollTimer || !props.workflow) return
+  if (disposed || !props.isOpen || pollTimer || !props.workflow) return
   pollTimer = setInterval(async () => {
-    if (!props.workflow) return
+    if (disposed || !props.isOpen || !props.workflow) {
+      disconnect()
+      return
+    }
     const token = localStorage.getItem('tg-signer-token') || ''
     try {
       const status = await getWorkflowRunStatus(token, props.workflow.id)
+      if (disposed || !props.isOpen) return
       applyStatus(status, false)
       if (status.state !== 'running') {
         if (pollTimer) {
@@ -140,7 +151,7 @@ const startPolling = () => {
 }
 
 const connectLive = () => {
-  if (!props.workflow) return
+  if (disposed || !props.workflow) return
   disconnect()
   realtimeLogs.value = []
   accountResults.value = []
@@ -149,7 +160,7 @@ const connectLive = () => {
   const token = localStorage.getItem('tg-signer-token') || ''
   const wfId = encodeURIComponent(props.workflow.id)
   const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  const wsUrl = `${wsProtocol}//${window.location.host}/api/workflows/ws/${wfId}?token=${encodeURIComponent(token)}`
+  const wsUrl = `${wsProtocol}//${window.location.host}/api/workflows/ws/${wfId}`
 
   try {
     ws = new WebSocket(wsUrl)
@@ -158,7 +169,17 @@ const connectLive = () => {
     return
   }
 
+  ws.onopen = () => {
+    if (disposed || !ws) return
+    try {
+      ws.send(JSON.stringify({ type: 'auth', token }))
+    } catch {
+      startPolling()
+    }
+  }
+
   ws.onmessage = (event) => {
+    if (disposed) return
     try {
       const msg = JSON.parse(event.data)
       if (msg.type === 'update') {
@@ -173,12 +194,14 @@ const connectLive = () => {
   }
 
   ws.onerror = () => {
-    startPolling()
+    if (!disposed && props.isOpen) {
+      startPolling()
+    }
   }
 
   ws.onclose = () => {
     ws = null
-    if (isRunning.value) {
+    if (!disposed && props.isOpen && isRunning.value) {
       startPolling()
     }
   }
@@ -227,7 +250,11 @@ watch(
   }
 )
 
-onUnmounted(() => disconnect())
+onUnmounted(() => {
+  disposed = true
+  isRunning.value = false
+  disconnect()
+})
 
 const formatDate = (dateStr?: string | null) => {
   if (!dateStr) return '-'
@@ -322,6 +349,15 @@ const liveDiagnosis = computed(() => {
   return diagnoseFailure(accountResults.value, realtimeLogs.value)
 })
 
+const historyWithDiagnosis = computed(() =>
+  history.value.map((item) => ({
+    item,
+    diagnosis: !item.success && item.state !== 'cancelled'
+      ? diagnoseFailure(item.account_results, item.logs)
+      : null,
+  }))
+)
+
 const jumpToRoute = (path?: string) => {
   if (!path) return
   emit('close')
@@ -411,7 +447,7 @@ const jumpToRoute = (path?: string) => {
           v-if="liveDiagnosis.route"
           type="button"
           @click="jumpToRoute(liveDiagnosis.route)"
-          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-blue-600 shrink-0"
+          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-blue-500 shrink-0"
         >
           <span>{{ liveDiagnosis.routeLabel }}</span>
           <ArrowUpRight class="w-3 h-3" />
@@ -442,7 +478,7 @@ const jumpToRoute = (path?: string) => {
           {{ t('workflows.noHistory') }}
         </div>
         <div
-          v-for="item in history"
+          v-for="{ item, diagnosis } in historyWithDiagnosis"
           :key="item.run_id"
           class="p-3.5 rounded-lg bg-[var(--tg-subtle)]/70 border border-[var(--tg-border)] space-y-2"
         >
@@ -502,27 +538,27 @@ const jumpToRoute = (path?: string) => {
 
           <!-- Historical Failure Diagnosis -->
           <div
-            v-if="!item.success && item.state !== 'cancelled' && diagnoseFailure(item.account_results, item.logs)"
+            v-if="diagnosis"
             class="p-2.5 rounded-md bg-[var(--tg-surface)] border border-rose-500/25 flex items-start justify-between gap-2.5"
           >
             <div class="flex items-start gap-1.5 min-w-0">
               <AlertCircle class="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
               <div class="space-y-0.5 min-w-0">
                 <div class="text-[11px] font-medium text-[var(--tg-text)]">
-                  {{ diagnoseFailure(item.account_results, item.logs)?.summary }}
+                  {{ diagnosis.summary }}
                 </div>
                 <div class="text-[11px] text-[var(--tg-muted)] leading-relaxed">
-                  {{ diagnoseFailure(item.account_results, item.logs)?.advice }}
+                  {{ diagnosis.advice }}
                 </div>
               </div>
             </div>
             <button
-              v-if="diagnoseFailure(item.account_results, item.logs)?.route"
+              v-if="diagnosis.route"
               type="button"
-              @click="jumpToRoute(diagnoseFailure(item.account_results, item.logs)?.route)"
-              class="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg text-[11px] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-600 shrink-0"
+              @click="jumpToRoute(diagnosis.route)"
+              class="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg text-[11px] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-500 shrink-0"
             >
-              <span>{{ diagnoseFailure(item.account_results, item.logs)?.routeLabel }}</span>
+              <span>{{ diagnosis.routeLabel }}</span>
               <ArrowUpRight class="w-3 h-3" />
             </button>
           </div>

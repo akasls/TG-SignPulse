@@ -8,9 +8,21 @@ from urllib.parse import quote
 
 import httpx
 
-from backend.utils.url_safety import is_safe_outbound_url
+from backend.core.logging_utils import redact_sensitive_text
+from backend.utils.url_safety import is_safe_outbound_url, is_safe_outbound_url_async
 
 _QUIET_HOURS_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)\s*-\s*([01]\d|2[0-3]):([0-5]\d)$")
+_BOT_TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{20,128}$")
+
+
+def _app_now() -> datetime:
+    try:
+        from zoneinfo import ZoneInfo
+        from backend.core.config import get_settings
+
+        return datetime.now(ZoneInfo(get_settings().timezone))
+    except Exception:
+        return datetime.now()
 
 
 def normalize_quiet_hours(raw: Any) -> str:
@@ -35,7 +47,7 @@ def is_within_quiet_hours(quiet_hours: Any, now_dt: Optional[datetime] = None) -
     end_min = int(m.group(3)) * 60 + int(m.group(4))
     if start_min == end_min:
         return False
-    now = now_dt or datetime.now()
+    now = now_dt or _app_now()
     cur_min = now.hour * 60 + now.minute
     if start_min < end_min:
         return start_min <= cur_min < end_min
@@ -57,6 +69,14 @@ def _get_http_client() -> httpx.AsyncClient:
     return _http_client
 
 
+async def close_http_client() -> None:
+    global _http_client
+    client = _http_client
+    _http_client = None
+    if client is not None and not client.is_closed:
+        await client.aclose()
+
+
 _PUSH_RESPONSE_MAX_BYTES = 65536
 
 
@@ -73,8 +93,8 @@ async def _bounded_push_request(
     headers: Optional[Dict[str, str]] = None,
 ) -> None:
     """Send an outbound push request with SSRF guard and 64 KiB streaming response cap."""
-    if not _is_valid_url(url):
-        raise ValueError(f"不安全的推送地址已被拦截: {url}")
+    if not await is_safe_outbound_url_async(url):
+        raise ValueError(f"不安全的推送地址已被拦截: {redact_sensitive_text(url)}")
 
     client = _get_http_client()
     req_kwargs: Dict[str, Any] = {}
@@ -134,6 +154,9 @@ async def send_telegram_bot_message(
     text: str,
     message_thread_id: Optional[int] = None,
 ) -> None:
+    clean_token = str(bot_token or "").strip()
+    if not _BOT_TOKEN_RE.match(clean_token):
+        raise ValueError("Telegram Bot Token 格式无效")
     payload: Dict[str, Any] = {
         "chat_id": chat_id,
         "text": text[:3900],
@@ -144,10 +167,12 @@ async def send_telegram_bot_message(
 
     client = _get_http_client()
     response = await client.post(
-        f"https://api.telegram.org/bot{bot_token}/sendMessage",
+        f"https://api.telegram.org/bot{clean_token}/sendMessage",
         json=payload,
     )
-    response.raise_for_status()
+    if response.status_code >= 400:
+        err_preview = redact_sensitive_text((response.text or "")[:200])
+        raise RuntimeError(f"Telegram Bot API returned HTTP {response.status_code}: {err_preview}")
 
 
 async def send_keyword_push(settings: Dict[str, Any], payload: Dict[str, Any]) -> None:
@@ -346,17 +371,20 @@ async def send_system_notification(
         return False
 
     cooldown_mins = max(0, min(int(settings.get("notify_cooldown_minutes") or 0), 1440))
+    now_ts = time.monotonic()
     if dedupe_key and cooldown_mins > 0:
-        now_ts = time.monotonic()
         last_ts = _ALERT_COOLDOWN_CACHE.get(dedupe_key)
         if last_ts is not None and (now_ts - last_ts) < cooldown_mins * 60:
             logger.info("Notification suppressed by cooldown (%dm): %s", cooldown_mins, dedupe_key)
             return False
-        _ALERT_COOLDOWN_CACHE[dedupe_key] = now_ts
-        if len(_ALERT_COOLDOWN_CACHE) > 500:
-            cutoff = now_ts - 86400
-            for k in [k for k, ts in _ALERT_COOLDOWN_CACHE.items() if ts < cutoff]:
-                _ALERT_COOLDOWN_CACHE.pop(k, None)
+
+    def _record_cooldown() -> None:
+        if dedupe_key and cooldown_mins > 0:
+            _ALERT_COOLDOWN_CACHE[dedupe_key] = time.monotonic()
+            if len(_ALERT_COOLDOWN_CACHE) > 500:
+                cutoff = time.monotonic() - 86400
+                for k in [k for k, ts in _ALERT_COOLDOWN_CACHE.items() if ts < cutoff]:
+                    _ALERT_COOLDOWN_CACHE.pop(k, None)
 
     prefix = str(settings.get("notify_title_prefix") or "").strip()[:40]
     if prefix and not title.startswith(prefix):
@@ -376,9 +404,12 @@ async def send_system_notification(
             channels = [(settings.get("notify_channel") or "telegram").strip().lower()]
 
     if len(channels) == 1:
-        return await _dispatch_single_channel(
+        ok = await _dispatch_single_channel(
             settings, channel=channels[0], title=title, body=body, url=url
         )
+        if ok:
+            _record_cooldown()
+        return ok
 
     succeeded = 0
     last_exc: Optional[Exception] = None
@@ -389,6 +420,8 @@ async def send_system_notification(
         except Exception as exc:
             last_exc = exc
             logger.warning("Multi-channel push failed on %s: %s", ch, exc)
+    if succeeded > 0:
+        _record_cooldown()
     if succeeded == 0 and last_exc is not None:
         raise last_exc
     return succeeded > 0
@@ -475,7 +508,7 @@ async def send_daily_digest(
     if not force and not settings.get("daily_digest_enabled"):
         return {"sent": False, "skipped": True, "reason": "disabled"}
 
-    target_date = (date_str or datetime.now().strftime("%Y-%m-%d")).strip()[:10]
+    target_date = (date_str or _app_now().strftime("%Y-%m-%d")).strip()[:10]
     entries: list[Dict[str, Any]] = []
     try:
         from backend.services.sign_tasks import get_sign_task_service

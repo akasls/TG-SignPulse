@@ -420,7 +420,7 @@ onMounted(() => {
           type="button"
           @click="handleTriggerSqliteBackup"
           :disabled="sqliteBackingUp"
-          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-medium bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-600 hover:text-blue-400 transition-colors disabled:opacity-50"
+          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-medium bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-500 hover:text-blue-400 transition-colors disabled:opacity-50"
         >
           <Database class="w-3.5 h-3.5" />
           <span>{{ sqliteBackingUp ? (locale === 'zh' ? '热备中...' : 'Backing up...') : (locale === 'zh' ? '立即热备' : 'Backup Now') }}</span>

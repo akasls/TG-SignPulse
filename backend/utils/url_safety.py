@@ -113,8 +113,12 @@ def is_safe_outbound_url(
     if not (low.startswith("http://") or low.startswith("https://")):
         return False
 
-    parsed = urlparse(url_str)
-    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    try:
+        parsed = urlparse(url_str)
+        host = (parsed.hostname or "").strip().lower().rstrip(".")
+        port = parsed.port or (443 if low.startswith("https://") else 80)
+    except ValueError:
+        return False
     if not host or host in _BLOCKED_METADATA_HOSTS:
         return False
 
@@ -134,7 +138,6 @@ def is_safe_outbound_url(
         return True
 
     if resolve_dns:
-        port = parsed.port or (443 if low.startswith("https://") else 80)
         try:
             infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
         except socket.gaierror:
@@ -156,6 +159,48 @@ def is_safe_outbound_url(
     return True
 
 
+async def is_safe_outbound_url_async(
+    url: str, *, block_private: Optional[bool] = None, resolve_dns: bool = True
+) -> bool:
+    """Non-blocking async wrapper around is_safe_outbound_url (offloads DNS off the event loop)."""
+    import asyncio
+
+    if not resolve_dns:
+        return is_safe_outbound_url(url, block_private=block_private, resolve_dns=False)
+    return await asyncio.to_thread(
+        is_safe_outbound_url, url, block_private=block_private, resolve_dns=True
+    )
+
+
+async def is_safe_proxy_host_async(host: str, port: int) -> bool:
+    """Validate proxy target host against cloud metadata & link-local SSRF (obfuscated IPs & DNS)."""
+    h = str(host or "").strip().lower().rstrip(".")
+    if not h or h in _BLOCKED_METADATA_HOSTS:
+        return False
+    ip = _parse_obfuscated_ip(h)
+    if ip is not None:
+        return not _is_disallowed_ip(ip, strict_private=False)
+    import asyncio
+
+    def _check_dns() -> bool:
+        try:
+            infos = socket.getaddrinfo(h, port, type=socket.SOCK_STREAM)
+        except socket.gaierror:
+            return True
+        except OSError:
+            return False
+        for entry in infos:
+            sockaddr = entry[4]
+            if not sockaddr:
+                continue
+            rip = _parse_obfuscated_ip(str(sockaddr[0]))
+            if rip is not None and _is_disallowed_ip(rip, strict_private=False):
+                return False
+        return True
+
+    return await asyncio.to_thread(_check_dns)
+
+
 async def safe_fetch_bounded(
     method: str,
     url: str,
@@ -172,7 +217,7 @@ async def safe_fetch_bounded(
     import httpx
 
     current_url = str(url or "").strip()
-    if not is_safe_outbound_url(current_url, block_private=block_private):
+    if not await is_safe_outbound_url_async(current_url, block_private=block_private):
         raise ValueError(f"Unsafe outbound URL blocked: {current_url}")
 
     cur_method = str(method or "GET").strip().upper()
@@ -197,8 +242,17 @@ async def safe_fetch_bounded(
                     loc = str(resp.headers.get("location") or "").strip()
                     if loc:
                         next_url = urljoin(current_url, loc)
-                        if not is_safe_outbound_url(next_url, block_private=block_private):
+                        if not await is_safe_outbound_url_async(next_url, block_private=block_private):
                             raise ValueError(f"Unsafe redirect target blocked: {next_url}")
+                        # Strip sensitive auth/cookie headers on cross-origin redirect
+                        prev_origin = (urlparse(current_url).scheme, urlparse(current_url).netloc.lower())
+                        next_origin = (urlparse(next_url).scheme, urlparse(next_url).netloc.lower())
+                        if next_origin != prev_origin:
+                            req_headers = {
+                                k: v
+                                for k, v in req_headers.items()
+                                if k.lower() not in ("authorization", "proxy-authorization", "cookie")
+                            }
                         current_url = next_url
                         if status_code == 303 or (status_code in (301, 302) and cur_method == "POST"):
                             cur_method = "GET"
