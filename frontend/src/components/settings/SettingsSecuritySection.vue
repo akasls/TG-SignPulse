@@ -1,0 +1,396 @@
+<script setup lang="ts">
+import { ref, onMounted, onUnmounted } from 'vue'
+import { useRouter } from 'vue-router'
+import { ShieldCheck, LogOut, Copy, KeyRound } from 'lucide-vue-next'
+import {
+  changePassword,
+  changeUsername,
+  logoutSession,
+  clearReadCache,
+  getTOTPStatus,
+  setupTOTP,
+  fetchTOTPQRCode,
+  enableTOTP,
+  disableTOTP,
+  regenerateTOTPRecoveryCodes,
+} from '../../lib/api'
+import { useI18n } from '../../composables/useI18n'
+import { useToast } from '../../composables/useToast'
+import { useConfirm } from '../../composables/useConfirm'
+
+const { t, locale } = useI18n()
+const router = useRouter()
+const toast = useToast()
+const { ask } = useConfirm()
+
+const profileTab = ref<'username' | 'password' | 'totp'>('username')
+const profileLoading = ref(false)
+const usernameForm = ref({ new_username: '', password: '' })
+const passwordForm = ref({ old_password: '', new_password: '' })
+const totpEnabled = ref(false)
+const totpRecoveryRemaining = ref(0)
+const newlyIssuedRecoveryCodes = ref<string[]>([])
+const recoveryRegenPassword = ref('')
+const totpQrUrl = ref('')
+const totpSecret = ref('')
+const totpCode = ref('')
+const totpLoaded = ref(false)
+
+const revokeTotpQrUrl = () => {
+  if (totpQrUrl.value && totpQrUrl.value.startsWith('blob:')) {
+    URL.revokeObjectURL(totpQrUrl.value)
+  }
+  totpQrUrl.value = ''
+}
+
+const loadTotpStatus = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  try {
+    const res = await getTOTPStatus(token)
+    totpEnabled.value = Boolean(res.enabled)
+    totpRecoveryRemaining.value = Number(res.recovery_codes_remaining || 0)
+    totpLoaded.value = true
+    if (!res.enabled && profileTab.value === 'totp' && !totpQrUrl.value) {
+      const setupRes = await setupTOTP(token)
+      totpSecret.value = setupRes.secret || ''
+      revokeTotpQrUrl()
+      totpQrUrl.value = await fetchTOTPQRCode(token)
+    }
+  } catch (e: any) {
+    toast.error(e?.message || t('settings.loadFailed'))
+  }
+}
+
+onMounted(() => {
+  loadTotpStatus()
+})
+
+onUnmounted(() => {
+  revokeTotpQrUrl()
+})
+
+const switchProfileTab = async (tab: 'username' | 'password' | 'totp') => {
+  profileTab.value = tab
+  if (tab === 'totp') {
+    await loadTotpStatus()
+  }
+}
+
+const handleUsernameChange = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token || !usernameForm.value.new_username || !usernameForm.value.password) return
+  profileLoading.value = true
+  try {
+    const res = await changeUsername(token, usernameForm.value.new_username, usernameForm.value.password)
+    if (res.access_token) localStorage.setItem('tg-signer-token', res.access_token)
+    usernameForm.value = { new_username: '', password: '' }
+    toast.success(t('profile.usernameChanged'))
+  } catch (e: any) {
+    toast.error(e.message || t('profile.changeFailed'))
+  } finally {
+    profileLoading.value = false
+  }
+}
+
+const handlePasswordChange = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token || !passwordForm.value.old_password || !passwordForm.value.new_password) return
+  profileLoading.value = true
+  try {
+    const res = await changePassword(token, passwordForm.value.old_password, passwordForm.value.new_password)
+    if (res.access_token) localStorage.setItem('tg-signer-token', res.access_token)
+    passwordForm.value = { old_password: '', new_password: '' }
+    toast.success(t('profile.passwordChanged'))
+  } catch (e: any) {
+    toast.error(e.message || t('profile.changeFailed'))
+  } finally {
+    profileLoading.value = false
+  }
+}
+
+const handleEnableTOTP = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token || !totpCode.value) return
+  profileLoading.value = true
+  try {
+    const res = await enableTOTP(token, totpCode.value)
+    totpCode.value = ''
+    revokeTotpQrUrl()
+    totpSecret.value = ''
+    newlyIssuedRecoveryCodes.value = Array.isArray(res.recovery_codes) ? res.recovery_codes : []
+    toast.success(t('profile.totpEnableSuccess'))
+    await loadTotpStatus()
+  } catch (e: any) {
+    toast.error(e.message || t('profile.verifyFailed'))
+  } finally {
+    profileLoading.value = false
+  }
+}
+
+const handleDisableTOTP = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token || !totpCode.value) return
+  profileLoading.value = true
+  try {
+    await disableTOTP(token, totpCode.value)
+    totpCode.value = ''
+    newlyIssuedRecoveryCodes.value = []
+    toast.success(t('profile.totpDisableSuccess'))
+    await loadTotpStatus()
+  } catch (e: any) {
+    toast.error(e.message || t('profile.disableFailed'))
+  } finally {
+    profileLoading.value = false
+  }
+}
+
+const handleRegenerateRecoveryCodes = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token || !recoveryRegenPassword.value) return
+  profileLoading.value = true
+  try {
+    const res = await regenerateTOTPRecoveryCodes(token, recoveryRegenPassword.value)
+    recoveryRegenPassword.value = ''
+    newlyIssuedRecoveryCodes.value = Array.isArray(res.recovery_codes) ? res.recovery_codes : []
+    toast.success(locale.value === 'zh' ? '已生成新的 8 组一次性恢复码，请妥善保存' : 'Generated 8 new one-time recovery codes')
+    await loadTotpStatus()
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '生成恢复码失败' : 'Failed to regenerate codes'))
+  } finally {
+    profileLoading.value = false
+  }
+}
+
+const copyRecoveryCodes = async () => {
+  if (!newlyIssuedRecoveryCodes.value.length) return
+  try {
+    await navigator.clipboard.writeText(newlyIssuedRecoveryCodes.value.join('\n'))
+    toast.success(locale.value === 'zh' ? '已复制一次性恢复码' : 'Recovery codes copied')
+  } catch {
+    toast.error(locale.value === 'zh' ? '复制失败' : 'Copy failed')
+  }
+}
+
+const handleLogout = async (allSessions = false) => {
+  const ok = await ask({
+    title: allSessions
+      ? (locale.value === 'zh' ? '注销全部登录会话？' : 'Sign out all sessions?')
+      : (locale.value === 'zh' ? '退出登录？' : 'Log out?'),
+    message: allSessions
+      ? (locale.value === 'zh' ? '将立即吊销所有设备已签发的登录凭据，本机与其它终端均需重新登录。' : 'Immediately revokes all active JWT sessions across every device.')
+      : (locale.value === 'zh' ? '将立即吊销当前会话凭据，退出后需要重新输入管理账号密码登录。' : 'Immediately revokes your current session token.'),
+    confirmText: allSessions
+      ? (locale.value === 'zh' ? '注销全部' : 'Sign out all')
+      : t('profile.logout'),
+    danger: true,
+  })
+  if (!ok) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (token) {
+    await logoutSession(token, allSessions).catch(() => {})
+  }
+  clearReadCache()
+  localStorage.removeItem('tg-signer-token')
+  router.push('/login')
+}
+</script>
+
+<template>
+  <section class="rounded-lg tg-panel p-5">
+    <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2">
+        <ShieldCheck class="w-4 h-4 text-blue-600 dark:text-blue-400" />
+        <h2 class="text-sm font-semibold text-[var(--tg-text)]">{{ t('profile.title') }}</h2>
+      </div>
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          @click="handleLogout(true)"
+          class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[var(--tg-border-strong)] transition-colors"
+          :title="locale === 'zh' ? '立即吊销所有设备的登录会话' : 'Revoke all sessions across devices'"
+        >
+          <span>{{ locale === 'zh' ? '注销全部设备' : 'Sign out all' }}</span>
+        </button>
+        <button
+          type="button"
+          @click="handleLogout(false)"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/20 hover:bg-rose-500/20 transition-colors"
+        >
+          <LogOut class="w-3.5 h-3.5" />
+          <span>{{ t('profile.logout') }}</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="inline-flex items-center p-1 mb-4 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] gap-1">
+      <button
+        type="button"
+        @click="switchProfileTab('username')"
+        class="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
+        :class="profileTab === 'username' ? 'bg-[var(--tg-surface)] text-blue-700 dark:text-blue-300 shadow-2xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
+      >{{ t('profile.changeUsername') }}</button>
+      <button
+        type="button"
+        @click="switchProfileTab('password')"
+        class="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
+        :class="profileTab === 'password' ? 'bg-[var(--tg-surface)] text-blue-700 dark:text-blue-300 shadow-2xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
+      >{{ t('profile.changePassword') }}</button>
+      <button
+        type="button"
+        @click="switchProfileTab('totp')"
+        class="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1.5"
+        :class="profileTab === 'totp' ? 'bg-[var(--tg-surface)] text-blue-700 dark:text-blue-300 shadow-2xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
+      >
+        <span>{{ t('profile.totp') }}</span>
+        <span
+          v-if="totpLoaded"
+          class="w-1.5 h-1.5 rounded-full"
+          :class="totpEnabled ? 'bg-emerald-500' : 'bg-amber-400'"
+        ></span>
+      </button>
+    </div>
+
+    <!-- Change Username -->
+    <div v-if="profileTab === 'username'" class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+      <div class="space-y-1">
+        <label class="text-xs text-[var(--tg-muted)] block">{{ t('profile.newUsername') }}</label>
+        <input v-model="usernameForm.new_username" type="text" :placeholder="t('profile.newUsernamePlaceholder')" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs outline-none focus:border-blue-500">
+      </div>
+      <div class="space-y-1">
+        <label class="text-xs text-[var(--tg-muted)] block">{{ t('profile.currentPassword') }}</label>
+        <input v-model="usernameForm.password" type="password" :placeholder="t('profile.currentPasswordPlaceholder')" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs outline-none focus:border-blue-500">
+      </div>
+      <button
+        type="button"
+        @click="handleUsernameChange"
+        :disabled="profileLoading || !usernameForm.new_username || !usernameForm.password"
+        class="h-9 px-4 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50"
+      >
+        {{ profileLoading ? t('profile.changing') : t('profile.confirmChangeUsername') }}
+      </button>
+    </div>
+
+    <!-- Change Password -->
+    <div v-else-if="profileTab === 'password'" class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+      <div class="space-y-1">
+        <label class="text-xs text-[var(--tg-muted)] block">{{ t('profile.oldPassword') }}</label>
+        <input v-model="passwordForm.old_password" type="password" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs outline-none focus:border-blue-500">
+      </div>
+      <div class="space-y-1">
+        <label class="text-xs text-[var(--tg-muted)] block">{{ t('profile.newPassword') }}</label>
+        <input v-model="passwordForm.new_password" type="password" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs outline-none focus:border-blue-500">
+      </div>
+      <button
+        type="button"
+        @click="handlePasswordChange"
+        :disabled="profileLoading || !passwordForm.old_password || !passwordForm.new_password"
+        class="h-9 px-4 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50"
+      >
+        {{ profileLoading ? t('profile.changing') : t('profile.confirmChangePassword') }}
+      </button>
+    </div>
+
+    <!-- TOTP 2FA -->
+    <div v-else class="space-y-3 max-w-lg">
+      <div v-if="newlyIssuedRecoveryCodes.length > 0" class="p-3 rounded-md bg-blue-500/10 border border-blue-500/30 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 text-xs font-medium text-blue-300">
+            <KeyRound class="w-3.5 h-3.5" />
+            <span>{{ locale === 'zh' ? '一次性 2FA 恢复码（仅展示这一次，请离线保存）' : 'One-Time 2FA Recovery Codes (Shown Once)' }}</span>
+          </div>
+          <button
+            type="button"
+            @click="copyRecoveryCodes"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border border-blue-500/40 text-blue-200 hover:bg-blue-500/20"
+          >
+            <Copy class="w-3 h-3" />
+            <span>{{ locale === 'zh' ? '复制全部' : 'Copy All' }}</span>
+          </button>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+          <code
+            v-for="code in newlyIssuedRecoveryCodes"
+            :key="code"
+            class="px-2 py-1 rounded bg-[var(--tg-surface)] border border-[var(--tg-border)] text-center text-xs font-mono text-[var(--tg-text)] select-all"
+          >{{ code }}</code>
+        </div>
+      </div>
+
+      <div v-if="totpEnabled" class="space-y-3">
+        <div class="flex items-center justify-between gap-2 p-2.5 rounded-md bg-emerald-500/10 border border-emerald-500/25">
+          <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
+            <span class="text-xs text-emerald-700 dark:text-emerald-400 font-medium">{{ t('profile.totpEnabled') }}</span>
+          </div>
+          <span class="text-[11px] font-mono text-[var(--tg-muted)]">
+            {{ locale === 'zh' ? `剩余恢复码：${totpRecoveryRemaining}` : `Recovery codes: ${totpRecoveryRemaining}` }}
+          </span>
+        </div>
+
+        <details class="rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)]/50 px-3 py-2">
+          <summary class="text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none">
+            {{ locale === 'zh' ? '重新生成一次性恢复码' : 'Regenerate Recovery Codes' }}
+          </summary>
+          <div class="mt-2.5 flex gap-2">
+            <input
+              v-model="recoveryRegenPassword"
+              type="password"
+              :placeholder="t('profile.currentPasswordPlaceholder')"
+              class="flex-1 h-8 rounded-md bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] px-2.5 text-xs outline-none focus:border-blue-500"
+            />
+            <button
+              type="button"
+              @click="handleRegenerateRecoveryCodes"
+              :disabled="profileLoading || !recoveryRegenPassword"
+              class="h-8 px-3 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50"
+            >
+              {{ locale === 'zh' ? '重新生成' : 'Regenerate' }}
+            </button>
+          </div>
+        </details>
+
+        <p class="text-xs text-[var(--tg-muted)]">{{ t('profile.totpDisableHint') }}</p>
+        <div class="flex gap-2">
+          <input v-model="totpCode" type="text" :placeholder="t('profile.totpCodePlaceholder')" maxlength="6" class="flex-1 h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono tracking-widest outline-none focus:border-blue-500">
+          <button
+            type="button"
+            @click="handleDisableTOTP"
+            :disabled="profileLoading || !totpCode"
+            class="h-9 px-4 rounded-md text-xs font-medium text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/25 hover:bg-rose-500/20 disabled:opacity-50"
+          >
+            {{ profileLoading ? t('settings.processing') : t('profile.disableTotp') }}
+          </button>
+        </div>
+      </div>
+
+      <div v-else class="space-y-3">
+        <div class="flex items-center gap-2 p-2.5 rounded-md bg-amber-500/10 border border-amber-500/25">
+          <span class="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
+          <span class="text-xs text-amber-700 dark:text-amber-300 font-medium">{{ t('profile.totpDisabled') }}</span>
+        </div>
+        <p class="text-xs text-[var(--tg-muted)]">{{ t('profile.totpScanHint') }}</p>
+        <div class="flex flex-wrap items-center gap-4">
+          <div v-if="totpQrUrl" class="p-2.5 rounded-md bg-white border border-[var(--tg-border)] shrink-0">
+            <img :src="totpQrUrl" alt="TOTP QR Code" class="w-28 h-28" />
+          </div>
+          <div v-if="totpSecret" class="flex-1 min-w-[200px] p-3 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)]">
+            <p class="text-[10px] text-[var(--tg-muted)] mb-1">{{ t('profile.manualEntry') }}</p>
+            <code class="text-xs font-mono text-[var(--tg-text)] select-all break-all">{{ totpSecret }}</code>
+          </div>
+        </div>
+        <div class="flex gap-2">
+          <input v-model="totpCode" type="text" :placeholder="t('profile.totpCodePlaceholder')" maxlength="6" class="flex-1 h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono tracking-widest outline-none focus:border-blue-500">
+          <button
+            type="button"
+            @click="handleEnableTOTP"
+            :disabled="profileLoading || !totpCode"
+            class="h-9 px-4 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50"
+          >
+            {{ profileLoading ? t('profile.verifying') : t('profile.enableTotp') }}
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+</template>

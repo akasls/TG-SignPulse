@@ -76,6 +76,9 @@ async def lifespan(app_instance: FastAPI):
     ensure_data_dirs(settings)
     init_engine()
     Base.metadata.create_all(bind=get_engine())
+    from backend.core.database import ensure_schema_migrations
+
+    ensure_schema_migrations(get_engine())
     with get_session_local()() as db:
         ensure_admin(db)
     await init_scheduler(sync_on_startup=False)
@@ -135,6 +138,12 @@ async def lifespan(app_instance: FastAPI):
             from backend.services.web_chat import get_web_chat_service
 
             await get_web_chat_service().shutdown()
+        except Exception:
+            pass
+        try:
+            from backend.services.telegram import get_telegram_service
+
+            await get_telegram_service().reap_expired_login_sessions(ttl_seconds=0)
         except Exception:
             pass
         try:

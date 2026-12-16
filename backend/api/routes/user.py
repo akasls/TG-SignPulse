@@ -12,7 +12,11 @@ from sqlalchemy.orm import Session
 
 import pyotp
 from backend.core.auth import (
+    count_totp_recovery_codes,
     create_access_token,
+    decrypt_totp_secret,
+    encrypt_totp_secret,
+    generate_totp_recovery_codes,
     get_current_user,
     verify_totp,
 )
@@ -113,6 +117,7 @@ class EnableTOTPRequest(BaseModel):
 class EnableTOTPResponse(BaseModel):
     success: bool
     message: str
+    recovery_codes: list[str] = []
 
 
 class DisableTOTPRequest(BaseModel):
@@ -127,6 +132,7 @@ class DisableTOTPResponse(BaseModel):
 class TOTPStatusResponse(BaseModel):
     enabled: bool
     secret: Optional[str] = None
+    recovery_codes_remaining: int = 0
 
 
 @router.put("/password", response_model=ChangePasswordResponse)
@@ -237,6 +243,9 @@ def get_totp_status(current_user: User = Depends(get_current_user)):
     return TOTPStatusResponse(
         enabled=bool(current_user.totp_secret),
         secret=None,
+        recovery_codes_remaining=count_totp_recovery_codes(
+            current_user.totp_recovery_codes
+        ),
     )
 
 
@@ -257,7 +266,9 @@ def setup_totp(current_user: User = Depends(get_current_user)):
 def get_totp_qrcode(
     current_user: User = Depends(get_current_user),
 ):
-    secret = get_pending_totp_secret(current_user.id) or current_user.totp_secret
+    secret = get_pending_totp_secret(current_user.id) or decrypt_totp_secret(
+        current_user.totp_secret
+    )
     if not secret:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -314,12 +325,18 @@ def enable_totp(
             detail="验证码错误",
         )
 
-    current_user.totp_secret = pending_secret
+    recovery_codes, recovery_hashes_json = generate_totp_recovery_codes(8)
+    current_user.totp_secret = encrypt_totp_secret(pending_secret)
+    current_user.totp_recovery_codes = recovery_hashes_json
     db.commit()
     clear_pending_totp_secret(current_user.id)
     rate_limiter.reset("user.totp.enable", limit_key)
 
-    return EnableTOTPResponse(success=True, message="两步验证已启用")
+    return EnableTOTPResponse(
+        success=True,
+        message="两步验证已启用",
+        recovery_codes=recovery_codes,
+    )
 
 
 @router.post("/totp/cancel", response_model=DisableTOTPResponse)
@@ -357,6 +374,7 @@ def disable_totp(
         )
 
     current_user.totp_secret = None
+    current_user.totp_recovery_codes = None
     db.commit()
     clear_pending_totp_secret(current_user.id)
     rate_limiter.reset("user.totp.disable", limit_key)
@@ -388,7 +406,45 @@ def reset_totp(
             detail="密码错误",
         )
     current_user.totp_secret = None
+    current_user.totp_recovery_codes = None
     db.commit()
     clear_pending_totp_secret(current_user.id)
     rate_limiter.reset("user.totp.reset", limit_key)
     return DisableTOTPResponse(success=True, message="两步验证已重置")
+
+
+@router.post("/totp/recovery-codes/regenerate", response_model=EnableTOTPResponse)
+def regenerate_totp_recovery_codes(
+    request: ResetUserTOTPRequest,
+    http_request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    limit_key = compose_rate_limit_key(http_request, str(current_user.id))
+    rate_limiter.hit(
+        scope="user.totp.recovery",
+        key=limit_key,
+        max_attempts=6,
+        window_seconds=600,
+        block_seconds=900,
+        detail="恢复码重置过于频繁，请稍后再试",
+    )
+    if not current_user.totp_secret:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="2FA 未启用",
+        )
+    if not verify_password(request.password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="密码错误",
+        )
+    recovery_codes, recovery_hashes_json = generate_totp_recovery_codes(8)
+    current_user.totp_recovery_codes = recovery_hashes_json
+    db.commit()
+    rate_limiter.reset("user.totp.recovery", limit_key)
+    return EnableTOTPResponse(
+        success=True,
+        message="已重新生成 8 组一次性恢复码",
+        recovery_codes=recovery_codes,
+    )

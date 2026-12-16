@@ -118,34 +118,14 @@ async def disconnect_web_chat(
 # ============ Retired WebChat Messaging & Media Endpoints (410 Gone) ============
 
 
-@router.get("/avatar")
-@router.get("/messages")
-@router.get("/media")
-@router.get("/search")
-@router.get("/snippets")
-async def web_chat_retired_get(_current_user: User = Depends(get_current_user)):
-    _webchat_disabled()
-
-
-@router.post("/send")
-@router.post("/click-button")
-@router.post("/edit")
-@router.post("/mark-read")
-@router.post("/archive")
-@router.post("/delete")
-@router.post("/send-media")
-@router.post("/forward")
-@router.post("/pin")
-@router.post("/mute")
-@router.post("/snippets")
-async def web_chat_retired_post(_current_user: User = Depends(get_current_user)):
-    _webchat_disabled()
-
-
-@router.delete("/snippets/{snippet_id}")
-async def web_chat_retired_delete(
-    snippet_id: str,
+@router.api_route(
+    "/{retired_path:path}",
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    include_in_schema=False,
+)
+async def web_chat_retired_catchall(
+    retired_path: str,
     _current_user: User = Depends(get_current_user),
 ):
-    del snippet_id
+    del retired_path
     _webchat_disabled()

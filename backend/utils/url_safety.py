@@ -6,8 +6,8 @@ import ipaddress
 import os
 import re
 import socket
-from typing import Any, Optional
-from urllib.parse import urlparse
+from typing import Any, Dict, Optional, Tuple
+from urllib.parse import urljoin, urlparse
 
 _BLOCKED_METADATA_HOSTS = frozenset(
     {
@@ -154,6 +154,78 @@ def is_safe_outbound_url(
                 return False
 
     return True
+
+
+async def safe_fetch_bounded(
+    method: str,
+    url: str,
+    *,
+    headers: Optional[Dict[str, str]] = None,
+    json_body: Any = None,
+    content: Optional[bytes] = None,
+    timeout: float = 15.0,
+    max_bytes: int = 262144,
+    max_redirects: int = 0,
+    block_private: Optional[bool] = None,
+) -> Tuple[int, str, str]:
+    """Perform an SSRF-safe, redirect-validated, byte-capped streaming HTTP request."""
+    import httpx
+
+    current_url = str(url or "").strip()
+    if not is_safe_outbound_url(current_url, block_private=block_private):
+        raise ValueError(f"Unsafe outbound URL blocked: {current_url}")
+
+    cur_method = str(method or "GET").strip().upper()
+    req_headers = dict(headers or {})
+    req_json = json_body
+    req_content = content
+    cap = max(1024, int(max_bytes))
+    hops = max(0, int(max_redirects))
+
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as http_client:
+        for hop in range(hops + 1):
+            req_kwargs: Dict[str, Any] = {"headers": req_headers}
+            if cur_method not in ("GET", "HEAD"):
+                if req_json is not None:
+                    req_kwargs["json"] = req_json
+                elif req_content is not None:
+                    req_kwargs["content"] = req_content
+
+            async with http_client.stream(cur_method, current_url, **req_kwargs) as resp:
+                status_code = int(resp.status_code)
+                if status_code in (301, 302, 303, 307, 308) and hop < hops:
+                    loc = str(resp.headers.get("location") or "").strip()
+                    if loc:
+                        next_url = urljoin(current_url, loc)
+                        if not is_safe_outbound_url(next_url, block_private=block_private):
+                            raise ValueError(f"Unsafe redirect target blocked: {next_url}")
+                        current_url = next_url
+                        if status_code == 303 or (status_code in (301, 302) and cur_method == "POST"):
+                            cur_method = "GET"
+                            req_json = None
+                            req_content = None
+                        continue
+
+                chunks: list[bytes] = []
+                total = 0
+                async for chunk in resp.aiter_bytes():
+                    if not chunk:
+                        continue
+                    remaining = cap - total
+                    if remaining <= 0:
+                        break
+                    if len(chunk) > remaining:
+                        chunks.append(chunk[:remaining])
+                        total += remaining
+                        break
+                    chunks.append(chunk)
+                    total += len(chunk)
+
+                encoding = resp.encoding or "utf-8"
+                body_text = b"".join(chunks).decode(encoding, errors="replace")
+                return status_code, body_text, current_url
+
+    raise ValueError("Too many redirects")
 
 
 def validate_safe_regex(pattern: str, *, max_len: int = 300) -> str:

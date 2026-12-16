@@ -1311,3 +1311,49 @@ def delete_config_backup(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to delete snapshot: {str(exc)}",
         )
+
+
+class SqliteBackupItem(BaseModel):
+    filename: str
+    size_bytes: int
+    modified_at: str
+
+
+class SqliteBackupCreateResponse(BaseModel):
+    success: bool
+    created: Optional[SqliteBackupItem] = None
+    items: list[SqliteBackupItem] = []
+
+
+@router.get("/db-backups", response_model=list[SqliteBackupItem])
+def get_sqlite_backups(current_user: User = Depends(get_current_user)):
+    del current_user
+    from backend.core.database import list_sqlite_backups
+
+    return [SqliteBackupItem(**it) for it in list_sqlite_backups()]
+
+
+@router.post("/db-backups", response_model=SqliteBackupCreateResponse)
+def trigger_sqlite_backup(
+    http_request: Request,
+    current_user: User = Depends(get_current_user),
+):
+    from backend.core.database import backup_sqlite_database, list_sqlite_backups
+    from backend.core.rate_limit import compose_rate_limit_key, get_rate_limiter
+
+    get_rate_limiter().hit(
+        scope="config.db_backup",
+        key=compose_rate_limit_key(http_request, str(current_user.id)),
+        max_attempts=6,
+        window_seconds=300,
+        block_seconds=300,
+        detail="数据库热备过于频繁，请稍后再试",
+    )
+    created_path = backup_sqlite_database(max_backups=7)
+    items = [SqliteBackupItem(**it) for it in list_sqlite_backups()]
+    created_item = next((it for it in items if created_path and it.filename == created_path.name), None)
+    return SqliteBackupCreateResponse(
+        success=created_path is not None,
+        created=created_item,
+        items=items,
+    )

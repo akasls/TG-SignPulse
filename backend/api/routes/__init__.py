@@ -4,7 +4,6 @@ from backend.api.routes import (
     accounts,
     auth,
     config,
-    events,
     logs,
     sign_tasks_v2,
     tasks,
@@ -23,4 +22,3 @@ router.include_router(workflows.router, prefix="/workflows", tags=["workflows"])
 router.include_router(web_chat.router, prefix="/web-chat", tags=["web-chat"])
 router.include_router(logs.router, prefix="/logs", tags=["logs"])
 router.include_router(config.router, prefix="/config", tags=["config"])
-router.include_router(events.router, prefix="/events", tags=["events"])

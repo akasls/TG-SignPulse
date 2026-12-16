@@ -5,6 +5,8 @@ import { Clock, GitBranch, MousePointerClick } from 'lucide-vue-next'
 import MultiSelect from '../components/MultiSelect.vue'
 import WorkflowTriggerInspector from '../components/workflows/WorkflowTriggerInspector.vue'
 import WorkflowStepInspector from '../components/workflows/WorkflowStepInspector.vue'
+import SettingsBackupSection from '../components/settings/SettingsBackupSection.vue'
+import { redactDiagnosticText } from '../lib/redact'
 
 describe('Core UI Component SSR Smoke & Contract Tests', () => {
   it('renders MultiSelect all-accounts mode and specific-selection mode cleanly', async () => {
@@ -167,5 +169,34 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
     )
     expect(clickHtml).toContain('读取最新按钮')
     expect(clickHtml).toContain('每日签到')
+  })
+
+  it('redacts sensitive tokens and proxy credentials from diagnostic summaries', () => {
+    const raw = [
+      'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.abc.def',
+      'Bot: 123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw',
+      'OpenAI: sk-proj-1234567890abcdef123456',
+      'Cipher: enc:v1:gAAAAABk_fake_fernet_blob_123456',
+      'Proxy: socks5://alice:supersecret@10.0.0.2:1080',
+    ].join('\n')
+    const safe = redactDiagnosticText(raw)
+    expect(safe).not.toContain('eyJhbGci')
+    expect(safe).not.toContain('AAHdqTcv')
+    expect(safe).not.toContain('1234567890abcdef')
+    expect(safe).not.toContain('gAAAAABk')
+    expect(safe).not.toContain('supersecret')
+    expect(safe).toContain('[REDACTED]')
+    expect(safe).toContain('[BOT_TOKEN_REDACTED]')
+  })
+
+  it('renders SettingsBackupSection with SQLite rolling backup controls', async () => {
+    const html = await renderToString(
+      createSSRApp({
+        render: () => h(SettingsBackupSection, { logDays: 7 }),
+      })
+    )
+    expect(html).toContain('SQLite 数据库自动热备')
+    expect(html).toContain('立即热备')
+    expect(html).toContain('安全保护')
   })
 })

@@ -13,13 +13,16 @@ from sqlalchemy.orm import Session
 from backend.core import auth as auth_core
 from backend.core.auth import (
     authenticate_user,
+    consume_totp_recovery_code,
     create_access_token,
+    encrypt_totp_secret,
     issue_ws_ticket,
     oauth2_scheme,
     revoke_all_user_tokens,
     revoke_token,
     verify_totp,
 )
+from backend.utils.secret_box import is_encrypted_secret
 from backend.core.database import get_db
 from backend.core.rate_limit import (
     compose_rate_limit_key,
@@ -98,12 +101,21 @@ def login(
     db: Session = Depends(get_db),
 ):
     login_key = compose_rate_limit_key(request, payload.username)
+    username_key = (payload.username or "").strip().lower() or "unknown"
     try:
         rate_limiter.hit(
             scope="auth.login",
             key=login_key,
             max_attempts=5,
             window_seconds=300,
+            block_seconds=900,
+            detail=LOGIN_RATE_LIMIT_DETAIL,
+        )
+        rate_limiter.hit(
+            scope="auth.login.user",
+            key=username_key,
+            max_attempts=12,
+            window_seconds=900,
             block_seconds=900,
             detail=LOGIN_RATE_LIMIT_DETAIL,
         )
@@ -129,10 +141,18 @@ def login(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username or password",
         )
+    used_recovery_code = False
     if user.totp_secret:
-        if not payload.totp_code or not verify_totp(
-            user.totp_secret, payload.totp_code
-        ):
+        totp_ok = bool(payload.totp_code and verify_totp(user.totp_secret, payload.totp_code))
+        if not totp_ok and payload.totp_code:
+            recovered, next_hashes = consume_totp_recovery_code(
+                user.totp_recovery_codes, payload.totp_code
+            )
+            if recovered:
+                totp_ok = True
+                used_recovery_code = True
+                user.totp_recovery_codes = next_hashes
+        if not totp_ok:
             _append_login_log(
                 db,
                 username=user.username,
@@ -144,7 +164,14 @@ def login(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="TOTP_REQUIRED_OR_INVALID",
             )
+        dirty_user = used_recovery_code
+        if not is_encrypted_secret(user.totp_secret):
+            user.totp_secret = encrypt_totp_secret(user.totp_secret)
+            dirty_user = True
+        if dirty_user:
+            db.commit()
     rate_limiter.reset("auth.login", login_key)
+    rate_limiter.reset("auth.login.user", username_key)
     access_token = create_access_token(
         data={"sub": user.username},
         password_hash=user.password_hash,
@@ -168,7 +195,7 @@ def login(
         username=user.username,
         request=request,
         success=True,
-        detail="LOGIN_SUCCESS",
+        detail="LOGIN_SUCCESS_RECOVERY_CODE" if used_recovery_code else "LOGIN_SUCCESS",
     )
     return TokenResponse(access_token=access_token)
 
@@ -263,6 +290,7 @@ def reset_totp(
 
     had_totp_enabled = bool(user.totp_secret)
     user.totp_secret = None
+    user.totp_recovery_codes = None
     db.commit()
     try:
         from backend.api.routes.user import clear_pending_totp_secret

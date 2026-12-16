@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { Loader2, RefreshCw, Square, CheckCircle2, XCircle, Clock, AlertCircle, ArrowUpRight } from 'lucide-vue-next'
+import { Loader2, RefreshCw, Square, CheckCircle2, XCircle, Clock, AlertCircle, ArrowUpRight, Copy } from 'lucide-vue-next'
+import { redactDiagnosticText } from '../../lib/redact'
 import Modal from '../Modal.vue'
 import {
   getWorkflowHistory,
@@ -28,6 +29,29 @@ const emit = defineEmits<{
   (e: 'close'): void
   (e: 'updated'): void
 }>()
+
+const copyRunDiagnostic = async (item: WorkflowHistoryItem) => {
+  const lines = [
+    `[TG-SignPulse Run Diagnostic]`,
+    `Workflow: ${props.workflow?.name || ''} (${props.workflow?.id || ''})`,
+    `Run: #${item.run_id} | State: ${item.state} | Success: ${item.success_count}/${item.total_accounts}`,
+    `Started: ${item.started_at || ''}`,
+  ]
+  if (item.account_results?.length) {
+    for (const ar of item.account_results) {
+      lines.push(`- ${ar.account_name}: ${ar.status}${ar.error ? ` (${ar.error})` : ''}`)
+    }
+  }
+  if (item.logs?.length) {
+    lines.push('--- Logs Tail ---', ...item.logs.slice(-30))
+  }
+  try {
+    await navigator.clipboard.writeText(redactDiagnosticText(lines.join('\n')))
+    toast.success(locale.value === 'zh' ? '已复制脱敏排错摘要' : 'Copied redacted run summary')
+  } catch {
+    toast.error(locale.value === 'zh' ? '复制失败' : 'Copy failed')
+  }
+}
 
 const isRunning = ref(false)
 const runState = ref('idle')
@@ -445,7 +469,18 @@ const jumpToRoute = (path?: string) => {
               </span>
               <span class="font-mono text-[11px] text-[var(--tg-muted)]">#{{ item.run_id }}</span>
             </div>
-            <span class="text-[11px] text-[var(--tg-muted)] font-mono">{{ formatDate(item.started_at) }}</span>
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                @click="copyRunDiagnostic(item)"
+                class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-blue-400 hover:bg-white/[0.06] transition-colors"
+                :title="locale === 'zh' ? '复制脱敏排错摘要' : 'Copy redacted diagnostic'"
+              >
+                <Copy class="w-3 h-3" />
+                <span>{{ locale === 'zh' ? '复制摘要' : 'Copy' }}</span>
+              </button>
+              <span class="text-[11px] text-[var(--tg-muted)] font-mono">{{ formatDate(item.started_at) }}</span>
+            </div>
           </div>
 
           <!-- Account outcomes -->

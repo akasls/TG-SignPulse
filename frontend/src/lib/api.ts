@@ -451,6 +451,22 @@ export const importAccountSessionString = (
 
 // ============ 配置管理 ============
 
+export interface SqliteBackupItem {
+  filename: string;
+  size_bytes: number;
+  modified_at: string;
+}
+
+export const listSqliteBackups = (token: string) =>
+  request<SqliteBackupItem[]>("/config/db-backups", {}, token);
+
+export const triggerSqliteBackup = (token: string) =>
+  request<{ success: boolean; created?: SqliteBackupItem | null; items: SqliteBackupItem[] }>(
+    "/config/db-backups",
+    { method: "POST" },
+    token
+  );
+
 export const exportAllConfigs = async (token: string) => {
   const res = await fetch(`${API_BASE}/config/export/all`, {
     headers: { Authorization: `Bearer ${token}` },
@@ -494,7 +510,7 @@ export const changePassword = (token: string, oldPassword: string, newPassword: 
   }, token);
 
 export const getTOTPStatus = (token: string) =>
-  request<{ enabled: boolean; secret?: string }>("/user/totp/status", {}, token);
+  request<{ enabled: boolean; secret?: string; recovery_codes_remaining?: number }>("/user/totp/status", {}, token);
 
 export const setupTOTP = (token: string) =>
   request<{ enabled: boolean; secret: string }>("/user/totp/setup", {
@@ -521,10 +537,20 @@ export const fetchTOTPQRCode = async (token: string) => {
 };
 
 export const enableTOTP = (token: string, totpCode: string) =>
-  request<{ success: boolean; message: string }>("/user/totp/enable", {
+  request<{ success: boolean; message: string; recovery_codes?: string[] }>("/user/totp/enable", {
     method: "POST",
     body: JSON.stringify({ totp_code: totpCode }),
   }, token);
+
+export const regenerateTOTPRecoveryCodes = (token: string, password: string) =>
+  request<{ success: boolean; message: string; recovery_codes?: string[] }>(
+    "/user/totp/recovery-codes/regenerate",
+    {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    },
+    token
+  );
 
 export const disableTOTP = (token: string, totpCode: string) =>
   request<{ success: boolean; message: string }>("/user/totp/disable", {
@@ -835,11 +861,13 @@ export const getLoginAuditLogs = (
   token: string,
   options?: {
     limit?: number;
+    offset?: number;
     date?: string;
   }
 ) => {
   const params = new URLSearchParams();
   if (options?.limit) params.append("limit", String(options.limit));
+  if (options?.offset) params.append("offset", String(options.offset));
   if (options?.date) params.append("date", options.date);
   const query = params.toString();
   return request<LoginAuditLog[]>(`/logs/login${query ? `?${query}` : ""}`, {}, token);
@@ -863,12 +891,14 @@ export const getTaskHistoryLogs = (
   token: string,
   options?: {
     limit?: number;
+    offset?: number;
     account_name?: string;
     date?: string;
   }
 ) => {
   const params = new URLSearchParams();
   if (options?.limit) params.append("limit", String(options.limit));
+  if (options?.offset) params.append("offset", String(options.offset));
   if (options?.account_name) params.append("account_name", options.account_name);
   if (options?.date) params.append("date", options.date);
   const query = params.toString();

@@ -111,6 +111,7 @@ def _normalize_date_filter(date: Optional[str]) -> Optional[datetime]:
 @router.get("/login", response_model=list[LoginLogItem])
 def get_login_logs(
     limit: int = 100,
+    offset: int = 0,
     date: Optional[str] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -121,6 +122,8 @@ def get_login_logs(
         limit = 1
     if limit > 500:
         limit = 500
+    if offset < 0:
+        offset = 0
 
     filter_date = _normalize_date_filter(date)
     query = db.query(LoginLog)
@@ -131,7 +134,7 @@ def get_login_logs(
             LoginLog.created_at < next_day,
         )
 
-    rows = query.order_by(LoginLog.created_at.desc()).limit(limit).all()
+    rows = query.order_by(LoginLog.created_at.desc()).offset(offset).limit(limit).all()
     return [
         LoginLogItem(
             id=row.id,
@@ -178,6 +181,7 @@ def delete_login_log(
 @router.get("/tasks", response_model=list[TaskHistoryLogItem])
 def get_task_logs(
     limit: int = 100,
+    offset: int = 0,
     account_name: Optional[str] = None,
     date: Optional[str] = None,
     current_user: User = Depends(get_current_user),
@@ -189,11 +193,14 @@ def get_task_logs(
         limit = 1
     if limit > 500:
         limit = 500
+    if offset < 0:
+        offset = 0
 
+    fetch_limit = min(offset + limit, 1000)
     history = get_sign_task_service().get_filtered_history_logs(
         account_name=account_name,
         date=date,
-        limit=limit,
+        limit=fetch_limit,
     )
     try:
         from backend.services.workflows import get_workflow_service
@@ -201,19 +208,21 @@ def get_task_logs(
         wf_history = get_workflow_service().get_unified_history_logs(
             account_name=account_name,
             date=date,
-            limit=limit,
+            limit=fetch_limit,
         )
         history = sorted(
             [*history, *wf_history],
             key=lambda item: str(item.get("time") or ""),
             reverse=True,
-        )[:limit]
+        )
     except Exception:
         pass
 
+    page_slice = history[offset : offset + limit]
+
     return [
         TaskHistoryLogItem(
-            id=index + 1,
+            id=offset + index + 1,
             account_name=str(item.get("account_name") or ""),
             task_name=str(item.get("task_name") or "Unknown Task"),
             message=str(item.get("message") or ""),
@@ -227,7 +236,7 @@ def get_task_logs(
             created_at=str(item.get("time") or ""),
             flow_line_count=int(item.get("flow_line_count") or 0),
         )
-        for index, item in enumerate(history)
+        for index, item in enumerate(page_slice)
     ]
 
 

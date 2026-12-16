@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
@@ -42,6 +42,24 @@ def init_engine() -> None:
 
     _engine = engine
     _SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    ensure_schema_migrations(engine)
+
+
+def ensure_schema_migrations(engine: Optional[Engine] = None) -> None:
+    """Apply lightweight, idempotent SQLite column additions for upgrades."""
+    target = engine or _engine
+    if target is None or not target.url.drivername.startswith("sqlite"):
+        return
+    try:
+        with target.begin() as conn:
+            cols = {
+                row[1]
+                for row in conn.execute(text("PRAGMA table_info(users)")).fetchall()
+            }
+            if cols and "totp_recovery_codes" not in cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN totp_recovery_codes TEXT"))
+    except Exception:
+        pass
 
 
 def get_engine() -> Engine:
@@ -88,7 +106,7 @@ def backup_sqlite_database(
     if not src_path.exists() or not src_path.is_file():
         return None
 
-    target_dir = (backup_dir or (settings.resolve_data_dir() / "backups")).resolve()
+    target_dir = (backup_dir or (settings.resolve_base_dir() / "backups")).resolve()
     target_dir.mkdir(parents=True, exist_ok=True)
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
@@ -118,3 +136,25 @@ def backup_sqlite_database(
             pass
 
     return final_path
+
+
+def list_sqlite_backups(*, backup_dir: Optional[Path] = None) -> list[dict]:
+    """List existing rolling SQLite backup snapshots (metadata only, newest first)."""
+    settings = get_settings()
+    target_dir = (backup_dir or (settings.resolve_base_dir() / "backups")).resolve()
+    if not target_dir.exists() or not target_dir.is_dir():
+        return []
+    items: list[dict] = []
+    for path in sorted(target_dir.glob("app_*.sqlite3"), key=lambda p: p.name, reverse=True):
+        try:
+            st = path.stat()
+            items.append(
+                {
+                    "filename": path.name,
+                    "size_bytes": int(st.st_size),
+                    "modified_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
+                }
+            )
+        except OSError:
+            continue
+    return items

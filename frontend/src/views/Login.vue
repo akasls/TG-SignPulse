@@ -106,10 +106,9 @@ const openGithub = () => {
             ref="totpInputRef"
             v-model="totpCode"
             type="text"
-            inputmode="numeric"
             autocomplete="one-time-code"
-            maxlength="6"
-            :placeholder="t('login.totpPlaceholder')"
+            maxlength="12"
+            :placeholder="locale === 'zh' ? '6 位动态码或一次性恢复码 (XXXX-XXXX)' : '6-digit code or recovery code (XXXX-XXXX)'"
             class="w-full h-10 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-sm text-[var(--tg-text)] px-3.5 outline-none focus:border-[var(--tg-accent)] transition-colors tracking-wider text-left font-mono"
           />
         </div>

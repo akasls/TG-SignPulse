@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, onMounted, watch, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { RefreshCw, Trash2, ArrowUpRight, Download, Flame, Coins, TrendingUp, FileText, ShieldCheck } from 'lucide-vue-next'
+import { RefreshCw, Trash2, ArrowUpRight, Download, Flame, Coins, TrendingUp, FileText, ShieldCheck, Copy } from 'lucide-vue-next'
+import { redactDiagnosticText } from '../lib/redact'
 import {
   getTaskHistoryLogs,
   getTaskHistoryLogDetail,
@@ -44,7 +45,11 @@ const filterAccount = ref('')
 const filterDate = ref('')
 const filterStatus = ref<'' | 'success' | 'error'>('')
 
+const PAGE_SIZE = 100
 const logs = ref<any[]>([])
+const taskLogsOffset = ref(0)
+const hasMoreTaskLogs = ref(false)
+const loadingMoreTasks = ref(false)
 const ledgerItems = ref<PointsLedgerItem[]>([])
 const exportingCsv = ref(false)
 const pageLoading = ref(true)
@@ -82,55 +87,108 @@ const formatTime = (isoString: string) => {
   return d.toLocaleString(loc, { hour12: false })
 }
 
-const loadTaskLogs = async () => {
+const mapTaskLogRows = (rows: any[]) => {
+  let filtered = rows
+  if (filterTask.value.trim()) {
+    const needle = filterTask.value.trim().toLowerCase()
+    filtered = filtered.filter((l: any) => String(l.task_name || '').toLowerCase().includes(needle))
+  }
+  if (filterStatus.value) {
+    filtered = filtered.filter((l: any) =>
+      filterStatus.value === 'success' ? l.success : !l.success
+    )
+  }
+  return filtered.map((l: any) => ({
+    id: l.id,
+    time: formatTime(l.created_at),
+    created_at: l.created_at,
+    account: l.account_name,
+    task: l.task_name,
+    status: l.success ? 'success' : 'error',
+    text: l.bot_message || (l.message && l.message !== 'Task succeeded' && l.message !== 'Task failed' ? l.message : (l.success ? `${t('logs.taskPrefix')}${l.task_name} ${t('logs.success')}` : `${t('logs.taskPrefix')}${l.task_name} ${t('logs.failed')}`)),
+    flow_line_count: l.flow_line_count || 0
+  }))
+}
+
+const loadTaskLogs = async (append = false) => {
   const token = localStorage.getItem('tg-signer-token') || ''
   if (!token) return
 
+  if (append) {
+    loadingMoreTasks.value = true
+  } else {
+    taskLogsOffset.value = 0
+  }
+
   try {
     const res = await getTaskHistoryLogs(token, {
-      limit: 100,
+      limit: PAGE_SIZE,
+      offset: append ? taskLogsOffset.value : 0,
       account_name: filterAccount.value || undefined,
       date: filterDate.value || undefined
     })
 
-    let filtered = res
-    if (filterTask.value.trim()) {
-      const needle = filterTask.value.trim().toLowerCase()
-      filtered = filtered.filter((l: any) => String(l.task_name || '').toLowerCase().includes(needle))
+    const mapped = mapTaskLogRows(res)
+    if (append) {
+      logs.value = [...logs.value, ...mapped]
+    } else {
+      logs.value = mapped
     }
-    if (filterStatus.value) {
-      filtered = filtered.filter((l: any) => 
-        filterStatus.value === 'success' ? l.success : !l.success
-      )
-    }
-
-    logs.value = filtered.map((l: any) => ({
-      id: l.id,
-      time: formatTime(l.created_at),
-      created_at: l.created_at,
-      account: l.account_name,
-      task: l.task_name,
-      status: l.success ? 'success' : 'error',
-      text: l.bot_message || (l.message && l.message !== 'Task succeeded' && l.message !== 'Task failed' ? l.message : (l.success ? `${t('logs.taskPrefix')}${l.task_name} ${t('logs.success')}` : `${t('logs.taskPrefix')}${l.task_name} ${t('logs.failed')}`)),
-      flow_line_count: l.flow_line_count || 0
-    }))
+    taskLogsOffset.value = (append ? taskLogsOffset.value : 0) + res.length
+    hasMoreTaskLogs.value = res.length >= PAGE_SIZE
   } catch (e) {
     console.error('Failed to fetch logs', e)
+  } finally {
+    loadingMoreTasks.value = false
+  }
+}
+
+const copyDiagnosticSummary = async () => {
+  if (!selectedLog.value) return
+  const lines = [
+    `[TG-SignPulse Diagnostic]`,
+    `Task: ${selectedLog.value.task}`,
+    `Account: ${selectedLog.value.account}`,
+    `Time: ${selectedLog.value.time}`,
+    `Status: ${selectedLog.value.status}`,
+    `Summary: ${logDetail.value?.message || selectedLog.value.text || ''}`,
+  ]
+  if (logDetail.value?.last_target_message) {
+    lines.push(`Last Reply: ${logDetail.value.last_target_message}`)
+  }
+  if (Array.isArray(logDetail.value?.flow_logs) && logDetail.value.flow_logs.length > 0) {
+    lines.push('--- Flow Tail ---', ...logDetail.value.flow_logs.slice(-30))
+  }
+  try {
+    await navigator.clipboard.writeText(redactDiagnosticText(lines.join('\n')))
+    toast.success(locale.value === 'zh' ? '已复制脱敏排错摘要' : 'Copied redacted diagnostic summary')
+  } catch {
+    toast.error(locale.value === 'zh' ? '复制失败' : 'Copy failed')
   }
 }
 
 const loginLogs = ref<any[]>([])
-const loadLoginLogs = async () => {
+const loginLogsOffset = ref(0)
+const hasMoreLoginLogs = ref(false)
+const loadingMoreLogins = ref(false)
+const loadLoginLogs = async (append = false) => {
   const token = localStorage.getItem('tg-signer-token') || ''
   if (!token) return
 
+  if (append) {
+    loadingMoreLogins.value = true
+  } else {
+    loginLogsOffset.value = 0
+  }
+
   try {
     const res = await getLoginAuditLogs(token, {
-      limit: 100,
+      limit: PAGE_SIZE,
+      offset: append ? loginLogsOffset.value : 0,
       date: filterDate.value || undefined
     })
 
-    loginLogs.value = res.map((l: any) => ({
+    const mapped = res.map((l: any) => ({
       id: l.id,
       time: formatTime(l.created_at),
       username: l.username,
@@ -138,8 +196,13 @@ const loadLoginLogs = async () => {
       status: l.success ? 'success' : 'error',
       text: translateLoginDetail(l.detail, l.success)
     }))
+    loginLogs.value = append ? [...loginLogs.value, ...mapped] : mapped
+    loginLogsOffset.value = (append ? loginLogsOffset.value : 0) + res.length
+    hasMoreLoginLogs.value = res.length >= PAGE_SIZE
   } catch (e) {
     console.error('Failed to fetch login logs', e)
+  } finally {
+    loadingMoreLogins.value = false
   }
 }
 
@@ -496,6 +559,16 @@ onMounted(() => {
             </button>
           </div>
         </div>
+        <div v-if="hasMoreTaskLogs" class="pt-3 flex justify-center font-sans">
+          <button
+            type="button"
+            :disabled="loadingMoreTasks"
+            @click="loadTaskLogs(true)"
+            class="px-3.5 py-1.5 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-blue-500 disabled:opacity-50 transition-colors"
+          >
+            {{ loadingMoreTasks ? (locale === 'zh' ? '加载中...' : 'Loading...') : (locale === 'zh' ? '加载更多' : 'Load More') }}
+          </button>
+        </div>
       </div>
       
       <div v-else-if="activeTab === 'ledger'" class="space-y-2.5">
@@ -595,6 +668,16 @@ onMounted(() => {
             <Trash2 class="w-3.5 h-3.5" />
           </button>
         </div>
+        <div v-if="hasMoreLoginLogs" class="pt-3 flex justify-center font-sans">
+          <button
+            type="button"
+            :disabled="loadingMoreLogins"
+            @click="loadLoginLogs(true)"
+            class="px-3.5 py-1.5 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-blue-500 disabled:opacity-50 transition-colors"
+          >
+            {{ loadingMoreLogins ? (locale === 'zh' ? '加载中...' : 'Loading...') : (locale === 'zh' ? '加载更多' : 'Load More') }}
+          </button>
+        </div>
       </div>
     </div>
 
@@ -606,15 +689,26 @@ onMounted(() => {
             <div class="w-2 h-2 rounded-full" :class="selectedLog.status === 'success' ? 'bg-emerald-500' : 'bg-rose-500'"></div>
             <span class="font-medium text-[var(--tg-text)]">{{ selectedLog.status === 'success' ? t('logs.execSuccess') : t('logs.execFailed') }}</span>
           </div>
-          <button
-            v-if="selectedLog.status === 'error'"
-            type="button"
-            @click="goToTaskPage"
-            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-blue-600"
-          >
-            <span>{{ locale === 'zh' ? '去任务页排查' : 'Open Tasks' }}</span>
-            <ArrowUpRight class="w-3 h-3" />
-          </button>
+          <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              @click="copyDiagnosticSummary"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-blue-600 transition-colors"
+              :title="locale === 'zh' ? '自动脱敏后复制排错摘要' : 'Copy redacted diagnostic summary'"
+            >
+              <Copy class="w-3 h-3" />
+              <span>{{ locale === 'zh' ? '复制脱敏摘要' : 'Copy Summary' }}</span>
+            </button>
+            <button
+              v-if="selectedLog.status === 'error'"
+              type="button"
+              @click="goToTaskPage"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-blue-600"
+            >
+              <span>{{ locale === 'zh' ? '去任务页排查' : 'Open Tasks' }}</span>
+              <ArrowUpRight class="w-3 h-3" />
+            </button>
+          </div>
         </div>
         <div class="grid grid-cols-2 gap-3 text-xs">
           <div><span class="text-[var(--tg-muted)]">{{ t('logs.time') }} </span><span class="text-[var(--tg-text)]">{{ selectedLog.time }}</span></div>

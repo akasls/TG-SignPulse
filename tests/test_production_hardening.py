@@ -491,3 +491,131 @@ async def test_workflow_ai_generator_mixin_heuristic_draft():
     res = await svc.generate_workflow_draft("每天早上 8 点去 @demo_sign_bot 点击签到按钮")
     assert res["draft"]["steps"]
     assert res["mode"] in ("local", "ai")
+
+
+@pytest.mark.asyncio
+async def test_safe_fetch_bounded_blocks_unsafe_redirect_and_caps_response_bytes():
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from backend.utils.url_safety import safe_fetch_bounded
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/redirect-meta":
+                self.send_response(302)
+                self.send_header("Location", "http://169.254.169.254/latest/meta-data/")
+                self.end_headers()
+            elif self.path == "/huge":
+                payload = b"A" * (128 * 1024)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def log_message(self, format, *args):
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(ValueError, match="Unsafe redirect target"):
+            await safe_fetch_bounded(
+                "GET",
+                f"http://127.0.0.1:{port}/redirect-meta",
+                max_redirects=3,
+                block_private=False,
+            )
+
+        status_code, body, _ = await safe_fetch_bounded(
+            "GET",
+            f"http://127.0.0.1:{port}/huge",
+            max_bytes=4096,
+            max_redirects=0,
+            block_private=False,
+        )
+        assert status_code == 200
+        assert len(body) == 4096
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_totp_encrypted_at_rest_and_single_use_recovery_codes(auth_client):
+    import pyotp
+
+    client, headers, _, user, db = auth_client
+    setup_res = client.post("/api/user/totp/setup", headers=headers)
+    assert setup_res.status_code == 200
+    plain_secret = setup_res.json()["secret"]
+    assert plain_secret
+
+    code = pyotp.TOTP(plain_secret).now()
+    enable_res = client.post("/api/user/totp/enable", json={"totp_code": code}, headers=headers)
+    assert enable_res.status_code == 200
+    recovery_codes = enable_res.json().get("recovery_codes") or []
+    assert len(recovery_codes) == 8
+
+    db.refresh(user)
+    assert user.totp_secret and user.totp_secret.startswith("enc:v1:")
+    assert plain_secret not in user.totp_secret
+
+    # Login using one-time recovery code succeeds once
+    rec_code = recovery_codes[0]
+    login_ok = client.post(
+        "/api/auth/login",
+        json={"username": user.username, "password": "HardeningPass123!", "totp_code": rec_code},
+    )
+    assert login_ok.status_code == 200
+    assert login_ok.json().get("access_token")
+
+    # Replaying the same recovery code fails
+    login_replay = client.post(
+        "/api/auth/login",
+        json={"username": user.username, "password": "HardeningPass123!", "totp_code": rec_code},
+    )
+    assert login_replay.status_code == 401
+
+    # Remaining recovery codes decremented to 7
+    status_res = client.get("/api/user/totp/status", headers=headers)
+    assert status_res.status_code == 200
+    assert status_res.json()["enabled"] is True
+    assert status_res.json()["recovery_codes_remaining"] == 7
+
+    # Disable TOTP cleanly
+    dis_res = client.post(
+        "/api/user/totp/disable",
+        json={"totp_code": pyotp.TOTP(plain_secret).now()},
+        headers=headers,
+    )
+    assert dis_res.status_code == 200
+
+
+def test_sqlite_backup_api_logs_pagination_and_retired_routes(auth_client):
+    client, headers, _, _, _ = auth_client
+
+    # 1. SQLite backup trigger + list API
+    create_res = client.post("/api/config/db-backups", headers=headers)
+    assert create_res.status_code == 200
+    body = create_res.json()
+    assert body["success"] is True
+    assert body["created"]["filename"].startswith("app_")
+    assert len(body["items"]) >= 1
+
+    list_res = client.get("/api/config/db-backups", headers=headers)
+    assert list_res.status_code == 200
+    assert any(it["filename"] == body["created"]["filename"] for it in list_res.json())
+
+    # 2. Logs endpoints accept offset pagination cleanly
+    assert client.get("/api/logs/tasks?limit=10&offset=0", headers=headers).status_code == 200
+    assert client.get("/api/logs/login?limit=10&offset=0", headers=headers).status_code == 200
+
+    # 3. Unused SSE /api/events route unmounted (404), retired web-chat catchall returns 410
+    assert client.get("/api/events/logs", headers=headers).status_code == 404
+    assert client.post("/api/web-chat/send", json={}, headers=headers).status_code == 410

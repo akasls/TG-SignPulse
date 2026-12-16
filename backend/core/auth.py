@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -20,7 +21,12 @@ from backend.core.config import get_settings
 from backend.core.database import get_db
 from backend.core.security import verify_password
 from backend.models.user import User
-from backend.utils.secret_box import chmod_private
+from backend.utils.secret_box import (
+    chmod_private,
+    decrypt_secret,
+    encrypt_secret,
+    is_encrypted_secret,
+)
 from backend.utils.time import utc_now
 from jose import JWTError, jwt
 from tg_signer.utils import atomic_write_json
@@ -194,6 +200,78 @@ def create_access_token(
     return jwt.encode(to_encode, settings.secret_key, algorithm="HS256")
 
 
+_TOTP_CRYPTO_PURPOSE = "tg-totp-at-rest"
+_RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def encrypt_totp_secret(secret: str) -> str:
+    cleaned = str(secret or "").strip()
+    if not cleaned:
+        return ""
+    return encrypt_secret(cleaned, purpose=_TOTP_CRYPTO_PURPOSE)
+
+
+def decrypt_totp_secret(stored: Optional[str]) -> Optional[str]:
+    if not isinstance(stored, str) or not stored.strip():
+        return None
+    return decrypt_secret(stored.strip(), purpose=_TOTP_CRYPTO_PURPOSE)
+
+
+def _hash_recovery_code(salt: str, normalized_code: str) -> str:
+    return hashlib.sha256(f"{salt}:{normalized_code}".encode("utf-8")).hexdigest()
+
+
+def generate_totp_recovery_codes(count: int = 8) -> tuple[list[str], str]:
+    """Generate one-time 2FA recovery codes and their salted SHA-256 JSON store."""
+    plain_codes: list[str] = []
+    hashed_entries: list[str] = []
+    for _ in range(max(1, count)):
+        raw = "".join(secrets.choice(_RECOVERY_ALPHABET) for _ in range(8))
+        formatted = f"{raw[:4]}-{raw[4:]}"
+        salt = secrets.token_hex(8)
+        digest = _hash_recovery_code(salt, raw)
+        plain_codes.append(formatted)
+        hashed_entries.append(f"{salt}${digest}")
+    return plain_codes, json.dumps(hashed_entries, ensure_ascii=True)
+
+
+def count_totp_recovery_codes(stored_json: Optional[str]) -> int:
+    if not stored_json:
+        return 0
+    try:
+        items = json.loads(stored_json)
+        return len(items) if isinstance(items, list) else 0
+    except Exception:
+        return 0
+
+
+def consume_totp_recovery_code(
+    stored_json: Optional[str], candidate: Optional[str]
+) -> tuple[bool, Optional[str]]:
+    """Verify and atomically consume a single-use recovery code."""
+    if not stored_json or not isinstance(candidate, str):
+        return False, stored_json
+    normalized = candidate.strip().upper().replace("-", "").replace(" ", "")
+    if len(normalized) < 8:
+        return False, stored_json
+    try:
+        entries = json.loads(stored_json)
+    except Exception:
+        return False, stored_json
+    if not isinstance(entries, list):
+        return False, stored_json
+
+    for idx, entry in enumerate(entries):
+        if not isinstance(entry, str) or "$" not in entry:
+            continue
+        salt, expected_digest = entry.split("$", 1)
+        actual_digest = _hash_recovery_code(salt, normalized)
+        if hmac.compare_digest(actual_digest, expected_digest):
+            remaining = entries[:idx] + entries[idx + 1 :]
+            return True, json.dumps(remaining, ensure_ascii=True)
+    return False, stored_json
+
+
 def verify_totp(secret: str, code: str) -> bool:
     try:
         if not isinstance(code, str):
@@ -201,7 +279,10 @@ def verify_totp(secret: str, code: str) -> bool:
         code = code.strip().replace(" ", "")
         if not code:
             return False
-        totp = pyotp.TOTP(secret)
+        plain_secret = decrypt_totp_secret(secret)
+        if not plain_secret:
+            return False
+        totp = pyotp.TOTP(plain_secret)
         raw_window = os.getenv("APP_TOTP_VALID_WINDOW")
         raw_window = raw_window.strip() if isinstance(raw_window, str) else ""
         try:
