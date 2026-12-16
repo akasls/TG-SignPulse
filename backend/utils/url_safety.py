@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
+import socket
 from typing import Any, Optional
 from urllib.parse import urlparse
 
@@ -78,8 +79,29 @@ def _parse_obfuscated_ip(host: str) -> Optional[ipaddress.IPv4Address | ipaddres
     return None
 
 
-def is_safe_outbound_url(url: str, *, block_private: Optional[bool] = None) -> bool:
-    """Validate that an outbound HTTP(S) URL does not target cloud metadata, link-local, or disallowed hosts."""
+def _is_disallowed_ip(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address, *, strict_private: bool
+) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if str(ip) in _BLOCKED_METADATA_HOSTS:
+        return True
+    if ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
+        return True
+    if strict_private and (ip.is_private or ip.is_loopback):
+        return True
+    return False
+
+
+def is_safe_outbound_url(
+    url: str, *, block_private: Optional[bool] = None, resolve_dns: bool = True
+) -> bool:
+    """Validate that an outbound HTTP(S) URL does not target cloud metadata, link-local, or disallowed hosts.
+
+    When resolve_dns is enabled, resolves hostnames via socket.getaddrinfo and blocks any URL whose
+    resolved A/AAAA records include metadata, link-local, reserved, or (under strict_private)
+    private/loopback addresses to defend against DNS rebinding / nip.io SSRF bypasses.
+    """
     url_str = str(url or "").strip()
     if not url_str or len(url_str) > 2048:
         return False
@@ -107,12 +129,29 @@ def is_safe_outbound_url(url: str, *, block_private: Optional[bool] = None) -> b
 
     ip = _parse_obfuscated_ip(host)
     if ip is not None:
-        if str(ip) in _BLOCKED_METADATA_HOSTS:
+        if _is_disallowed_ip(ip, strict_private=strict_private):
             return False
-        if ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
+        return True
+
+    if resolve_dns:
+        port = parsed.port or (443 if low.startswith("https://") else 80)
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except socket.gaierror:
+            # Unresolvable domain cannot be connected to; allow validation in offline/test environments
+            infos = []
+        except OSError:
             return False
-        if strict_private and (ip.is_private or ip.is_loopback):
-            return False
+
+        for entry in infos:
+            sockaddr = entry[4]
+            if not sockaddr:
+                continue
+            resolved_ip = _parse_obfuscated_ip(str(sockaddr[0]))
+            if resolved_ip is not None and _is_disallowed_ip(
+                resolved_ip, strict_private=strict_private
+            ):
+                return False
 
     return True
 

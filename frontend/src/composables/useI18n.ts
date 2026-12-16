@@ -1,6 +1,10 @@
 import { ref } from 'vue'
 
-const locale = ref(localStorage.getItem('tg-signer-locale') || 'zh')
+const _initialLocale =
+  typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function'
+    ? localStorage.getItem('tg-signer-locale') || 'zh'
+    : 'zh'
+const locale = ref(_initialLocale)
 
 const messages: Record<string, Record<string, string>> = {
   zh: {

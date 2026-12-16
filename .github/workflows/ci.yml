@@ -30,7 +30,13 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e . pytest pytest-asyncio
+          pip install -e . pytest pytest-asyncio ruff
+          pip check
+
+      - name: Static syntax & fatal lint check
+        run: |
+          python -m compileall -q backend tg_signer
+          ruff check --select E9,F63,F7,F82 backend tg_signer
 
       - name: Run full pytest suite
         run: pytest tests -q --tb=short
@@ -53,7 +59,11 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      - name: Run frontend unit tests (Vitest)
+      - name: Audit production dependencies (high+)
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Run frontend unit & component tests (Vitest)
         working-directory: frontend
         run: npm test
 

@@ -335,3 +335,159 @@ async def test_maintenance_job_prunes_expired_login_logs():
         db2.commit()
     finally:
         db2.close()
+
+
+def test_ssrf_blocks_dns_rebinding_to_metadata_and_private_ips(monkeypatch):
+    import socket
+
+    from backend.utils.url_safety import is_safe_outbound_url
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        mapping = {
+            "meta.rebind.test": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", port))],
+            "local.rebind.test": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))],
+            "lan.rebind.test": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.8", port))],
+            "public.safe.test": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))],
+        }
+        if host in mapping:
+            return mapping[host]
+        raise socket.gaierror("not found")
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+
+    assert is_safe_outbound_url("http://meta.rebind.test/latest") is False
+    assert is_safe_outbound_url("http://local.rebind.test/hook", block_private=True) is False
+    assert is_safe_outbound_url("http://lan.rebind.test/hook", block_private=True) is False
+    assert is_safe_outbound_url("https://public.safe.test/hook", block_private=True) is True
+
+
+@pytest.mark.asyncio
+async def test_reap_expired_sms_login_sessions_disconnects_and_unlocks():
+    import asyncio
+    import time
+
+    from backend.services.telegram import TelegramService, _login_sessions
+
+    class DummyClient:
+        def __init__(self):
+            self.disconnected = False
+
+        async def disconnect(self):
+            self.disconnected = True
+
+    stale_lock = asyncio.Lock()
+    await stale_lock.acquire()
+    fresh_lock = asyncio.Lock()
+    await fresh_lock.acquire()
+
+    stale_client = DummyClient()
+    fresh_client = DummyClient()
+
+    _login_sessions["stale_acc_+100"] = {
+        "client": stale_client,
+        "lock": stale_lock,
+        "account_name": "stale_acc",
+        "created_at": time.monotonic() - 600,
+    }
+    _login_sessions["fresh_acc_+200"] = {
+        "client": fresh_client,
+        "lock": fresh_lock,
+        "account_name": "fresh_acc",
+        "created_at": time.monotonic(),
+    }
+
+    try:
+        reaped = await TelegramService().reap_expired_login_sessions(ttl_seconds=300)
+        assert reaped >= 1
+        assert "stale_acc_+100" not in _login_sessions
+        assert stale_client.disconnected is True
+        assert stale_lock.locked() is False
+
+        assert "fresh_acc_+200" in _login_sessions
+        assert fresh_client.disconnected is False
+        assert fresh_lock.locked() is True
+    finally:
+        _login_sessions.pop("stale_acc_+100", None)
+        _login_sessions.pop("fresh_acc_+200", None)
+        if stale_lock.locked():
+            stale_lock.release()
+        if fresh_lock.locked():
+            fresh_lock.release()
+
+
+def test_sqlite_backup_creates_valid_db_and_rotates(tmp_path):
+    import sqlite3
+
+    from backend.core.database import backup_sqlite_database
+
+    backup_dir = tmp_path / "backups"
+    b1 = backup_sqlite_database(max_backups=2, backup_dir=backup_dir)
+    b2 = backup_sqlite_database(max_backups=2, backup_dir=backup_dir)
+    b3 = backup_sqlite_database(max_backups=2, backup_dir=backup_dir)
+
+    assert b1 is not None and b2 is not None and b3 is not None
+    files = sorted(backup_dir.glob("app_*.sqlite3"))
+    assert len(files) == 2
+    assert b3 in files
+
+    conn = sqlite3.connect(str(b3))
+    try:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        assert "users" in tables
+    finally:
+        conn.close()
+
+
+def test_config_export_import_account_metadata_excludes_secrets():
+    from backend.services.config import ConfigService
+    from backend.utils.tg_session import (
+        delete_account_session_string,
+        get_account_profile,
+        set_account_profile,
+        set_account_session_string,
+    )
+
+    acc_name = "meta_snapshot_acc"
+    set_account_session_string(acc_name, "SUPER_SECRET_SESSION_STRING_VALUE")
+    set_account_profile(
+        acc_name,
+        remark="主力签到号",
+        proxy="socks5://user:pass@1.2.3.4:1080",
+        tags=["vip", "main"],
+        vars={"invite_code": "ABC123"},
+    )
+
+    svc = ConfigService()
+    try:
+        exported_raw = svc.export_all_configs(include_secrets=False)
+        assert "SUPER_SECRET_SESSION_STRING_VALUE" not in exported_raw
+        assert "user:pass@1.2.3.4" not in exported_raw
+
+        exported = json.loads(exported_raw)
+        meta = exported.get("account_metadata", {}).get(acc_name)
+        assert meta == {
+            "remark": "主力签到号",
+            "tags": ["vip", "main"],
+            "vars": {"invite_code": "ABC123"},
+        }
+
+        # Clear metadata then restore from snapshot
+        set_account_profile(acc_name, remark="", tags=[], vars={})
+        res = svc.import_all_configs(exported_raw, overwrite=False)
+        assert res["account_metadata_imported"] >= 1
+        restored = get_account_profile(acc_name)
+        assert restored["remark"] == "主力签到号"
+        assert restored["tags"] == ["vip", "main"]
+        assert restored["vars"] == {"invite_code": "ABC123"}
+    finally:
+        delete_account_session_string(acc_name)
+
+
+@pytest.mark.asyncio
+async def test_workflow_ai_generator_mixin_heuristic_draft():
+    from backend.services.workflows import get_workflow_service
+
+    svc = get_workflow_service()
+    res = await svc.generate_workflow_draft("每天早上 8 点去 @demo_sign_bot 点击签到按钮")
+    assert res["draft"]["steps"]
+    assert res["mode"] in ("local", "ai")

@@ -1,4 +1,4 @@
-import type { Task, TaskLog, TokenResponse } from "./types";
+import type { TokenResponse } from "./types";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "/api";
 
@@ -449,82 +449,7 @@ export const importAccountSessionString = (
     token
   );
 
-// ============ 任务管理 ============
-
-export const fetchTasks = (token: string) =>
-  request<Task[]>("/tasks", {}, token);
-
-export const createTask = (
-  token: string,
-  payload: { name: string; cron: string; account_id: number; enabled: boolean }
-) =>
-  request<Task>(
-    "/tasks",
-    {
-      method: "POST",
-      body: JSON.stringify(payload),
-    },
-    token
-  );
-
-export const updateTask = (
-  token: string,
-  id: number,
-  payload: Partial<{ name: string; cron: string; enabled: boolean; account_id: number }>
-) =>
-  request<Task>(
-    `/tasks/${id}`,
-    {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    },
-    token
-  );
-
-export const deleteTask = (token: string, id: number) =>
-  request(`/tasks/${id}`, { method: "DELETE" }, token);
-
-export const runTask = (token: string, id: number) =>
-  request<TaskLog>(`/tasks/${id}/run`, { method: "POST" }, token);
-
-export const fetchTaskLogs = (token: string, id: number, limit = 50) =>
-  request<TaskLog[]>(`/tasks/${id}/logs?limit=${limit}`, {}, token);
-
 // ============ 配置管理 ============
-
-export const listConfigTasks = (token: string) =>
-  request<{ sign_tasks: string[]; monitor_tasks: string[]; total: number }>("/config/tasks", {}, token);
-
-export const exportSignTask = async (token: string, taskName: string, accountName?: string) => {
-  const params = new URLSearchParams();
-  if (accountName) params.append("account_name", accountName);
-  const url = `${API_BASE}/config/export/sign/${taskName}${params.toString() ? `?${params.toString()}` : ""}`;
-  const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) {
-    let errorMessage = "Export failed";
-    try {
-      const errorData = await res.json();
-      errorMessage = errorData.detail || errorData.message || JSON.stringify(errorData);
-    } catch {
-      errorMessage = await res.text() || "Export failed";
-    }
-    throw new Error(errorMessage);
-  }
-  return res.text();
-};
-
-export const importSignTask = (
-  token: string,
-  configJson: string,
-  taskName?: string,
-  accountName?: string
-) =>
-  request<{ success: boolean; task_name: string; message: string }>("/config/import/sign", {
-    method: "POST",
-    body: JSON.stringify({ config_json: configJson, task_name: taskName, account_name: accountName }),
-  }, token);
 
 export const exportAllConfigs = async (token: string) => {
   const res = await fetch(`${API_BASE}/config/export/all`, {
@@ -551,6 +476,7 @@ export const importAllConfigs = (token: string, configJson: string, overwrite = 
     monitors_skipped: number;
     workflows_imported?: number;
     workflows_skipped?: number;
+    account_metadata_imported?: number;
     settings_imported: number;
     errors: string[];
     message: string;
@@ -558,15 +484,6 @@ export const importAllConfigs = (token: string, configJson: string, overwrite = 
     method: "POST",
     body: JSON.stringify({ config_json: configJson, overwrite }),
   }, token);
-
-export const deleteSignConfig = (token: string, taskName: string, accountName?: string) => {
-  const params = new URLSearchParams();
-  if (accountName) params.append("account_name", accountName);
-  const url = `/config/sign/${taskName}${params.toString() ? `?${params.toString()}` : ""}`;
-  return request<{ success: boolean; message: string }>(url, {
-    method: "DELETE",
-  }, token);
-};
 
 // ============ 用户设置 ============
 
@@ -1163,116 +1080,8 @@ export async function listSignTasks(token: string, accountName?: string, forceRe
   return request<SignTask[]>(url, {}, token);
 }
 
-export const getSignTask = (token: string, name: string, accountName?: string) => {
-  const params = new URLSearchParams();
-  if (accountName) params.append("account_name", accountName);
-  const url = `/sign-tasks/${encodeURIComponent(name)}${params.toString() ? `?${params.toString()}` : ""}`;
-  return request<SignTask>(url, {}, token);
-};
-
-export const createSignTask = (token: string, data: CreateSignTaskRequest) =>
-  request<SignTask>("/sign-tasks", {
-    method: "POST",
-    body: JSON.stringify(data),
-  }, token);
-
-export const updateSignTask = (token: string, name: string, data: UpdateSignTaskRequest, accountName?: string) =>
-  request<SignTask>(`/sign-tasks/${encodeURIComponent(name)}${accountName ? `?account_name=${encodeURIComponent(accountName)}` : ''}`, {
-    method: "PUT",
-    body: JSON.stringify(data),
-  }, token);
-
-export const deleteSignTask = (token: string, name: string, accountName?: string) =>
-  request<{ ok: boolean }>(`/sign-tasks/${encodeURIComponent(name)}${accountName ? `?account_name=${encodeURIComponent(accountName)}` : ''}`, {
-    method: "DELETE",
-  }, token);
-
-export const runSignTask = (token: string, name: string, accountName: string) =>
-  request<{ success: boolean; output: string; error: string }>(`/sign-tasks/${encodeURIComponent(name)}/run?account_name=${encodeURIComponent(accountName)}`, {
-    method: "POST",
-  }, token);
-
-export interface SignTaskRunStatus {
-  run_id: string;
-  state: "idle" | "stale" | "running" | "finished" | string;
-  success?: boolean | null;
-  error?: string;
-  output?: string;
-  started_at?: string | null;
-  finished_at?: string | null;
-}
-
-export const startSignTaskRun = (token: string, name: string, accountName: string) =>
-  request<SignTaskRunStatus>(`/sign-tasks/${encodeURIComponent(name)}/run/start?account_name=${encodeURIComponent(accountName)}`, {
-    method: "POST",
-  }, token);
-
-export const getSignTaskRunStatus = (
-  token: string,
-  name: string,
-  accountName: string,
-  runId?: string
-) => {
-  const params = new URLSearchParams();
-  params.append("account_name", accountName);
-  if (runId) params.append("run_id", runId);
-  return request<SignTaskRunStatus>(
-    `/sign-tasks/${encodeURIComponent(name)}/run/status?${params.toString()}`,
-    {},
-    token
-  );
-};
-
 export const getAccountChats = (token: string, accountName: string, forceRefresh?: boolean) =>
   request<ChatInfo[]>(`/sign-tasks/chats/${encodeURIComponent(accountName)}${forceRefresh ? '?force_refresh=true' : ''}`, {}, token);
-
-export const searchAccountChats = (
-  token: string,
-  accountName: string,
-  query: string,
-  limit: number = 50,
-  offset: number = 0
-) => {
-  const params = new URLSearchParams();
-  params.append("q", query);
-  params.append("limit", String(limit));
-  params.append("offset", String(offset));
-  return request<ChatSearchResponse>(`/sign-tasks/chats/${encodeURIComponent(accountName)}/search?${params.toString()}`, {}, token);
-};
-
-export const getSignTaskLogs = (token: string, name: string, accountName?: string) => {
-    const params = new URLSearchParams();
-    if (accountName) params.append("account_name", accountName);
-    const url = `/sign-tasks/${encodeURIComponent(name)}/logs${params.toString() ? `?${params.toString()}` : ""}`;
-    return request<string[]>(url, {}, token);
-};
-
-export interface SignTaskHistoryItem {
-  time: string;
-  success: boolean;
-  message?: string;
-  flow_logs?: string[];
-  flow_truncated?: boolean;
-  flow_line_count?: number;
-  account_name?: string;
-  last_target_message?: string;
-}
-
-export const getSignTaskHistory = (
-  token: string,
-  name: string,
-  accountName?: string,
-  limit: number = 20
-) => {
-  const params = new URLSearchParams();
-  if (accountName) params.append("account_name", accountName);
-  params.append("limit", String(limit));
-  return request<SignTaskHistoryItem[]>(
-    `/sign-tasks/${encodeURIComponent(name)}/history?${params.toString()}`,
-    {},
-    token
-  );
-};
 
 // ============ 工作流管理 ============
 
@@ -1786,44 +1595,6 @@ export const staggerWorkflowSchedules = (token: string, gapMinutes: number = 5) 
       method: "POST",
       body: JSON.stringify({ gap_minutes: gapMinutes }),
     },
-    token
-  );
-
-export interface WorkflowMacroItem {
-  id: string;
-  name: string;
-  description: string;
-  category: WorkflowCategory | string;
-  builtin: boolean;
-  steps: WorkflowStep[];
-  created_at?: string;
-}
-
-export const listWorkflowMacros = (token: string) =>
-  request<WorkflowMacroItem[]>("/workflows/macros", {}, token);
-
-export const createWorkflowMacro = (
-  token: string,
-  payload: {
-    name: string;
-    description?: string;
-    category?: WorkflowCategory | string;
-    steps: WorkflowStep[];
-  }
-) =>
-  request<WorkflowMacroItem>(
-    "/workflows/macros",
-    {
-      method: "POST",
-      body: JSON.stringify(payload),
-    },
-    token
-  );
-
-export const deleteWorkflowMacro = (token: string, macroId: string) =>
-  request<{ ok: boolean; id: string }>(
-    `/workflows/macros/${encodeURIComponent(macroId)}`,
-    { method: "DELETE" },
     token
   );
 

@@ -17,6 +17,9 @@ import {
   Upload,
   Users,
   Settings,
+  ShieldCheck,
+  Play,
+  SlidersHorizontal,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -28,12 +31,20 @@ import {
   retryFailedWorkflowAccounts,
   exportSingleWorkflow,
   importWorkflowsBatch,
+  staggerWorkflowSchedules,
+  validateWorkflowHealth,
+  diagnoseWorkflowFailures,
+  applyWorkflowAutoFix,
+  dryRunWorkflow,
   getWorkflowRunStatus,
   getWorkflowHistory,
   getTaskHistoryLogs,
   type WorkflowCategory,
   type WorkflowItem,
   type WorkflowRunStatus,
+  type WorkflowHealthReport,
+  type WorkflowDiagnosisReport,
+  type WorkflowDryRunResult,
   type TaskHistoryLog,
 } from '../lib/api'
 import { useI18n } from '../composables/useI18n'
@@ -129,12 +140,20 @@ watch(
 
 // Bottom-Right Floating History & Live Log Drawer
 const logDrawerOpen = ref(false)
+const drawerMode = ref<'logs' | 'check'>('logs')
 const liveStatus = ref<WorkflowRunStatus | null>(null)
 const liveLogs = ref<string[]>([])
 const recentHistoryLogs = ref<TaskHistoryLog[]>([])
 const loadingRecentLogs = ref(false)
 const isDebugging = ref(false)
 const importFileInputRef = ref<HTMLInputElement | null>(null)
+const staggering = ref(false)
+const checkingHealth = ref(false)
+const healthReport = ref<WorkflowHealthReport | null>(null)
+const diagnosisReport = ref<WorkflowDiagnosisReport | null>(null)
+const dryRunResult = ref<WorkflowDryRunResult | null>(null)
+const runningDryRun = ref(false)
+const applyingPatchId = ref<string | null>(null)
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let liveWs: WebSocket | null = null
 
@@ -438,6 +457,7 @@ const handleCanvasSaved = async (saved: WorkflowItem, runDebugAfter: boolean, te
     }
     const token = localStorage.getItem('tg-signer-token') || ''
     if (!token) return
+    drawerMode.value = 'logs'
     logDrawerOpen.value = true
     isDebugging.value = true
     liveLogs.value = [`[${new Date().toTimeString().slice(0, 8)}] 启动调试运行：${saved.name}...`]
@@ -470,6 +490,7 @@ const handleRetryFailedAccounts = async () => {
   if (!wf || isDebugging.value) return
   const token = localStorage.getItem('tg-signer-token') || ''
   if (!token) return
+  drawerMode.value = 'logs'
   logDrawerOpen.value = true
   isDebugging.value = true
   liveLogs.value = [`[${new Date().toTimeString().slice(0, 8)}] 仅重试失败账号：${wf.name}...`]
@@ -622,7 +643,89 @@ const refreshLogDrawer = async () => {
 const toggleLogDrawer = () => {
   logDrawerOpen.value = !logDrawerOpen.value
   if (logDrawerOpen.value) {
-    refreshLogDrawer()
+    if (drawerMode.value === 'check' && selectedId.value) {
+      runWorkflowCheck()
+    } else {
+      drawerMode.value = 'logs'
+      refreshLogDrawer()
+    }
+  }
+}
+
+const handleStaggerSchedules = async () => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token || staggering.value) return
+  staggering.value = true
+  try {
+    const res = await staggerWorkflowSchedules(token, 5)
+    const count = Number(res?.updated_count || 0)
+    if (count > 0) {
+      toast.success(
+        locale.value === 'zh'
+          ? `已为 ${count} 个冲突任务自动错峰 5 分钟`
+          : `Staggered ${count} overlapping workflow(s) by 5m`
+      )
+      await loadAll(false)
+    } else {
+      toast.info(locale.value === 'zh' ? '当前定时排程无时间冲突' : 'No schedule conflicts found')
+    }
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '错峰排程失败' : 'Stagger failed'))
+  } finally {
+    staggering.value = false
+  }
+}
+
+const runWorkflowCheck = async () => {
+  const wf = selectedWorkflow.value
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!wf || !token) return
+  drawerMode.value = 'check'
+  logDrawerOpen.value = true
+  checkingHealth.value = true
+  dryRunResult.value = null
+  try {
+    const [health, diag] = await Promise.all([
+      validateWorkflowHealth(token, wf.id).catch(() => null),
+      diagnoseWorkflowFailures(token, wf.id).catch(() => null),
+    ])
+    healthReport.value = health
+    diagnosisReport.value = diag
+  } finally {
+    checkingHealth.value = false
+  }
+}
+
+const handleDryRun = async () => {
+  const wf = selectedWorkflow.value
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!wf || !token || runningDryRun.value) return
+  runningDryRun.value = true
+  try {
+    dryRunResult.value = await dryRunWorkflow(token, wf.id, {
+      sample_reply: '签到成功，获得 10 积分',
+    })
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '模拟演练失败' : 'Dry-run failed'))
+  } finally {
+    runningDryRun.value = false
+  }
+}
+
+const handleApplyAutoFix = async (patchId: string) => {
+  const wf = selectedWorkflow.value
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!wf || !token || applyingPatchId.value) return
+  applyingPatchId.value = patchId
+  try {
+    const res = await applyWorkflowAutoFix(token, wf.id, patchId)
+    toast.success(res?.summary || (locale.value === 'zh' ? '已自动修复配置' : 'Auto-fix applied'))
+    await loadAll(false)
+    await runWorkflowCheck()
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '自动修复失败' : 'Auto-fix failed'))
+  } finally {
+    applyingPatchId.value = null
   }
 }
 
@@ -902,7 +1005,18 @@ onUnmounted(() => {
                 class="pt-1.5 border-t border-[var(--tg-border)] flex items-center justify-between px-1 text-[11px] text-[var(--tg-muted)]"
               >
                 <span>{{ locale === 'zh' ? `共 ${workflows.length} 个工作流` : `${workflows.length} workflows` }}</span>
-                <span class="text-[10px] text-[var(--tg-muted)]/80">{{ locale === 'zh' ? '点选进入编排与日志' : 'Select to edit & view logs' }}</span>
+                <button
+                  v-if="workflows.length >= 2"
+                  type="button"
+                  :disabled="staggering"
+                  @click="handleStaggerSchedules"
+                  class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-blue-400 hover:bg-white/[0.06] disabled:opacity-50 transition-colors"
+                  :title="locale === 'zh' ? '自动将同分钟定时任务错开 5 分钟' : 'Stagger overlapping schedules by 5m'"
+                >
+                  <SlidersHorizontal class="w-3 h-3" />
+                  <span>{{ staggering ? (locale === 'zh' ? '错峰中...' : 'Staggering...') : (locale === 'zh' ? '一键错峰' : 'Stagger') }}</span>
+                </button>
+                <span v-else class="text-[10px] text-[var(--tg-muted)]/80">{{ locale === 'zh' ? '点选进入编排与日志' : 'Select to edit & view logs' }}</span>
               </div>
             </div>
           </Transition>
@@ -943,6 +1057,21 @@ onUnmounted(() => {
                 <span class="truncate">{{ selectedWorkflow?.name || (locale === 'zh' ? '历史日志' : 'History Logs') }}</span>
               </div>
               <div class="flex items-center gap-1 shrink-0">
+                <button
+                  v-if="selectedWorkflow && !isDebugging"
+                  type="button"
+                  @click="drawerMode === 'check' ? (drawerMode = 'logs') : runWorkflowCheck()"
+                  class="px-2 py-0.5 rounded-md text-[11px] inline-flex items-center gap-1 transition-colors"
+                  :class="
+                    drawerMode === 'check'
+                      ? 'bg-blue-500/15 text-blue-300'
+                      : 'text-[var(--tg-muted)] hover:text-blue-400 hover:bg-[var(--tg-subtle)]'
+                  "
+                  :title="locale === 'zh' ? '配置预检、失败诊断与模拟演练' : 'Health check, diagnosis & dry-run'"
+                >
+                  <ShieldCheck class="w-3 h-3" />
+                  <span>{{ drawerMode === 'check' ? (locale === 'zh' ? '看日志' : 'Logs') : (locale === 'zh' ? '预检' : 'Check') }}</span>
+                </button>
                 <button
                   v-if="isDebugging"
                   type="button"
@@ -989,7 +1118,83 @@ onUnmounted(() => {
               </div>
             </div>
             <div class="p-2.5 h-52 overflow-y-auto text-[11px] text-[var(--tg-muted)]">
-              <div v-if="liveLogs.length > 0" class="font-mono space-y-1">
+              <div v-if="drawerMode === 'check'" class="space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[10px] font-medium text-[var(--tg-muted)]">
+                    {{ locale === 'zh' ? '静态预检与历史失败诊断' : 'Health & Failure Diagnosis' }}
+                  </span>
+                  <button
+                    type="button"
+                    :disabled="runningDryRun"
+                    @click="handleDryRun"
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[10px] text-[var(--tg-text)] hover:border-blue-500/50 hover:text-blue-300 disabled:opacity-50 transition-colors"
+                  >
+                    <Play class="w-2.5 h-2.5" />
+                    <span>{{ runningDryRun ? (locale === 'zh' ? '演练中...' : 'Running...') : (locale === 'zh' ? '模拟演练' : 'Dry Run') }}</span>
+                  </button>
+                </div>
+
+                <div v-if="checkingHealth" class="py-8 text-center text-[var(--tg-muted)]">
+                  {{ locale === 'zh' ? '正在预检...' : 'Checking...' }}
+                </div>
+                <template v-else>
+                  <div v-if="healthReport?.checks?.length" class="space-y-1">
+                    <div
+                      v-for="(chk, cIdx) in healthReport.checks"
+                      :key="`chk_${cIdx}`"
+                      class="px-2 py-1.5 rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)]/70"
+                    >
+                      <div class="flex items-center gap-1.5">
+                        <span
+                          class="w-1.5 h-1.5 rounded-full shrink-0"
+                          :class="chk.level === 'error' ? 'bg-rose-400' : chk.level === 'warning' ? 'bg-amber-400' : 'bg-emerald-400'"
+                        ></span>
+                        <span class="font-medium text-[var(--tg-text)]">{{ chk.title }}</span>
+                      </div>
+                      <div v-if="chk.detail" class="mt-0.5 pl-3 text-[10px] text-[var(--tg-muted)]">{{ chk.detail }}</div>
+                    </div>
+                  </div>
+
+                  <div v-if="diagnosisReport?.findings?.length" class="space-y-1 pt-1 border-t border-[var(--tg-border)]">
+                    <div
+                      v-for="finding in diagnosisReport.findings"
+                      :key="finding.code"
+                      class="px-2 py-1.5 rounded-md border border-amber-500/25 bg-amber-500/5 space-y-1"
+                    >
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="font-medium text-amber-300">{{ finding.title }} ({{ finding.occurrences }})</span>
+                        <button
+                          v-if="finding.patch_id"
+                          type="button"
+                          :disabled="applyingPatchId === finding.patch_id"
+                          @click="handleApplyAutoFix(finding.patch_id)"
+                          class="px-1.5 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-[10px] text-white shrink-0 disabled:opacity-50"
+                        >
+                          {{ finding.patch_label || (locale === 'zh' ? '一键修复' : 'Auto-fix') }}
+                        </button>
+                      </div>
+                      <div class="text-[10px] text-[var(--tg-muted)]">{{ finding.explanation }}</div>
+                    </div>
+                  </div>
+
+                  <div v-if="dryRunResult" class="space-y-1 pt-1 border-t border-[var(--tg-border)]">
+                    <div class="text-[10px] font-medium text-blue-300">
+                      {{ locale === 'zh' ? '模拟演练轨迹（不发送真实消息）' : 'Dry-Run Trace (No Messages Sent)' }}
+                    </div>
+                    <div
+                      v-for="st in dryRunResult.steps"
+                      :key="`dr_${st.index}`"
+                      class="px-2 py-1 rounded bg-[var(--tg-subtle)]/70 font-mono text-[10px] flex items-center justify-between gap-2"
+                    >
+                      <span class="truncate text-[var(--tg-text)]">#{{ st.index + 1 }} {{ st.summary || st.type }}</span>
+                      <span :class="st.status === 'error' ? 'text-rose-400' : st.status === 'stopped' ? 'text-amber-400' : 'text-emerald-400'">
+                        {{ st.status }}
+                      </span>
+                    </div>
+                  </div>
+                </template>
+              </div>
+              <div v-else-if="liveLogs.length > 0" class="font-mono space-y-1">
                 <div
                   v-for="(line, idx) in liveLogs"
                   :key="idx"

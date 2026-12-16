@@ -331,19 +331,44 @@ async def _job_maintenance() -> None:
         except Exception as exc:
             logger.warning("Maintenance: 清理工作流历史记录失败: %s", exc)
 
-        # 清理内存中的过期状态
+        # 清理内存中的过期状态与废弃的待验证登录会话
         sign_service._prune_stale_entries()
+        try:
+            from backend.services.telegram import get_telegram_service
 
-        # SQLite WAL 截断与查询规划器统计优化
+            await get_telegram_service().reap_expired_login_sessions()
+        except Exception as exc:
+            logger.warning("Maintenance: 清理过期登录会话失败: %s", exc)
+
+        # SQLite WAL 截断、查询规划器统计优化及每日轮转热备
         try:
             with get_engine().connect() as conn:
                 conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE)"))
                 conn.execute(text("PRAGMA optimize"))
         except Exception as exc:
             logger.warning("Maintenance: SQLite 维护优化失败: %s", exc)
+
+        try:
+            from backend.core.database import backup_sqlite_database
+
+            backup_file = backup_sqlite_database(max_backups=7)
+            if backup_file:
+                logger.info("Maintenance: 已创建 SQLite 热备快照 %s", backup_file.name)
+        except Exception as exc:
+            logger.warning("Maintenance: SQLite 轮转热备失败: %s", exc)
     finally:
         db.close()
         trim_memory()
+
+
+async def _job_reap_login_sessions() -> None:
+    """Periodic lightweight reaper for abandoned SMS / QR Telegram login sessions."""
+    try:
+        from backend.services.telegram import get_telegram_service
+
+        await get_telegram_service().reap_expired_login_sessions()
+    except Exception as exc:
+        logger.debug("Reaping expired login sessions failed: %s", exc)
 
 
 async def sync_jobs() -> None:
@@ -581,6 +606,14 @@ async def init_scheduler(sync_on_startup: bool = True) -> AsyncIOScheduler:
             _job_maintenance,
             trigger=CronTrigger.from_crontab("0 3 * * *"),
             id="system-maintenance",
+            replace_existing=True,
+        )
+
+        # 每 5 分钟回收废弃的待验证 Telegram 登录会话，防止连接与锁泄漏
+        scheduler.add_job(
+            _job_reap_login_sessions,
+            trigger=IntervalTrigger(minutes=5),
+            id="system-reap-login-sessions",
             replace_existing=True,
         )
 

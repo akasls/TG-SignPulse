@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import os
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional
 
 from sqlalchemy import create_engine, event
@@ -59,3 +63,58 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def backup_sqlite_database(
+    *, max_backups: int = 7, backup_dir: Optional[Path] = None
+) -> Optional[Path]:
+    """Create an online crash-consistent SQLite backup and rotate older snapshots."""
+    from sqlalchemy.engine.url import make_url
+
+    settings = get_settings()
+    try:
+        parsed_url = get_engine().url
+    except Exception:
+        parsed_url = make_url(str(settings.database_url or ""))
+
+    if not parsed_url.drivername.startswith("sqlite"):
+        return None
+
+    raw_db_path = str(parsed_url.database or "").strip()
+    if not raw_db_path or raw_db_path == ":memory:":
+        return None
+
+    src_path = Path(raw_db_path).resolve()
+    if not src_path.exists() or not src_path.is_file():
+        return None
+
+    target_dir = (backup_dir or (settings.resolve_data_dir() / "backups")).resolve()
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+    tmp_path = target_dir / f".app_{stamp}.sqlite3.tmp"
+    final_path = target_dir / f"app_{stamp}.sqlite3"
+
+    src_conn = sqlite3.connect(str(src_path), timeout=30)
+    dst_conn = sqlite3.connect(str(tmp_path), timeout=30)
+    try:
+        src_conn.backup(dst_conn)
+    finally:
+        dst_conn.close()
+        src_conn.close()
+
+    tmp_path.replace(final_path)
+    try:
+        os.chmod(final_path, 0o600)
+    except OSError:
+        pass
+
+    keep = max(1, int(max_backups))
+    existing = sorted(target_dir.glob("app_*.sqlite3"), key=lambda p: p.name, reverse=True)
+    for stale in existing[keep:]:
+        try:
+            stale.unlink()
+        except OSError:
+            pass
+
+    return final_path

@@ -293,6 +293,7 @@ class ConfigService:
             "signs": {},
             "monitors": {},
             "workflows": [],
+            "account_metadata": {},
             "settings": {},
         }
 
@@ -364,6 +365,26 @@ class ConfigService:
         except Exception:
             all_configs["workflows"] = []
 
+        # 导出账号非敏感元数据（仅 remark / tags / vars，绝不包含 session_string 或 proxy 凭据）
+        try:
+            from backend.utils.tg_session import get_account_profile, list_account_names
+
+            meta_map: Dict[str, Dict[str, Any]] = {}
+            for acc_name in list_account_names():
+                profile = get_account_profile(acc_name)
+                remark = str(profile.get("remark") or "").strip()
+                tags = list(profile.get("tags") or [])
+                acc_vars = dict(profile.get("vars") or {})
+                if remark or tags or acc_vars:
+                    meta_map[acc_name] = {
+                        "remark": remark,
+                        "tags": tags,
+                        "vars": acc_vars,
+                    }
+            all_configs["account_metadata"] = meta_map
+        except Exception:
+            all_configs["account_metadata"] = {}
+
         # 导出设置（对外导出默认移除所有敏感凭据与密钥）
         global_cfg = dict(self.get_global_settings() or {})
         ai_cfg = dict(self.get_ai_config() or {})
@@ -405,6 +426,7 @@ class ConfigService:
             "monitors_skipped": 0,
             "workflows_imported": 0,
             "workflows_skipped": 0,
+            "account_metadata_imported": 0,
             "settings_imported": 0,
             "errors": [],
         }
@@ -495,6 +517,59 @@ class ConfigService:
                         result["errors"].append(str(err))
                 except Exception as e:
                     result["errors"].append(f"Failed to import workflows: {e}")
+
+            # 导入账号非敏感元数据（仅恢复 remark / tags / vars，不触碰 session 或代理凭据）
+            raw_acc_meta = data.get("account_metadata")
+            if isinstance(raw_acc_meta, dict):
+                try:
+                    from backend.utils.tg_session import get_account_profile, set_account_profile
+
+                    for raw_acc_name, meta in raw_acc_meta.items():
+                        if not isinstance(meta, dict):
+                            continue
+                        try:
+                            acc_name = validate_storage_name(
+                                str(raw_acc_name), field_name="account_name"
+                            )
+                        except ValueError as ve:
+                            result["errors"].append(
+                                f"Skipped unsafe account_metadata '{raw_acc_name}': {ve}"
+                            )
+                            continue
+
+                        existing_profile = get_account_profile(acc_name)
+                        remark_val = meta.get("remark")
+                        tags_val = meta.get("tags")
+                        vars_val = meta.get("vars")
+
+                        next_remark = (
+                            str(remark_val).strip()
+                            if isinstance(remark_val, str)
+                            and (overwrite or not str(existing_profile.get("remark") or "").strip())
+                            else None
+                        )
+                        next_tags = (
+                            list(tags_val)
+                            if isinstance(tags_val, list)
+                            and (overwrite or not existing_profile.get("tags"))
+                            else None
+                        )
+                        next_vars = (
+                            dict(vars_val)
+                            if isinstance(vars_val, dict)
+                            and (overwrite or not existing_profile.get("vars"))
+                            else None
+                        )
+                        if next_remark is not None or next_tags is not None or next_vars is not None:
+                            set_account_profile(
+                                acc_name,
+                                remark=next_remark,
+                                tags=next_tags,
+                                vars=next_vars,
+                            )
+                            result["account_metadata_imported"] += 1
+                except Exception as e:
+                    result["errors"].append(f"Failed to import account metadata: {e}")
 
             # 导入设置 (新增)
             settings_data = data.get("settings", {})

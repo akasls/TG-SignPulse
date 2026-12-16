@@ -9,6 +9,11 @@ services:
     stop_grace_period: 20s
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
     ports:
       - "${PORT:-8080}:${PORT:-8080}"
     volumes:

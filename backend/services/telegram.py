@@ -45,6 +45,9 @@ logger = logging.getLogger("backend.qr_login")
 # 全局存储临时的登录 session
 _login_sessions = {}
 _qr_login_sessions = {}
+_LOGIN_SESSION_TTL_SECONDS = 300
+_QR_LOGIN_HARD_TTL_SECONDS = 600
+_MAX_PENDING_LOGIN_SESSIONS = 10
 
 
 class TelegramService:
@@ -112,6 +115,45 @@ class TelegramService:
             for old_key, next_key, next_value in replacements:
                 store.pop(old_key, None)
                 store[next_key] = next_value
+
+    async def reap_expired_login_sessions(
+        self, *, ttl_seconds: float = _LOGIN_SESSION_TTL_SECONDS
+    ) -> int:
+        """Disconnect and clean up expired pending SMS / QR login sessions."""
+        now = time.monotonic()
+        reaped = 0
+
+        for key, value in list(_login_sessions.items()):
+            created_at = float(value.get("created_at") or 0.0)
+            if created_at and (now - created_at) < ttl_seconds:
+                continue
+            _login_sessions.pop(key, None)
+            old_client = value.get("client")
+            old_lock = value.get("lock")
+            if old_client is not None:
+                try:
+                    await old_client.disconnect()
+                except Exception:
+                    pass
+            if old_lock is not None and old_lock.locked():
+                try:
+                    old_lock.release()
+                except RuntimeError:
+                    pass
+            reaped += 1
+
+        for login_id, value in list(_qr_login_sessions.items()):
+            created_ts = float(value.get("created_at") or 0.0)
+            if created_ts and (time.time() - created_ts) >= _QR_LOGIN_HARD_TTL_SECONDS:
+                try:
+                    await self._cleanup_qr_login(login_id, preserve_session=False)
+                except Exception:
+                    _qr_login_sessions.pop(login_id, None)
+                reaped += 1
+
+        if reaped:
+            logger.info("Reaped %d expired pending Telegram login session(s)", reaped)
+        return reaped
 
     def list_accounts(self, force_refresh: bool = False) -> List[Dict[str, Any]]:
         """
@@ -939,6 +981,9 @@ class TelegramService:
         session_mode = get_session_mode()
         global_semaphore = get_global_semaphore()
 
+        # 0. 先回收已过期的待验证短信登录会话，防止废弃连接与账号锁常驻内存
+        await self.reap_expired_login_sessions()
+
         # 1. 清理全局 _login_sessions 中可能存在的残留连接
         # _login_sessions key 格式: f"{account_name}_{phone_number}"
         keys_to_remove = []
@@ -957,6 +1002,9 @@ class TelegramService:
 
         for key in keys_to_remove:
             _login_sessions.pop(key, None)
+
+        if len(_login_sessions) >= _MAX_PENDING_LOGIN_SESSIONS:
+            raise ValueError("当前待验证登录会话过多，请稍后再试")
 
         # 获取账号锁，避免与任务并发写 session
         await account_lock.acquire()
@@ -1063,6 +1111,7 @@ class TelegramService:
                 "phone_number": phone_number,
                 "lock": account_lock,
                 "account_name": account_name,
+                "created_at": time.monotonic(),
             }
 
             # 保持连接，避免 session 变化导致验证码失效 (PhoneCodeExpired)
