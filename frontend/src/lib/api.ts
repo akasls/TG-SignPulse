@@ -198,6 +198,23 @@ export const login = (payload: {
 export const getMe = (token: string) =>
   request("/auth/me", {}, token);
 
+export const logoutSession = (token: string, allSessions = false) =>
+  request<{ success: boolean; message: string }>(
+    "/auth/logout",
+    {
+      method: "POST",
+      body: JSON.stringify({ all_sessions: allSessions }),
+    },
+    token
+  );
+
+export const createWsTicket = (token: string) =>
+  request<{ ticket: string; expires_in: number }>(
+    "/auth/ws-ticket",
+    { method: "POST" },
+    token
+  );
+
 export const resetTOTP = (payload: { username: string; password: string }) =>
   request<{ success: boolean; message: string }>("/auth/reset-totp", {
     method: "POST",

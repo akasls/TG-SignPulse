@@ -12,6 +12,9 @@ import {
   Square,
   Maximize2,
   RefreshCw,
+  RotateCcw,
+  Download,
+  Upload,
   Users,
   Settings,
 } from 'lucide-vue-next'
@@ -22,6 +25,9 @@ import {
   duplicateWorkflow,
   startWorkflowRun,
   stopWorkflowRun,
+  retryFailedWorkflowAccounts,
+  exportSingleWorkflow,
+  importWorkflowsBatch,
   getWorkflowRunStatus,
   getWorkflowHistory,
   getTaskHistoryLogs,
@@ -33,7 +39,7 @@ import {
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
-import { cleanTargetDisplay, collectWorkflowTargets } from '../composables/useWorkflowMeta'
+import { cleanTargetDisplay, collectWorkflowTargets, formatRelativeCountdown } from '../composables/useWorkflowMeta'
 import AsyncChunkFallback from '../components/AsyncChunkFallback.vue'
 
 const WorkflowCanvasEditor = defineAsyncComponent({
@@ -128,7 +134,16 @@ const liveLogs = ref<string[]>([])
 const recentHistoryLogs = ref<TaskHistoryLog[]>([])
 const loadingRecentLogs = ref(false)
 const isDebugging = ref(false)
+const importFileInputRef = ref<HTMLInputElement | null>(null)
 let pollTimer: ReturnType<typeof setInterval> | null = null
+let liveWs: WebSocket | null = null
+
+const hasFailedAccountsToRetry = computed(() => {
+  if (isDebugging.value || !selectedWorkflow.value) return false
+  const liveFail = Number(liveStatus.value?.failed_count || 0)
+  const lastFail = Number(selectedWorkflow.value.last_run?.failed_count || 0)
+  return liveFail > 0 || lastFail > 0
+})
 
 // Full History Logs Modal
 const showLogsModal = ref(false)
@@ -224,6 +239,15 @@ const stopPolling = () => {
     clearInterval(pollTimer)
     pollTimer = null
   }
+  if (liveWs) {
+    try {
+      liveWs.onclose = null
+      liveWs.onerror = null
+      liveWs.onmessage = null
+      liveWs.close()
+    } catch {}
+    liveWs = null
+  }
 }
 
 const loadWorkflowDrawerLogs = async (wfId: string) => {
@@ -256,8 +280,8 @@ const loadWorkflowDrawerLogs = async (wfId: string) => {
   } catch {}
 }
 
-const startLivePolling = (wfId: string) => {
-  stopPolling()
+const startHttpFallbackPolling = (wfId: string) => {
+  if (pollTimer) return
   pollTimer = setInterval(async () => {
     const token = localStorage.getItem('tg-signer-token') || ''
     if (!token || selectedId.value !== wfId) {
@@ -274,12 +298,89 @@ const startLivePolling = (wfId: string) => {
         stopPolling()
         isDebugging.value = false
         await loadAll(false)
+        window.dispatchEvent(new CustomEvent('tg-accounts-updated'))
       }
     } catch {
       stopPolling()
       isDebugging.value = false
     }
   }, 1200)
+}
+
+const startLivePolling = (wfId: string) => {
+  stopPolling()
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+
+  // Prefer real-time WebSocket stream with first-frame auth (zero JWT in URL); auto-fallback to HTTP polling
+  if (typeof WebSocket !== 'undefined') {
+    try {
+      const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+      const wsUrl = `${wsProto}//${window.location.host}/api/workflows/ws/${encodeURIComponent(wfId)}`
+      const ws = new WebSocket(wsUrl)
+      liveWs = ws
+      let receivedStreamData = false
+
+      ws.onopen = () => {
+        try {
+          ws.send(JSON.stringify({ type: 'auth', token }))
+        } catch {
+          startHttpFallbackPolling(wfId)
+        }
+      }
+
+      ws.onmessage = async (event) => {
+        if (selectedId.value !== wfId) {
+          stopPolling()
+          return
+        }
+        try {
+          const msg = JSON.parse(String(event.data || '{}'))
+          receivedStreamData = true
+          if (msg.type === 'update') {
+            if (Array.isArray(msg.logs) && msg.logs.length > 0) {
+              liveLogs.value = [...liveLogs.value, ...msg.logs].slice(-80)
+            }
+            liveStatus.value = {
+              ...(liveStatus.value || ({} as WorkflowRunStatus)),
+              state: msg.state,
+              success: msg.success,
+              total_accounts: msg.total_accounts,
+              success_count: msg.success_count,
+              failed_count: msg.failed_count,
+              account_results: msg.account_results,
+            } as WorkflowRunStatus
+            if (!msg.is_running) {
+              isDebugging.value = false
+            }
+          } else if (msg.type === 'done') {
+            stopPolling()
+            isDebugging.value = false
+            await loadAll(false)
+            window.dispatchEvent(new CustomEvent('tg-accounts-updated'))
+          }
+        } catch {}
+      }
+
+      ws.onerror = () => {
+        if (liveWs === ws) liveWs = null
+        if (isDebugging.value && selectedId.value === wfId) {
+          startHttpFallbackPolling(wfId)
+        }
+      }
+
+      ws.onclose = () => {
+        if (liveWs === ws) liveWs = null
+        if (isDebugging.value && selectedId.value === wfId && !receivedStreamData) {
+          startHttpFallbackPolling(wfId)
+        }
+      }
+      return
+    } catch {
+      // Fallback below
+    }
+  }
+  startHttpFallbackPolling(wfId)
 }
 
 const selectWorkflow = async (wf: WorkflowItem, skipDirtyGuard = false) => {
@@ -361,6 +462,90 @@ const handleStopDebug = async () => {
     toast.info(locale.value === 'zh' ? '已发送停止指令' : 'Stop requested')
   } catch (e: any) {
     toast.error(e?.message || 'Stop failed')
+  }
+}
+
+const handleRetryFailedAccounts = async () => {
+  const wf = selectedWorkflow.value
+  if (!wf || isDebugging.value) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  logDrawerOpen.value = true
+  isDebugging.value = true
+  liveLogs.value = [`[${new Date().toTimeString().slice(0, 8)}] 仅重试失败账号：${wf.name}...`]
+  try {
+    await retryFailedWorkflowAccounts(token, wf.id)
+    startLivePolling(wf.id)
+  } catch (e: any) {
+    isDebugging.value = false
+    liveLogs.value.push(`[ERROR] ${e?.message || '重试失败'}`)
+    toast.error(e?.message || (locale.value === 'zh' ? '重试失败账号出错' : 'Retry failed'))
+  }
+}
+
+const handleExportWorkflow = async (wf: WorkflowItem) => {
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  try {
+    const data = await exportSingleWorkflow(token, wf.id)
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    const safeName = (wf.name || wf.id).replace(/[\\/:*?"<>|]/g, '_').slice(0, 40)
+    a.download = `workflow-${safeName}.json`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+    toast.success(locale.value === 'zh' ? `已导出「${wf.name}」（已自动脱敏密钥）` : `Exported "${wf.name}"`)
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '导出失败' : 'Export failed'))
+  }
+}
+
+const triggerImportWorkflowFile = () => {
+  importFileInputRef.value?.click()
+}
+
+const handleImportWorkflowFile = async (e: Event) => {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (file.size > 512 * 1024) {
+    toast.error(locale.value === 'zh' ? '工作流文件不能超过 512KB' : 'File exceeds 512KB')
+    return
+  }
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (!token) return
+  try {
+    const text = await file.text()
+    const parsed = JSON.parse(text)
+    const list = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.workflows)
+        ? parsed.workflows
+        : parsed && typeof parsed === 'object'
+          ? [parsed]
+          : []
+    if (!list.length) {
+      toast.error(locale.value === 'zh' ? '文件中未找到有效的工作流配置' : 'No valid workflow found')
+      return
+    }
+    const res = await importWorkflowsBatch(token, { workflows: list, conflict_mode: 'rename' })
+    toast.success(
+      locale.value === 'zh'
+        ? `已导入 ${res.imported} 个工作流`
+        : `Imported ${res.imported} workflow(s)`
+    )
+    await loadAll(false)
+    if (res.created_ids?.length) {
+      const created = workflows.value.find((w) => w.id === res.created_ids[0])
+      if (created) selectWorkflow(created, true)
+    }
+  } catch (err: any) {
+    toast.error(err?.message || (locale.value === 'zh' ? '导入失败，请检查 JSON 格式' : 'Import failed'))
   }
 }
 
@@ -622,6 +807,22 @@ onUnmounted(() => {
                 </div>
                 <button
                   type="button"
+                  @click="triggerImportWorkflowFile"
+                  class="h-8 w-8 rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-blue-500/50 inline-flex items-center justify-center shrink-0 transition-colors"
+                  :title="locale === 'zh' ? '导入工作流 JSON' : 'Import workflow JSON'"
+                  :aria-label="locale === 'zh' ? '导入工作流 JSON' : 'Import workflow JSON'"
+                >
+                  <Upload class="w-3.5 h-3.5" />
+                </button>
+                <input
+                  ref="importFileInputRef"
+                  type="file"
+                  accept=".json,application/json"
+                  class="hidden"
+                  @change="handleImportWorkflowFile"
+                />
+                <button
+                  type="button"
                   @click="startNewCanvasTask(false)"
                   class="h-8 px-2.5 rounded-md text-xs font-medium tg-accent-btn inline-flex items-center gap-1 shrink-0"
                 >
@@ -651,7 +852,9 @@ onUnmounted(() => {
                       <span class="w-2 h-2 rounded-full shrink-0" :class="getRowDotClass(wf)"></span>
                       <span class="text-xs font-semibold text-[var(--tg-text)] truncate">{{ wf.name }}</span>
                     </div>
-                    <span class="text-[10px] font-mono text-[var(--tg-muted)] shrink-0">{{ formatListTime(wf) }}</span>
+                    <span class="text-[10px] font-mono text-[var(--tg-muted)] shrink-0">
+                      {{ formatListTime(wf) }}<template v-if="wf.enabled !== false && wf.next_run_at"> · {{ formatRelativeCountdown(wf.next_run_at, locale) }}</template>
+                    </span>
                   </div>
                   <div class="mt-1 pl-4 flex items-center justify-between gap-2 text-[11px] text-[var(--tg-muted)]">
                     <span class="font-mono truncate">{{ getPrimaryTargetLabel(wf) }}</span>
@@ -664,6 +867,14 @@ onUnmounted(() => {
                         :title="wf.enabled !== false ? (locale === 'zh' ? '暂停' : 'Pause') : (locale === 'zh' ? '启用' : 'Enable')"
                       >
                         <Power class="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        @click="handleExportWorkflow(wf)"
+                        class="p-1 rounded-md hover:bg-white/10 hover:text-blue-400"
+                        :title="locale === 'zh' ? '导出脱敏 JSON' : 'Export JSON'"
+                      >
+                        <Download class="w-3 h-3" />
                       </button>
                       <button
                         type="button"
@@ -740,6 +951,16 @@ onUnmounted(() => {
                 >
                   <Square class="w-2.5 h-2.5 fill-current" />
                   <span>{{ locale === 'zh' ? '停止' : 'Stop' }}</span>
+                </button>
+                <button
+                  v-else-if="hasFailedAccountsToRetry"
+                  type="button"
+                  @click="handleRetryFailedAccounts"
+                  class="px-2 py-0.5 rounded-md text-[11px] text-amber-400 hover:bg-amber-500/15 inline-flex items-center gap-1 transition-colors"
+                  :title="locale === 'zh' ? '仅重试上次执行失败的账号' : 'Retry failed accounts only'"
+                >
+                  <RotateCcw class="w-2.5 h-2.5" />
+                  <span>{{ locale === 'zh' ? '重试失败' : 'Retry Failed' }}</span>
                 </button>
                 <button
                   type="button"

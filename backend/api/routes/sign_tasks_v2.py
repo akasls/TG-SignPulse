@@ -27,7 +27,7 @@ except ImportError:  # pragma: no cover - pydantic v1 compatibility
     field_validator = None
 from sqlalchemy.orm import Session
 
-from backend.core.auth import get_current_user, verify_token
+from backend.core.auth import authenticate_websocket, get_current_user
 from backend.core.database import get_db
 from backend.services.sign_tasks import get_sign_task_service
 from backend.utils.names import validate_storage_name
@@ -656,19 +656,12 @@ async def sign_task_logs_ws(
     websocket: WebSocket,
     task_name: str,
     account_name: str | None = Query(None),
-    token: str = Query(...),
+    ticket: str | None = Query(None),
     db: Session = Depends(get_db),
 ):
-    try:
-        user = verify_token(token, db)
-        if not user:
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-            return
-    except Exception:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+    user = await authenticate_websocket(websocket, db, ticket=ticket)
+    if not user:
         return
-
-    await websocket.accept()
 
     # Resolve empty/wildcard account_name to None for broader matching
     effective_account = account_name if (account_name and account_name != "*") else None

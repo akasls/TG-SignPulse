@@ -275,7 +275,13 @@ async def _job_account_health_check() -> None:
 
 
 async def _job_maintenance() -> None:
-    """每日维护任务：清理旧日志等"""
+    """每日维护任务：清理旧任务日志、过期登录审计日志、工作流历史，并整理 SQLite WAL/索引统计"""
+    from sqlalchemy import text
+
+    from backend.core.database import get_engine
+    from backend.models.login_log import LoginLog
+    from backend.utils.time import utc_now
+
     db: Session = get_session_local()()
     try:
         from backend.services.config import get_config_service
@@ -290,6 +296,26 @@ async def _job_maintenance() -> None:
         # 清理数据库任务日志（遵循系统设置的保留天数）
         count = cleanup_old_logs(db, days=retention_days)
         logger.info("Maintenance: 已清理 %d 条数据库任务日志 (保留 %d 天)", count, retention_days)
+
+        # 清理过期登录审计日志（至少保留 30 天，上限 90 天，防止 LoginLog 表无限增长）
+        login_retention_days = min(max(retention_days, 30), 90)
+        try:
+            cutoff = utc_now() - timedelta(days=login_retention_days)
+            removed_logins = (
+                db.query(LoginLog)
+                .filter(LoginLog.created_at < cutoff)
+                .delete(synchronize_session=False)
+            )
+            db.commit()
+            if removed_logins:
+                logger.info(
+                    "Maintenance: 已清理 %d 条过期登录审计日志 (保留 %d 天)",
+                    removed_logins,
+                    login_retention_days,
+                )
+        except Exception as exc:
+            db.rollback()
+            logger.warning("Maintenance: 清理过期登录审计日志失败: %s", exc)
 
         # 清理签到任务日志
         sign_service = get_sign_task_service()
@@ -307,6 +333,14 @@ async def _job_maintenance() -> None:
 
         # 清理内存中的过期状态
         sign_service._prune_stale_entries()
+
+        # SQLite WAL 截断与查询规划器统计优化
+        try:
+            with get_engine().connect() as conn:
+                conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE)"))
+                conn.execute(text("PRAGMA optimize"))
+        except Exception as exc:
+            logger.warning("Maintenance: SQLite 维护优化失败: %s", exc)
     finally:
         db.close()
         trim_memory()

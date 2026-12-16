@@ -19,7 +19,7 @@ from fastapi import (
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from backend.core.auth import get_current_user, verify_token
+from backend.core.auth import authenticate_websocket, get_current_user
 from backend.core.database import get_db
 from backend.core.rate_limit import compose_rate_limit_key, get_rate_limiter
 from backend.services.workflows import (
@@ -880,19 +880,12 @@ def get_workflow_history(
 async def workflow_logs_ws(
     websocket: WebSocket,
     workflow_id: str,
-    token: str = Query(...),
+    ticket: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
 ):
-    try:
-        user = verify_token(token, db)
-        if not user:
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-            return
-    except Exception:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+    user = await authenticate_websocket(websocket, db, ticket=ticket)
+    if not user:
         return
-
-    await websocket.accept()
     last_log_idx = 0
     last_snapshot_sig = None
     seen_activity = False

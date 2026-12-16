@@ -11,7 +11,15 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from backend.core import auth as auth_core
-from backend.core.auth import authenticate_user, create_access_token, verify_totp
+from backend.core.auth import (
+    authenticate_user,
+    create_access_token,
+    issue_ws_ticket,
+    oauth2_scheme,
+    revoke_all_user_tokens,
+    revoke_token,
+    verify_totp,
+)
 from backend.core.database import get_db
 from backend.core.rate_limit import (
     compose_rate_limit_key,
@@ -165,9 +173,44 @@ def login(
     return TokenResponse(access_token=access_token)
 
 
+class LogoutRequest(BaseModel):
+    all_sessions: bool = False
+
+
+class LogoutResponse(BaseModel):
+    success: bool
+    message: str
+
+
+class WsTicketResponse(BaseModel):
+    ticket: str
+    expires_in: int = 30
+
+
 @router.get("/me", response_model=UserOut)
 def me(current_user: User = Depends(auth_core.get_current_user)):
     return current_user
+
+
+@router.post("/logout", response_model=LogoutResponse)
+def logout(
+    payload: Optional[LogoutRequest] = None,
+    token: str = Depends(oauth2_scheme),
+    current_user: User = Depends(auth_core.get_current_user),
+):
+    """主动登出并在服务端即时吊销当前 JWT（或该用户的全部历史会话）。"""
+    all_sessions = bool(payload and payload.all_sessions)
+    if all_sessions:
+        revoke_all_user_tokens(current_user.username)
+        return LogoutResponse(success=True, message="已注销全部登录会话")
+    revoke_token(token)
+    return LogoutResponse(success=True, message="已安全退出登录")
+
+
+@router.post("/ws-ticket", response_model=WsTicketResponse)
+def create_ws_ticket(current_user: User = Depends(auth_core.get_current_user)):
+    """签发 30 秒一次性 WebSocket 连接票据，避免 JWT 出现在 URL 与反代日志中。"""
+    return WsTicketResponse(ticket=issue_ws_ticket(current_user.username), expires_in=30)
 
 
 @router.post("/reset-totp", response_model=ResetTOTPResponse)

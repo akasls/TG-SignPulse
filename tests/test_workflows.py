@@ -435,7 +435,8 @@ def test_workflow_api_crud_security_and_run(authed_workflow_client):
     run_res = client.post(f"/api/workflows/{wf_id}/run/start", json={}, headers=headers)
     assert run_res.status_code == 200
 
-    with client.websocket_connect(f"/api/workflows/ws/{wf_id}?token={token}") as ws:
+    with client.websocket_connect(f"/api/workflows/ws/{wf_id}") as ws:
+        ws.send_json({"type": "auth", "token": token})
         received_done = False
         for _ in range(30):
             data = ws.receive_json()

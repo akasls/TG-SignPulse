@@ -72,15 +72,30 @@ const overlayMeta = computed(() => {
   return null
 })
 
-const refreshRuntimeCounts = async () => {
+let lastRuntimeRefreshAt = 0
+
+const refreshRuntimeCounts = async (force = false) => {
+  const now = Date.now()
+  if (!force && now - lastRuntimeRefreshAt < 15_000) return
   const token = localStorage.getItem('tg-signer-token') || ''
   if (!token) return
+  lastRuntimeRefreshAt = now
   try {
     const rt = await getRuntimeStatus(token).catch(() => null)
     if (rt) {
       expiredAccountsCount.value = Number(rt.expired_accounts_count || 0)
     }
   } catch {}
+}
+
+const handleAccountsUpdatedEvent = () => {
+  refreshRuntimeCounts(true)
+}
+
+const handleVisibilityChange = () => {
+  if (document.visibilityState === 'visible') {
+    refreshRuntimeCounts(false)
+  }
 }
 
 const openOverlay = (panel: Exclude<OverlayPanel, null>) => {
@@ -125,11 +140,15 @@ const handleGlobalShortcutKey = (e: KeyboardEvent) => {
 onMounted(() => {
   document.documentElement.classList.add('dark')
   window.addEventListener('keydown', handleGlobalShortcutKey)
-  refreshRuntimeCounts()
+  window.addEventListener('tg-accounts-updated', handleAccountsUpdatedEvent)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+  refreshRuntimeCounts(true)
 })
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleGlobalShortcutKey)
+  window.removeEventListener('tg-accounts-updated', handleAccountsUpdatedEvent)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
 </script>
 

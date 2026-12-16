@@ -14,7 +14,7 @@ from fastapi import (
 )
 from sqlalchemy.orm import Session
 
-from backend.core.auth import get_current_user, verify_token
+from backend.core.auth import authenticate_websocket, get_current_user
 from backend.core.config import get_settings
 from backend.core.database import get_db
 from backend.models.account import Account
@@ -135,23 +135,15 @@ def list_logs(
 async def task_logs_ws(
     websocket: WebSocket,
     task_id: int,
-    token: str = Query(...),
+    ticket: str | None = Query(None),
     db: Session = Depends(get_db),
 ):
     """
-    WebSocket 实时推送数据库任务日志
+    WebSocket 实时推送数据库任务日志（支持单次票据或首帧鉴权，避免 URL 泄露 JWT）
     """
-    # 验证 Token
-    try:
-        user = verify_token(token, db)
-        if not user:
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-            return
-    except Exception:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+    user = await authenticate_websocket(websocket, db, ticket=ticket)
+    if not user:
         return
-
-    await websocket.accept()
 
     last_idx = 0
     try:

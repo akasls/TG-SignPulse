@@ -54,6 +54,10 @@ from backend.utils.tg_session import (
     load_session_string_file,
     set_account_status,
 )
+from backend.services.workflow_modules.diagnostics import (
+    diagnose_workflow_failures_data,
+    validate_workflow_health_data,
+)
 from backend.services.workflow_modules.dry_run import run_workflow_dry_run
 from backend.services.workflow_modules.history_index import (
     delete_indexed_workflow_history,
@@ -1860,154 +1864,8 @@ class WorkflowService:
         wf = self.get_workflow(workflow_id)
         if not wf:
             return None
-
         history = self.get_history(workflow_id, limit=15)
-        failed_samples: List[Dict[str, str]] = []
-        for run in history:
-            for ar in run.get("account_results") or []:
-                if not isinstance(ar, dict):
-                    continue
-                if ar.get("status") == "failed" or ar.get("error"):
-                    failed_samples.append(
-                        {
-                            "account": str(ar.get("account_name") or ""),
-                            "error": str(ar.get("error") or ""),
-                            "reply": str(ar.get("last_reply") or ""),
-                        }
-                    )
-            if run.get("success") is False and not (run.get("account_results") or []):
-                logs_tail = " ".join(str(x) for x in (run.get("logs") or [])[-6:])
-                failed_samples.append({"account": "", "error": logs_tail, "reply": ""})
-
-        buckets: Dict[str, Dict[str, Any]] = {}
-
-        def _hit(code: str, account: str, snippet: str) -> None:
-            b = buckets.setdefault(code, {"count": 0, "accounts": [], "sample": ""})
-            b["count"] += 1
-            if account and account not in b["accounts"]:
-                b["accounts"].append(account)
-            if snippet and not b["sample"]:
-                b["sample"] = snippet[:160]
-
-        for sample in failed_samples:
-            combined = f"{sample['error']} {sample['reply']}".lower()
-            acc = sample["account"]
-            if any(k in combined for k in ("floodwait", "flood_wait", "too many requests", "速率限制", "频繁")):
-                _hit("flood_wait", acc, sample["error"])
-            if any(k in combined for k in ("auth_key", "session_revoked", "unauthorized", "未授权", "登录已失效", "user_deactivated")):
-                _hit("auth_expired", acc, sample["error"])
-            if any(k in combined for k in ("未找到按钮", "button", "找不到按钮", "未匹配按钮")):
-                _hit("button_not_found", acc, sample["error"])
-            if any(k in combined for k in ("加入群", "加入频道", "关注频道", "未加入", "人机验证", "captcha", "验证失败", "verify")):
-                _hit("group_verify_required", acc, sample["error"] or sample["reply"])
-            if any(k in combined for k in ("timeout", "超时", "connection", "proxy", "无法连接", "network", "dns")):
-                _hit("network_proxy", acc, sample["error"])
-            if any(k in combined for k in ("验证结果", "未命中成功", "命中失败关键词", "check_result")):
-                _hit("check_result_mismatch", acc, sample["error"] or sample["reply"])
-
-        findings: List[Dict[str, Any]] = []
-        rule_meta = {
-            "flood_wait": {
-                "severity": "high",
-                "title": "触发 Telegram 速率限制 (FloodWait)",
-                "explanation": "多账号或多步骤请求过于密集。建议拉大账号与目标间隔、为步骤补充随机等待并启用随机时段触发。",
-                "patch_id": "increase_intervals",
-                "patch_label": "一键拉大间隔并随机防风控",
-                "action_hint": None,
-            },
-            "auth_expired": {
-                "severity": "high",
-                "title": "部分账号 Session 已失效或被登出",
-                "explanation": "这些账号在 Telegram 端已失效，请前往「账号管理」重新扫码或导入新 Session String。",
-                "patch_id": None,
-                "patch_label": None,
-                "action_hint": "open_accounts",
-            },
-            "button_not_found": {
-                "severity": "medium",
-                "title": "未找到目标按钮（按钮文字变更或未先发 /start）",
-                "explanation": "机器人回复可能慢于等待超时，或需要重新发送 /start 唤出菜单；也可打开实时对话抽屉点击真实按钮同步。",
-                "patch_id": "enable_auto_start_and_timeout",
-                "patch_label": "一键开启自动 /start 并延长等待至 25s",
-                "action_hint": None,
-            },
-            "group_verify_required": {
-                "severity": "medium",
-                "title": "机器人要求先加入频道/群组或完成入群验证",
-                "explanation": "可在流程最前面自动插入「自动加群并过验证」节点，满足前置条件后再执行签到。",
-                "patch_id": "insert_auto_join_verify",
-                "patch_label": "一键前置「自动加群+过验证」节点",
-                "action_hint": None,
-            },
-            "network_proxy": {
-                "severity": "medium",
-                "title": "网络或代理连接超时",
-                "explanation": "可能是代理波动或 Telegram DC 瞬时抖动。建议开启失败 15 分钟自动重跑并在设置页测试代理连通性。",
-                "patch_id": "enable_auto_retry",
-                "patch_label": "一键开启失败 15 分钟自动重跑",
-                "action_hint": "open_settings",
-            },
-            "check_result_mismatch": {
-                "severity": "low",
-                "title": "验证结果关键词或正则未命中",
-                "explanation": "机器人回复文案可能已微调，建议用「模拟演练」粘贴最新回复测试关键词与提取正则。",
-                "patch_id": None,
-                "patch_label": None,
-                "action_hint": "open_dry_run",
-            },
-        }
-
-        for code in (
-            "auth_expired",
-            "flood_wait",
-            "group_verify_required",
-            "button_not_found",
-            "network_proxy",
-            "check_result_mismatch",
-        ):
-            if code in buckets:
-                meta = rule_meta[code]
-                b = buckets[code]
-                findings.append(
-                    {
-                        "code": code,
-                        "severity": meta["severity"],
-                        "title": meta["title"],
-                        "explanation": meta["explanation"],
-                        "occurrences": b["count"],
-                        "affected_accounts": b["accounts"][:8],
-                        "sample_error": b["sample"],
-                        "patch_id": meta["patch_id"],
-                        "patch_label": meta["patch_label"],
-                        "action_hint": meta["action_hint"],
-                    }
-                )
-
-        # Static resilience advice if no failure findings yet
-        if not findings:
-            if wf.get("trigger_mode") in ("daily", "range") and int(wf.get("retry_failed_after_minutes") or 0) == 0:
-                findings.append(
-                    {
-                        "code": "resilience_retry_tip",
-                        "severity": "info",
-                        "title": "建议为定时任务开启失败自动补跑",
-                        "explanation": "近期无失败记录，开启失败后 15 分钟自动仅重跑失败账号可进一步提升夜间无人值守成功率。",
-                        "occurrences": 0,
-                        "affected_accounts": [],
-                        "sample_error": "",
-                        "patch_id": "enable_auto_retry",
-                        "patch_label": "一键开启 15 分钟失败补跑",
-                        "action_hint": None,
-                    }
-                )
-
-        return {
-            "workflow_id": workflow_id,
-            "analyzed_runs": len(history),
-            "failed_samples": len(failed_samples),
-            "healthy": len(failed_samples) == 0,
-            "findings": findings,
-        }
+        return diagnose_workflow_failures_data(wf, history)
 
     def apply_workflow_auto_fix(self, workflow_id: str, patch_id: str) -> Optional[Dict[str, Any]]:
         """Apply a deterministic, safe 1-click auto-fix patch to a workflow."""
@@ -6140,188 +5998,19 @@ class WorkflowService:
         wf = self.get_workflow(workflow_id)
         if not wf:
             return None
+        from backend.services.config import get_config_service
 
-        checks: List[Dict[str, str]] = []
-        mode = str(wf.get("trigger_mode") or "manual")
-        steps = [s for s in (wf.get("steps") or []) if s.get("enabled", True)]
-
-        # 1. Accounts check
         all_accounts = self._discover_all_accounts()
-        bound = wf.get("account_names") or ["*"]
-        if not all_accounts:
-            checks.append({
-                "level": "error",
-                "title": "未检测到已登录账号",
-                "detail": "请先在「账号管理」登录至少一个 Telegram 账号。",
-            })
-        elif "*" not in bound:
-            resolved_accounts = self._resolve_execution_accounts(wf)
-            missing = [a for a in bound if not a.lower().startswith("@tag:") and a not in all_accounts]
-            empty_tags = [
-                a for a in bound if a.lower().startswith("@tag:") and not get_accounts_by_tag(a[5:])
-            ]
-            if missing:
-                checks.append({
-                    "level": "warning",
-                    "title": f"存在 {len(missing)} 个缺失账号",
-                    "detail": f"账号 {', '.join(missing)} 未找到本地 Session，运行时会跳过或失败。",
-                })
-            elif empty_tags:
-                checks.append({
-                    "level": "warning",
-                    "title": f"分组下暂无匹配账号 ({', '.join(empty_tags)})",
-                    "detail": "请前往「账号管理」为至少一个账号打上对应分组标签。",
-                })
-            else:
-                checks.append({
-                    "level": "ok",
-                    "title": f"关联账号就绪 ({len(resolved_accounts)} 个)",
-                    "detail": ", ".join(resolved_accounts[:4]) + ("..." if len(resolved_accounts) > 4 else ""),
-                })
-        else:
-            checks.append({
-                "level": "ok",
-                "title": f"关联全部账号 ({len(all_accounts)} 个)",
-                "detail": "将按顺序依次执行。",
-            })
-
-        # 2. Targets / Monitor rules check
+        resolved_accounts = self._resolve_execution_accounts(wf)
         targets = normalize_target_bots(wf.get("target_bots"), wf.get("target_bot"), validate=False)
-        if mode == "monitor":
-            mon = wf.get("monitor_config") or {}
-            kws = str(mon.get("keywords") or "").strip()
-            if not kws:
-                checks.append({
-                    "level": "error",
-                    "title": "未填写监控关键词",
-                    "detail": "请在触发器中至少填写一个监控关键词或正则。",
-                })
-            else:
-                if mon.get("match_mode") == "regex":
-                    try:
-                        validate_safe_regex(kws)
-                        checks.append({"level": "ok", "title": "监控正则语法正常", "detail": kws[:50]})
-                    except ValueError as exc:
-                        checks.append({"level": "error", "title": "监控正则表达式有误或存在风险", "detail": str(exc)})
-                else:
-                    checks.append({"level": "ok", "title": "监控关键词已配置", "detail": kws[:50]})
-        else:
-            has_step_target = any(
-                str(s.get("target") or s.get("bot_url") or s.get("targets") or "").strip()
-                for s in steps
-            )
-            if not targets and not has_step_target:
-                checks.append({
-                    "level": "error",
-                    "title": "缺少目标机器人或群组",
-                    "detail": "请在开始触发节点添加至少一个目标机器人、群组或频道。",
-                })
-            else:
-                checks.append({
-                    "level": "ok",
-                    "title": f"目标会话已配置 ({len(targets) or 1} 个)",
-                    "detail": ", ".join(targets[:3]) + ("..." if len(targets) > 3 else ""),
-                })
-
-        # 3. Step-level regex & external dependencies check
-        if not steps:
-            checks.append({
-                "level": "warning",
-                "title": "未配置启用中的执行节点",
-                "detail": "当前流程没有可执行的步骤，运行将直接结束。",
-            })
-        needs_ai = False
-        needs_push = False
-        enabled_step_ids = {str(s.get("id") or "") for s in steps}
-        for idx, s in enumerate(steps, start=1):
-            st = s.get("type")
-            if st == "ai_reply":
-                needs_ai = True
-            elif st == "verify_group" and s.get("use_ai", True):
-                needs_ai = True
-            elif st == "push_notify":
-                needs_push = True
-            elif st == "check_result" and str(s.get("extract_regex") or "").strip():
-                try:
-                    validate_safe_regex(str(s["extract_regex"]))
-                except ValueError as exc:
-                    checks.append({
-                        "level": "error",
-                        "title": f"第 {idx} 步提取正则无效或存在风险",
-                        "detail": str(exc),
-                    })
-            elif st == "condition":
-                if s.get("operator") == "regex":
-                    try:
-                        validate_safe_regex(str(s.get("keywords") or ""))
-                    except ValueError as exc:
-                        checks.append({
-                            "level": "error",
-                            "title": f"第 {idx} 步条件正则无效或存在风险",
-                            "detail": str(exc),
-                        })
-                cur_sid = str(s.get("id") or "")
-                for branch_label, ref_key in (("True", "true_step_id"), ("False", "false_step_id")):
-                    ref_id = str(s.get(ref_key) or "").strip()
-                    if not ref_id:
-                        continue
-                    if ref_id == cur_sid:
-                        checks.append({
-                            "level": "error",
-                            "title": f"第 {idx} 步 {branch_label} 分支指向自身",
-                            "detail": "条件分支不能跳转到当前节点本身，请重新选择目标节点。",
-                        })
-                    elif ref_id not in enabled_step_ids:
-                        checks.append({
-                            "level": "warning",
-                            "title": f"第 {idx} 步 {branch_label} 分支目标不存在或已禁用",
-                            "detail": f"目标节点 ID ({ref_id}) 未在启用步骤列表中，运行时将自动跳过。",
-                        })
-            elif st == "http_request":
-                raw_url = str(s.get("url") or "").strip()
-                if not raw_url:
-                    checks.append({
-                        "level": "error",
-                        "title": f"第 {idx} 步外部接口未填写 URL",
-                        "detail": "请填写 http:// 或 https:// 接口地址。",
-                    })
-                elif "{" not in raw_url and not is_safe_outbound_url(raw_url):
-                    checks.append({
-                        "level": "error",
-                        "title": f"第 {idx} 步外部接口 URL 不安全",
-                        "detail": "禁止访问非 HTTP(S) 协议或云元数据地址。",
-                    })
-
-        if needs_ai and self._get_ai_tools() is None:
-            checks.append({
-                "level": "warning",
-                "title": "未配置 AI API Key",
-                "detail": "流程含 AI 处理或 AI 识图验证节点，建议前往「系统设置」配置模型 API Key。",
-            })
-        if needs_push:
-            try:
-                from backend.services.config import get_config_service
-
-                gs = get_config_service().get_global_settings()
-                has_channel = bool(
-                    gs.get("notify_bark_url")
-                    or gs.get("notify_webhook_url")
-                    or (gs.get("bot_token") and gs.get("bot_chat_id"))
-                )
-                if not has_channel:
-                    checks.append({
-                        "level": "warning",
-                        "title": "未配置通知推送渠道",
-                        "detail": "流程含「推送通知」节点，但尚未在系统设置中配置 Telegram Bot / Bark / Webhook。",
-                    })
-            except Exception:
-                pass
-
-        has_error = any(c["level"] == "error" for c in checks)
-        return {
-            "ok": not has_error,
-            "checks": checks,
-        }
+        return validate_workflow_health_data(
+            wf,
+            all_accounts=all_accounts,
+            resolved_accounts=resolved_accounts,
+            targets=targets,
+            has_ai_tools=self._get_ai_tools() is not None,
+            global_settings_getter=lambda: get_config_service().get_global_settings(),
+        )
 
     async def retry_failed_accounts(self, workflow_id: str) -> Dict[str, Any]:
         """Start a new run targeting ONLY accounts that failed in the latest run."""

@@ -44,6 +44,20 @@ export default defineConfig({
       }
     })
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/vue') || id.includes('node_modules/pinia') || id.includes('node_modules/@vue')) {
+            return 'vue-vendor'
+          }
+          if (id.includes('node_modules/lucide-vue-next')) {
+            return 'lucide-icons'
+          }
+        },
+      },
+    },
+  },
   server: {
     proxy: {
       '/api': {

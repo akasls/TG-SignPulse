@@ -233,3 +233,105 @@ def test_webhook_rejects_invalid_secret_before_body_content_type_parsing(auth_cl
         content=b"plain-text-or-json-without-content-type",
     )
     assert res.status_code == 403
+
+
+def test_server_side_logout_single_and_all_sessions_revocation(auth_client):
+    import time as _time
+
+    client, headers1, _, user, _ = auth_client
+    token2 = create_access_token(data={"sub": user.username}, password_hash=user.password_hash)
+    headers2 = {"Authorization": f"Bearer {token2}"}
+
+    # Both tokens initially valid
+    assert client.get("/api/auth/me", headers=headers1).status_code == 200
+    assert client.get("/api/auth/me", headers=headers2).status_code == 200
+
+    # Logout single session revokes headers1 immediately while keeping headers2 valid
+    out1 = client.post("/api/auth/logout", json={"all_sessions": False}, headers=headers1)
+    assert out1.status_code == 200
+    assert client.get("/api/auth/me", headers=headers1).status_code == 401
+    assert client.get("/api/auth/me", headers=headers2).status_code == 200
+
+    # Logout all_sessions revokes headers2 immediately
+    out_all = client.post("/api/auth/logout", json={"all_sessions": True}, headers=headers2)
+    assert out_all.status_code == 200
+    assert client.get("/api/auth/me", headers=headers2).status_code == 401
+
+    # A freshly issued token after revocation works cleanly
+    _time.sleep(0.02)
+    token3 = create_access_token(data={"sub": user.username}, password_hash=user.password_hash)
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {token3}"}).status_code == 200
+
+
+def test_websocket_first_frame_auth_and_single_use_ticket(auth_client):
+    from starlette.websockets import WebSocketDisconnect
+
+    client, headers, token, _, _ = auth_client
+
+    # 1. Bad first-frame auth closes with 1008
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        with client.websocket_connect("/api/workflows/ws/wf_nonexistent") as ws:
+            ws.send_json({"type": "auth", "token": "invalid.jwt.token"})
+            ws.receive_json()
+    assert exc_info.value.code == 1008
+
+    # 2. Valid first-frame auth succeeds and receives update frame
+    with client.websocket_connect("/api/workflows/ws/wf_nonexistent") as ws:
+        ws.send_json({"type": "auth", "token": token})
+        msg = ws.receive_json()
+        assert msg.get("type") in ("update", "done")
+
+    # 3. Single-use WS ticket succeeds once and cannot be replayed
+    t_res = client.post("/api/auth/ws-ticket", headers=headers)
+    assert t_res.status_code == 200
+    ticket = t_res.json()["ticket"]
+    with client.websocket_connect(f"/api/workflows/ws/wf_nonexistent?ticket={ticket}") as ws:
+        msg = ws.receive_json()
+        assert msg.get("type") in ("update", "done")
+
+    with pytest.raises(WebSocketDisconnect) as replay_exc:
+        with client.websocket_connect(f"/api/workflows/ws/wf_nonexistent?ticket={ticket}") as ws:
+            ws.receive_json()
+    assert replay_exc.value.code == 1008
+
+
+@pytest.mark.asyncio
+async def test_maintenance_job_prunes_expired_login_logs():
+    from datetime import timedelta
+
+    from backend.models.login_log import LoginLog
+    from backend.scheduler import _job_maintenance
+    from backend.utils.time import utc_now
+
+    db = next(get_db())
+    old_log = LoginLog(
+        username="old_audit_user",
+        ip_address="127.0.0.1",
+        detail="OLD_ENTRY",
+        success=True,
+        created_at=utc_now() - timedelta(days=120),
+    )
+    fresh_log = LoginLog(
+        username="fresh_audit_user",
+        ip_address="127.0.0.1",
+        detail="FRESH_ENTRY",
+        success=True,
+        created_at=utc_now(),
+    )
+    db.add(old_log)
+    db.add(fresh_log)
+    db.commit()
+    old_id, fresh_id = old_log.id, fresh_log.id
+    db.close()
+
+    await _job_maintenance()
+
+    db2 = next(get_db())
+    try:
+        assert db2.query(LoginLog).filter(LoginLog.id == old_id).first() is None
+        assert db2.query(LoginLog).filter(LoginLog.id == fresh_id).first() is not None
+        # Cleanup test row
+        db2.query(LoginLog).filter(LoginLog.id == fresh_id).delete()
+        db2.commit()
+    finally:
+        db2.close()

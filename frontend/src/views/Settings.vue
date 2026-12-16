@@ -23,6 +23,8 @@ import {
   runStorageCleanup,
   changePassword,
   changeUsername,
+  logoutSession,
+  clearReadCache,
   getTOTPStatus,
   setupTOTP,
   fetchTOTPQRCode,
@@ -155,14 +157,25 @@ const handleDisableTOTP = async () => {
   }
 }
 
-const handleLogout = async () => {
+const handleLogout = async (allSessions = false) => {
   const ok = await ask({
-    title: locale.value === 'zh' ? '退出登录？' : 'Log out?',
-    message: locale.value === 'zh' ? '退出后需要重新输入管理账号密码登录。' : 'You will need to log in again.',
-    confirmText: t('profile.logout'),
+    title: allSessions
+      ? (locale.value === 'zh' ? '注销全部登录会话？' : 'Sign out all sessions?')
+      : (locale.value === 'zh' ? '退出登录？' : 'Log out?'),
+    message: allSessions
+      ? (locale.value === 'zh' ? '将立即吊销所有设备已签发的登录凭据，本机与其它终端均需重新登录。' : 'Immediately revokes all active JWT sessions across every device.')
+      : (locale.value === 'zh' ? '将立即吊销当前会话凭据，退出后需要重新输入管理账号密码登录。' : 'Immediately revokes your current session token.'),
+    confirmText: allSessions
+      ? (locale.value === 'zh' ? '注销全部' : 'Sign out all')
+      : t('profile.logout'),
     danger: true,
   })
   if (!ok) return
+  const token = localStorage.getItem('tg-signer-token') || ''
+  if (token) {
+    await logoutSession(token, allSessions).catch(() => {})
+  }
+  clearReadCache()
   localStorage.removeItem('tg-signer-token')
   router.push('/login')
 }
@@ -654,14 +667,24 @@ const handleImport = async (e: Event) => {
           <ShieldCheck class="w-4 h-4 text-blue-600 dark:text-blue-400" />
           <h2 class="text-sm font-semibold text-[var(--tg-text)]">{{ t('profile.title') }}</h2>
         </div>
-        <button
-          type="button"
-          @click="handleLogout"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/20 hover:bg-rose-500/20 transition-colors"
-        >
-          <LogOut class="w-3.5 h-3.5" />
-          <span>{{ t('profile.logout') }}</span>
-        </button>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            @click="handleLogout(true)"
+            class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[var(--tg-border-strong)] transition-colors"
+            :title="locale === 'zh' ? '立即吊销所有设备的登录会话' : 'Revoke all sessions across devices'"
+          >
+            <span>{{ locale === 'zh' ? '注销全部设备' : 'Sign out all' }}</span>
+          </button>
+          <button
+            type="button"
+            @click="handleLogout(false)"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/20 hover:bg-rose-500/20 transition-colors"
+          >
+            <LogOut class="w-3.5 h-3.5" />
+            <span>{{ t('profile.logout') }}</span>
+          </button>
+        </div>
       </div>
 
       <div class="inline-flex items-center p-1 mb-4 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] gap-1">

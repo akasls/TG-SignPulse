@@ -27,13 +27,30 @@ const emit = defineEmits<{
   (e: 'move-order', index: number, delta: -1 | 1): void
   (e: 'delete-node', id: string): void
   (e: 'append-step', type: WorkflowStepType): void
+  (e: 'append-branch', sourceId: string, branch: 'true' | 'false', type: WorkflowStepType): void
 }>()
 
 const mobileInsertIndex = ref<number | null>(null)
+const mobileBranchPicker = ref<{ nodeId: string; branch: 'true' | 'false' } | null>(null)
 
 const handleInsertAt = (idx: number, type: WorkflowStepType) => {
   mobileInsertIndex.value = null
   emit('insert-at', idx, type)
+}
+
+const toggleBranchPicker = (nodeId: string, branch: 'true' | 'false') => {
+  if (mobileBranchPicker.value?.nodeId === nodeId && mobileBranchPicker.value.branch === branch) {
+    mobileBranchPicker.value = null
+  } else {
+    mobileBranchPicker.value = { nodeId, branch }
+  }
+}
+
+const handlePickBranchNode = (type: WorkflowStepType) => {
+  if (!mobileBranchPicker.value) return
+  const { nodeId, branch } = mobileBranchPicker.value
+  mobileBranchPicker.value = null
+  emit('append-branch', nodeId, branch, type)
 }
 </script>
 
@@ -191,7 +208,8 @@ const handleInsertAt = (idx: number, type: WorkflowStepType) => {
             </span>
           </div>
           <div
-            v-if="node.type === 'condition' && (node.true_step_id || node.false_step_id)"
+            v-if="node.type === 'condition'"
+            @click.stop
             class="flex flex-wrap items-center gap-1.5 pt-1 text-[10px] font-mono"
           >
             <span
@@ -200,12 +218,60 @@ const handleInsertAt = (idx: number, type: WorkflowStepType) => {
             >
               {{ locale === 'zh' ? '是 →' : 'True →' }} #{{ String(orderedNodes.findIndex((x) => x.id === node.true_step_id) + 1).padStart(2, '0') }}
             </span>
+            <button
+              v-else
+              type="button"
+              @click="toggleBranchPicker(node.id, 'true')"
+              class="px-1.5 py-0.5 rounded border border-dashed border-emerald-500/50 text-emerald-400 hover:bg-emerald-500/15 inline-flex items-center gap-0.5 transition-colors"
+            >
+              <Plus class="w-2.5 h-2.5" />
+              <span>{{ locale === 'zh' ? '是分支' : 'True' }}</span>
+            </button>
+
             <span
               v-if="node.false_step_id"
               class="px-1.5 py-0.5 rounded bg-rose-500/12 text-rose-400 border border-rose-500/30"
             >
               {{ locale === 'zh' ? '否 →' : 'False →' }} #{{ String(orderedNodes.findIndex((x) => x.id === node.false_step_id) + 1).padStart(2, '0') }}
             </span>
+            <button
+              v-else
+              type="button"
+              @click="toggleBranchPicker(node.id, 'false')"
+              class="px-1.5 py-0.5 rounded border border-dashed border-rose-500/50 text-rose-400 hover:bg-rose-500/15 inline-flex items-center gap-0.5 transition-colors"
+            >
+              <Plus class="w-2.5 h-2.5" />
+              <span>{{ locale === 'zh' ? '否分支' : 'False' }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Inline Mobile Branch Picker for Condition True / False -->
+        <div
+          v-if="mobileBranchPicker && mobileBranchPicker.nodeId === node.id"
+          class="mt-2 p-2.5 rounded-lg tg-glass space-y-2"
+        >
+          <div
+            class="text-[11px] font-medium"
+            :class="mobileBranchPicker.branch === 'true' ? 'text-emerald-400' : 'text-rose-400'"
+          >
+            {{
+              mobileBranchPicker.branch === 'true'
+                ? (locale === 'zh' ? '选择「条件满足 (是)」后执行的节点' : 'Pick True branch step')
+                : (locale === 'zh' ? '选择「条件不满足 (否)」后执行的节点' : 'Pick False branch step')
+            }}
+          </div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button
+              v-for="item in nodePalette"
+              :key="`mbr_${node.id}_${item.type}`"
+              type="button"
+              @click="handlePickBranchNode(item.type)"
+              class="flex items-center gap-2 px-2.5 py-2 rounded-md text-xs text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-blue-500/50"
+            >
+              <span class="w-2 h-2 rounded-full shrink-0" :style="{ background: item.hex }"></span>
+              <span class="truncate">{{ t(`workflows.step.${item.type}`) }}</span>
+            </button>
           </div>
         </div>
       </div>

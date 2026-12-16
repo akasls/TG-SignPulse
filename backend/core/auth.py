@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import json
 import os
 import secrets
+import time
 from datetime import timedelta
-from typing import Optional
+from pathlib import Path
+from threading import Lock
+from typing import Dict, Optional, Tuple
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, WebSocket, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
@@ -15,12 +20,152 @@ from backend.core.config import get_settings
 from backend.core.database import get_db
 from backend.core.security import verify_password
 from backend.models.user import User
+from backend.utils.secret_box import chmod_private
 from backend.utils.time import utc_now
 from jose import JWTError, jwt
+from tg_signer.utils import atomic_write_json
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
 settings = get_settings()
+
+# Server-side JWT revocation store (persisted to .jwt_revocations.json with 0600 perms)
+_revocation_lock = Lock()
+_revocation_loaded = False
+_revoked_jtis: Dict[str, float] = {}
+_user_revoked_before: Dict[str, float] = {}
+
+# Short-lived single-use opaque WebSocket auth tickets (30s TTL, in-memory)
+_ws_ticket_lock = Lock()
+_ws_tickets: Dict[str, Tuple[str, float]] = {}
+_WS_TICKET_TTL_SECONDS = 30.0
+
+
+def _revocation_file_path() -> Path:
+    return get_settings().resolve_base_dir() / ".jwt_revocations.json"
+
+
+def _load_revocations_locked() -> None:
+    global _revocation_loaded
+    if _revocation_loaded:
+        return
+    _revocation_loaded = True
+    path = _revocation_file_path()
+    if not path.exists():
+        return
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            now = time.time()
+            for jti, exp_ts in (raw.get("jtis") or {}).items():
+                try:
+                    exp_f = float(exp_ts)
+                    if exp_f > now:
+                        _revoked_jtis[str(jti)] = exp_f
+                except (TypeError, ValueError):
+                    pass
+            for uname, ts in (raw.get("users") or {}).items():
+                try:
+                    _user_revoked_before[str(uname)] = float(ts)
+                except (TypeError, ValueError):
+                    pass
+    except Exception:
+        pass
+
+
+def _save_revocations_locked() -> None:
+    now = time.time()
+    expired = [jti for jti, exp_f in _revoked_jtis.items() if exp_f <= now]
+    for jti in expired:
+        _revoked_jtis.pop(jti, None)
+    try:
+        path = _revocation_file_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(
+            path,
+            {"jtis": _revoked_jtis, "users": _user_revoked_before},
+            indent=2,
+        )
+        chmod_private(path)
+    except OSError:
+        pass
+
+
+def revoke_token(token: str) -> bool:
+    """Immediately revoke a specific JWT by its jti until its natural expiry."""
+    try:
+        payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
+    except JWTError:
+        return False
+    jti = str(payload.get("jti") or "").strip()
+    username = str(payload.get("sub") or "").strip()
+    exp_val = payload.get("exp")
+    exp_ts = float(exp_val) if isinstance(exp_val, (int, float)) else (time.time() + 43200)
+    with _revocation_lock:
+        _load_revocations_locked()
+        if jti:
+            _revoked_jtis[jti] = exp_ts
+        elif username:
+            # Legacy token without jti: bump user revocation timestamp
+            _user_revoked_before[username] = time.time()
+        _save_revocations_locked()
+    return True
+
+
+def revoke_all_user_tokens(username: str) -> None:
+    """Revoke every JWT previously issued for the given username."""
+    uname = str(username or "").strip()
+    if not uname:
+        return
+    with _revocation_lock:
+        _load_revocations_locked()
+        _user_revoked_before[uname] = time.time()
+        _save_revocations_locked()
+
+
+def is_token_revoked(payload: dict) -> bool:
+    jti = str(payload.get("jti") or "").strip()
+    username = str(payload.get("sub") or "").strip()
+    iat = payload.get("iat")
+    with _revocation_lock:
+        _load_revocations_locked()
+        if jti and jti in _revoked_jtis:
+            if _revoked_jtis[jti] > time.time():
+                return True
+            _revoked_jtis.pop(jti, None)
+        if username and username in _user_revoked_before:
+            revoked_before = _user_revoked_before[username]
+            if not isinstance(iat, (int, float)) or float(iat) <= revoked_before:
+                return True
+    return False
+
+
+def issue_ws_ticket(username: str) -> str:
+    """Mint a 30-second single-use opaque WebSocket ticket (no JWT in URL)."""
+    now = time.monotonic()
+    ticket = secrets.token_urlsafe(24)
+    with _ws_ticket_lock:
+        expired = [k for k, (_, exp) in _ws_tickets.items() if exp <= now]
+        for k in expired:
+            _ws_tickets.pop(k, None)
+        _ws_tickets[ticket] = (username, now + _WS_TICKET_TTL_SECONDS)
+    return ticket
+
+
+def consume_ws_ticket(ticket: str) -> Optional[str]:
+    """Atomically consume a single-use WS ticket and return its username if valid."""
+    key = str(ticket or "").strip()
+    if not key:
+        return None
+    now = time.monotonic()
+    with _ws_ticket_lock:
+        entry = _ws_tickets.pop(key, None)
+    if not entry:
+        return None
+    username, exp = entry
+    if exp <= now:
+        return None
+    return username
 
 
 def compute_password_fingerprint(password_hash: str) -> str:
@@ -39,7 +184,13 @@ def create_access_token(
     expire = utc_now() + (
         expires_delta or timedelta(hours=settings.access_token_expire_hours)
     )
-    to_encode.update({"exp": expire})
+    to_encode.update(
+        {
+            "exp": expire,
+            "iat": time.time(),
+            "jti": secrets.token_hex(12),
+        }
+    )
     return jwt.encode(to_encode, settings.secret_key, algorithm="HS256")
 
 
@@ -89,7 +240,7 @@ def get_current_user(
     try:
         payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
         username: str = payload.get("sub")  # type: ignore[assignment]
-        if username is None:
+        if username is None or is_token_revoked(payload):
             raise credentials_exception
     except JWTError:
         raise credentials_exception
@@ -125,7 +276,7 @@ def verify_token(token: str, db: Session) -> Optional[User]:
     try:
         payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
         username: str = payload.get("sub")  # type: ignore[assignment]
-        if username is None:
+        if username is None or is_token_revoked(payload):
             return None
     except JWTError:
         return None
@@ -136,5 +287,51 @@ def verify_token(token: str, db: Session) -> Optional[User]:
     if token_pfp is not None and not secrets.compare_digest(
         str(token_pfp), compute_password_fingerprint(user.password_hash)
     ):
+        return None
+    return user
+
+
+async def authenticate_websocket(
+    websocket: WebSocket,
+    db: Session,
+    *,
+    ticket: Optional[str] = None,
+    timeout_seconds: float = 5.0,
+) -> Optional[User]:
+    """Accept and authenticate a WebSocket via either a single-use opaque ticket or first-frame JWT auth.
+
+    Never accepts raw JWTs in URL query strings so tokens cannot leak into reverse-proxy logs.
+    """
+    if ticket:
+        username = consume_ws_ticket(ticket)
+        if not username:
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            return None
+        user = db.query(User).filter(User.username == username).first()
+        if not user:
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            return None
+        await websocket.accept()
+        return user
+
+    await websocket.accept()
+    try:
+        auth_msg = await asyncio.wait_for(websocket.receive_json(), timeout=timeout_seconds)
+    except Exception:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return None
+
+    if not isinstance(auth_msg, dict) or auth_msg.get("type") != "auth":
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return None
+
+    raw_token = str(auth_msg.get("token") or "").strip()
+    if not raw_token:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return None
+
+    user = verify_token(raw_token, db)
+    if not user:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return None
     return user
