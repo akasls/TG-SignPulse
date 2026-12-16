@@ -58,6 +58,7 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
             webhookTriggerUrl: 'http://127.0.0.1:8080/api/workflows/webhook/wf1/sec',
             rotatingWebhook: false,
             formatTargetChip: (raw: string) => raw,
+            workflowName: 'Emby 每日签到',
             monitorConfig: {
               listen_chats: '',
               keywords: '',
@@ -89,6 +90,12 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
       })
     )
 
+    // Task name appears at the top of the first trigger node inspector
+    const idxName = html.indexOf('任务名称')
+    const idxTrigger = html.indexOf('触发方式')
+    expect(idxName).toBeGreaterThan(-1)
+    expect(idxTrigger).toBeGreaterThan(idxName)
+    expect(html).toContain('Emby 每日签到')
     // Trigger mode is a combobox dropdown, not legacy presets
     expect(html).toContain('随机时段')
     expect(html).not.toContain('常用时间预设')

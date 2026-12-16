@@ -1899,20 +1899,9 @@ watch(
   <div class="relative flex flex-col h-full w-full canvas-grid overflow-hidden">
     <!-- ==================== SCHEME A: TOP FLOATING GLASS TOOLBAR (SYMMETRIC 36px OUTER / 28px INNER) ==================== -->
     <div class="hidden md:flex absolute top-3.5 left-3.5 right-3.5 z-30 items-center justify-between gap-2.5 pointer-events-none">
-      <!-- Top-Left Unified Glass Capsule (h-9 = 36px, p-1 = 4px, all children h-7 = 28px) -->
-      <div class="pointer-events-auto h-9 p-1 flex items-center gap-1 tg-glass rounded-md max-w-[min(54vw,430px)]">
-        <slot name="switcher">
-          <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
-        </slot>
-
-        <div class="h-4 w-px bg-[var(--tg-border)] mx-0.5 shrink-0"></div>
-
-        <input
-          v-model="name"
-          @keydown.enter.prevent="($event.target as HTMLInputElement)?.blur()"
-          :placeholder="t('workflows.namePlaceholder')"
-          class="w-[150px] lg:w-[190px] xl:w-[220px] h-7 px-2 rounded text-xs font-semibold bg-transparent border border-transparent hover:border-[var(--tg-border)] focus:border-blue-500 focus:bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none transition-colors truncate"
-        />
+      <!-- Top-Left Task List Capsule (h-9 = 36px, p-1 = 4px, child h-7 = 28px) -->
+      <div class="pointer-events-auto h-9 p-1 flex items-center tg-glass rounded-md shrink-0">
+        <slot name="switcher"></slot>
       </div>
 
       <!-- Top-Right Unified Glass Capsule (exact mirror: h-9 = 36px, p-1 = 4px, all children h-7 = 28px) -->
@@ -1987,16 +1976,10 @@ watch(
       </div>
     </div>
 
-    <!-- Single-Row Mobile Toolbar (< md · Task List + Name + AI / Debug / Save) -->
-    <div class="md:hidden flex items-center justify-between gap-1.5 px-2.5 py-2 border-b border-[var(--tg-border)] bg-[var(--tg-surface)] shrink-0 z-30">
-      <div class="flex items-center gap-1 min-w-0 flex-1">
+    <!-- Single-Row Mobile Toolbar (< md · Task List + AI / Debug / Save) -->
+    <div class="md:hidden flex items-center justify-between gap-2 px-3 py-2 border-b border-[var(--tg-border)] bg-[var(--tg-surface)] shrink-0 z-30">
+      <div class="flex items-center min-w-0">
         <slot name="switcher"></slot>
-        <input
-          v-model="name"
-          @keydown.enter.prevent="($event.target as HTMLInputElement)?.blur()"
-          :placeholder="t('workflows.namePlaceholder')"
-          class="min-w-0 flex-1 h-7 px-1.5 rounded text-xs font-semibold bg-transparent border border-transparent focus:border-blue-500 text-[var(--tg-text)] outline-none"
-        />
       </div>
       <div class="flex items-center gap-1 shrink-0">
         <button type="button" @click="showAiModal = true" class="h-7 w-7 rounded bg-blue-500/12 text-blue-300 border border-blue-500/25 flex items-center justify-center" :aria-label="locale === 'zh' ? 'AI 生成' : 'AI'">
@@ -2053,6 +2036,7 @@ watch(
         :nodePalette="nodePalette"
         :selectedNodeId="selectedNodeId"
         :isRunning="isRunning"
+        :workflowName="name"
         :triggerIcon="triggerIcon"
         :triggerTargetDisplay="triggerTargetDisplay"
         :triggerScheduleLabel="triggerScheduleLabel"
@@ -2215,8 +2199,8 @@ watch(
                   <component :is="triggerIcon" class="w-3.5 h-3.5" />
                 </div>
                 <div class="min-w-0">
-                  <div class="text-xs font-semibold text-[var(--tg-text)] leading-tight truncate">{{ triggerTargetDisplay }}</div>
-                  <div class="text-[10px] text-[var(--tg-muted)] mt-0.5">{{ locale === 'zh' ? '触发起点' : 'Start' }}</div>
+                  <div class="text-xs font-semibold text-[var(--tg-text)] leading-tight truncate">{{ name.trim() || triggerTargetDisplay }}</div>
+                  <div class="text-[10px] text-[var(--tg-muted)] mt-0.5 truncate">{{ name.trim() ? triggerTargetDisplay : (locale === 'zh' ? '触发起点' : 'Start') }}</div>
                 </div>
               </div>
               <span class="text-[10px] font-mono text-[var(--tg-muted)] shrink-0">#00</span>
@@ -2537,6 +2521,7 @@ watch(
           :webhookTriggerUrl="webhookTriggerUrl"
           :rotatingWebhook="rotatingWebhook"
           :formatTargetChip="formatTargetChip"
+          v-model:workflowName="name"
           v-model:monitorConfig="monitorConfig"
           v-model:rangeStart="rangeStart"
           v-model:rangeEnd="rangeEnd"

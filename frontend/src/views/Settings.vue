@@ -309,104 +309,106 @@ const testAi = async () => {
 </script>
 
 <template>
-  <div class="max-w-4xl mx-auto pb-4 space-y-5">
+  <div class="max-w-4xl mx-auto pb-4 space-y-3.5 sm:space-y-4">
     <!-- 账号与安全 -->
     <SettingsSecuritySection />
 
     <!-- 常规与网络 -->
-    <section class="rounded-lg tg-panel p-5 sm:p-6">
-          <div class="mb-5 border-b border-[var(--tg-border)] pb-3 flex items-center justify-between">
-            <div>
-              <h2 class="text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.general') }}</h2>
+    <section class="rounded-lg tg-panel p-4 sm:p-5">
+          <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-start justify-between gap-2">
+            <div class="min-w-0">
+              <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.general') }}</h2>
               <p class="text-[11px] text-[var(--tg-muted)] mt-0.5">{{ t('settings.generalDesc') }}</p>
             </div>
-            <span v-if="loading" class="text-xs text-[var(--tg-muted)]">{{ t('settings.saving') }}</span>
+            <span v-if="loading" class="text-xs text-[var(--tg-muted)] shrink-0">{{ t('settings.saving') }}</span>
           </div>
-          <div class="space-y-5">
-            <div class="space-y-1.5">
-              <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.logRetention') }}</label>
-              <input v-model="settings.logDays" type="number" class="w-full rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-blue-500">
+          <div class="space-y-3.5">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div class="space-y-1.5">
+                <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.logRetention') }}</label>
+                <input v-model="settings.logDays" type="number" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
+              </div>
+              <div class="space-y-1.5">
+                <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.concurrency') }}</label>
+                <input v-model.number="settings.concurrency" type="number" min="1" max="10" :placeholder="t('settings.concurrencyPlaceholder')" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500 placeholder:text-[var(--tg-muted)]">
+              </div>
             </div>
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.dataDir') }}</label>
-              <input v-model="settings.dataDir" type="text" placeholder="/data" class="w-full rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-blue-500 placeholder:text-[var(--tg-muted)]">
+              <input v-model="settings.dataDir" type="text" placeholder="/data" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500 placeholder:text-[var(--tg-muted)]">
             </div>
             <div class="space-y-1.5">
-              <div class="flex items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.proxy') }}</label>
                 <button
                   type="button"
                   @click="handleTestProxy"
                   :disabled="proxyTesting || !settings.proxy.trim()"
-                  class="px-2.5 py-0.5 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-blue-600 dark:text-blue-400 hover:border-blue-600 disabled:opacity-40"
+                  class="px-2.5 py-1 rounded-md text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-blue-400 hover:border-blue-500/60 disabled:opacity-40 transition-colors"
                 >
                   {{ proxyTesting ? (locale === 'zh' ? '测试中...' : 'Testing...') : (locale === 'zh' ? '测试连通性' : 'Test Proxy') }}
                 </button>
               </div>
-              <input v-model="settings.proxy" type="text" placeholder="socks5://127.0.0.1:1080" class="w-full rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-blue-500 placeholder:text-[var(--tg-muted)]">
+              <input v-model="settings.proxy" type="text" placeholder="socks5://127.0.0.1:1080" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500 placeholder:text-[var(--tg-muted)]">
             </div>
-            <div class="space-y-1.5">
-              <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.concurrency') }}</label>
-              <input v-model.number="settings.concurrency" type="number" min="1" max="10" :placeholder="t('settings.concurrencyPlaceholder')" class="w-full rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-blue-500 placeholder:text-[var(--tg-muted)]">
-            </div>
-            <div class="pt-2">
-              <button @click="saveSettings" :disabled="loading" class="w-full py-2.5 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50">{{ loading ? t('settings.saving') : t('settings.saveGeneral') }}</button>
+            <div class="pt-1">
+              <button @click="saveSettings" :disabled="loading" class="w-full h-9 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50">{{ loading ? t('settings.saving') : t('settings.saveGeneral') }}</button>
             </div>
           </div>
         </section>
 
         <!-- AI 与 Telegram API -->
-        <div class="space-y-5">
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5 sm:gap-4">
         <!-- Telegram API -->
-        <section class="rounded-lg tg-panel p-5 sm:p-6 flex-1 flex flex-col">
-          <div class="mb-5 border-b border-[var(--tg-border)] pb-3 flex items-center justify-between">
-            <div>
-              <h2 class="text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.tgApi') }}</h2>
+        <section class="rounded-lg tg-panel p-4 sm:p-5 flex flex-col">
+          <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-start justify-between gap-2">
+            <div class="min-w-0">
+              <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.tgApi') }}</h2>
               <p class="text-[11px] text-[var(--tg-muted)] mt-0.5">{{ t('settings.tgApiDesc') }}</p>
             </div>
-            <button @click="resetTgConfig" :disabled="tgLoading" class="px-3 py-1 rounded-md text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] transition-colors disabled:opacity-50">{{ t('settings.resetDefault') }}</button>
+            <button @click="resetTgConfig" :disabled="tgLoading" class="h-7 px-2.5 rounded-md text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] transition-colors disabled:opacity-50 shrink-0">{{ t('settings.resetDefault') }}</button>
           </div>
-          <div class="space-y-5 flex-1 flex flex-col">
+          <div class="space-y-3.5 flex-1 flex flex-col">
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">API ID</label>
-              <input v-model="tgConfig.api_id" type="password" class="w-full rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-blue-500">
+              <input v-model="tgConfig.api_id" type="password" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
             </div>
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">API Hash</label>
-              <input v-model="tgConfig.api_hash" type="password" class="w-full rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-blue-500">
+              <input v-model="tgConfig.api_hash" type="password" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
             </div>
-            <div class="p-3 rounded-md bg-amber-500/10 border border-amber-500/25 text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
-              <p>由于默认 API 可能存在大量自动化操作，如果该 API 的请求账号出现多个被封可能影响整个 API 权重！为了你的账号安全，我强烈建议你申请一个自己的开发者 API，申请地址：<a href="https://my.telegram.org/auth" target="_blank" rel="noopener" class="underline hover:opacity-80 font-medium">https://my.telegram.org/auth</a></p>
+            <div class="p-2.5 rounded-md bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-300 leading-relaxed">
+              <p>建议申请自有 Telegram 开发者 API 以提升账号权重，申请地址：<a href="https://my.telegram.org/auth" target="_blank" rel="noopener" class="underline hover:opacity-80 font-medium break-all">https://my.telegram.org/auth</a></p>
             </div>
-            <div class="pt-2 mt-auto">
-              <button @click="saveTgConfig" :disabled="tgLoading || !tgConfig.api_id || !tgConfig.api_hash" class="w-full py-2.5 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50">{{ tgLoading ? t('settings.saving') : t('settings.saveTgConfig') }}</button>
+            <div class="pt-1 mt-auto">
+              <button @click="saveTgConfig" :disabled="tgLoading || !tgConfig.api_id || !tgConfig.api_hash" class="w-full h-9 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50">{{ tgLoading ? t('settings.saving') : t('settings.saveTgConfig') }}</button>
             </div>
           </div>
         </section>
         <!-- AI 模型配置 -->
-        <section class="rounded-lg tg-panel p-5 sm:p-6">
-          <div class="mb-5 border-b border-[var(--tg-border)] pb-3 flex items-center justify-between">
-            <div>
-              <h2 class="text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.aiConfig') }}</h2>
+        <section class="rounded-lg tg-panel p-4 sm:p-5 flex flex-col">
+          <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-start justify-between gap-2">
+            <div class="min-w-0">
+              <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.aiConfig') }}</h2>
               <p class="text-[11px] text-[var(--tg-muted)] mt-0.5">{{ t('settings.aiDesc') }}</p>
             </div>
-            <button @click="testAi" :disabled="aiLoading" class="px-3 py-1 rounded-md text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] transition-colors disabled:opacity-50">{{ t('settings.testConnection') }}</button>
+            <button @click="testAi" :disabled="aiLoading" class="h-7 px-2.5 rounded-md text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] transition-colors disabled:opacity-50 shrink-0">{{ t('settings.testConnection') }}</button>
           </div>
-          <div class="space-y-5">
+          <div class="space-y-3.5 flex-1 flex flex-col">
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.apiBaseUrl') }}</label>
-              <input v-model="aiConfig.base_url" type="text" placeholder="https://api.openai.com/v1" class="w-full rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-blue-500">
+              <input v-model="aiConfig.base_url" type="text" placeholder="https://api.openai.com/v1" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
             </div>
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.model') }}</label>
-              <input v-model="aiConfig.model" type="text" placeholder="gpt-4o-mini" class="w-full rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-blue-500">
+              <input v-model="aiConfig.model" type="text" placeholder="gpt-4o-mini" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
             </div>
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.apiKey') }}</label>
-              <input v-model="aiConfig.api_key" type="password" placeholder="sk-..." class="w-full rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-blue-500">
+              <input v-model="aiConfig.api_key" type="password" placeholder="sk-..." class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
             </div>
-            <div class="pt-2">
-              <button @click="saveAiConfig" :disabled="aiLoading" class="w-full py-2.5 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50">{{ aiLoading ? t('settings.saving') : t('settings.saveAiConfig') }}</button>
+            <div class="pt-1 mt-auto">
+              <button @click="saveAiConfig" :disabled="aiLoading" class="w-full h-9 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50">{{ aiLoading ? t('settings.saving') : t('settings.saveAiConfig') }}</button>
             </div>
           </div>
         </section>
@@ -414,10 +416,10 @@ const testAi = async () => {
         </div>
 
         <!-- 系统推送通知（Telegram Bot / Bark / Webhook） -->
-        <section class="rounded-lg tg-panel p-5 sm:p-6 flex-1">
-          <div class="mb-5 border-b border-[var(--tg-border)] pb-3 flex items-center justify-between gap-2">
-            <div>
-              <h2 class="text-sm font-semibold text-[var(--tg-text)]">{{ locale === 'zh' ? '通知推送中心' : 'Push Notification Center' }}</h2>
+        <section class="rounded-lg tg-panel p-4 sm:p-5 flex-1">
+          <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-start justify-between gap-2.5">
+            <div class="min-w-0 flex-1">
+              <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ locale === 'zh' ? '通知推送中心' : 'Push Notification Center' }}</h2>
               <p class="text-[11px] text-[var(--tg-muted)] mt-0.5">{{ locale === 'zh' ? '统一配置 Telegram Bot / Bark / Webhook 推送渠道与定时报告' : 'Configure Telegram Bot, Bark, or Webhook alerts and daily digests' }}</p>
             </div>
             <div class="flex items-center gap-2 shrink-0">
@@ -425,7 +427,7 @@ const testAi = async () => {
                 type="button"
                 @click="handleTestPush"
                 :disabled="pushTesting"
-                class="px-3 py-1 rounded-md text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] transition-colors disabled:opacity-50"
+                class="h-7 px-2.5 rounded-md text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] transition-colors disabled:opacity-50"
               >
                 {{ pushTesting ? (locale === 'zh' ? '发送中...' : 'Sending...') : (locale === 'zh' ? '测试推送' : 'Test Push') }}
               </button>
@@ -434,14 +436,14 @@ const testAi = async () => {
                 @click="settings.botEnabled = !settings.botEnabled"
                 :aria-label="locale === 'zh' ? '启用或关闭通知推送' : 'Toggle push notifications'"
                 class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none"
-                :class="settings.botEnabled ? 'bg-blue-600 dark:bg-blue-500' : 'bg-slate-300 dark:bg-slate-700'"
+                :class="settings.botEnabled ? 'bg-blue-500' : 'bg-white/15'"
               >
                 <span class="inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform" :class="settings.botEnabled ? 'translate-x-4' : 'translate-x-1'" />
               </button>
             </div>
           </div>
 
-          <div class="space-y-4">
+          <div class="space-y-3.5">
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">{{ locale === 'zh' ? '推送渠道' : 'Push Channel' }}</label>
               <div class="grid grid-cols-3 gap-1.5">
@@ -454,10 +456,10 @@ const testAi = async () => {
                   :key="ch.id"
                   type="button"
                   @click="settings.notifyChannel = ch.id"
-                  class="py-1.5 rounded-md text-xs border transition-colors"
+                  class="h-8 rounded-md text-xs border transition-colors"
                   :class="
                     settings.notifyChannel === ch.id
-                      ? 'bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100 border-blue-600/40 font-medium'
+                      ? 'bg-blue-500/15 text-blue-300 border-blue-500/35 font-medium'
                       : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:text-[var(--tg-text)]'
                   "
                 >
@@ -469,26 +471,28 @@ const testAi = async () => {
             <template v-if="settings.notifyChannel === 'telegram'">
               <div class="space-y-1.5">
                 <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.botToken') }}</label>
-                <input v-model="settings.botToken" type="password" placeholder="123456:ABC-DEF..." class="w-full rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-blue-500">
+                <input v-model="settings.botToken" type="password" placeholder="123456:ABC-DEF..." class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
               </div>
-              <div class="space-y-1.5">
-                <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.targetChatId') }}</label>
-                <input v-model="settings.botChatId" type="text" placeholder="-1001234567890" class="w-full rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-blue-500">
-              </div>
-              <div class="space-y-1.5">
-                <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.threadId') }}</label>
-                <input v-model="settings.botThreadId" type="text" :placeholder="t('settings.threadIdPlaceholder')" class="w-full rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm outline-none transition-colors focus:border-blue-500">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="space-y-1.5">
+                  <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.targetChatId') }}</label>
+                  <input v-model="settings.botChatId" type="text" placeholder="-1001234567890" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
+                </div>
+                <div class="space-y-1.5">
+                  <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.threadId') }}</label>
+                  <input v-model="settings.botThreadId" type="text" :placeholder="t('settings.threadIdPlaceholder')" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
+                </div>
               </div>
             </template>
 
             <div v-else-if="settings.notifyChannel === 'bark'" class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">Bark URL</label>
-              <input v-model="settings.notifyBarkUrl" type="text" placeholder="https://api.day.app/your_key/" class="w-full rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-blue-500">
+              <input v-model="settings.notifyBarkUrl" type="text" placeholder="https://api.day.app/your_key/" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
             </div>
 
             <div v-else class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">Webhook URL</label>
-              <input v-model="settings.notifyWebhookUrl" type="text" placeholder="https://example.com/hook?title={title}&body={body}" class="w-full rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-sm font-mono outline-none transition-colors focus:border-blue-500">
+              <input v-model="settings.notifyWebhookUrl" type="text" placeholder="https://example.com/hook?title={title}&body={body}" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 items-end">
                 <div class="space-y-1">
                   <label class="text-[11px] text-[var(--tg-muted)] block">{{ locale === 'zh' ? '平台报文预设' : 'Webhook Preset' }}</label>
@@ -551,32 +555,32 @@ const testAi = async () => {
               </p>
             </div>
 
-            <div class="flex flex-wrap gap-x-6 gap-y-3 pt-2">
+            <div class="flex flex-wrap gap-x-5 gap-y-2.5 pt-1">
               <label class="flex items-center gap-2 cursor-pointer group">
-                <input v-model="settings.botLoginNotify" type="checkbox" class="w-4 h-4 accent-blue-600 dark:accent-blue-400 rounded">
-                <span class="text-sm text-[var(--tg-text)]">{{ t('settings.loginFailNotify') }}</span>
+                <input v-model="settings.botLoginNotify" type="checkbox" class="w-3.5 h-3.5 accent-blue-500 rounded">
+                <span class="text-xs text-[var(--tg-text)]">{{ t('settings.loginFailNotify') }}</span>
               </label>
               <label class="flex items-center gap-2 cursor-pointer group">
-                <input v-model="settings.botTaskFailure" type="checkbox" class="w-4 h-4 accent-blue-600 dark:accent-blue-400 rounded">
-                <span class="text-sm text-[var(--tg-text)]">{{ t('settings.taskFailNotify') }}</span>
+                <input v-model="settings.botTaskFailure" type="checkbox" class="w-3.5 h-3.5 accent-blue-500 rounded">
+                <span class="text-xs text-[var(--tg-text)]">{{ t('settings.taskFailNotify') }}</span>
               </label>
             </div>
 
             <!-- Scheduled Daily Digest & Account Health Check (aligned time inputs) -->
-            <div class="pt-3 border-t border-[var(--tg-border)] space-y-3">
+            <div class="pt-3 border-t border-[var(--tg-border)] space-y-2.5">
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <label class="flex items-center gap-2 cursor-pointer">
-                  <input v-model="settings.dailyDigestEnabled" type="checkbox" class="w-4 h-4 accent-blue-600 dark:accent-blue-400 rounded">
+                <label class="flex items-center gap-2 cursor-pointer min-w-0 flex-1">
+                  <input v-model="settings.dailyDigestEnabled" type="checkbox" class="w-3.5 h-3.5 accent-blue-500 rounded shrink-0">
                   <span class="text-xs font-medium text-[var(--tg-text)]">
-                    {{ locale === 'zh' ? '每日签到汇总日报（不刷屏总结当日成功/失败与积分）' : 'Daily Digest Summary' }}
+                    {{ locale === 'zh' ? '每日签到汇总日报（总结当日成功/失败与积分）' : 'Daily Digest Summary' }}
                   </span>
                 </label>
-                <div class="flex items-center gap-1.5">
+                <div class="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     @click="handleTriggerDigest"
                     :disabled="digestSending"
-                    class="h-7 px-2.5 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-blue-600 disabled:opacity-50"
+                    class="h-7 px-2.5 rounded-md text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-blue-500 disabled:opacity-50"
                   >
                     {{ digestSending ? (locale === 'zh' ? '发送中...' : 'Sending...') : (locale === 'zh' ? '立即发一次' : 'Send Now') }}
                   </button>
@@ -584,23 +588,23 @@ const testAi = async () => {
                     v-model="settings.dailyDigestTime"
                     type="time"
                     :aria-label="locale === 'zh' ? '每日汇总发送时间' : 'Daily digest time'"
-                    class="h-7 w-[92px] px-2 rounded-lg text-xs font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none"
+                    class="h-7 w-[90px] px-2 rounded-md text-xs font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none"
                   />
                 </div>
               </div>
 
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <label class="flex items-center gap-2 cursor-pointer">
-                  <input v-model="settings.accountHealthCheckEnabled" type="checkbox" class="w-4 h-4 accent-blue-600 dark:accent-blue-400 rounded">
+                <label class="flex items-center gap-2 cursor-pointer min-w-0 flex-1">
+                  <input v-model="settings.accountHealthCheckEnabled" type="checkbox" class="w-3.5 h-3.5 accent-blue-500 rounded shrink-0">
                   <span class="text-xs font-medium text-[var(--tg-text)]">
-                    {{ locale === 'zh' ? '账号 Session 每日轻巡检（检测到掉线立即推送告警）' : 'Daily Account Session Health Check' }}
+                    {{ locale === 'zh' ? '账号 Session 每日轻巡检（掉线立即推送告警）' : 'Daily Account Session Health Check' }}
                   </span>
                 </label>
                 <input
                   v-model="settings.accountHealthCheckTime"
                   type="time"
                   :aria-label="locale === 'zh' ? '账号轻巡检时间' : 'Health check time'"
-                  class="h-7 w-[92px] px-2 rounded-lg text-xs font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none"
+                  class="h-7 w-[90px] px-2 rounded-md text-xs font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none shrink-0"
                 />
               </div>
             </div>
@@ -664,8 +668,8 @@ const testAi = async () => {
               </div>
             </div>
 
-            <div class="pt-2">
-              <button @click="saveBotSettings" :disabled="botLoading" class="w-full py-2.5 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50">{{ botLoading ? t('settings.saving') : t('settings.saveChanges') }}</button>
+            <div class="pt-1">
+              <button @click="saveBotSettings" :disabled="botLoading" class="w-full h-9 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50">{{ botLoading ? t('settings.saving') : t('settings.saveChanges') }}</button>
             </div>
           </div>
         </section>

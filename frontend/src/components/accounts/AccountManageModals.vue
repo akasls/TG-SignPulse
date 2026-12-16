@@ -91,7 +91,7 @@ const emit = defineEmits<{
           class="py-1.5 rounded-md text-xs border transition-colors"
           :class="
             batchTagMode === m.id
-              ? 'bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100 border-blue-600/40 font-medium'
+              ? 'bg-blue-500/15 text-blue-300 border-blue-500/35 font-medium'
               : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)]'
           "
         >

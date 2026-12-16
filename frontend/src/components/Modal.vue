@@ -15,21 +15,26 @@ defineEmits<{
 <template>
   <Teleport to="body">
     <Transition name="modal">
-      <div v-if="isOpen" class="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4">
+      <div v-if="isOpen" class="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4">
         <!-- Backdrop -->
-        <div class="absolute inset-0 bg-slate-900/35 dark:bg-black/65 backdrop-blur-[2px]" @click="$emit('close')"></div>
+        <div class="absolute inset-0 bg-black/70 backdrop-blur-[3px]" @click="$emit('close')"></div>
 
         <!-- Modal Panel -->
         <div
           :class="[
-            'relative w-full max-h-[90vh] rounded-lg bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-2xl overflow-hidden flex flex-col',
+            'relative w-full max-h-[90dvh] rounded-t-xl sm:rounded-lg bg-[var(--tg-surface)] border-t sm:border border-[var(--tg-border)] shadow-2xl overflow-hidden flex flex-col',
             maxWidthClass || 'max-w-md',
           ]"
         >
+          <!-- Mobile Drag Handle -->
+          <div class="flex justify-center pt-2 pb-0.5 sm:hidden shrink-0">
+            <div class="w-9 h-1 rounded-full bg-white/15"></div>
+          </div>
+
           <!-- Header -->
-          <div class="flex items-center justify-between gap-2 px-4 sm:px-5 h-13 sm:h-14 border-b border-[var(--tg-border)] bg-[var(--tg-subtle)]/70 shrink-0">
+          <div class="flex items-center justify-between gap-2 px-3.5 sm:px-5 h-11 sm:h-12 border-b border-[var(--tg-border)] bg-white/[0.02] shrink-0">
             <div class="flex items-center gap-2 sm:gap-3 min-w-0">
-              <h3 class="text-sm font-semibold text-[var(--tg-text)] truncate">{{ title }}</h3>
+              <h3 class="text-[13px] sm:text-sm font-semibold text-[var(--tg-text)] truncate">{{ title }}</h3>
               <slot name="header-extra"></slot>
             </div>
             <button
@@ -37,19 +42,19 @@ defineEmits<{
               @click="$emit('close')"
               aria-label="关闭"
               title="关闭"
-              class="w-7 h-7 rounded-full flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-black/5 dark:hover:bg-white/10 transition-colors shrink-0"
+              class="w-7 h-7 rounded flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors shrink-0"
             >
               <X class="w-4 h-4" />
             </button>
           </div>
 
           <!-- Content -->
-          <div class="p-4 sm:p-5 overflow-y-auto max-h-[75vh] custom-scrollbar">
+          <div class="p-3.5 sm:p-5 overflow-y-auto flex-1 min-h-0 custom-scrollbar">
             <slot></slot>
           </div>
 
           <!-- Footer -->
-          <div v-if="$slots.footer" class="px-5 py-3.5 border-t border-[var(--tg-border)] bg-[var(--tg-subtle)]/60 flex justify-end gap-2.5">
+          <div v-if="$slots.footer" class="px-3.5 sm:px-5 py-3 border-t border-[var(--tg-border)] bg-white/[0.02] flex flex-wrap justify-end items-center gap-2 shrink-0">
             <slot name="footer"></slot>
           </div>
         </div>

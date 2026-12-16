@@ -31,6 +31,7 @@ const emit = defineEmits<{
   (e: 'rotate-webhook-secret'): void
 }>()
 
+const workflowName = defineModel<string>('workflowName', { required: true })
 const monitorConfig = defineModel<WorkflowMonitorConfig>('monitorConfig', { required: true })
 const rangeStart = defineModel<string>('rangeStart', { required: true })
 const rangeEnd = defineModel<string>('rangeEnd', { required: true })
@@ -68,6 +69,17 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
   </div>
 
   <div class="p-3 pb-3.5 space-y-3 overflow-y-auto flex-1 text-left">
+    <!-- 0. Workflow Name (Set in the First Trigger Node) -->
+    <div class="space-y-1">
+      <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '任务名称' : 'Task Name' }}</label>
+      <input
+        v-model="workflowName"
+        @keydown.enter.prevent="($event.target as HTMLInputElement)?.blur()"
+        :placeholder="t('workflows.namePlaceholder')"
+        class="w-full h-8 px-2 text-xs font-medium rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+      />
+    </div>
+
     <!-- 1. Trigger Mode -->
     <div class="space-y-1">
       <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '触发方式' : 'Trigger' }}</label>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, type Component } from 'vue'
-import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, Plus, Trash2, ZoomIn, ZoomOut } from 'lucide-vue-next'
 import type { WorkflowStep, WorkflowStepType } from '../../lib/api'
 import type { NodeMeta } from './workflowNodeCatalog'
 import { useI18n } from '../../composables/useI18n'
@@ -12,6 +12,7 @@ defineProps<{
   nodePalette: NodeMeta[]
   selectedNodeId: string | null
   isRunning?: boolean
+  workflowName?: string
   triggerIcon: Component
   triggerTargetDisplay: string
   triggerScheduleLabel: string
@@ -32,6 +33,17 @@ const emit = defineEmits<{
 
 const mobileInsertIndex = ref<number | null>(null)
 const mobileBranchPicker = ref<{ nodeId: string; branch: 'true' | 'false' } | null>(null)
+const mobileZoom = ref(1)
+
+const zoomOutMobile = () => {
+  mobileZoom.value = Math.max(0.7, Number((mobileZoom.value - 0.1).toFixed(2)))
+}
+const zoomInMobile = () => {
+  mobileZoom.value = Math.min(1.2, Number((mobileZoom.value + 0.1).toFixed(2)))
+}
+const resetMobileZoom = () => {
+  mobileZoom.value = 1
+}
 
 const handleInsertAt = (idx: number, type: WorkflowStepType) => {
   mobileInsertIndex.value = null
@@ -55,38 +67,43 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
 </script>
 
 <template>
-  <div class="md:hidden flex-1 overflow-y-auto canvas-grid px-3 py-4 pb-20 flex flex-col items-center">
-    <!-- Mobile Trigger Card (Scheme A Dark Glow) -->
-    <button
-      type="button"
-      @click="emit('select-node', 'trigger')"
-      class="w-full max-w-md text-left rounded-lg bg-white/95 dark:bg-[#141722]/95 backdrop-blur-md border p-3.5 shadow-lg transition-all space-y-2"
-      :class="[
-        isRunning ? 'node-running-glow' : '',
-        selectedNodeId === 'trigger'
-          ? 'border-blue-500 shadow-[0_0_0_1px_rgba(59,130,246,0.5)]'
-          : 'border-slate-200 dark:border-white/10',
-      ]"
-    >
-      <div class="flex items-center justify-between gap-2">
-        <div class="flex items-center gap-2.5 min-w-0">
-          <div class="w-8 h-8 rounded-md bg-amber-500/15 text-amber-500 dark:text-amber-400 border border-amber-500/35 flex items-center justify-center shrink-0">
-            <component :is="triggerIcon" class="w-4 h-4" />
+  <div class="md:hidden relative flex-1 min-h-0 flex flex-col overflow-hidden">
+    <div class="flex-1 overflow-y-auto overflow-x-auto canvas-grid px-3 py-4 pb-20">
+      <div
+        class="mx-auto w-full max-w-md flex flex-col items-center transition-[zoom] duration-120"
+        :style="{ zoom: mobileZoom }"
+      >
+        <!-- Mobile Trigger Card (Scheme A Dark Glow) -->
+        <button
+          type="button"
+          @click="emit('select-node', 'trigger')"
+          class="w-full text-left rounded-lg bg-[#141722]/95 backdrop-blur-md border p-3.5 shadow-lg transition-all space-y-2"
+          :class="[
+            isRunning ? 'node-running-glow' : '',
+            selectedNodeId === 'trigger'
+              ? 'border-blue-500 shadow-[0_0_0_1px_rgba(59,130,246,0.5)]'
+              : 'border-white/10',
+          ]"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-8 h-8 rounded-md bg-amber-500/15 text-amber-400 border border-amber-500/35 flex items-center justify-center shrink-0">
+                <component :is="triggerIcon" class="w-4 h-4" />
+              </div>
+              <div class="min-w-0">
+                <div class="text-xs font-semibold text-[var(--tg-text)] truncate">{{ (workflowName || '').trim() || triggerTargetDisplay }}</div>
+                <div class="text-[10px] font-mono text-[var(--tg-muted)] truncate">{{ (workflowName || '').trim() ? triggerTargetDisplay : (locale === 'zh' ? '触发起点' : 'Start') }}</div>
+              </div>
+            </div>
+            <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-blue-500/12 text-blue-300 border border-blue-500/25 shrink-0">
+              {{ triggerScheduleLabel }}
+            </span>
           </div>
-          <div class="min-w-0">
-            <div class="text-xs font-semibold text-[var(--tg-text)] truncate">{{ triggerTargetDisplay }}</div>
-            <div class="text-[10px] font-mono text-[var(--tg-muted)]">{{ locale === 'zh' ? '触发起点' : 'Start' }}</div>
+          <div class="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--tg-muted)]">
+            <span class="truncate">{{ triggerAccountSummary }}{{ autoStartTarget ? ' · /start' : '' }}</span>
+            <span class="text-emerald-400 shrink-0">{{ locale === 'zh' ? '点此配置' : 'Configure' }}</span>
           </div>
-        </div>
-        <span class="px-2 py-0.5 rounded-lg text-[10px] font-mono bg-blue-500/12 text-blue-600 dark:text-blue-300 border border-blue-500/25 shrink-0">
-          {{ triggerScheduleLabel }}
-        </span>
-      </div>
-      <div class="pt-2 border-t border-slate-100 dark:border-white/[0.06] flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--tg-muted)]">
-        <span class="truncate">{{ triggerAccountSummary }}{{ autoStartTarget ? ' · /start' : '' }}</span>
-        <span class="text-emerald-500 dark:text-emerald-400 shrink-0">{{ locale === 'zh' ? '点此配置' : 'Configure' }}</span>
-      </div>
-    </button>
+        </button>
 
     <!-- Mobile Connected Steps -->
     <template v-for="(node, idx) in orderedNodes" :key="`m_${node.id}`">
@@ -285,20 +302,54 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
         <Plus class="w-3.5 h-3.5 text-blue-400" />
         <span>{{ locale === 'zh' ? '添加动作节点' : t('workflows.addStep') }}</span>
       </div>
-      <div class="grid grid-cols-2 gap-1.5">
-        <button
-          v-for="item in nodePalette"
-          :key="`m_add_${item.type}`"
-          type="button"
-          @click="emit('append-step', item.type)"
-          class="flex items-center gap-2 px-2.5 py-2 rounded-md text-left bg-[var(--tg-subtle)] dark:bg-white/[0.04] border border-[var(--tg-border)] hover:border-blue-500/50 transition-colors"
-        >
-          <span class="w-2 h-2 rounded-full shrink-0" :style="{ background: item.hex }"></span>
-          <span class="text-xs font-medium text-[var(--tg-text)] truncate">
-            + {{ t(`workflows.step.${item.type}`) }}
-          </span>
-        </button>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button
+            v-for="item in nodePalette"
+            :key="`m_add_${item.type}`"
+            type="button"
+            @click="emit('append-step', item.type)"
+            class="flex items-center gap-2 px-2.5 py-2 rounded-md text-left bg-white/[0.04] border border-[var(--tg-border)] hover:border-blue-500/50 transition-colors"
+          >
+            <span class="w-2 h-2 rounded-full shrink-0" :style="{ background: item.hex }"></span>
+            <span class="text-xs font-medium text-[var(--tg-text)] truncate">
+              + {{ t(`workflows.step.${item.type}`) }}
+            </span>
+          </button>
+        </div>
       </div>
+      </div>
+    </div>
+
+    <!-- Mobile Bottom-Left Zoom Controls (h-9 = 36px, mirrors desktop zoom & mobile bottom-right dock) -->
+    <div class="fixed bottom-3 left-3 z-30 h-9 p-1 rounded-md tg-glass flex items-center text-[11px] text-[var(--tg-text)] shadow-xl">
+      <button
+        type="button"
+        @click="zoomOutMobile"
+        :disabled="mobileZoom <= 0.7"
+        class="w-7 h-7 rounded hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] disabled:opacity-30 transition-colors"
+        :aria-label="locale === 'zh' ? '缩小视图' : 'Zoom out'"
+        :title="locale === 'zh' ? '缩小视图' : 'Zoom out'"
+      >
+        <ZoomOut class="w-3.5 h-3.5" />
+      </button>
+      <button
+        type="button"
+        @click="resetMobileZoom"
+        class="h-7 px-1 rounded hover:bg-[var(--tg-subtle)] font-mono text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] min-w-[38px] inline-flex items-center justify-center transition-colors"
+        :title="locale === 'zh' ? '点击重置缩放为 100%' : 'Reset zoom to 100%'"
+      >
+        {{ Math.round(mobileZoom * 100) }}%
+      </button>
+      <button
+        type="button"
+        @click="zoomInMobile"
+        :disabled="mobileZoom >= 1.2"
+        class="w-7 h-7 rounded hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] disabled:opacity-30 transition-colors"
+        :aria-label="locale === 'zh' ? '放大视图' : 'Zoom in'"
+        :title="locale === 'zh' ? '放大视图' : 'Zoom in'"
+      >
+        <ZoomIn class="w-3.5 h-3.5" />
+      </button>
     </div>
   </div>
 </template>

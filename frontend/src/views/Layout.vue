@@ -175,25 +175,30 @@ onUnmounted(() => {
       <div
         v-if="activeOverlay && overlayMeta"
         @click.self="closeOverlay"
-        class="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-5 md:p-7"
+        class="fixed inset-0 z-50 bg-black/70 backdrop-blur-[3px] flex items-end sm:items-center justify-center p-0 sm:p-5 md:p-7"
       >
         <div
-          class="w-full h-[calc(100dvh-16px)] sm:h-[86vh] max-h-[860px] tg-glass rounded-lg flex flex-col overflow-hidden"
+          class="w-full h-[92dvh] sm:h-[86vh] max-h-[860px] tg-glass rounded-t-xl sm:rounded-lg border-t sm:border flex flex-col overflow-hidden"
           :class="overlayMeta.maxWidth"
         >
-          <!-- Clean Overlay Header (Icon + Title + Close Only) -->
-          <div class="px-4 sm:px-5 py-3 border-b border-[var(--tg-border)] flex items-center justify-between gap-3 shrink-0 bg-white/[0.02]">
-            <div class="flex items-center gap-2.5 min-w-0">
-              <div class="w-7 h-7 rounded-md bg-blue-500/15 text-blue-300 border border-blue-500/30 flex items-center justify-center shrink-0">
-                <component :is="overlayMeta.icon" class="w-4 h-4" />
+          <!-- Mobile Drag Handle -->
+          <div class="flex justify-center pt-2 pb-0.5 sm:hidden shrink-0">
+            <div class="w-9 h-1 rounded-full bg-white/15"></div>
+          </div>
+
+          <!-- Clean Overlay Header (Restrained Dark Style: Icon + Title + Close) -->
+          <div class="px-3.5 sm:px-5 h-11 sm:h-12 border-b border-[var(--tg-border)] flex items-center justify-between gap-3 shrink-0 bg-white/[0.02]">
+            <div class="flex items-center gap-2 min-w-0">
+              <div class="w-6 h-6 rounded bg-[var(--tg-subtle)] text-[var(--tg-text)] border border-[var(--tg-border)] flex items-center justify-center shrink-0">
+                <component :is="overlayMeta.icon" class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
               </div>
-              <h2 class="text-sm font-semibold text-[var(--tg-text)] truncate">{{ overlayMeta.title }}</h2>
+              <h2 class="text-[13px] sm:text-sm font-semibold text-[var(--tg-text)] truncate">{{ overlayMeta.title }}</h2>
             </div>
 
             <button
               type="button"
               @click="closeOverlay"
-              class="w-8 h-8 rounded-md flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors shrink-0"
+              class="w-7 h-7 rounded flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors shrink-0"
               :title="locale === 'zh' ? '返回画布 (Esc)' : 'Back to Canvas (Esc)'"
               :aria-label="locale === 'zh' ? '关闭面板' : 'Close panel'"
             >
@@ -202,7 +207,7 @@ onUnmounted(() => {
           </div>
 
           <!-- Overlay Scrollable Body -->
-          <div class="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-5">
+          <div class="flex-1 min-h-0 overflow-y-auto px-3 sm:px-5 py-3.5 sm:py-5">
             <AccountsView v-if="activeOverlay === 'accounts'" />
             <SettingsView v-else-if="activeOverlay === 'settings'" />
             <LogsView v-else-if="activeOverlay === 'logs'" />

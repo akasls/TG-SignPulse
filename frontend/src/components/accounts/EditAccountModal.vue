@@ -133,7 +133,7 @@ const handleSave = async () => {
             type="button"
             @click="handleTestProxy"
             :disabled="testingProxy || !form.proxy.trim()"
-            class="px-2.5 py-0.5 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-blue-600 dark:text-blue-400 hover:border-blue-600 disabled:opacity-40"
+            class="px-2.5 py-0.5 rounded-md text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-blue-400 hover:border-blue-500 disabled:opacity-40"
           >
             {{ testingProxy ? (locale === 'zh' ? '测试中...' : 'Testing...') : (locale === 'zh' ? '测试连通性' : 'Test Proxy') }}
           </button>
@@ -155,7 +155,7 @@ const handleSave = async () => {
           <span
             v-for="(tag, idx) in form.tags"
             :key="tag"
-            class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs bg-blue-500/15 text-blue-300 border border-blue-500/35"
           >
             <span>#{{ tag }}</span>
             <button type="button" @click="removeTag(idx)" class="hover:text-rose-500 font-bold leading-none">×</button>

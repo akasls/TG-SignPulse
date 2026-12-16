@@ -267,28 +267,28 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="rounded-lg tg-panel p-5 sm:p-6 space-y-6">
-    <div class="p-3 rounded-md bg-emerald-500/8 border border-emerald-500/20 flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-300">
-      <ShieldCheck class="w-4 h-4 shrink-0" />
+  <section class="rounded-lg tg-panel p-4 sm:p-5 space-y-5">
+    <div class="p-2.5 sm:p-3 rounded-md bg-emerald-500/8 border border-emerald-500/20 flex items-start sm:items-center gap-2 text-[11px] sm:text-xs text-emerald-300">
+      <ShieldCheck class="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
       <span>{{ locale === 'zh' ? '安全保护：导出的配置 JSON 已自动脱敏，不包含账号 Session 凭据、API 密钥或代理密码。' : 'Security: Exported config JSON is scrubbed and never includes account sessions, API keys, or proxy passwords.' }}</span>
     </div>
 
-    <div class="border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h2 class="text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.dataManagement') }}</h2>
-        <p class="text-xs text-[var(--tg-muted)] mt-0.5">{{ t('settings.dataManagementDesc') }}</p>
+    <div class="border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-2.5">
+      <div class="min-w-0">
+        <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.dataManagement') }}</h2>
+        <p class="text-[11px] text-[var(--tg-muted)] mt-0.5">{{ t('settings.dataManagementDesc') }}</p>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
         <button
           @click="handleExport"
           :disabled="dataLoading"
-          class="px-4 py-2 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50"
+          class="flex-1 sm:flex-none h-8 px-3.5 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50"
         >
           {{ dataLoading ? t('settings.processing') : t('settings.exportJson') }}
         </button>
 
         <label
-          class="inline-flex items-center justify-center px-4 py-2 rounded-md text-xs font-medium text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-blue-600 transition-colors cursor-pointer"
+          class="flex-1 sm:flex-none inline-flex items-center justify-center h-8 px-3.5 rounded-md text-xs font-medium text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[var(--tg-border-strong)] transition-colors cursor-pointer"
           :class="dataLoading ? 'opacity-50 pointer-events-none' : ''"
         >
           <span>{{ t('settings.importJson') }}</span>
@@ -377,7 +377,7 @@ onMounted(() => {
               type="button"
               @click="handleRestoreSnapshot(snap)"
               :disabled="snapshotRestoringId === snap.id"
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-600 hover:text-blue-600 dark:hover:text-blue-400 transition-colors disabled:opacity-50"
+              class="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-[11px] font-medium bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-500 hover:text-blue-400 transition-colors disabled:opacity-50"
             >
               <RotateCcw class="w-3 h-3" />
               <span>{{ snapshotRestoringId === snap.id ? (locale === 'zh' ? '回滚中...' : 'Restoring...') : (locale === 'zh' ? '一键回滚' : 'Restore') }}</span>
@@ -386,7 +386,7 @@ onMounted(() => {
               type="button"
               @click="handleDeleteSnapshot(snap)"
               :aria-label="locale === 'zh' ? '删除快照' : 'Delete snapshot'"
-              class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
+              class="h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--tg-muted)] hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
             >
               <Trash2 class="w-3.5 h-3.5" />
             </button>

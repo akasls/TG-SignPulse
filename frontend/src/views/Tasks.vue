@@ -175,20 +175,6 @@ const selectedWorkflow = computed<WorkflowItem | null>(() => {
   return workflows.value.find((w) => w.id === selectedId.value) || null
 })
 
-const activeLogDotClass = computed(() => {
-  if (isDebugging.value) return 'bg-blue-400 animate-ping'
-  const lr = selectedWorkflow.value?.last_run
-  if (lr) {
-    if (lr.success) return 'bg-emerald-400'
-    if (lr.state !== 'cancelled') return 'bg-rose-400'
-  }
-  const latestHist = recentHistoryLogs.value[0]
-  if (latestHist) {
-    return latestHist.success ? 'bg-emerald-400' : 'bg-rose-400'
-  }
-  return 'bg-[var(--tg-muted)]'
-})
-
 const activeEditorWorkflow = computed<WorkflowItem | null>(() => {
   if (draftOverride.value) return draftOverride.value
   if (isCreatingNew.value) return null
@@ -199,17 +185,6 @@ const editorKey = computed(() => {
   if (draftOverride.value) return `draft_${newSessionSeq.value}`
   if (isCreatingNew.value) return `new_${newSessionSeq.value}`
   return selectedId.value || `blank_${newSessionSeq.value}`
-})
-
-const activeStatusDotClass = computed(() => {
-  if (isDebugging.value) return 'bg-blue-400 animate-pulse'
-  const wf = selectedWorkflow.value
-  if (!wf) return 'bg-amber-400 '
-  if (wf.enabled === false && wf.trigger_mode !== 'manual') return 'bg-slate-400'
-  if (wf.last_run && !wf.last_run.success && wf.last_run.state !== 'cancelled') {
-    return 'bg-rose-400 '
-  }
-  return 'bg-emerald-400 '
 })
 
 const filteredWorkflows = computed(() => {
@@ -830,7 +805,6 @@ onUnmounted(() => {
             "
             :title="locale === 'zh' ? '打开任务列表（切换 / 新建 / 导入）' : 'Open task list'"
           >
-            <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="activeStatusDotClass"></span>
             <List class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" :class="switcherOpen ? 'text-blue-400' : ''" />
             <span class="text-[11px] font-medium">{{ locale === 'zh' ? '任务列表' : 'Tasks' }}</span>
             <span
@@ -992,8 +966,8 @@ onUnmounted(() => {
             class="pointer-events-auto w-[360px] max-w-[90vw] tg-glass rounded-lg overflow-hidden"
           >
             <div class="px-3 h-9 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-white/[0.02]">
-              <div class="flex items-center gap-2 text-xs font-medium text-[var(--tg-text)] min-w-0">
-                <span class="w-2 h-2 rounded-full shrink-0" :class="activeLogDotClass"></span>
+              <div class="flex items-center gap-1.5 text-xs font-medium text-[var(--tg-text)] min-w-0">
+                <Terminal class="w-3.5 h-3.5 shrink-0" :class="isDebugging ? 'text-blue-400 animate-pulse' : 'text-[var(--tg-muted)]'" />
                 <span class="truncate">{{ selectedWorkflow?.name || (locale === 'zh' ? '历史日志' : 'History Logs') }}</span>
               </div>
               <div class="flex items-center gap-1 shrink-0">
@@ -1240,8 +1214,7 @@ onUnmounted(() => {
             "
             :title="locale === 'zh' ? '查看历史日志与预检' : 'History Logs & Check'"
           >
-            <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="activeLogDotClass"></span>
-            <Terminal class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" :class="logDrawerOpen ? 'text-blue-400' : ''" />
+            <Terminal class="w-3.5 h-3.5 shrink-0" :class="isDebugging ? 'text-blue-400 animate-pulse' : logDrawerOpen ? 'text-blue-400' : 'text-[var(--tg-muted)]'" />
             <span>{{ locale === 'zh' ? '日志' : 'Logs' }}</span>
           </button>
         </div>
@@ -1281,8 +1254,7 @@ onUnmounted(() => {
         class="h-7 px-2 rounded text-[11px] leading-none inline-flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
         :class="logDrawerOpen ? 'bg-blue-500/15 text-blue-300' : 'text-[var(--tg-text)] hover:bg-white/[0.08]'"
       >
-        <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="activeLogDotClass"></span>
-        <Terminal class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" :class="logDrawerOpen ? 'text-blue-400' : ''" />
+        <Terminal class="w-3.5 h-3.5 shrink-0" :class="isDebugging ? 'text-blue-400 animate-pulse' : logDrawerOpen ? 'text-blue-400' : 'text-[var(--tg-muted)]'" />
         <span>{{ locale === 'zh' ? '日志' : 'Logs' }}</span>
       </button>
     </div>
@@ -1293,8 +1265,8 @@ onUnmounted(() => {
       class="md:hidden fixed inset-x-3 bottom-14 z-40 tg-glass rounded-lg overflow-hidden"
     >
       <div class="px-3 h-9 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-white/[0.02]">
-        <div class="flex items-center gap-2 text-xs font-medium text-[var(--tg-text)] min-w-0">
-          <span class="w-2 h-2 rounded-full shrink-0" :class="activeLogDotClass"></span>
+        <div class="flex items-center gap-1.5 text-xs font-medium text-[var(--tg-text)] min-w-0">
+          <Terminal class="w-3.5 h-3.5 shrink-0" :class="isDebugging ? 'text-blue-400 animate-pulse' : 'text-[var(--tg-muted)]'" />
           <span class="truncate">{{ selectedWorkflow?.name || (locale === 'zh' ? '历史日志' : 'History Logs') }}</span>
         </div>
         <div class="flex items-center gap-1 shrink-0">

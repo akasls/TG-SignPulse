@@ -496,62 +496,62 @@ const goTasks = (name: string) => {
 <template>
   <div class="relative max-w-6xl mx-auto">
     <!-- Compact Action Bar (Title lives in Glass Overlay Header) -->
-    <div v-if="!pageLoading" class="flex flex-wrap items-center justify-between gap-3 mb-4">
+    <div v-if="!pageLoading" class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3.5">
       <div class="flex flex-wrap items-center gap-2 text-xs text-[var(--tg-muted)]">
         <span class="font-medium text-[var(--tg-text)]">{{ locale === 'zh' ? `共 ${accounts.length} 个账号` : `${accounts.length} accounts` }}</span>
         <span class="opacity-40">·</span>
-        <span class="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+        <span class="inline-flex items-center gap-1 text-emerald-400">
           <ShieldCheck class="w-3.5 h-3.5" />
           <span>{{ locale === 'zh' ? '仅存本机' : 'Local-only' }}</span>
         </span>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
         <button
           v-if="accounts.length > 0"
           type="button"
           @click="batchSelectMode = !batchSelectMode; if (!batchSelectMode) selectedAccounts = []"
-          class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs border transition-colors"
+          class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-md text-xs border transition-colors"
           :class="
             batchSelectMode
-              ? 'border-blue-600 bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100 font-medium'
-              : 'border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-blue-600'
+              ? 'border-blue-500/40 bg-blue-500/15 text-blue-300 font-medium'
+              : 'border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[var(--tg-border-strong)]'
           "
         >
           <CheckSquare class="w-3.5 h-3.5" />
-          <span class="hidden sm:inline">{{ locale === 'zh' ? '批量管理' : 'Batch' }}</span>
+          <span>{{ locale === 'zh' ? '批量' : 'Batch' }}</span>
         </button>
         <button
           v-if="accounts.length > 0"
           type="button"
           @click="handleBatchCheckAll"
           :disabled="batchChecking"
-          class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-blue-600 transition-colors disabled:opacity-50"
+          class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[var(--tg-border-strong)] transition-colors disabled:opacity-50"
         >
-          <CheckCheck class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" :class="{ 'animate-pulse': batchChecking }" />
+          <CheckCheck class="w-3.5 h-3.5 text-blue-400" :class="{ 'animate-pulse': batchChecking }" />
           <span>{{ batchChecking ? (locale === 'zh' ? '检测中...' : 'Checking...') : (locale === 'zh' ? '检测状态' : 'Check All') }}</span>
         </button>
-        <div class="relative">
+        <div class="relative flex-1 sm:flex-none">
           <button
             type="button"
             @click="showAddMenu = !showAddMenu"
-            class="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-xs font-medium tg-accent-btn"
+            class="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-md text-xs font-medium tg-accent-btn"
           >
             <Plus class="w-3.5 h-3.5 transition-transform duration-150" :class="{ 'rotate-45': showAddMenu }" />
             <span>{{ locale === 'zh' ? '添加账号' : 'Add Account' }}</span>
           </button>
           <transition enter-active-class="transition duration-150 ease-out" enter-from-class="opacity-0 scale-95" enter-to-class="opacity-100 scale-100" leave-active-class="transition duration-100 ease-in" leave-from-class="opacity-100 scale-100" leave-to-class="opacity-0 scale-95">
-            <div v-if="showAddMenu" class="absolute right-0 mt-2 w-48 rounded-md bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl p-1.5 z-50 flex flex-col gap-0.5">
-              <button type="button" @click="openAddModal('qr')" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors text-left">
-                <QrCode class="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            <div v-if="showAddMenu" class="absolute right-0 mt-1.5 w-44 rounded-md tg-glass p-1 z-50 flex flex-col gap-0.5">
+              <button type="button" @click="openAddModal('qr')" class="flex items-center gap-2 px-2.5 py-2 rounded text-xs font-medium text-[var(--tg-text)] hover:bg-white/[0.06] transition-colors text-left">
+                <QrCode class="w-3.5 h-3.5 text-blue-400" />
                 <span>{{ t('accounts.qrLogin') }}</span>
               </button>
-              <button type="button" @click="openAddModal('code')" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors text-left">
-                <Phone class="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <button type="button" @click="openAddModal('code')" class="flex items-center gap-2 px-2.5 py-2 rounded text-xs font-medium text-[var(--tg-text)] hover:bg-white/[0.06] transition-colors text-left">
+                <Phone class="w-3.5 h-3.5 text-blue-400" />
                 <span>{{ t('accounts.codeLogin') }}</span>
               </button>
-              <button type="button" @click="showAddMenu = false; openImportSessionModal()" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors text-left">
-                <Upload class="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <button type="button" @click="showAddMenu = false; openImportSessionModal()" class="flex items-center gap-2 px-2.5 py-2 rounded text-xs font-medium text-[var(--tg-text)] hover:bg-white/[0.06] transition-colors text-left">
+                <Upload class="w-3.5 h-3.5 text-blue-400" />
                 <span>{{ locale === 'zh' ? 'Session 导入' : 'Import Session' }}</span>
               </button>
             </div>
@@ -561,16 +561,16 @@ const goTasks = (name: string) => {
     </div>
 
     <!-- Search & Filter Bar -->
-    <div v-if="!pageLoading && accounts.length > 0" class="flex flex-wrap items-center gap-2 mb-4">
-      <div class="relative flex-1 min-w-[180px] max-w-xs">
-        <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+    <div v-if="!pageLoading && accounts.length > 0" class="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 mb-3.5">
+      <div class="relative w-full sm:w-56">
+        <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
           v-model="searchQuery"
           :placeholder="locale === 'zh' ? '搜索账号名或备注...' : 'Search account or remark...'"
-          class="w-full h-8 pl-8 pr-3 rounded-lg text-xs border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+          class="w-full h-8 pl-8 pr-2.5 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
         />
       </div>
-      <div class="flex items-center gap-1">
+      <div class="flex flex-wrap items-center gap-1">
         <button
           v-for="sf in [
             { id: 'all', zh: '全部', en: 'All' },
@@ -580,11 +580,11 @@ const goTasks = (name: string) => {
           :key="sf.id"
           type="button"
           @click="statusFilter = sf.id as any"
-          class="px-2.5 py-1 rounded-lg text-xs transition-colors"
+          class="h-7 px-2.5 rounded-md text-xs border transition-colors"
           :class="
             statusFilter === sf.id
-              ? 'bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100 font-medium'
-              : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border border-[var(--tg-border)] hover:text-[var(--tg-text)]'
+              ? 'bg-blue-500/15 text-blue-300 border-blue-500/35 font-medium'
+              : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:text-[var(--tg-text)]'
           "
         >
           {{ locale === 'zh' ? sf.zh : sf.en }}
@@ -594,11 +594,11 @@ const goTasks = (name: string) => {
         <button
           type="button"
           @click="tagFilter = ''"
-          class="px-2.5 py-1 rounded-lg text-[11px] transition-colors"
+          class="h-7 px-2 rounded-md text-[11px] border transition-colors"
           :class="
             tagFilter === ''
-              ? 'bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100 font-medium'
-              : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border border-[var(--tg-border)] hover:text-[var(--tg-text)]'
+              ? 'bg-blue-500/15 text-blue-300 border-blue-500/35 font-medium'
+              : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:text-[var(--tg-text)]'
           "
         >
           {{ locale === 'zh' ? '全部分组' : 'All Tags' }}
@@ -608,11 +608,11 @@ const goTasks = (name: string) => {
           :key="tg"
           type="button"
           @click="tagFilter = tagFilter === tg ? '' : tg"
-          class="px-2.5 py-1 rounded-lg text-[11px] transition-colors"
+          class="h-7 px-2 rounded-md text-[11px] border transition-colors"
           :class="
             tagFilter === tg
-              ? 'bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100 font-medium'
-              : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border border-[var(--tg-border)] hover:text-[var(--tg-text)]'
+              ? 'bg-blue-500/15 text-blue-300 border-blue-500/35 font-medium'
+              : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:text-[var(--tg-text)]'
           "
         >
           #{{ tg }}
@@ -658,35 +658,35 @@ const goTasks = (name: string) => {
     </div>
 
     <!-- Empty State -->
-    <div v-else-if="accounts.length === 0" class="flex flex-col items-center justify-center py-20 text-center">
-      <div class="w-16 h-16 rounded-lg tg-panel flex items-center justify-center mb-4">
-        <svg class="w-8 h-8 text-[var(--tg-muted)]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+    <div v-else-if="accounts.length === 0" class="flex flex-col items-center justify-center py-14 sm:py-20 text-center">
+      <div class="w-12 h-12 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-center mb-3.5">
+        <svg class="w-6 h-6 text-[var(--tg-muted)]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
       </div>
       <p class="text-sm text-[var(--tg-text)] font-medium mb-1">{{ t('accounts.empty') }}</p>
-      <p class="text-xs text-[var(--tg-muted)]">{{ t('accounts.emptyHint') }}</p>
+      <p class="text-xs text-[var(--tg-muted)] max-w-xs">{{ t('accounts.emptyHint') }}</p>
     </div>
 
-    <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4 pb-20">
+    <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pb-4">
       <div
         v-for="acc in filteredAccounts" :key="acc.id"
         @click="batchSelectMode ? toggleSelectAccount(acc.name) : undefined"
-        class="group relative flex flex-col p-5 rounded-lg tg-panel hover:border-blue-600/50 dark:hover:border-blue-400/50 transition-colors"
+        class="group relative flex flex-col p-3.5 sm:p-4 rounded-lg tg-panel hover:border-[var(--tg-border-strong)] transition-colors"
         :class="[
           batchSelectMode ? 'cursor-pointer' : '',
-          batchSelectMode && selectedAccounts.includes(acc.name) ? 'ring-2 ring-blue-600 dark:ring-blue-400' : '',
+          batchSelectMode && selectedAccounts.includes(acc.name) ? 'ring-1 ring-blue-500 border-blue-500/50' : '',
         ]"
       >
-        <div class="flex justify-between items-start mb-3">
-          <div class="flex items-center gap-3 truncate max-w-[72%]">
+        <div class="flex justify-between items-start gap-2 mb-3">
+          <div class="flex items-center gap-2.5 min-w-0 flex-1">
             <input
               v-if="batchSelectMode"
               type="checkbox"
               :checked="selectedAccounts.includes(acc.name)"
               @click.stop
               @change="toggleSelectAccount(acc.name)"
-              class="w-4 h-4 accent-blue-600 dark:accent-blue-400 shrink-0"
+              class="w-3.5 h-3.5 accent-blue-500 shrink-0"
             />
-            <div class="w-10 h-10 shrink-0 rounded-full bg-blue-50 dark:bg-[#233245] flex items-center justify-center text-xs text-blue-700 dark:text-blue-300 font-semibold font-mono border border-[var(--tg-border)] overflow-hidden">
+            <div class="w-9 h-9 shrink-0 rounded-md bg-[var(--tg-subtle)] flex items-center justify-center text-xs text-blue-300 font-semibold font-mono border border-[var(--tg-border)] overflow-hidden">
               <img 
                 v-if="acc.avatarUrl" 
                 :src="acc.avatarUrl" 
@@ -695,9 +695,9 @@ const goTasks = (name: string) => {
               />
               <span v-else>{{ acc.name.substring(0, 2) }}</span>
             </div>
-            <div class="truncate">
-              <div class="text-sm font-medium text-[var(--tg-text)] truncate" :title="acc.name">{{ acc.name }}</div>
-              <div class="text-xs text-[var(--tg-muted)] mt-0.5 font-mono truncate" :title="acc.remark || t('accounts.noRemark')">{{ acc.remark || t('accounts.noRemark') }}</div>
+            <div class="min-w-0">
+              <div class="text-[13px] font-medium text-[var(--tg-text)] truncate" :title="acc.name">{{ acc.name }}</div>
+              <div class="text-[11px] text-[var(--tg-muted)] mt-0.5 font-mono truncate" :title="acc.remark || t('accounts.noRemark')">{{ acc.remark || t('accounts.noRemark') }}</div>
             </div>
           </div>
           
@@ -794,16 +794,16 @@ const goTasks = (name: string) => {
           </div>
           <div class="flex items-center justify-between gap-1.5 pt-0.5">
             <div class="flex items-center gap-1">
-              <button @click="openVarsModal(acc)" class="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-[var(--tg-muted)] hover:text-blue-600 dark:hover:text-blue-400 hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="locale === 'zh' ? '配置账号自定义变量 ({var.键名})' : 'Account Custom Variables'">
+              <button @click="openVarsModal(acc)" class="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-[var(--tg-muted)] hover:text-blue-400 hover:bg-[var(--tg-subtle)] rounded transition-colors" :title="locale === 'zh' ? '配置账号自定义变量 ({var.键名})' : 'Account Custom Variables'">
                 <SlidersHorizontal class="w-3 h-3" />
                 <span>{{ locale === 'zh' ? '变量' : 'Vars' }}{{ Object.keys(acc.raw?.vars || {}).length > 0 ? ` (${Object.keys(acc.raw?.vars || {}).length})` : '' }}</span>
               </button>
             </div>
             <div class="flex items-center gap-0.5">
-              <button @click="openEdit(acc.raw)" class="p-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-lg transition-colors" :title="t('accounts.edit')" :aria-label="t('accounts.edit')">
+              <button @click="openEdit(acc.raw)" class="p-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded transition-colors" :title="t('accounts.edit')" :aria-label="t('accounts.edit')">
                 <Edit2 class="w-3.5 h-3.5" />
               </button>
-              <button @click="handleDelete(acc.name)" class="p-1.5 text-[var(--tg-muted)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors" :title="t('accounts.deleteBtn')" :aria-label="t('accounts.deleteBtn')">
+              <button @click="handleDelete(acc.name)" class="p-1.5 text-[var(--tg-muted)] hover:text-rose-400 hover:bg-rose-500/10 rounded transition-colors" :title="t('accounts.deleteBtn')" :aria-label="t('accounts.deleteBtn')">
                 <Trash2 class="w-3.5 h-3.5" />
               </button>
             </div>
