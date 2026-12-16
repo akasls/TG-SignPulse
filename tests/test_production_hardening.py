@@ -619,3 +619,171 @@ def test_sqlite_backup_api_logs_pagination_and_retired_routes(auth_client):
     # 3. Unused SSE /api/events route unmounted (404), retired web-chat catchall returns 410
     assert client.get("/api/events/logs", headers=headers).status_code == 404
     assert client.post("/api/web-chat/send", json={}, headers=headers).status_code == 410
+
+
+def test_dry_run_follows_dag_branches_without_sibling_fallthrough(tmp_path, monkeypatch):
+    from backend.services.workflows import WorkflowService
+
+    svc = WorkflowService(ai_tools_factory=lambda: None)
+    monkeypatch.setattr(svc, "_workflows_dir", lambda: tmp_path / "wf_dag")
+    (tmp_path / "wf_dag").mkdir(parents=True, exist_ok=True)
+
+    wf = svc.create_workflow(
+        name="分支演练测试",
+        target_bot="@branch_bot",
+        steps=[
+            {
+                "id": "cond_1",
+                "type": "condition",
+                "operator": "contains",
+                "keywords": "已签到",
+                "true_step_id": "step_true",
+                "false_step_id": "step_false",
+            },
+            {"id": "step_true", "type": "send_message", "text": "TRUE_BRANCH_MSG"},
+            {"id": "step_false", "type": "send_message", "text": "FALSE_BRANCH_MSG"},
+        ],
+        edges=[
+            {"source": "cond_1", "target": "step_true", "branch": "true"},
+            {"source": "cond_1", "target": "step_false", "branch": "false"},
+        ],
+    )
+
+    res_true = svc.simulate_workflow_dry_run(wf["id"], sample_reply="今日已签到")
+    true_statuses = {s["id"]: s["status"] for s in res_true["steps"]}
+    assert true_statuses == {"cond_1": "pass", "step_true": "pass", "step_false": "skipped"}
+
+    res_false = svc.simulate_workflow_dry_run(wf["id"], sample_reply="尚未打卡")
+    false_statuses = {s["id"]: s["status"] for s in res_false["steps"]}
+    assert false_statuses == {"cond_1": "pass", "step_false": "pass", "step_true": "skipped"}
+
+
+def test_workflow_cycle_detection_and_retry_backoff(tmp_path, monkeypatch):
+    from backend.services.workflow_modules.resilience import (
+        compute_retry_backoff_seconds,
+        detect_workflow_cycle,
+    )
+    from backend.services.workflows import WorkflowService
+
+    assert detect_workflow_cycle(
+        [{"id": "a", "type": "send_message"}, {"id": "b", "type": "send_message"}],
+        [{"source": "a", "target": "b"}, {"source": "b", "target": "a"}],
+    ) is not None
+
+    svc = WorkflowService(ai_tools_factory=lambda: None)
+    monkeypatch.setattr(svc, "_workflows_dir", lambda: tmp_path / "wf_cyc")
+    (tmp_path / "wf_cyc").mkdir(parents=True, exist_ok=True)
+    with pytest.raises(ValueError, match="循环回路"):
+        svc.create_workflow(
+            name="闭环流",
+            target_bot="@loop_bot",
+            steps=[
+                {
+                    "id": "c1",
+                    "type": "condition",
+                    "operator": "contains",
+                    "keywords": "ok",
+                    "true_step_id": "s2",
+                },
+                {"id": "s2", "type": "send_message", "text": "hi"},
+            ],
+            edges=[
+                {"source": "c1", "target": "s2", "branch": "true"},
+                {"source": "s2", "target": "c1"},
+            ],
+        )
+
+    b0 = compute_retry_backoff_seconds(0)
+    b1 = compute_retry_backoff_seconds(1)
+    b2 = compute_retry_backoff_seconds(2)
+    b9 = compute_retry_backoff_seconds(9)
+    assert 1.5 <= b0 <= 1.95
+    assert 3.0 <= b1 <= 3.45
+    assert 6.0 <= b2 <= 6.45
+    assert 12.0 <= b9 <= 12.45
+
+
+def test_global_body_limit_hsts_and_strong_password_policy(auth_client, monkeypatch):
+    from backend import main as main_mod
+
+    client, headers, _, user, _ = auth_client
+
+    # 1. Oversized request body (> 4 MiB) rejected with 413
+    oversized = b"x" * (4 * 1024 * 1024 + 64)
+    res_413 = client.post(
+        "/api/workflows",
+        content=oversized,
+        headers={**headers, "Content-Type": "application/json"},
+    )
+    assert res_413.status_code == 413
+
+    # 2. HSTS emitted when trusted proxy reports X-Forwarded-Proto: https
+    monkeypatch.setenv("APP_TRUST_PROXY_HEADERS", "true")
+    res_https = client.get("/healthz", headers={"X-Forwarded-Proto": "https"})
+    assert res_https.status_code == 200
+    assert "max-age=" in res_https.headers.get("strict-transport-security", "")
+
+    res_http = client.get("/healthz")
+    assert "strict-transport-security" not in res_http.headers
+
+    # 3. Weak passwords rejected on /api/user/password
+    for bad_pwd in ("short7", "12345678", "password123", user.username):
+        r = client.put(
+            "/api/user/password",
+            json={"old_password": "HardeningPass123!", "new_password": bad_pwd},
+            headers=headers,
+        )
+        assert r.status_code == 400
+
+
+def test_rate_limit_blocks_persist_across_restarts(tmp_path):
+    from fastapi import HTTPException
+
+    from backend.core.rate_limit import InMemoryRateLimiter
+
+    persist_file = tmp_path / ".rate_limit_blocks.json"
+    limiter1 = InMemoryRateLimiter(persist_path=persist_file)
+    limiter1.hit(scope="auth.login", key="1.2.3.4|bob", max_attempts=1, window_seconds=60, block_seconds=300, detail="locked")
+    with pytest.raises(HTTPException) as exc1:
+        limiter1.hit(scope="auth.login", key="1.2.3.4|bob", max_attempts=1, window_seconds=60, block_seconds=300, detail="locked")
+    assert exc1.value.status_code == 429
+    assert persist_file.exists()
+
+    # Simulate process restart with fresh limiter instance
+    limiter2 = InMemoryRateLimiter(persist_path=persist_file)
+    with pytest.raises(HTTPException) as exc2:
+        limiter2.hit(scope="auth.login", key="1.2.3.4|bob", max_attempts=1, window_seconds=60, block_seconds=300, detail="locked")
+    assert exc2.value.status_code == 429
+
+    limiter2.reset_all()
+    assert not persist_file.exists()
+
+
+@pytest.mark.asyncio
+async def test_bounded_push_request_handles_oversized_response():
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from backend.services.push_notifications import _bounded_push_request
+
+    class HugeHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            payload = b"Z" * (128 * 1024)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, format, *args):
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), HugeHandler)
+    port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        await _bounded_push_request("POST", f"http://127.0.0.1:{port}/hook", json_body={"ok": True})
+    finally:
+        server.shutdown()
+        server.server_close()

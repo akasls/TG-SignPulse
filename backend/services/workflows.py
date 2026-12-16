@@ -63,8 +63,10 @@ from backend.services.workflow_modules.history_index import (
     delete_indexed_workflow_history,
     index_workflow_run_entry,
     prune_indexed_workflow_history,
+    query_indexed_workflow_history,
 )
 from backend.services.workflow_modules.resilience import (
+    detect_workflow_cycle,
     extract_flood_wait_seconds,
     has_explicit_branches,
     is_fatal_auth_error,
@@ -742,6 +744,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         self._store_cache_sig: Optional[tuple[str, int, int]] = None
         self._store_cache_data: Optional[Dict[str, Any]] = None
         self._latest_history_cache: Dict[str, tuple[str, int, int, Optional[Dict[str, Any]]]] = {}
+        self._history_entries_cache: Dict[str, tuple[str, int, int, List[Dict[str, Any]]]] = {}
 
     def _workflows_dir(self) -> Path:
         settings = get_settings()
@@ -1041,6 +1044,9 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             require_keywords=(mode == "monitor"),
         )
         normalized_edges = normalize_edges(edges, normalized_steps)
+        cycle = detect_workflow_cycle(normalized_steps, normalized_edges)
+        if cycle and len(cycle) >= 3:
+            raise ValueError(f"工作流连线存在循环回路（{' → '.join(cycle)}），请断开闭环后再保存")
         now = utc_now_iso()
         wh_enabled = bool(webhook_enabled)
         wf = {
@@ -1209,9 +1215,17 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 if not any(step.get("enabled", True) for step in normalized_steps):
                     raise ValueError("请至少启用一个任务节点")
                 target["steps"] = normalized_steps
-                target["edges"] = normalize_edges(edges, normalized_steps)
+                next_edges = normalize_edges(edges, normalized_steps)
+                cycle = detect_workflow_cycle(normalized_steps, next_edges)
+                if cycle and len(cycle) >= 3:
+                    raise ValueError(f"工作流连线存在循环回路（{' → '.join(cycle)}），请断开闭环后再保存")
+                target["edges"] = next_edges
             elif edges is not None:
-                target["edges"] = normalize_edges(edges, target.get("steps", []))
+                next_edges = normalize_edges(edges, target.get("steps", []))
+                cycle = detect_workflow_cycle(target.get("steps", []), next_edges)
+                if cycle and len(cycle) >= 3:
+                    raise ValueError(f"工作流连线存在循环回路（{' → '.join(cycle)}），请断开闭环后再保存")
+                target["edges"] = next_edges
 
             target["updated_at"] = utc_now_iso()
             self._save_store_unlocked(data)
@@ -2488,12 +2502,35 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             workflows = list(data.get("workflows", []))
         return {str(w.get("id") or ""): str(w.get("name") or w.get("id") or "") for w in workflows}
 
+    def _read_history_entries_cached(self, path: Path) -> List[Dict[str, Any]]:
+        """Read workflow history JSON with mtime+size cache to avoid repeated disk parses."""
+        wf_id = path.stem
+        try:
+            st = path.stat()
+        except OSError:
+            self._history_entries_cache.pop(wf_id, None)
+            return []
+        cached = self._history_entries_cache.get(wf_id)
+        if cached and cached[0] == str(path) and cached[1] == st.st_mtime_ns and cached[2] == st.st_size:
+            return cached[3]
+        try:
+            entries = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(entries, list):
+                entries = []
+        except Exception:
+            entries = []
+        if len(self._history_entries_cache) > 128:
+            self._history_entries_cache.clear()
+        self._history_entries_cache[wf_id] = (str(path), st.st_mtime_ns, st.st_size, entries)
+        return entries
+
     def get_unified_history_logs(
         self,
         *,
         account_name: Optional[str] = None,
         date: Optional[str] = None,
         limit: int = 200,
+        include_flow_logs: bool = True,
     ) -> List[Dict[str, Any]]:
         """Flatten workflow run history into Dashboard/Logs compatible entries."""
         normalized_account = (
@@ -2504,6 +2541,49 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         normalized_date = str(date or "").strip()[:10]
         name_map = self._workflow_name_map()
         hist_dir = self._history_dir()
+
+        # Fast path: use indexed SQLite workflow_run_history for summary list queries
+        # when using the default production workflows directory.
+        default_hist_dir = (get_settings().resolve_workdir() / "workflows" / "history").resolve()
+        if not include_flow_logs and hist_dir.resolve() == default_hist_dir:
+            indexed = query_indexed_workflow_history(
+                account_name=normalized_account,
+                date=normalized_date or None,
+                limit=max(1, min(int(limit), 1000)),
+            )
+            if indexed:
+                fast_records: List[Dict[str, Any]] = []
+                for row in indexed:
+                    acc_name = str(row.get("account_name") or "").strip()
+                    if not acc_name or acc_name == "*":
+                        continue
+                    wf_id = str(row.get("workflow_id") or "")
+                    wf_name = name_map.get(wf_id) or str(row.get("workflow_name") or wf_id)
+                    success = bool(row.get("success", False))
+                    extracted = str(row.get("extracted") or "").strip()
+                    err = str(row.get("error") or "").strip()
+                    if success:
+                        msg = f"提取结果: {extracted}" if extracted else "工作流执行成功"
+                    else:
+                        msg = err or f"工作流执行失败 ({row.get('state') or 'failed'})"
+                    fast_records.append(
+                        {
+                            "time": str(row.get("created_at") or ""),
+                            "success": success,
+                            "message": msg,
+                            "flow_logs": [],
+                            "flow_truncated": False,
+                            "flow_line_count": 0,
+                            "account_name": acc_name,
+                            "task_name": wf_name,
+                            "last_target_message": "",
+                            "workflow_id": wf_id,
+                            "run_id": str(row.get("run_id") or ""),
+                        }
+                    )
+                if fast_records:
+                    return fast_records[: max(1, int(limit))]
+
         if not hist_dir.exists():
             return []
 
@@ -2511,11 +2591,8 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         for path in hist_dir.glob("*.json"):
             wf_id = path.stem
             wf_name = name_map.get(wf_id) or wf_id
-            try:
-                entries = json.loads(path.read_text(encoding="utf-8"))
-                if not isinstance(entries, list):
-                    continue
-            except Exception:
+            entries = self._read_history_entries_cached(path)
+            if not entries:
                 continue
 
             for entry in entries:

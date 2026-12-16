@@ -197,8 +197,15 @@ app.add_middleware(
 )
 
 
+class _RequestTooLargeError(Exception):
+    """Internal sentinel raised when a streamed HTTP request exceeds the body cap."""
+
+
 class _SecurityHeadersMiddleware:
-    """Zero-overhead pure ASGI middleware to attach security response headers."""
+    """Zero-overhead pure ASGI middleware for security headers, HSTS, request IDs, and body cap."""
+
+    _MAX_REQUEST_BODY_BYTES = 4 * 1024 * 1024  # 4 MiB global anti-OOM ceiling
+    _HSTS_HEADER = (b"strict-transport-security", b"max-age=31536000; includeSubDomains")
 
     _EXTRA_HEADERS = (
         (b"x-content-type-options", b"nosniff"),
@@ -225,18 +232,37 @@ class _SecurityHeadersMiddleware:
 
         is_api = (scope.get("path") or "").startswith("/api/")
         incoming_req_id = ""
+        content_length: int | None = None
+        forwarded_proto = ""
         for k, v in scope.get("headers") or ():
-            if k.lower() == b"x-request-id":
+            kl = k.lower()
+            if kl == b"x-request-id":
                 try:
                     candidate = v.decode("ascii", errors="ignore").strip()
                     if _SAFE_REQ_ID_RE.match(candidate):
                         incoming_req_id = candidate
                 except Exception:
                     pass
-                break
+            elif kl == b"content-length":
+                try:
+                    content_length = int(v.decode("ascii", errors="ignore").strip())
+                except ValueError:
+                    content_length = None
+            elif kl == b"x-forwarded-proto":
+                forwarded_proto = v.decode("ascii", errors="ignore").split(",")[0].strip().lower()
+
         req_id = incoming_req_id or uuid.uuid4().hex[:12]
         scope.setdefault("state", {})["request_id"] = req_id
         req_id_bytes = req_id.encode("ascii")
+
+        trust_proxy = os.getenv("APP_TRUST_PROXY_HEADERS", "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+        )
+        is_https = (scope.get("scheme") == "https") or (
+            trust_proxy and forwarded_proto == "https"
+        )
 
         async def _send_with_headers(message):
             if message["type"] == "http.response.start":
@@ -245,6 +271,8 @@ class _SecurityHeadersMiddleware:
                 for key, val in self._EXTRA_HEADERS:
                     if key not in existing_keys:
                         headers.append((key, val))
+                if is_https and b"strict-transport-security" not in existing_keys:
+                    headers.append(self._HSTS_HEADER)
                 if b"x-request-id" not in existing_keys:
                     headers.append((b"x-request-id", req_id_bytes))
                 if is_api and b"cache-control" not in existing_keys:
@@ -252,7 +280,42 @@ class _SecurityHeadersMiddleware:
                 message = {**message, "headers": headers}
             await send(message)
 
-        await self.app(scope, receive, _send_with_headers)
+        if content_length is not None and content_length > self._MAX_REQUEST_BODY_BYTES:
+            resp = JSONResponse(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                content={"detail": "Request body too large (max 4 MiB)", "request_id": req_id},
+            )
+            await resp(scope, receive, _send_with_headers)
+            return
+
+        received_bytes = 0
+        response_started = False
+
+        async def _tracking_send(message):
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await _send_with_headers(message)
+
+        async def _bounded_receive():
+            nonlocal received_bytes
+            message = await receive()
+            if message.get("type") == "http.request":
+                chunk = message.get("body") or b""
+                received_bytes += len(chunk)
+                if received_bytes > self._MAX_REQUEST_BODY_BYTES:
+                    raise _RequestTooLargeError()
+            return message
+
+        try:
+            await self.app(scope, _bounded_receive, _tracking_send)
+        except _RequestTooLargeError:
+            if not response_started:
+                resp = JSONResponse(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    content={"detail": "Request body too large (max 4 MiB)", "request_id": req_id},
+                )
+                await resp(scope, receive, _send_with_headers)
 
 
 app.add_middleware(_SecurityHeadersMiddleware)

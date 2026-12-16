@@ -209,6 +209,7 @@ def get_task_logs(
             account_name=account_name,
             date=date,
             limit=fetch_limit,
+            include_flow_logs=False,
         )
         history = sorted(
             [*history, *wf_history],

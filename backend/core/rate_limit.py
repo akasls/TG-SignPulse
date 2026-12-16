@@ -1,40 +1,114 @@
 from __future__ import annotations
 
+import ipaddress
+import json
 import math
+import os
 import time
 from collections import deque
+from pathlib import Path
 from threading import Lock
-from typing import Deque, Dict, Tuple
+from typing import Deque, Dict, Optional, Tuple
 
 from fastapi import HTTPException, Request, status
+
+from backend.core.config import get_settings
+from backend.utils.secret_box import chmod_private
+from tg_signer.utils import atomic_write_json
 
 BucketKey = Tuple[str, str]
 
 
 class InMemoryRateLimiter:
-    def __init__(self) -> None:
+    """Thread-safe rate limiter with lightweight atomic persistence for active block lockouts."""
+
+    def __init__(self, *, persist_path: Optional[Path] = None) -> None:
         self._lock = Lock()
         self._attempts: Dict[BucketKey, Deque[float]] = {}
         self._blocked_until: Dict[BucketKey, float] = {}
         self._last_prune = time.monotonic()
+        self._persist_path_override = persist_path
+        self._loaded_persisted = False
+
+    def _resolve_persist_path(self) -> Optional[Path]:
+        return self._persist_path_override
+
+    def _ensure_loaded_locked(self, now_mono: float) -> None:
+        if self._loaded_persisted:
+            return
+        self._loaded_persisted = True
+        path = self._resolve_persist_path()
+        if path is None:
+            return
+        try:
+            if not path.exists():
+                return
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                return
+            now_wall = time.time()
+            raw_blocks = data.get("blocks")
+            if isinstance(raw_blocks, list):
+                for entry in raw_blocks:
+                    if not isinstance(entry, dict):
+                        continue
+                    scope = str(entry.get("scope") or "")
+                    key = str(entry.get("key") or "")
+                    until_epoch = float(entry.get("until_epoch") or 0.0)
+                    remaining = until_epoch - now_wall
+                    if scope and key and remaining > 1.0:
+                        self._blocked_until[(scope, key)] = now_mono + remaining
+        except Exception:
+            pass
+
+    def _persist_blocks_locked(self, now_mono: float) -> None:
+        path = self._resolve_persist_path()
+        if path is None:
+            return
+        try:
+            now_wall = time.time()
+            active = [
+                {
+                    "scope": scope,
+                    "key": key,
+                    "until_epoch": round(now_wall + (until_mono - now_mono), 2),
+                }
+                for (scope, key), until_mono in self._blocked_until.items()
+                if until_mono > now_mono + 1.0
+            ]
+            if not active:
+                if path.exists():
+                    path.unlink(missing_ok=True)
+                return
+            path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_json(path, {"blocks": active[:500]}, indent=2)
+            chmod_private(path)
+        except Exception:
+            pass
 
     def reset(self, scope: str, key: str) -> None:
         bucket = (scope, key)
+        now = time.monotonic()
         with self._lock:
+            self._ensure_loaded_locked(now)
             self._attempts.pop(bucket, None)
-            self._blocked_until.pop(bucket, None)
+            removed_block = self._blocked_until.pop(bucket, None) is not None
+            if removed_block:
+                self._persist_blocks_locked(now)
 
     def reset_all(self) -> None:
+        now = time.monotonic()
         with self._lock:
+            self._loaded_persisted = True
             self._attempts.clear()
             self._blocked_until.clear()
+            self._persist_blocks_locked(now)
 
     def _prune_expired_locked(self, now: float) -> None:
         if now - self._last_prune < 300 and len(self._attempts) < 500:
             return
         self._last_prune = now
 
-        # Prune attempts with no entries or older than 1 hour
         stale_cutoff = now - 3600
         expired_buckets = [
             b for b, deq in self._attempts.items()
@@ -43,13 +117,14 @@ class InMemoryRateLimiter:
         for b in expired_buckets:
             self._attempts.pop(b, None)
 
-        # Prune expired block entries
         expired_blocks = [
             b for b, blocked_time in self._blocked_until.items()
             if blocked_time <= now
         ]
         for b in expired_blocks:
             self._blocked_until.pop(b, None)
+        if expired_blocks:
+            self._persist_blocks_locked(now)
 
     def hit(
         self,
@@ -65,6 +140,7 @@ class InMemoryRateLimiter:
         now = time.monotonic()
 
         with self._lock:
+            self._ensure_loaded_locked(now)
             self._prune_expired_locked(now)
 
             blocked_until = self._blocked_until.get(bucket, 0.0)
@@ -88,15 +164,12 @@ class InMemoryRateLimiter:
             retry_after = max(int(block_seconds), 1)
             self._blocked_until[bucket] = now + retry_after
             attempts.clear()
+            self._persist_blocks_locked(now)
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail=detail,
                 headers={"Retry-After": str(retry_after)},
             )
-
-
-import ipaddress
-import os
 
 
 def _is_valid_ip(val: str) -> bool:
@@ -162,5 +235,6 @@ _rate_limiter: InMemoryRateLimiter | None = None
 def get_rate_limiter() -> InMemoryRateLimiter:
     global _rate_limiter
     if _rate_limiter is None:
-        _rate_limiter = InMemoryRateLimiter()
+        persist_file = get_settings().resolve_base_dir() / ".rate_limit_blocks.json"
+        _rate_limiter = InMemoryRateLimiter(persist_path=persist_file)
     return _rate_limiter

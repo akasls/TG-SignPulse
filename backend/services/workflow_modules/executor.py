@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 import uuid
@@ -12,6 +13,7 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 
 from backend.services.workflow_modules.resilience import (
+    compute_retry_backoff_seconds,
     extract_flood_wait_seconds,
     has_explicit_branches,
     is_fatal_auth_error,
@@ -46,6 +48,27 @@ from backend.utils.url_safety import (
 )
 
 logger = logging.getLogger("backend.workflows")
+
+
+def _resolve_timeout_seconds(env_name: str, default: float, *, minimum: float = 10.0) -> float:
+    raw = str(os.getenv(env_name) or "").strip()
+    if raw:
+        try:
+            return max(minimum, float(raw))
+        except ValueError:
+            pass
+    return default
+
+
+def _resolve_step_hard_timeout(step: Dict[str, Any]) -> float:
+    base = _resolve_timeout_seconds("WORKFLOW_STEP_TIMEOUT_SECONDS", 120.0, minimum=15.0)
+    hint = 0.0
+    for key in ("wait_timeout", "wait_reply_seconds", "timeout"):
+        try:
+            hint = max(hint, float(step.get(key) or 0))
+        except (TypeError, ValueError):
+            pass
+    return max(base, hint + 45.0)
 
 
 def _wf_helpers():
@@ -104,9 +127,10 @@ class WorkflowExecutorMixin:
         }
 
         try:
+            account_timeout = _resolve_timeout_seconds("WORKFLOW_ACCOUNT_TIMEOUT_SECONDS", 300.0, minimum=30.0)
             async with account_lock:
                 async with get_global_semaphore():
-                    async with client:
+                    async with asyncio.timeout(account_timeout), client:
                         try:
                             if hasattr(client, "get_me"):
                                 ctx["me"] = await client.get_me()
@@ -197,7 +221,11 @@ class WorkflowExecutorMixin:
                                 cursor: Optional[int] = 0
                                 exec_guard = 0
                                 max_execs = max(len(steps) * 2 + 4, 20)
-                                while cursor is not None and 0 <= cursor < len(steps) and exec_guard < max_execs:
+                                while cursor is not None and 0 <= cursor < len(steps):
+                                    if exec_guard >= max_execs:
+                                        raise RuntimeError(
+                                            f"工作流执行步数超过安全上限 ({max_execs})，可能存在循环分支，已中止"
+                                        )
                                     exec_guard += 1
                                     step = steps[cursor]
                                     idx = cursor + 1
@@ -205,24 +233,41 @@ class WorkflowExecutorMixin:
                                     log_fn(f"节点 {idx}/{len(steps)}: {self._step_label(step)}")
                                     max_retries = max(0, min(int(step.get("retry_count", 0) or 0), 3))
                                     on_error = str(step.get("on_error") or "stop").strip().lower()
+                                    step_timeout = _resolve_step_hard_timeout(step)
                                     step_succeeded = False
                                     last_step_exc: Optional[Exception] = None
                                     for attempt in range(max_retries + 1):
                                         try:
-                                            await self._execute_step(client, step, ctx, log_fn)
+                                            await asyncio.wait_for(
+                                                self._execute_step(client, step, ctx, log_fn),
+                                                timeout=step_timeout,
+                                            )
                                             step_succeeded = True
                                             break
                                         except asyncio.CancelledError:
                                             raise
+                                        except asyncio.TimeoutError:
+                                            last_step_exc = RuntimeError(
+                                                f"节点执行超时 ({int(step_timeout)}s)"
+                                            )
+                                            if attempt < max_retries:
+                                                backoff = compute_retry_backoff_seconds(attempt)
+                                                log_fn(
+                                                    f"节点执行超时，将在 {backoff}s 后进行第 {attempt + 1}/{max_retries} 次重试..."
+                                                )
+                                                await asyncio.sleep(backoff)
+                                            else:
+                                                break
                                         except Exception as step_exc:
                                             last_step_exc = step_exc
                                             if is_fatal_auth_error(step_exc):
                                                 break
                                             if attempt < max_retries:
+                                                backoff = compute_retry_backoff_seconds(attempt)
                                                 log_fn(
-                                                    f"节点执行失败（{step_exc}），将在 1.5s 后进行第 {attempt + 1}/{max_retries} 次重试..."
+                                                    f"节点执行失败（{step_exc}），将在 {backoff}s 后进行第 {attempt + 1}/{max_retries} 次重试..."
                                                 )
-                                                await asyncio.sleep(1.5)
+                                                await asyncio.sleep(backoff)
                                             else:
                                                 break
                                     if not step_succeeded:
@@ -290,6 +335,11 @@ class WorkflowExecutorMixin:
             return True, "", completed, extracted_summary
         except asyncio.CancelledError:
             raise
+        except TimeoutError:
+            extracted_summary = " | ".join(ctx.get("extracted_values") or [])
+            msg = f"单账号执行超时（超过 {int(account_timeout)}s 硬上限），已释放连接锁以防阻塞队列"
+            log_fn(msg)
+            return False, msg, completed, extracted_summary
         except Exception as exc:
             extracted_summary = " | ".join(ctx.get("extracted_values") or [])
             return False, str(exc) or type(exc).__name__, completed, extracted_summary
@@ -449,7 +499,11 @@ class WorkflowExecutorMixin:
             cursor: Optional[int] = 0
             exec_guard = 0
             max_execs = max(len(steps) * 2 + 4, 20)
-            while cursor is not None and 0 <= cursor < len(steps) and exec_guard < max_execs:
+            while cursor is not None and 0 <= cursor < len(steps):
+                if exec_guard >= max_execs:
+                    raise RuntimeError(
+                        f"监控工作流执行步数超过安全上限 ({max_execs})，可能存在循环分支，已中止"
+                    )
                 exec_guard += 1
                 step = steps[cursor]
                 idx = cursor + 1
@@ -457,24 +511,48 @@ class WorkflowExecutorMixin:
                 _log(f"节点 {idx}/{len(steps)}: {self._step_label(step)}")
                 max_retries = max(0, min(int(step.get("retry_count", 0) or 0), 3))
                 on_error = str(step.get("on_error") or "stop").strip().lower()
+                step_timeout = _resolve_step_hard_timeout(step)
                 step_ok = False
                 last_exc: Optional[Exception] = None
                 for attempt in range(max_retries + 1):
                     try:
-                        await self._execute_step(client, step, ctx, _log)
+                        await asyncio.wait_for(
+                            self._execute_step(client, step, ctx, _log),
+                            timeout=step_timeout,
+                        )
                         step_ok = True
                         break
                     except asyncio.CancelledError:
                         raise
+                    except asyncio.TimeoutError:
+                        last_exc = RuntimeError(f"节点执行超时 ({int(step_timeout)}s)")
+                        if attempt < max_retries:
+                            backoff = compute_retry_backoff_seconds(attempt)
+                            _log(f"节点执行超时，{backoff}s 后重试 ({attempt + 1}/{max_retries})...")
+                            await asyncio.sleep(backoff)
+                        else:
+                            break
                     except Exception as step_exc:
                         last_exc = step_exc
+                        if is_fatal_auth_error(step_exc):
+                            try:
+                                set_account_status(
+                                    account_name,
+                                    "invalid",
+                                    message=f"会话已失效: {step_exc}",
+                                    needs_relogin=True,
+                                )
+                            except Exception:
+                                pass
+                            break
                         if attempt < max_retries:
-                            _log(f"节点执行失败（{step_exc}），1.5s 后重试 ({attempt + 1}/{max_retries})...")
-                            await asyncio.sleep(1.5)
+                            backoff = compute_retry_backoff_seconds(attempt)
+                            _log(f"节点执行失败（{step_exc}），{backoff}s 后重试 ({attempt + 1}/{max_retries})...")
+                            await asyncio.sleep(backoff)
                         else:
                             break
                 if not step_ok:
-                    if on_error == "continue":
+                    if on_error == "continue" and not is_fatal_auth_error(last_exc):
                         _log(f"节点失败已忽略并继续: {last_exc}")
                     else:
                         raise last_exc or RuntimeError("监控动作执行失败")

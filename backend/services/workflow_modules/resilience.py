@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import re
 from typing import Any, Dict, List, Optional
 
@@ -124,3 +125,66 @@ def resolve_next_cursor(
 
     nxt_cursor = cursor + 1
     return nxt_cursor if 0 <= nxt_cursor < len(steps) else None
+
+
+def detect_workflow_cycle(
+    steps: List[Dict[str, Any]], edges: Optional[List[Dict[str, Any]]] = None
+) -> Optional[List[str]]:
+    """Detect any directed cycle across workflow edges and condition branch jumps."""
+    valid_ids = {str(s.get("id") or "").strip() for s in steps if s.get("id")}
+    if not valid_ids:
+        return None
+
+    adj: Dict[str, List[str]] = {sid: [] for sid in valid_ids}
+    for e in edges or []:
+        if not isinstance(e, dict):
+            continue
+        src = str(e.get("source") or "").strip()
+        tgt = str(e.get("target") or "").strip()
+        if src in valid_ids and tgt in valid_ids and tgt not in adj[src]:
+            adj[src].append(tgt)
+
+    for s in steps:
+        if str(s.get("type") or "") != "condition":
+            continue
+        sid = str(s.get("id") or "").strip()
+        if sid not in valid_ids:
+            continue
+        for key in ("true_step_id", "false_step_id"):
+            tgt = str(s.get(key) or "").strip()
+            if tgt in valid_ids and tgt not in adj[sid]:
+                adj[sid].append(tgt)
+
+    color: Dict[str, int] = {}
+    stack: List[str] = []
+
+    def _dfs(node: str) -> Optional[List[str]]:
+        color[node] = 1
+        stack.append(node)
+        for nxt in adj.get(node, []):
+            state = color.get(nxt, 0)
+            if state == 1:
+                idx = stack.index(nxt)
+                return stack[idx:] + [nxt]
+            if state == 0:
+                found = _dfs(nxt)
+                if found:
+                    return found
+        stack.pop()
+        color[node] = 2
+        return None
+
+    for sid in sorted(valid_ids):
+        if color.get(sid, 0) == 0:
+            cycle = _dfs(sid)
+            if cycle:
+                return cycle
+    return None
+
+
+def compute_retry_backoff_seconds(
+    attempt: int, *, base: float = 1.5, cap: float = 12.0
+) -> float:
+    """Compute exponential retry backoff with small random jitter."""
+    delay = min(base * (2 ** max(0, int(attempt))), cap)
+    return round(delay + random.uniform(0.0, 0.4), 2)

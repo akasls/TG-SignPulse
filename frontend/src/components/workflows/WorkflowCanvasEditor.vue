@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import {
   Sparkles,
   Clock,
@@ -18,11 +18,12 @@ import {
   Undo2,
   Redo2,
 } from 'lucide-vue-next'
-import ChatPickerModal from './ChatPickerModal.vue'
-import WorkflowAiGenerateModal from './WorkflowAiGenerateModal.vue'
 import WorkflowMobileFlowView from './WorkflowMobileFlowView.vue'
 import WorkflowTriggerInspector from './WorkflowTriggerInspector.vue'
-import WorkflowStepInspector from './WorkflowStepInspector.vue'
+
+const ChatPickerModal = defineAsyncComponent(() => import('./ChatPickerModal.vue'))
+const WorkflowAiGenerateModal = defineAsyncComponent(() => import('./WorkflowAiGenerateModal.vue'))
+const WorkflowStepInspector = defineAsyncComponent(() => import('./WorkflowStepInspector.vue'))
 import {
   COL_GAP,
   allNodeMetas,

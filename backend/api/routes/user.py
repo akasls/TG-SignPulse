@@ -157,10 +157,25 @@ def change_password(
             detail="旧密码错误",
         )
 
-    if len(request.new_password) < 6:
+    new_pwd = str(request.new_password or "")
+    if len(new_pwd) < 8:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="新密码长度至少为 6 个字符",
+            detail="新密码长度至少为 8 个字符",
+        )
+    if new_pwd.isdigit() or new_pwd.lower() in {
+        "password",
+        "password123",
+        "12345678",
+        "123456789",
+        "admin123",
+        "admin1234",
+        "qwerty123",
+        "letmein1",
+    } or new_pwd.lower() == current_user.username.lower():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="新密码过于简单，请混合字母与数字且不要与用户名相同",
         )
 
     current_user.password_hash = hash_password(request.new_password)

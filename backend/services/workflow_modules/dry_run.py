@@ -7,8 +7,10 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 
 from backend.services.workflow_modules.resilience import (
+    detect_workflow_cycle,
     has_explicit_branches,
     resolve_condition_branch_target,
+    resolve_next_cursor,
 )
 from backend.utils.names import validate_storage_name
 from backend.utils.tg_session import get_account_vars
@@ -86,32 +88,58 @@ def run_workflow_dry_run(
     extracted_vals: List[str] = []
     overall_ok = True
     halted = not triggered
-    skip_until_step_id: Optional[str] = None
 
     def _split_kw(raw_str: Any) -> List[str]:
         parts = str(raw_str or "").replace("，", ",").replace("\n", ",").split(",")
         return [p.strip() for p in parts if p.strip()]
 
     all_steps = wf.get("steps") or []
+    wf_edges = list(wf.get("edges") or [])
     valid_step_ids = {str(s.get("id") or "") for s in all_steps if s.get("id")}
-    for idx, step in enumerate(all_steps, start=1):
+    step_index_by_id = {str(s.get("id") or ""): i for i, s in enumerate(all_steps) if s.get("id")}
+
+    cycle = detect_workflow_cycle(all_steps, wf_edges)
+    if cycle:
+        overall_ok = False
+        halted = True
+        trace.append({
+            "index": 1,
+            "id": cycle[0],
+            "type": "condition",
+            "status": "error",
+            "target": current_target,
+            "summary": f"检测到循环连线：{' → '.join(cycle)}",
+            "detail": "请断开闭环连线后再执行或演练。",
+            "rendered_preview": "",
+        })
+
+    cursor: Optional[int] = 0 if (all_steps and not halted) else None
+    visited_indices: set[int] = set()
+    exec_guard = 0
+    max_execs = max(len(all_steps) * 2 + 4, 20)
+
+    while cursor is not None and 0 <= cursor < len(all_steps) and not halted:
+        if exec_guard >= max_execs:
+            overall_ok = False
+            trace.append({
+                "index": cursor + 1,
+                "id": str(all_steps[cursor].get("id") or f"s_{cursor + 1}"),
+                "type": str(all_steps[cursor].get("type") or ""),
+                "status": "error",
+                "target": current_target,
+                "summary": "演练步数超过安全上限，已中止",
+                "detail": "请检查是否存在循环分支连线。",
+                "rendered_preview": "",
+            })
+            break
+        exec_guard += 1
+        visited_indices.add(cursor)
+        step = all_steps[cursor]
+        idx = cursor + 1
         st_type = str(step.get("type") or "")
         step_id = str(step.get("id") or f"s_{idx}")
-        if skip_until_step_id:
-            if step_id == skip_until_step_id:
-                skip_until_step_id = None
-            else:
-                trace.append({
-                    "index": idx,
-                    "id": step_id,
-                    "type": st_type,
-                    "status": "skipped",
-                    "target": current_target,
-                    "summary": "条件分支未走此路径，已跳过",
-                    "detail": "",
-                    "rendered_preview": "",
-                })
-                continue
+        jump_id: Optional[str] = None
+
         if step.get("enabled") is False:
             trace.append({
                 "index": idx,
@@ -123,19 +151,7 @@ def run_workflow_dry_run(
                 "detail": "",
                 "rendered_preview": "",
             })
-            continue
-
-        if halted:
-            trace.append({
-                "index": idx,
-                "id": step_id,
-                "type": st_type,
-                "status": "skipped",
-                "target": current_target,
-                "summary": "前序节点已终止流程，未执行",
-                "detail": "",
-                "rendered_preview": "",
-            })
+            cursor = resolve_next_cursor(step, cursor, all_steps, step_index_by_id, wf_edges, None)
             continue
 
         eff_target = str(step.get("target") or "").strip() or current_target
@@ -204,7 +220,7 @@ def run_workflow_dry_run(
             if has_explicit_branches(step):
                 branch_target = resolve_condition_branch_target(step, matched)
                 if branch_target and branch_target in valid_step_ids:
-                    skip_until_step_id = branch_target
+                    jump_id = branch_target
                     trace.append({
                         "index": idx, "id": step_id, "type": st_type,
                         "status": "pass",
@@ -345,6 +361,30 @@ def run_workflow_dry_run(
                 "target": eff_target, "summary": f"模拟执行节点 {st_type}",
                 "detail": "", "rendered_preview": "",
             })
+
+        if halted:
+            break
+        cursor = resolve_next_cursor(step, cursor, all_steps, step_index_by_id, wf_edges, jump_id)
+
+    # Append unvisited steps (untaken sibling branches or steps after early halt) as skipped
+    for u_idx, u_step in enumerate(all_steps):
+        if u_idx in visited_indices:
+            continue
+        u_id = str(u_step.get("id") or f"s_{u_idx + 1}")
+        u_type = str(u_step.get("type") or "")
+        if any(item.get("id") == u_id for item in trace):
+            continue
+        trace.append({
+            "index": u_idx + 1,
+            "id": u_id,
+            "type": u_type,
+            "status": "skipped",
+            "target": current_target,
+            "summary": "前序节点已终止流程，未执行" if halted else "条件分支未走此路径，已跳过",
+            "detail": "",
+            "rendered_preview": "",
+        })
+    trace.sort(key=lambda item: int(item.get("index") or 0))
 
     return {
         "ok": overall_ok and triggered,

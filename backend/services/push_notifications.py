@@ -57,8 +57,65 @@ def _get_http_client() -> httpx.AsyncClient:
     return _http_client
 
 
+_PUSH_RESPONSE_MAX_BYTES = 65536
+
+
 def _is_valid_url(url: str) -> bool:
     return is_safe_outbound_url(url)
+
+
+async def _bounded_push_request(
+    method: str,
+    url: str,
+    *,
+    json_body: Optional[Dict[str, Any]] = None,
+    content: Optional[bytes] = None,
+    headers: Optional[Dict[str, str]] = None,
+) -> None:
+    """Send an outbound push request with SSRF guard and 64 KiB streaming response cap."""
+    if not _is_valid_url(url):
+        raise ValueError(f"不安全的推送地址已被拦截: {url}")
+
+    client = _get_http_client()
+    req_kwargs: Dict[str, Any] = {}
+    if headers:
+        req_kwargs["headers"] = headers
+    if method != "GET":
+        if content is not None:
+            req_kwargs["content"] = content
+        elif json_body is not None:
+            req_kwargs["json"] = json_body
+
+    # Real httpx.AsyncClient uses streaming byte-capped reads to prevent OOM on hostile endpoints
+    if isinstance(client, httpx.AsyncClient):
+        async with client.stream(method, url, **req_kwargs) as response:
+            total = 0
+            chunks: list[bytes] = []
+            async for chunk in response.aiter_bytes():
+                if not chunk:
+                    continue
+                remaining = _PUSH_RESPONSE_MAX_BYTES - total
+                if remaining <= 0:
+                    break
+                chunks.append(chunk[:remaining])
+                total += min(len(chunk), remaining)
+                if total >= _PUSH_RESPONSE_MAX_BYTES:
+                    break
+            if response.status_code >= 400:
+                body_preview = b"".join(chunks[:2]).decode("utf-8", errors="replace")[:200]
+                raise httpx.HTTPStatusError(
+                    f"Push endpoint returned HTTP {response.status_code}: {body_preview}",
+                    request=response.request,
+                    response=response,
+                )
+        return
+
+    # Test-injected fake HTTP client compatibility path
+    if method == "GET":
+        response = await client.get(url, **req_kwargs)
+    else:
+        response = await client.post(url, **req_kwargs)
+    response.raise_for_status()
 
 
 def _as_int_or_none(value: Any) -> Optional[int]:
@@ -126,9 +183,7 @@ async def send_keyword_push(settings: Dict[str, Any], payload: Dict[str, Any]) -
         data = {"title": title, "body": body}
         if url:
             data["url"] = url
-        client = _get_http_client()
-        response = await client.post(bark_url, json=data)
-        response.raise_for_status()
+        await _bounded_push_request("POST", bark_url, json_body=data)
         return
 
     custom_url = (settings.get("keyword_monitor_custom_url") or "").strip()
@@ -141,19 +196,16 @@ async def send_keyword_push(settings: Dict[str, Any], payload: Dict[str, Any]) -
     request_payload["body"] = body
     request_payload["url"] = url
 
-    client = _get_http_client()
     if any(token in custom_url for token in ("{title}", "{body}", "{url}")):
         final_url = (
             custom_url.replace("{title}", quote(title))
             .replace("{body}", quote(body))
             .replace("{url}", quote(url))
         )
-        response = await client.get(final_url)
-        response.raise_for_status()
+        await _bounded_push_request("GET", final_url)
         return
 
-    response = await client.post(custom_url, json=request_payload)
-    response.raise_for_status()
+    await _bounded_push_request("POST", custom_url, json_body=request_payload)
 
 
 _ALERT_COOLDOWN_CACHE: Dict[str, float] = {}
@@ -214,9 +266,7 @@ async def _dispatch_single_channel(
         data: Dict[str, Any] = {"title": title, "body": body}
         if url:
             data["url"] = url
-        client = _get_http_client()
-        response = await client.post(bark_url, json=data)
-        response.raise_for_status()
+        await _bounded_push_request("POST", bark_url, json_body=data)
         return True
 
     if channel in ("webhook", "custom"):
@@ -227,29 +277,32 @@ async def _dispatch_single_channel(
         ).strip()
         if not webhook_url or not _is_valid_url(webhook_url):
             raise ValueError("自定义 Webhook URL 未配置或格式无效")
-        client = _get_http_client()
         if any(token in webhook_url for token in ("{title}", "{body}", "{url}")):
             final_url = (
                 webhook_url.replace("{title}", quote(title))
                 .replace("{body}", quote(body))
                 .replace("{url}", quote(url))
             )
-            response = await client.get(final_url)
-            response.raise_for_status()
+            await _bounded_push_request("GET", final_url)
             return True
         preset = str(settings.get("notify_webhook_preset") or "custom").strip().lower()
         json_payload, raw_text, extra_headers = build_webhook_preset_payload(
             preset, title=title, body=body, url=url
         )
         if raw_text is not None:
-            response = await client.post(
+            await _bounded_push_request(
+                "POST",
                 webhook_url,
                 content=raw_text.encode("utf-8"),
                 headers=extra_headers,
             )
         else:
-            response = await client.post(webhook_url, json=json_payload, headers=extra_headers)
-        response.raise_for_status()
+            await _bounded_push_request(
+                "POST",
+                webhook_url,
+                json_body=json_payload,
+                headers=extra_headers,
+            )
         return True
 
     # Default: telegram

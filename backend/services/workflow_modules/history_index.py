@@ -69,6 +69,7 @@ def query_indexed_workflow_history(
     *,
     workflow_id: Optional[str] = None,
     account_name: Optional[str] = None,
+    date: Optional[str] = None,
     limit: int = 100,
     offset: int = 0,
 ) -> List[Dict[str, Any]]:
@@ -88,10 +89,20 @@ def query_indexed_workflow_history(
                 q = q.filter(WorkflowRunHistory.workflow_id == workflow_id)
             if account_name:
                 q = q.filter(WorkflowRunHistory.account_name == account_name)
+            if date:
+                try:
+                    day_start = datetime.strptime(str(date).strip()[:10], "%Y-%m-%d")
+                    day_end = day_start + timedelta(days=1)
+                    q = q.filter(
+                        WorkflowRunHistory.created_at >= day_start,
+                        WorkflowRunHistory.created_at < day_end,
+                    )
+                except ValueError:
+                    pass
             rows = (
                 q.order_by(WorkflowRunHistory.created_at.desc(), WorkflowRunHistory.id.desc())
                 .offset(max(0, int(offset)))
-                .limit(max(1, min(int(limit), 500)))
+                .limit(max(1, min(int(limit), 1000)))
                 .all()
             )
             return [
