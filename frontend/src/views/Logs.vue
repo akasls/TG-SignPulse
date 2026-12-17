@@ -415,48 +415,48 @@ onMounted(() => {
 <template>
   <div class="flex flex-col h-full">
     <!-- Tabs + Actions -->
-    <div class="flex flex-wrap items-center justify-between gap-2 mb-4 pb-2 border-b border-[var(--tg-border)]">
-      <div class="inline-flex items-center p-1 rounded-lg bg-[var(--tg-subtle)] border border-[var(--tg-border)] gap-0.5">
+    <div class="flex flex-wrap items-center justify-between gap-2.5 mb-4 pb-2.5 border-b border-[var(--tg-border)]">
+      <div class="inline-flex items-center max-w-full overflow-x-auto no-scrollbar p-1 rounded-lg bg-[var(--tg-subtle)] border border-[var(--tg-border)] gap-0.5">
         <button
           @click="activeTab = 'tasks'"
-          class="px-3 h-7 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+          class="px-3 h-7 rounded-md text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
           :class="activeTab === 'tasks' ? 'bg-white/[0.1] text-[var(--tg-text)] shadow-xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-white/[0.04]'"
         >
-          <FileText class="w-3.5 h-3.5" :class="activeTab === 'tasks' ? 'text-blue-400' : ''" />
+          <FileText class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'tasks' ? 'text-blue-400' : ''" />
           <span>{{ t('logs.taskLogs') }}</span>
         </button>
         <button
           @click="activeTab = 'ledger'"
-          class="px-3 h-7 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+          class="px-3 h-7 rounded-md text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
           :class="activeTab === 'ledger' ? 'bg-white/[0.1] text-[var(--tg-text)] shadow-xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-white/[0.04]'"
         >
-          <Coins class="w-3.5 h-3.5" :class="activeTab === 'ledger' ? 'text-amber-400' : ''" />
+          <Coins class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'ledger' ? 'text-amber-400' : ''" />
           <span>{{ locale === 'zh' ? '积分与收益账本' : 'Points Ledger' }}</span>
         </button>
         <button
           @click="activeTab = 'login'"
-          class="px-3 h-7 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+          class="px-3 h-7 rounded-md text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
           :class="activeTab === 'login' ? 'bg-white/[0.1] text-[var(--tg-text)] shadow-xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-white/[0.04]'"
         >
-          <ShieldCheck class="w-3.5 h-3.5" :class="activeTab === 'login' ? 'text-emerald-400' : ''" />
+          <ShieldCheck class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'login' ? 'text-emerald-400' : ''" />
           <span>{{ t('logs.auditLogs') }}</span>
         </button>
       </div>
-      <div class="flex items-center gap-1.5">
+      <div class="flex flex-wrap items-center gap-1.5">
         <button
           v-if="activeTab === 'tasks'"
           type="button"
           @click="filterStatus = filterStatus === 'error' ? '' : 'error'"
-          class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs border transition-colors"
+          class="inline-flex items-center gap-1 px-2.5 h-8 rounded-md text-xs border whitespace-nowrap shrink-0 transition-colors"
           :class="
             filterStatus === 'error'
               ? 'border-rose-500/45 bg-rose-500/20 text-rose-300 font-medium'
               : failedTaskLogsCount > 0
                 ? 'border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/15'
-                : 'border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+                : 'tg-btn-secondary !text-[var(--tg-muted)] hover:!text-[var(--tg-text)]'
           "
         >
-          <AlertTriangle class="w-3.5 h-3.5" />
+          <AlertTriangle class="w-3.5 h-3.5 shrink-0" />
           <span>{{ locale === 'zh' ? '仅看失败' : 'Failed Only' }}<template v-if="failedTaskLogsCount > 0"> ({{ failedTaskLogsCount }})</template></span>
         </button>
         <button
@@ -464,9 +464,9 @@ onMounted(() => {
           type="button"
           @click="handleExportTaskLogsCsv"
           :disabled="exportingCsv || logs.length === 0"
-          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-45 disabled:cursor-not-allowed"
+          class="inline-flex items-center gap-1 px-3 h-8 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-45 disabled:cursor-not-allowed"
         >
-          <Download class="w-3.5 h-3.5" />
+          <Download class="w-3.5 h-3.5 shrink-0" />
           <span>{{ locale === 'zh' ? '导出 CSV' : 'Export CSV' }}</span>
         </button>
         <button
@@ -474,17 +474,17 @@ onMounted(() => {
           type="button"
           @click="handleExportLedgerCsv"
           :disabled="exportingCsv || ledgerItems.length === 0"
-          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-45 disabled:cursor-not-allowed"
+          class="inline-flex items-center gap-1 px-3 h-8 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-45 disabled:cursor-not-allowed"
         >
-          <Download class="w-3.5 h-3.5" />
+          <Download class="w-3.5 h-3.5 shrink-0" />
           <span>{{ locale === 'zh' ? '导出 CSV' : 'Export CSV' }}</span>
         </button>
         <button
           type="button"
           @click="loadLogs"
-          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs tg-btn-secondary"
+          class="inline-flex items-center gap-1 px-3 h-8 rounded-md text-xs tg-btn-secondary"
         >
-          <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': pageLoading }" />
+          <RefreshCw class="w-3.5 h-3.5 shrink-0" :class="{ 'animate-spin': pageLoading }" />
           <span>{{ locale === 'zh' ? '刷新' : 'Refresh' }}</span>
         </button>
         <button
@@ -492,16 +492,16 @@ onMounted(() => {
           type="button"
           @click="handleClearLogs"
           :disabled="activeTab === 'tasks' ? logs.length === 0 : loginLogs.length === 0"
-          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs tg-btn-secondary !text-[var(--tg-muted)] hover:!border-rose-500/40 hover:!text-rose-400 disabled:opacity-40 disabled:cursor-not-allowed"
+          class="inline-flex items-center gap-1 px-3 h-8 rounded-md text-xs tg-btn-secondary !text-[var(--tg-muted)] hover:!border-rose-500/40 hover:!text-rose-400 disabled:opacity-40 disabled:cursor-not-allowed"
         >
-          <Trash2 class="w-3.5 h-3.5" />
+          <Trash2 class="w-3.5 h-3.5 shrink-0" />
           <span>{{ locale === 'zh' ? '清空日志' : 'Clear' }}</span>
         </button>
       </div>
     </div>
 
     <!-- Filters -->
-    <div v-if="activeTab === 'tasks'" class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+    <div v-if="activeTab === 'tasks'" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 mb-4">
       <input
         v-model="filterTask"
         type="text"

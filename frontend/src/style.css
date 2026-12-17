@@ -70,6 +70,8 @@ body {
   background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
   color: #ffffff;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   border: 1px solid rgba(96, 165, 250, 0.32);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.2),
@@ -87,6 +89,8 @@ body {
 /* Seamless Toolbar Ghost Button (zero nested box borders inside .tg-glass docks) */
 .tg-dock-btn {
   color: var(--tg-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: color 140ms ease, background-color 140ms ease;
 }
 .tg-dock-btn:hover:not(:disabled) {
@@ -98,6 +102,8 @@ body {
 .tg-btn-secondary {
   background-color: rgba(255, 255, 255, 0.045);
   color: var(--tg-text);
+  white-space: nowrap;
+  flex-shrink: 0;
   border: 1px solid rgba(255, 255, 255, 0.1);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease;

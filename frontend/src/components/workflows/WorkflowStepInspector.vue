@@ -923,6 +923,75 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
       </div>
     </template>
 
+    <!-- Open Mini App / WebApp -->
+    <template v-else-if="selectedNode.type === 'open_webapp'">
+      <div class="space-y-2.5">
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-[var(--tg-muted)]">
+            {{ locale === 'zh' ? '匹配小程序按钮文字（留空自动取首个）' : 'Mini App Button Text (blank = first)' }}
+          </label>
+          <input
+            v-model="selectedNode.button_text"
+            :placeholder="locale === 'zh' ? '如：打开签到 / 身份验证' : 'e.g. Check-in / Verify'"
+            class="w-full h-9 px-2.5 text-xs rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+          />
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-[var(--tg-muted)]">
+            {{ locale === 'zh' ? '直连小程序链接（可选，覆盖按钮自动识别）' : 'Direct Mini App URL (optional)' }}
+          </label>
+          <input
+            v-model="selectedNode.webapp_url"
+            placeholder="https://miniapp.example.com/checkin"
+            class="w-full h-9 px-2.5 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+          />
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="space-y-1">
+            <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '保存变量前缀' : 'Var Prefix' }}</label>
+            <input
+              v-model="selectedNode.save_as"
+              placeholder="webapp"
+              class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+            />
+          </div>
+          <div class="space-y-1">
+            <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '人工等待上限(秒)' : 'Human Wait (s)' }}</label>
+            <input
+              v-model.number="selectedNode.human_wait_timeout"
+              type="number"
+              min="15"
+              max="600"
+              class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+            />
+          </div>
+        </div>
+        <div class="p-2 rounded-md bg-[var(--tg-subtle)]/70 border border-[var(--tg-border)] text-[10px] text-[var(--tg-muted)] leading-relaxed">
+          {{ locale === 'zh'
+            ? '自动提取签名 initData 存入 {webapp.init_data}，可直接供后续「Webhook 请求」节点调用普通签到接口。'
+            : 'Extracts signed initData into {webapp.init_data} for downstream HTTP Request steps.' }}
+        </div>
+        <label class="flex items-center gap-2 text-xs text-[var(--tg-muted)] cursor-pointer select-none">
+          <input type="checkbox" v-model="selectedNode.fetch_page" class="accent-blue-400" />
+          <span>{{ locale === 'zh' ? '同时访问小程序首页检测状态' : 'Also fetch Mini App page (HTTP GET)' }}</span>
+        </label>
+        <label class="flex items-center gap-2 text-xs text-[var(--tg-muted)] cursor-pointer select-none">
+          <input type="checkbox" v-model="selectedNode.wait_for_human_on_captcha" class="accent-blue-400" />
+          <span>{{ locale === 'zh' ? '遇 CF 人机验证时推送提醒并等待人工接管' : 'Alert & pause for human completion on CAPTCHA' }}</span>
+        </label>
+        <div v-if="selectedNode.wait_for_human_on_captcha" class="space-y-1">
+          <label class="text-[11px] font-medium text-[var(--tg-muted)]">
+            {{ locale === 'zh' ? '自动续跑关键词（机器人回复命中后自动继续）' : 'Auto-Resume Keywords' }}
+          </label>
+          <input
+            v-model="selectedNode.resume_keywords"
+            placeholder="验证成功, 验证通过, 已验证, 签到成功"
+            class="w-full h-8 px-2 text-xs rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+          />
+        </div>
+      </div>
+    </template>
+
     <!-- Legacy node types support -->
     <template v-else-if="selectedNode.type === 'start_bot'">
       <div class="space-y-1.5">

@@ -34,6 +34,7 @@ import {
   duplicateWorkflow,
   startWorkflowRun,
   stopWorkflowRun,
+  resumeWorkflowHumanVerification,
   retryFailedWorkflowAccounts,
   exportSingleWorkflow,
   importWorkflowsBatch,
@@ -464,8 +465,13 @@ const startLivePolling = (wfId: string) => {
               completed_step_ids: Array.isArray(msg.completed_step_ids)
                 ? msg.completed_step_ids
                 : liveStatus.value?.completed_step_ids || [],
+              waiting_human: msg.waiting_human ?? null,
               account_results: msg.account_results,
             } as WorkflowRunStatus
+            if (msg.waiting_human && !logDrawerOpen.value) {
+              drawerMode.value = 'logs'
+              logDrawerOpen.value = true
+            }
             if (!msg.is_running) {
               isDebugging.value = false
             }
@@ -592,6 +598,26 @@ const handleStopDebug = async () => {
     toast.info(locale.value === 'zh' ? '已发送停止指令' : 'Stop requested')
   } catch (e: any) {
     toast.error(e?.message || 'Stop failed')
+  }
+}
+
+const resumingHuman = ref(false)
+const handleResumeHumanVerification = async () => {
+  const wf = selectedWorkflow.value
+  if (!wf || resumingHuman.value) return
+  const token = getAuthToken()
+  if (!token) return
+  resumingHuman.value = true
+  try {
+    await resumeWorkflowHumanVerification(token, wf.id)
+    if (liveStatus.value) {
+      liveStatus.value = { ...liveStatus.value, waiting_human: null }
+    }
+    toast.success(locale.value === 'zh' ? '已通知工作流继续执行后续步骤' : 'Resuming workflow execution')
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '恢复失败' : 'Resume failed'))
+  } finally {
+    resumingHuman.value = false
   }
 }
 
@@ -1365,6 +1391,30 @@ onUnmounted(() => {
               </div>
             </div>
             <div
+              v-if="isDebugging && liveStatus?.waiting_human"
+              class="px-3 py-2 border-b border-amber-500/30 bg-amber-500/10 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+            >
+              <div class="min-w-0 flex-1">
+                <div class="font-medium text-amber-200 flex items-center gap-1.5">
+                  <AlertTriangle class="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span class="truncate">
+                    {{ locale === 'zh' ? `等待人工验证：${liveStatus.waiting_human.account_name || ''}` : `Waiting Human: ${liveStatus.waiting_human.account_name || ''}` }}
+                  </span>
+                </div>
+                <div class="text-[10px] text-amber-200/80 mt-0.5 truncate">
+                  {{ liveStatus.waiting_human.target_label || '' }} · {{ locale === 'zh' ? '请在 Telegram 点完人机验证后点右侧继续' : 'Complete CAPTCHA in Telegram then click Resume' }}
+                </div>
+              </div>
+              <button
+                type="button"
+                :disabled="resumingHuman"
+                @click="handleResumeHumanVerification"
+                class="h-6 px-2.5 rounded-md text-[11px] font-medium tg-accent-btn whitespace-nowrap shrink-0 disabled:opacity-50"
+              >
+                {{ resumingHuman ? '...' : (locale === 'zh' ? '已完成，继续' : 'Resume') }}
+              </button>
+            </div>
+            <div
               v-if="isDebugging && runProgress.total > 0"
               class="px-3 py-1.5 border-b border-[var(--tg-border)] bg-blue-500/[0.04]"
             >
@@ -1708,6 +1758,22 @@ onUnmounted(() => {
             <X class="w-3.5 h-3.5 shrink-0" />
           </button>
         </div>
+      </div>
+      <div
+        v-if="isDebugging && liveStatus?.waiting_human"
+        class="px-3 py-2 border-b border-amber-500/30 bg-amber-500/10 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+      >
+        <div class="min-w-0 flex-1 text-amber-200 truncate">
+          {{ locale === 'zh' ? `待验证：${liveStatus.waiting_human.account_name || ''} (${liveStatus.waiting_human.target_label || ''})` : `Verify: ${liveStatus.waiting_human.account_name || ''}` }}
+        </div>
+        <button
+          type="button"
+          :disabled="resumingHuman"
+          @click="handleResumeHumanVerification"
+          class="h-6 px-2.5 rounded-md text-[11px] font-medium tg-accent-btn whitespace-nowrap shrink-0 disabled:opacity-50"
+        >
+          {{ resumingHuman ? '...' : (locale === 'zh' ? '已完成，继续' : 'Resume') }}
+        </button>
       </div>
       <div
         v-if="isDebugging && runProgress.total > 0"

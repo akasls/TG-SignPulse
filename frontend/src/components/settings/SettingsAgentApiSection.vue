@@ -277,7 +277,7 @@ onMounted(() => {
           <button
             type="button"
             @click="copyText(mcpConfigJson, locale === 'zh' ? '已复制含密钥的 MCP JSON 配置' : 'MCP JSON copied')"
-            class="flex-1 sm:flex-none h-8 px-3 rounded-md text-xs border border-blue-500/40 bg-blue-500/15 text-blue-200 hover:bg-blue-500/25 inline-flex items-center justify-center gap-1"
+            class="flex-1 sm:flex-none h-8 px-3 rounded-md text-xs border border-blue-500/40 bg-blue-500/15 text-blue-200 hover:bg-blue-500/25 inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
           >
             <span>{{ locale === 'zh' ? '复制 MCP JSON' : 'Copy MCP JSON' }}</span>
           </button>
@@ -286,9 +286,9 @@ onMounted(() => {
     </div>
 
     <!-- Create Token Form -->
-    <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
-      <div class="sm:col-span-4 space-y-1">
-        <label class="text-[11px] text-[var(--tg-muted)] block">{{ locale === 'zh' ? '密钥名称' : 'Key Name' }}</label>
+    <div class="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
+      <div class="md:col-span-4 space-y-1">
+        <label class="text-[11px] text-[var(--tg-muted)] block whitespace-nowrap">{{ locale === 'zh' ? '密钥名称' : 'Key Name' }}</label>
         <input
           v-model="newName"
           type="text"
@@ -298,8 +298,8 @@ onMounted(() => {
           class="w-full h-9 px-3 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-blue-500"
         />
       </div>
-      <div class="sm:col-span-3 space-y-1">
-        <label class="text-[11px] text-[var(--tg-muted)] block">{{ locale === 'zh' ? '权限范围' : 'Scope' }}</label>
+      <div class="md:col-span-3 space-y-1">
+        <label class="text-[11px] text-[var(--tg-muted)] block whitespace-nowrap">{{ locale === 'zh' ? '权限范围' : 'Scope' }}</label>
         <CustomSelect
           v-model="newScope"
           size="sm"
@@ -310,8 +310,8 @@ onMounted(() => {
           ]"
         />
       </div>
-      <div class="sm:col-span-3 space-y-1">
-        <label class="text-[11px] text-[var(--tg-muted)] block">{{ locale === 'zh' ? '有效期' : 'Expiration' }}</label>
+      <div class="md:col-span-3 space-y-1">
+        <label class="text-[11px] text-[var(--tg-muted)] block whitespace-nowrap">{{ locale === 'zh' ? '有效期' : 'Expiration' }}</label>
         <CustomSelect
           v-model="newExpiresDays"
           size="sm"
@@ -323,7 +323,7 @@ onMounted(() => {
           ]"
         />
       </div>
-      <div class="sm:col-span-2">
+      <div class="md:col-span-2">
         <button
           type="button"
           @click="handleCreate"

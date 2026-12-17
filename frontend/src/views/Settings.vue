@@ -341,7 +341,7 @@ const testAi = async () => {
                   type="button"
                   @click="handleTestProxy"
                   :disabled="proxyTesting || !settings.proxy.trim()"
-                  class="px-2.5 py-1 rounded-md text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-blue-400 hover:border-blue-500/60 disabled:opacity-40 transition-colors"
+                  class="px-2.5 py-1 rounded-md text-[11px] tg-btn-secondary !text-blue-400 disabled:opacity-40"
                 >
                   {{ proxyTesting ? (locale === 'zh' ? '测试中...' : 'Testing...') : (locale === 'zh' ? '测试连通性' : 'Test Proxy') }}
                 </button>
@@ -363,7 +363,7 @@ const testAi = async () => {
               <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.tgApi') }}</h2>
               <p class="text-[11px] text-[var(--tg-muted)] mt-0.5">{{ t('settings.tgApiDesc') }}</p>
             </div>
-            <button @click="resetTgConfig" :disabled="tgLoading" class="h-7 px-2.5 rounded-md text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] transition-colors disabled:opacity-50 shrink-0">{{ t('settings.resetDefault') }}</button>
+            <button @click="resetTgConfig" :disabled="tgLoading" class="h-7 px-2.5 rounded-md text-[11px] tg-btn-secondary !text-[var(--tg-muted)] hover:!text-[var(--tg-text)] disabled:opacity-50">{{ t('settings.resetDefault') }}</button>
           </div>
           <div class="space-y-3.5 flex-1 flex flex-col">
             <div class="space-y-1.5">
@@ -389,7 +389,7 @@ const testAi = async () => {
               <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.aiConfig') }}</h2>
               <p class="text-[11px] text-[var(--tg-muted)] mt-0.5">{{ t('settings.aiDesc') }}</p>
             </div>
-            <button @click="testAi" :disabled="aiLoading" class="h-7 px-2.5 rounded-md text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] transition-colors disabled:opacity-50 shrink-0">{{ t('settings.testConnection') }}</button>
+            <button @click="testAi" :disabled="aiLoading" class="h-7 px-2.5 rounded-md text-[11px] tg-btn-secondary !text-[var(--tg-muted)] hover:!text-[var(--tg-text)] disabled:opacity-50">{{ t('settings.testConnection') }}</button>
           </div>
           <div class="space-y-3.5 flex-1 flex flex-col">
             <div class="space-y-1.5">
@@ -424,7 +424,7 @@ const testAi = async () => {
                 type="button"
                 @click="handleTestPush"
                 :disabled="pushTesting"
-                class="h-7 px-2.5 rounded-md text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] transition-colors disabled:opacity-50"
+                class="h-7 px-2.5 rounded-md text-[11px] tg-btn-secondary !text-[var(--tg-muted)] hover:!text-[var(--tg-text)] disabled:opacity-50"
               >
                 {{ pushTesting ? (locale === 'zh' ? '发送中...' : 'Sending...') : (locale === 'zh' ? '测试推送' : 'Test Push') }}
               </button>
@@ -453,7 +453,7 @@ const testAi = async () => {
                   :key="ch.id"
                   type="button"
                   @click="settings.notifyChannel = ch.id"
-                  class="h-8 rounded-md text-xs border transition-colors"
+                  class="h-8 px-2 rounded-md text-xs border whitespace-nowrap truncate transition-colors"
                   :class="
                     settings.notifyChannel === ch.id
                       ? 'bg-blue-500/15 text-blue-300 border-blue-500/35 font-medium'
@@ -577,7 +577,7 @@ const testAi = async () => {
                     type="button"
                     @click="handleTriggerDigest"
                     :disabled="digestSending"
-                    class="h-7 px-2.5 rounded-md text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-blue-500 disabled:opacity-50"
+                    class="h-7 px-2.5 rounded-md text-[11px] tg-btn-secondary disabled:opacity-50"
                   >
                     {{ digestSending ? (locale === 'zh' ? '发送中...' : 'Sending...') : (locale === 'zh' ? '立即发一次' : 'Send Now') }}
                   </button>

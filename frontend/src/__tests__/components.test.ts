@@ -187,6 +187,40 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
     )
     expect(clickHtml).toContain('读取最新按钮')
     expect(clickHtml).toContain('每日签到')
+
+    const webappHtml = await renderToString(
+      createSSRApp({
+        render: () =>
+          h(WorkflowStepInspector, {
+            selectedNode: {
+              id: 'web_1',
+              type: 'open_webapp',
+              button_text: '打开签到',
+              save_as: 'webapp',
+              fetch_page: true,
+              wait_for_human_on_captcha: true,
+              human_wait_timeout: 180,
+              resume_keywords: '验证成功, 已验证',
+            },
+            nodeIcon: MousePointerClick,
+            targetBots: ['@demo_bot'],
+            showInspectTargetSelector: false,
+            inspectLoading: false,
+            inspectResult: null,
+            templateVarChips: [],
+            regexQuickPresets: [],
+            delayPresets: [],
+            checkResultLivePreview: null,
+            conditionBranchTargetOptions: [],
+            formatTargetChip: (raw: string) => raw,
+            inspectTargetChoice: '',
+            checkResultSampleText: '',
+          }),
+      })
+    )
+    expect(webappHtml).toContain('匹配小程序按钮文字')
+    expect(webappHtml).toContain('{webapp.init_data}')
+    expect(webappHtml).toContain('遇 CF 人机验证时推送提醒并等待人工接管')
   })
 
   it('redacts sensitive tokens and proxy credentials from diagnostic summaries', () => {

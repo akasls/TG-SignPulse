@@ -346,7 +346,7 @@ onMounted(() => {
         </button>
 
         <label
-          class="flex-1 sm:flex-none inline-flex items-center justify-center h-8 px-3.5 rounded-md text-xs font-medium text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[var(--tg-border-strong)] transition-colors cursor-pointer"
+          class="flex-1 sm:flex-none inline-flex items-center justify-center h-8 px-3.5 rounded-md text-xs font-medium tg-btn-secondary cursor-pointer"
           :class="dataLoading ? 'opacity-50 pointer-events-none' : ''"
         >
           <span>{{ t('settings.importJson') }}</span>
@@ -478,9 +478,9 @@ onMounted(() => {
           type="button"
           @click="handleTriggerSqliteBackup"
           :disabled="sqliteBackingUp"
-          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-medium bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-500 hover:text-blue-400 transition-colors disabled:opacity-50"
+          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-medium tg-btn-secondary disabled:opacity-50"
         >
-          <Database class="w-3.5 h-3.5" />
+          <Database class="w-3.5 h-3.5 shrink-0" />
           <span>{{ sqliteBackingUp ? (locale === 'zh' ? '热备中...' : 'Backing up...') : (locale === 'zh' ? '立即热备' : 'Backup Now') }}</span>
         </button>
       </div>
@@ -544,9 +544,9 @@ onMounted(() => {
           type="button"
           @click="handleStorageCleanup"
           :disabled="storageCleaning"
-          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-medium bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-600 hover:text-blue-400 transition-colors disabled:opacity-50"
+          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-medium tg-btn-secondary disabled:opacity-50"
         >
-          <Sparkles class="w-3.5 h-3.5" />
+          <Sparkles class="w-3.5 h-3.5 shrink-0" />
           <span>{{ storageCleaning ? (locale === 'zh' ? '瘦身中...' : 'Cleaning...') : (locale === 'zh' ? '清理缓存并压缩数据库' : 'Clean Cache & Vacuum DB') }}</span>
         </button>
       </div>

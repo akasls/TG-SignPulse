@@ -606,7 +606,7 @@ const goTasks = (name: string) => {
           :key="sf.id"
           type="button"
           @click="statusFilter = sf.id as any"
-          class="h-7 px-2.5 rounded-md text-xs border transition-colors"
+          class="h-7 px-2.5 rounded-md text-xs border whitespace-nowrap shrink-0 transition-colors"
           :class="
             statusFilter === sf.id
               ? 'bg-blue-500/15 text-blue-300 border-blue-500/35 font-medium'
@@ -704,7 +704,7 @@ const goTasks = (name: string) => {
       </button>
     </div>
 
-    <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pb-4">
+    <div v-else class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 pb-4">
       <div
         v-for="acc in filteredAccounts" :key="acc.id"
         @click="batchSelectMode ? toggleSelectAccount(acc.name) : undefined"
@@ -816,17 +816,17 @@ const goTasks = (name: string) => {
         <!-- Actions (2-row balanced layout: 4 primary + compact tools bar) -->
         <div @click.stop class="mt-auto pt-3 border-t border-[var(--tg-border)] space-y-2">
           <div class="grid grid-cols-3 gap-1.5">
-            <button @click="handleCheck(acc.name)" :disabled="checkingAccount === acc.name" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-blue-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-md transition-colors disabled:opacity-50" :title="t('accounts.checkStatus')">
-              <svg v-if="checkingAccount === acc.name" class="animate-spin w-3.5 h-3.5" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
-              <Play v-else class="w-3.5 h-3.5" />
+            <button @click="handleCheck(acc.name)" :disabled="checkingAccount === acc.name" class="flex items-center justify-center gap-1 py-1.5 px-1 whitespace-nowrap text-[var(--tg-text)] hover:text-blue-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-md transition-colors disabled:opacity-50" :title="t('accounts.checkStatus')">
+              <svg v-if="checkingAccount === acc.name" class="animate-spin w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+              <Play v-else class="w-3.5 h-3.5 shrink-0" />
               <span class="text-[11px] font-medium">{{ t('accounts.check') }}</span>
             </button>
-            <button @click="goTasks(acc.name)" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-blue-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-md transition-colors" :title="t('accounts.viewTasks')">
-              <Zap class="w-3.5 h-3.5" />
+            <button @click="goTasks(acc.name)" class="flex items-center justify-center gap-1 py-1.5 px-1 whitespace-nowrap text-[var(--tg-text)] hover:text-blue-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-md transition-colors" :title="t('accounts.viewTasks')">
+              <Zap class="w-3.5 h-3.5 shrink-0" />
               <span class="text-[11px] font-medium">{{ t('accounts.tasks') }}</span>
             </button>
-            <button @click="goLogs(acc.name)" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-blue-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-md transition-colors" :title="t('accounts.viewLogs')">
-              <FileText class="w-3.5 h-3.5" />
+            <button @click="goLogs(acc.name)" class="flex items-center justify-center gap-1 py-1.5 px-1 whitespace-nowrap text-[var(--tg-text)] hover:text-blue-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-md transition-colors" :title="t('accounts.viewLogs')">
+              <FileText class="w-3.5 h-3.5 shrink-0" />
               <span class="text-[11px] font-medium">{{ t('accounts.logs') }}</span>
             </button>
           </div>

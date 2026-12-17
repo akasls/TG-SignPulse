@@ -372,6 +372,16 @@ const templateVarChips = computed(() => {
   const base = isMonitorMode.value ? [...baseMonitorVarChips] : [...baseScheduledVarChips]
   const seen = new Set(base.map((b) => b.token))
   for (const n of nodes.value) {
+    if (n.type === 'open_webapp') {
+      if (!seen.has('{webapp.init_data}')) {
+        seen.add('{webapp.init_data}')
+        base.unshift({ labelZh: '+{webapp.init_data}', labelEn: '+{webapp.init_data}', token: '{webapp.init_data}' })
+      }
+      if (!seen.has('{webapp.url}')) {
+        seen.add('{webapp.url}')
+        base.unshift({ labelZh: '+{webapp.url}', labelEn: '+{webapp.url}', token: '{webapp.url}' })
+      }
+    }
     const varName = String(n.save_as || '').trim().replace(/[^A-Za-z0-9_]/g, '')
     if (varName) {
       const token = `{${varName}}`
@@ -787,8 +797,8 @@ const accountOptions = computed(() => [
 
 const nodePalette = computed<NodeMeta[]>(() => {
   const order: WorkflowStepType[] = isMonitorMode.value
-    ? ['forward_message', 'push_notify', 'http_request', 'reply_message', 'ai_reply', 'condition', 'switch_target', 'click_button', 'send_message', 'join_chat']
-    : ['send_message', 'click_button', 'verify_group', 'check_result', 'condition', 'push_notify', 'switch_target', 'join_chat', 'http_request', 'forward_message']
+    ? ['forward_message', 'push_notify', 'http_request', 'reply_message', 'ai_reply', 'condition', 'switch_target', 'click_button', 'open_webapp', 'send_message', 'join_chat']
+    : ['send_message', 'click_button', 'open_webapp', 'verify_group', 'check_result', 'condition', 'push_notify', 'switch_target', 'join_chat', 'http_request', 'forward_message']
   return order.map((tp) => allNodeMetas.find((m) => m.type === tp)!).filter(Boolean)
 })
 
@@ -1804,6 +1814,13 @@ const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolea
       if (!u) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
       const shortU = u.replace(/^https?:\/\//i, '').slice(0, 26)
       return { text: `${node.method || 'POST'} ${shortU}`, needsConfig: false }
+    }
+    case 'open_webapp': {
+      const lbl = (node.button_text || '').trim()
+      const url = (node.webapp_url || '').trim()
+      if (lbl) return { text: `打开「${lbl}」`, needsConfig: false }
+      if (url) return { text: url.replace(/^https?:\/\//i, '').slice(0, 26), needsConfig: false }
+      return { text: locale.value === 'zh' ? '自动匹配小程序按钮' : 'Auto-match Mini App', needsConfig: false }
     }
     case 'wait':
       return { text: `等 ${node.seconds || '2'} 秒`, needsConfig: false }

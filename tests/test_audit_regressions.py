@@ -520,3 +520,125 @@ async def test_executor_floodwait_smart_backoff_and_long_skip(tmp_path, monkeypa
     assert ok2 is False
     assert long_calls["count"] == 1
     assert "120 秒" in err2 and "风控" in err2
+
+
+@pytest.mark.asyncio
+async def test_open_webapp_init_data_extraction_and_hitl_captcha_resume(tmp_path, monkeypatch):
+    """open_webapp extracts tgWebAppData for non-CAPTCHA Mini Apps and uses HITL pause+resume on Turnstile."""
+    import asyncio
+    from backend.core.config import get_settings
+    from backend.services.workflows import WorkflowService
+
+    monkeypatch.setenv("APP_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+
+    notified: list[dict] = []
+
+    async def _fake_human_notify(settings, **kwargs):
+        notified.append(kwargs)
+        return True
+
+    monkeypatch.setattr(
+        "backend.services.push_notifications.send_human_verification_notification",
+        _fake_human_notify,
+    )
+
+    class _MiniAppClient:
+        def __init__(self, body_html: str):
+            self._body_html = body_html
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def get_chat(self, _target):
+            return type("Chat", (), {"id": 999, "title": "MiniAppBot"})()
+
+        async def request_web_view(self, *, chat_id, bot_id, url):
+            return f"{url}#tgWebAppData=user%3D123%26hash%3Dabc999&tgWebAppVersion=7.0"
+
+        async def fetch_web_view_url(self, signed_url):
+            return 200, self._body_html
+
+    # Case 1: Clean Mini App (no CAPTCHA) -> extracts tgWebAppData into template vars and passes
+    svc1 = WorkflowService(client_factory=lambda _acc: _MiniAppClient("<html><body>Checkin OK</body></html>"))
+    wf1 = svc1.create_workflow(
+        name="Clean MiniApp",
+        account_names=["acc_web"],
+        target_bot="@mini_bot",
+        trigger_mode="manual",
+        steps=[
+            {
+                "id": "w1",
+                "type": "open_webapp",
+                "webapp_url": "https://mini.example.com/sign",
+                "save_as": "myweb",
+                "fetch_page": True,
+                "enabled": True,
+            }
+        ],
+    )
+    logs1: list[str] = []
+    ok1, err1, comp1, _ = await svc1._execute_for_account(
+        account_name="acc_web",
+        workflow=wf1,
+        steps=wf1["steps"],
+        log_fn=logs1.append,
+    )
+    assert ok1 is True, err1
+    assert comp1 == 1
+    assert any("myweb_init_data" in line for line in logs1)
+    assert len(notified) == 0
+
+    # Case 2: Turnstile CAPTCHA detected -> alerts user, exposes waiting_human, resumes cleanly when user clicks Resume
+    svc2 = WorkflowService(
+        client_factory=lambda _acc: _MiniAppClient(
+            '<html><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script></html>'
+        )
+    )
+    svc2._human_poll_interval = 0.05
+    monkeypatch.setattr(svc2, "_resolve_execution_accounts", lambda w, ov=None: ["acc_cf"])
+    wf2 = svc2.create_workflow(
+        name="CF MiniApp HITL",
+        account_names=["acc_cf"],
+        target_bot="@cf_bot",
+        trigger_mode="manual",
+        steps=[
+            {
+                "id": "w_cf",
+                "type": "open_webapp",
+                "webapp_url": "https://cf.example.com/verify",
+                "wait_for_human_on_captcha": True,
+                "human_wait_timeout": 15,
+                "enabled": True,
+            }
+        ],
+    )
+    await svc2.start_workflow_run(wf2["id"], account_names=["acc_cf"])
+
+    # Wait until workflow enters waiting_human state
+    for _ in range(40):
+        st = svc2.get_run_status(wf2["id"])
+        if st.get("waiting_human"):
+            break
+        await asyncio.sleep(0.05)
+
+    st_wait = svc2.get_run_status(wf2["id"])
+    assert st_wait["waiting_human"] is not None
+    assert st_wait["waiting_human"]["account_name"] == "acc_cf"
+    assert len(notified) == 1
+
+    # Operator clicks "已完成验证，继续执行"
+    res_resume = svc2.resume_human_verification(wf2["id"])
+    assert res_resume["ok"] is True and res_resume["resumed"] is True
+
+    task2 = svc2._active_tasks.get(wf2["id"])
+    if task2 is not None:
+        await asyncio.wait_for(task2, timeout=3.0)
+
+    st_done = svc2.get_run_status(wf2["id"])
+    assert st_done["state"] == "finished"
+    assert st_done["success"] is True
+    assert st_done["waiting_human"] is None

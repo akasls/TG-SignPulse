@@ -13,6 +13,7 @@ import {
   GitBranch,
   ArrowRightLeft,
   Globe,
+  AppWindow,
 } from 'lucide-vue-next'
 import type { WorkflowCategory, WorkflowStep, WorkflowStepType, WorkflowTriggerMode } from '../../lib/api'
 
@@ -161,6 +162,16 @@ export const allNodeMetas: NodeMeta[] = [
     hintZh: '请求外部 HTTP/Webhook API（支持传递变量、解析 JSON 路径并传给后续节点）',
     hintEn: 'Call external HTTP/Webhook API and extract JSON/regex variables',
   },
+  {
+    type: 'open_webapp',
+    icon: AppWindow,
+    badge: '小程序',
+    hex: '#06B6D4',
+    colorBar: 'bg-cyan-500',
+    iconClass: 'rounded-md text-cyan-400 bg-cyan-500/15 border border-cyan-500/30',
+    hintZh: '打开 Telegram 小程序提取 initData；遇到 CF 人机验证时自动推送提醒并等待人工接管续跑',
+    hintEn: 'Open Telegram Mini App & extract initData; alerts and pauses for human CAPTCHA completion',
+  },
 ]
 
 export const legacyNodeMeta: Record<string, NodeMeta> = {
@@ -215,6 +226,19 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140): Wor
   switch (type) {
     case 'click_button':
       return { ...base, button_text: '', target: '', wait_timeout: 15, optional: false }
+    case 'open_webapp':
+      return {
+        ...base,
+        button_text: '',
+        webapp_url: '',
+        target: '',
+        save_as: 'webapp',
+        fetch_page: true,
+        wait_for_human_on_captcha: true,
+        human_wait_timeout: 180,
+        resume_keywords: '验证成功, 验证通过, 已验证, 签到成功, 通过',
+        wait_timeout: 12,
+      }
     case 'send_message':
       return { ...base, text: '', target: '', wait_reply_seconds: 2, reply_to_trigger: false }
     case 'forward_message':

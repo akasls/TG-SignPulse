@@ -853,6 +853,18 @@ async def stop_workflow_run(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/{workflow_id}/run/resume-human")
+def resume_workflow_human_verification(
+    workflow_id: str,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    try:
+        return get_workflow_service().resume_human_verification(workflow_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.get("/{workflow_id}/run/status")
 def get_workflow_run_status(
     workflow_id: str,
@@ -915,6 +927,8 @@ async def workflow_logs_ws(
                 run_status.get("current_step_id"),
                 run_status.get("failed_step_id"),
                 tuple(run_status.get("completed_step_ids") or []),
+                bool(run_status.get("waiting_human")),
+                (run_status.get("waiting_human") or {}).get("account_name"),
                 tuple(
                     (r.get("account_name"), r.get("status"), r.get("steps_completed"), r.get("error"))
                     for r in run_status.get("account_results", [])
@@ -937,6 +951,7 @@ async def workflow_logs_ws(
                         "current_step_id": run_status.get("current_step_id"),
                         "failed_step_id": run_status.get("failed_step_id"),
                         "completed_step_ids": list(run_status.get("completed_step_ids") or []),
+                        "waiting_human": run_status.get("waiting_human"),
                         "account_results": run_status.get("account_results", []),
                     }
                 )

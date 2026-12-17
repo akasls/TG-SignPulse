@@ -1141,6 +1141,7 @@ export type WorkflowStepType =
   | "verify_group"
   | "send_message"
   | "click_button"
+  | "open_webapp"
   | "check_result"
   | "condition"
   | "switch_target"
@@ -1219,6 +1220,12 @@ export interface WorkflowStep {
   reply_to_trigger?: boolean;
   // click_button
   button_text?: string;
+  // open_webapp
+  webapp_url?: string;
+  fetch_page?: boolean;
+  wait_for_human_on_captcha?: boolean;
+  human_wait_timeout?: number;
+  resume_keywords?: string;
   optional?: boolean;
   // forward_message
   target_chat?: string;
@@ -1345,6 +1352,15 @@ export interface WorkflowRunStatus {
   current_step_id?: string | null;
   failed_step_id?: string | null;
   completed_step_ids?: string[];
+  waiting_human?: {
+    workflow_id?: string;
+    account_name?: string;
+    target_label?: string;
+    button_label?: string;
+    timeout_seconds?: number;
+    reason?: string;
+    started_at?: string;
+  } | null;
   logs: string[];
   account_results: WorkflowAccountResult[];
 }
@@ -1480,6 +1496,13 @@ export const startWorkflowRun = (
 export const stopWorkflowRun = (token: string, workflowId: string) =>
   request<WorkflowRunStatus>(
     `/workflows/${encodeURIComponent(workflowId)}/run/stop`,
+    { method: "POST" },
+    token
+  );
+
+export const resumeWorkflowHumanVerification = (token: string, workflowId: string) =>
+  request<{ ok: boolean; resumed: boolean; workflow_id: string }>(
+    `/workflows/${encodeURIComponent(workflowId)}/run/resume-human`,
     { method: "POST" },
     token
   );
