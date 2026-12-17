@@ -2192,6 +2192,7 @@ watch(
       <div
         ref="canvasRef"
         @pointerdown="startCanvasPan"
+        @dblclick.self="fitView"
         @contextmenu="openCanvasContextMenu"
         @wheel="onWheel"
         class="hidden md:block relative flex-1 overflow-hidden select-none canvas-grid"

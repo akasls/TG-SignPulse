@@ -61,7 +61,7 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
     <button
       type="button"
       @click="emit('close')"
-      class="p-1 rounded-md text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]"
+      class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center"
       :aria-label="locale === 'zh' ? '关闭配置面板' : 'Close inspector'"
     >
       <X class="w-3.5 h-3.5" />

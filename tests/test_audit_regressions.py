@@ -443,3 +443,80 @@ def test_sqlite_backup_delete_restore_and_path_traversal_guard(tmp_path, monkeyp
     conn.close()
     assert val == "v1"
     test_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_executor_floodwait_smart_backoff_and_long_skip(tmp_path, monkeypatch):
+    """Short FloodWait (<=30s) auto-backs off and retries once; long FloodWait (>30s) safely aborts."""
+    from backend.core.config import get_settings
+    from backend.services.workflows import WorkflowService
+
+    monkeypatch.setenv("APP_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+
+    class _FakeFloodWait(Exception):
+        def __init__(self, value: int):
+            self.value = value
+            super().__init__(f"Telegram says: [420 FLOOD_WAIT_X] - A wait of {value} seconds is required")
+
+    class _DummyClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def get_chat(self, _target):
+            return type("Chat", (), {"id": 12345, "title": "DemoBot"})()
+
+    svc = WorkflowService(client_factory=lambda _acc: _DummyClient())
+    svc._flood_wait_sleep_override = 0.01  # Fast deterministic sleep in unit tests
+
+    wf = svc.create_workflow(
+        name="FloodWait Guard",
+        account_names=["acc_fw"],
+        target_bot="@demo_bot",
+        trigger_mode="manual",
+        steps=[{"id": "s_fw", "type": "send_message", "text": "/checkin", "enabled": True}],
+    )
+
+    # Case 1: Short FloodWait (5s <= 30s) -> auto sleeps and retries once -> succeeds + logs duration
+    calls = {"count": 0}
+    logs_short: list[str] = []
+
+    async def _short_flood_step(client, step, ctx, log_fn):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise _FakeFloodWait(5)
+
+    monkeypatch.setattr(svc, "_execute_step", _short_flood_step)
+    ok, err, completed, _ = await svc._execute_for_account(
+        account_name="acc_fw",
+        workflow=wf,
+        steps=wf["steps"],
+        log_fn=logs_short.append,
+    )
+    assert ok is True, err
+    assert completed == 1
+    assert calls["count"] == 2
+    assert any("FloodWait 5s" in line for line in logs_short)
+    assert any("✓ 节点 1 完成 (" in line for line in logs_short)
+
+    # Case 2: Long FloodWait (120s > 30s) -> aborts immediately without retrying
+    long_calls = {"count": 0}
+    logs_long: list[str] = []
+
+    async def _long_flood_step(client, step, ctx, log_fn):
+        long_calls["count"] += 1
+        raise _FakeFloodWait(120)
+
+    monkeypatch.setattr(svc, "_execute_step", _long_flood_step)
+    ok2, err2, completed2, _ = await svc._execute_for_account(
+        account_name="acc_fw",
+        workflow=wf,
+        steps=wf["steps"],
+        log_fn=logs_long.append,
+    )
+    assert ok2 is False
+    assert long_calls["count"] == 1
+    assert "120 秒" in err2 and "风控" in err2

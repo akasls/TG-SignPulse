@@ -56,7 +56,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
       <button
         type="button"
         @click="emit('duplicate', selectedNode)"
-        class="p-1 rounded-md text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]"
+        class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center"
         :title="t('workflows.duplicate')"
       >
         <Copy class="w-3.5 h-3.5" />
@@ -64,7 +64,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
       <button
         type="button"
         @click="emit('delete', selectedNode.id)"
-        class="p-1 rounded-md text-[var(--tg-muted)] hover:text-rose-500 hover:bg-rose-500/10"
+        class="w-7 h-7 rounded-md inline-flex items-center justify-center text-[var(--tg-muted)] hover:text-rose-400 hover:bg-rose-500/12 transition-colors"
         :title="t('workflows.delete')"
       >
         <Trash2 class="w-3.5 h-3.5" />
@@ -72,7 +72,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
       <button
         type="button"
         @click="emit('close')"
-        class="p-1 rounded-md text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]"
+        class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center"
         :aria-label="locale === 'zh' ? '关闭配置面板' : 'Close inspector'"
       >
         <X class="w-3.5 h-3.5" />

@@ -415,9 +415,9 @@ const jumpToRoute = (path?: string) => {
             :key="item.account_name"
             class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs border"
             :class="{
-              'bg-emerald-500/10 text-emerald-700 border-emerald-500/25 dark:text-emerald-300': item.status === 'success',
-              'bg-rose-500/10 text-rose-700 border-rose-500/25 dark:text-rose-300': item.status === 'failed',
-              'bg-blue-50 text-blue-600 border-blue-600/30 dark:bg-blue-500/15 dark:text-[#7dd3fc]': item.status === 'running',
+              'bg-emerald-500/10 text-emerald-300 border-emerald-500/25': item.status === 'success',
+              'bg-rose-500/10 text-rose-300 border-rose-500/25': item.status === 'failed',
+              'bg-blue-500/15 text-[#7dd3fc] border-blue-500/35': item.status === 'running',
               'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)]': item.status === 'pending' || item.status === 'cancelled',
             }"
             :title="item.error || ''"
@@ -491,8 +491,8 @@ const jumpToRoute = (path?: string) => {
                   item.state === 'cancelled'
                     ? 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border-[var(--tg-border)]'
                     : item.success
-                      ? 'bg-emerald-500/10 text-emerald-700 border-emerald-500/25 dark:text-emerald-300'
-                      : 'bg-rose-500/10 text-rose-600 border-rose-500/25 dark:text-rose-300'
+                      ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+                      : 'bg-rose-500/10 text-rose-300 border-rose-500/25'
                 "
               >
                 {{
@@ -532,8 +532,8 @@ const jumpToRoute = (path?: string) => {
               class="px-2 py-0.5 rounded-lg text-[11px] font-mono border"
               :class="
                 acc.status === 'success'
-                  ? 'bg-emerald-500/10 text-emerald-700 border-emerald-500/25 dark:text-emerald-300'
-                  : 'bg-rose-500/10 text-rose-600 border-rose-500/25 dark:text-rose-300'
+                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+                  : 'bg-rose-500/10 text-rose-300 border-rose-500/25'
               "
               :title="acc.error || ''"
             >

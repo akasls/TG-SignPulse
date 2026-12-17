@@ -18,9 +18,13 @@ export const useToast = () => {
     }, duration)
   }
 
+  const dismiss = (id: number) => {
+    toasts.value = toasts.value.filter(t => t.id !== id)
+  }
+
   const success = (message: string) => show(message, 'success')
   const error = (message: string) => show(message, 'error', 5000)
   const info = (message: string) => show(message, 'info')
 
-  return { toasts, show, success, error, info }
+  return { toasts, show, dismiss, success, error, info }
 }

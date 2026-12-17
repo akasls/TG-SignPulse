@@ -23,7 +23,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         class="fixed inset-0 z-[150] flex items-center justify-center p-4"
       >
         <div
-          class="absolute inset-0 bg-slate-900/40 dark:bg-black/65 backdrop-blur-[2px]"
+          class="absolute inset-0 bg-black/65 backdrop-blur-[2px]"
           @click="respond(false)"
         ></div>
 
@@ -41,7 +41,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
             <button
               type="button"
               @click="respond(false)"
-              class="px-3.5 py-1.5 rounded-md text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] transition-colors cursor-pointer"
+              class="px-3.5 py-1.5 rounded-md text-xs tg-btn-secondary cursor-pointer"
             >
               {{ confirmState.cancelText || (locale === 'zh' ? '取消' : 'Cancel') }}
             </button>

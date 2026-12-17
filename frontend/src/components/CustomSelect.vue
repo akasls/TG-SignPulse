@@ -256,7 +256,7 @@ onUnmounted(() => {
       class="w-full flex items-center justify-between border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none transition-all duration-150 focus:border-blue-400 hover:border-[var(--tg-border-strong,var(--tg-border))] disabled:opacity-50 disabled:cursor-not-allowed text-left"
       :class="[
         sizeClasses,
-        isOpen ? 'border-blue-600 dark:border-blue-400 ring-2 ring-blue-600/15' : '',
+        isOpen ? 'border-blue-400 ring-2 ring-blue-500/15' : '',
         triggerClass,
       ]"
     >
@@ -283,7 +283,7 @@ onUnmounted(() => {
           ref="panelRef"
           role="listbox"
           :style="panelStyle"
-          class="z-[220] rounded-md bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl shadow-black/10 dark:shadow-black/40 py-1 overflow-y-auto overscroll-contain backdrop-blur-md"
+          class="z-[220] rounded-md bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl shadow-black/40 py-1 overflow-y-auto overscroll-contain backdrop-blur-md"
           :class="[openUpward ? 'origin-bottom' : 'origin-top', panelClass]"
         >
           <button

@@ -346,7 +346,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleGlobalKeydown))
                   </div>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
-                  <span class="text-[10px] px-1.5 py-0.5 rounded-md bg-black/5 dark:bg-white/10 opacity-75">
+                  <span class="text-[10px] px-1.5 py-0.5 rounded-md bg-white/10 opacity-75">
                     {{ item.group }}
                   </span>
                   <CornerDownLeft v-if="idx === activeIndex" class="w-3.5 h-3.5 opacity-70" />

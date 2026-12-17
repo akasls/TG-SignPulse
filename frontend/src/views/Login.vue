@@ -1,7 +1,7 @@
 ﻿<script setup lang="ts">
 import { ref, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
-import { Github, Globe, ShieldCheck } from 'lucide-vue-next'
+import { Github, Globe, ShieldCheck, Eye, EyeOff } from 'lucide-vue-next'
 import { login } from '../lib/api'
 import { useAuthStore } from '../stores/auth'
 import { useI18n } from '../composables/useI18n'
@@ -13,6 +13,7 @@ const { locale, toggleLanguage, t } = useI18n()
 
 const username = ref('')
 const password = ref('')
+const showPassword = ref(false)
 const totpCode = ref('')
 const showTotp = ref(false)
 const totpInputRef = ref<HTMLInputElement | null>(null)
@@ -90,14 +91,26 @@ const openGithub = () => {
         </div>
         <div>
           <label class="block text-xs font-medium text-[var(--tg-muted)] mb-1.5">{{ t('login.password') }}</label>
-          <input
-            v-model="password"
-            type="password"
-            required
-            autocomplete="current-password"
-            :placeholder="t('login.passwordPlaceholder')"
-            class="w-full h-10 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-sm text-[var(--tg-text)] px-3.5 outline-none focus:border-[var(--tg-accent)] transition-colors"
-          />
+          <div class="relative">
+            <input
+              v-model="password"
+              :type="showPassword ? 'text' : 'password'"
+              required
+              autocomplete="current-password"
+              :placeholder="t('login.passwordPlaceholder')"
+              class="w-full h-10 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-sm text-[var(--tg-text)] pl-3.5 pr-10 outline-none focus:border-[var(--tg-accent)] transition-colors"
+            />
+            <button
+              type="button"
+              @click="showPassword = !showPassword"
+              class="tg-dock-btn absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md inline-flex items-center justify-center"
+              :title="showPassword ? (locale === 'zh' ? '隐藏密码' : 'Hide password') : (locale === 'zh' ? '显示密码' : 'Show password')"
+              :aria-label="showPassword ? (locale === 'zh' ? '隐藏密码' : 'Hide password') : (locale === 'zh' ? '显示密码' : 'Show password')"
+            >
+              <EyeOff v-if="showPassword" class="w-4 h-4" />
+              <Eye v-else class="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div v-if="showTotp">

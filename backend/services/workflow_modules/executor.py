@@ -71,6 +71,13 @@ def _resolve_step_hard_timeout(step: Dict[str, Any]) -> float:
     return max(base, hint + 45.0)
 
 
+def _format_step_elapsed(elapsed_sec: float) -> str:
+    ms = int(max(0.0, elapsed_sec) * 1000)
+    if ms < 1000:
+        return f"{ms}ms"
+    return f"{elapsed_sec:.2f}s" if elapsed_sec < 10 else f"{elapsed_sec:.1f}s"
+
+
 def _wf_helpers():
     from backend.services.workflows import (
         _ANTI_BOT_CAPTCHA_MARKERS,
@@ -243,7 +250,11 @@ class WorkflowExecutorMixin:
                                     step_timeout = _resolve_step_hard_timeout(step)
                                     step_succeeded = False
                                     last_step_exc: Optional[Exception] = None
-                                    for attempt in range(max_retries + 1):
+                                    step_t0 = time.monotonic()
+                                    flood_waited = False
+                                    max_flood_wait = float(getattr(self, "_max_flood_wait_seconds", 30.0))
+                                    attempt = 0
+                                    while attempt <= max_retries:
                                         try:
                                             await asyncio.wait_for(
                                                 self._execute_step(client, step, ctx, log_fn),
@@ -263,11 +274,28 @@ class WorkflowExecutorMixin:
                                                     f"节点执行超时，将在 {backoff}s 后进行第 {attempt + 1}/{max_retries} 次重试..."
                                                 )
                                                 await asyncio.sleep(backoff)
+                                                attempt += 1
                                             else:
                                                 break
                                         except Exception as step_exc:
                                             last_step_exc = step_exc
                                             if is_fatal_auth_error(step_exc):
+                                                break
+                                            flood_sec = extract_flood_wait_seconds(step_exc)
+                                            if flood_sec is not None:
+                                                if not flood_waited and flood_sec <= max_flood_wait:
+                                                    flood_waited = True
+                                                    sleep_sec = float(
+                                                        getattr(self, "_flood_wait_sleep_override", flood_sec + 1.0)
+                                                    )
+                                                    log_fn(
+                                                        f"触发 Telegram 限流（FloodWait {flood_sec}s），自动避让 {sleep_sec:g}s 后重试..."
+                                                    )
+                                                    await asyncio.sleep(sleep_sec)
+                                                    continue
+                                                last_step_exc = RuntimeError(
+                                                    f"触发 Telegram 限流（需等待 {flood_sec} 秒），已安全跳过防止风控"
+                                                )
                                                 break
                                             if attempt < max_retries:
                                                 backoff = compute_retry_backoff_seconds(attempt)
@@ -275,11 +303,15 @@ class WorkflowExecutorMixin:
                                                     f"节点执行失败（{step_exc}），将在 {backoff}s 后进行第 {attempt + 1}/{max_retries} 次重试..."
                                                 )
                                                 await asyncio.sleep(backoff)
+                                                attempt += 1
                                             else:
                                                 break
+                                    step_elapsed = time.monotonic() - step_t0
                                     if not step_succeeded:
                                         if on_error == "continue" and not is_fatal_auth_error(last_step_exc):
-                                            log_fn(f"节点失败已按策略忽略并继续: {last_step_exc}")
+                                            log_fn(
+                                                f"节点失败已按策略忽略并继续 ({_format_step_elapsed(step_elapsed)}): {last_step_exc}"
+                                            )
                                         else:
                                             if step_callback and step_id:
                                                 try:
@@ -287,11 +319,13 @@ class WorkflowExecutorMixin:
                                                 except Exception:
                                                     pass
                                             raise last_step_exc or RuntimeError("节点执行失败")
-                                    elif step_callback and step_id:
-                                        try:
-                                            step_callback("done", step_id)
-                                        except Exception:
-                                            pass
+                                    else:
+                                        log_fn(f"✓ 节点 {idx} 完成 ({_format_step_elapsed(step_elapsed)})")
+                                        if step_callback and step_id:
+                                            try:
+                                                step_callback("done", step_id)
+                                            except Exception:
+                                                pass
                                     if not is_multi_target:
                                         completed += 1
                                     if ctx.get("stop_early"):
@@ -531,7 +565,11 @@ class WorkflowExecutorMixin:
                 step_timeout = _resolve_step_hard_timeout(step)
                 step_ok = False
                 last_exc: Optional[Exception] = None
-                for attempt in range(max_retries + 1):
+                step_t0 = time.monotonic()
+                flood_waited = False
+                max_flood_wait = float(getattr(self, "_max_flood_wait_seconds", 30.0))
+                attempt = 0
+                while attempt <= max_retries:
                     try:
                         await asyncio.wait_for(
                             self._execute_step(client, step, ctx, _log),
@@ -547,6 +585,7 @@ class WorkflowExecutorMixin:
                             backoff = compute_retry_backoff_seconds(attempt)
                             _log(f"节点执行超时，{backoff}s 后重试 ({attempt + 1}/{max_retries})...")
                             await asyncio.sleep(backoff)
+                            attempt += 1
                         else:
                             break
                     except Exception as step_exc:
@@ -562,17 +601,37 @@ class WorkflowExecutorMixin:
                             except Exception:
                                 pass
                             break
+                        flood_sec = extract_flood_wait_seconds(step_exc)
+                        if flood_sec is not None:
+                            if not flood_waited and flood_sec <= max_flood_wait:
+                                flood_waited = True
+                                sleep_sec = float(
+                                    getattr(self, "_flood_wait_sleep_override", flood_sec + 1.0)
+                                )
+                                _log(
+                                    f"触发 Telegram 限流（FloodWait {flood_sec}s），自动避让 {sleep_sec:g}s 后重试..."
+                                )
+                                await asyncio.sleep(sleep_sec)
+                                continue
+                            last_exc = RuntimeError(
+                                f"触发 Telegram 限流（需等待 {flood_sec} 秒），已安全跳过防止风控"
+                            )
+                            break
                         if attempt < max_retries:
                             backoff = compute_retry_backoff_seconds(attempt)
                             _log(f"节点执行失败（{step_exc}），{backoff}s 后重试 ({attempt + 1}/{max_retries})...")
                             await asyncio.sleep(backoff)
+                            attempt += 1
                         else:
                             break
+                step_elapsed = time.monotonic() - step_t0
                 if not step_ok:
                     if on_error == "continue" and not is_fatal_auth_error(last_exc):
-                        _log(f"节点失败已忽略并继续: {last_exc}")
+                        _log(f"节点失败已忽略并继续 ({_format_step_elapsed(step_elapsed)}): {last_exc}")
                     else:
                         raise last_exc or RuntimeError("监控动作执行失败")
+                else:
+                    _log(f"✓ 节点 {idx} 完成 ({_format_step_elapsed(step_elapsed)})")
                 completed += 1
                 if ctx.get("stop_early"):
                     break

@@ -541,7 +541,7 @@ const goTasks = (name: string) => {
           :class="
             batchSelectMode
               ? 'border-blue-500/40 bg-blue-500/15 text-blue-300 font-medium'
-              : 'border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[var(--tg-border-strong)]'
+              : 'tg-btn-secondary'
           "
         >
           <CheckSquare class="w-3.5 h-3.5" />
@@ -552,7 +552,7 @@ const goTasks = (name: string) => {
           type="button"
           @click="handleBatchCheckAll"
           :disabled="batchChecking"
-          class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-[var(--tg-border-strong)] transition-colors disabled:opacity-50"
+          class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-md text-xs tg-btn-secondary disabled:opacity-50"
         >
           <CheckCheck class="w-3.5 h-3.5 text-blue-400" :class="{ 'animate-pulse': batchChecking }" />
           <span>{{ batchChecking ? (locale === 'zh' ? '检测中...' : 'Checking...') : (locale === 'zh' ? '检测状态' : 'Check All') }}</span>
