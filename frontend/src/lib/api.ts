@@ -471,6 +471,20 @@ export const triggerSqliteBackup = (token: string) =>
     token
   );
 
+export const deleteSqliteBackup = (token: string, filename: string) =>
+  request<{ success: boolean; filename: string; items: SqliteBackupItem[] }>(
+    `/config/db-backups/${encodeURIComponent(filename)}`,
+    { method: "DELETE" },
+    token
+  );
+
+export const restoreSqliteBackup = (token: string, filename: string) =>
+  request<{ success: boolean; restored: string; safety_backup?: string | null; items: SqliteBackupItem[] }>(
+    `/config/db-backups/${encodeURIComponent(filename)}/restore`,
+    { method: "POST" },
+    token
+  );
+
 export const exportAllConfigs = async (token: string) => {
   const res = await fetch(`${API_BASE}/config/export/all`, {
     headers: { Authorization: `Bearer ${token}` },

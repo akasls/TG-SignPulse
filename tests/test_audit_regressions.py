@@ -341,3 +341,105 @@ async def test_mcp_validate_dry_run_and_agent_audit_log(tmp_path: Path, monkeypa
     assert logs[0]["action"] == "toggle_workflow"
     assert logs[0]["actor"] == "ops_agent"
     assert logs[0]["ok"] is True
+
+
+@pytest.mark.asyncio
+async def test_workflow_per_account_hard_timeout_prevents_hang(tmp_path, monkeypatch):
+    """Per-account asyncio.wait_for hard timeout aborts hung runs cleanly without blocking future runs."""
+    import asyncio
+    from backend.core.config import get_settings
+    from backend.services.workflows import WorkflowService
+
+    monkeypatch.setenv("APP_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+
+    svc = WorkflowService()
+    svc._account_timeout_seconds = 0.08  # Fast deterministic timeout for test
+
+    wf = svc.create_workflow(
+        name="Hang Guard Test",
+        account_names=["acc_hang"],
+        target_bot="@demo_bot",
+        trigger_mode="manual",
+        steps=[{"id": "step_hang", "type": "send_message", "text": "/ping", "enabled": True}],
+    )
+
+    async def _stalled_execute(**kwargs):
+        cb = kwargs.get("step_callback")
+        if cb:
+            cb("running", "step_hang")
+        await asyncio.sleep(5)
+        return True, "", 1, ""
+
+    monkeypatch.setattr(svc, "_execute_for_account", _stalled_execute)
+    monkeypatch.setattr(svc, "_resolve_execution_accounts", lambda w, ov=None: ["acc_hang"])
+
+    await svc.start_workflow_run(wf["id"], account_names=["acc_hang"])
+    task = svc._active_tasks.get(wf["id"])
+    assert task is not None
+    await asyncio.wait_for(task, timeout=3.0)
+
+    status = svc.get_run_status(wf["id"])
+    assert status["state"] == "finished"
+    assert status["success"] is False
+    assert status["failed_count"] == 1
+    assert status["failed_step_id"] == "step_hang"
+    assert "超时" in status["account_results"][0]["error"]
+    assert svc.is_workflow_running(wf["id"]) is False
+
+
+def test_sqlite_backup_delete_restore_and_path_traversal_guard(tmp_path, monkeypatch):
+    """SQLite hot-backup supports safe delete, integrity-verified online restore, and blocks path traversal."""
+    import sqlite3
+    from sqlalchemy import create_engine
+    from backend.core import database as db_mod
+    from backend.core.config import get_settings
+
+    monkeypatch.setenv("APP_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+
+    db_file = tmp_path / "test_live.sqlite3"
+    backup_dir = tmp_path / "backups"
+
+    conn = sqlite3.connect(str(db_file))
+    conn.execute("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)")
+    conn.execute("INSERT INTO kv (k, v) VALUES ('ver', 'v1')")
+    conn.commit()
+    conn.close()
+
+    test_engine = create_engine(f"sqlite:///{db_file.as_posix()}", connect_args={"check_same_thread": False})
+    monkeypatch.setattr(db_mod, "_engine", test_engine)
+
+    # 1. Create hot backup of v1
+    snap_path = db_mod.backup_sqlite_database(max_backups=5, backup_dir=backup_dir)
+    assert snap_path is not None and snap_path.exists()
+
+    # 2. Mutate live DB to v2
+    conn = sqlite3.connect(str(db_file))
+    conn.execute("UPDATE kv SET v = 'v2' WHERE k = 'ver'")
+    conn.commit()
+    conn.close()
+
+    # 3. Path traversal must be rejected
+    with pytest.raises(ValueError):
+        db_mod.delete_sqlite_backup("../test_live.sqlite3", backup_dir=backup_dir)
+    with pytest.raises(ValueError):
+        db_mod.restore_sqlite_backup("..\\test_live.sqlite3", backup_dir=backup_dir)
+
+    # 4. Corrupted backup must be rejected before touching live DB
+    bad_snap = backup_dir / "app_20990101_000000_000000.sqlite3"
+    bad_snap.write_bytes(b"not a valid sqlite database")
+    with pytest.raises(ValueError):
+        db_mod.restore_sqlite_backup(bad_snap.name, backup_dir=backup_dir)
+    assert db_mod.delete_sqlite_backup(bad_snap.name, backup_dir=backup_dir) is True
+
+    # 5. Restore valid v1 backup -> live DB rolls back to v1 and creates a safety backup
+    res = db_mod.restore_sqlite_backup(snap_path.name, backup_dir=backup_dir)
+    assert res["restored"] == snap_path.name
+    assert res["safety_backup"] is not None
+
+    conn = sqlite3.connect(str(db_file))
+    val = conn.execute("SELECT v FROM kv WHERE k = 'ver'").fetchone()[0]
+    conn.close()
+    assert val == "v1"
+    test_engine.dispose()

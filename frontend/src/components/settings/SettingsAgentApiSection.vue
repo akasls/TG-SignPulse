@@ -390,12 +390,12 @@ onMounted(() => {
     <!-- Collapsible Quick Config Snippet -->
     <details class="rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)]/50 px-3 py-2">
       <summary class="text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none">
-        {{ locale === 'zh' ? '查看 MCP 配置示例与 18 个内置工具清单' : 'View MCP Config Snippet & 18 Built-in Tools' }}
+        {{ locale === 'zh' ? '查看 MCP 配置示例与 19 个内置工具清单' : 'View MCP Config Snippet & 19 Built-in Tools' }}
       </summary>
       <div class="mt-2.5 space-y-2.5">
         <pre class="p-2.5 rounded bg-[var(--tg-bg)] border border-[var(--tg-border)] text-[11px] font-mono text-[var(--tg-text)] overflow-x-auto leading-relaxed">{{ mcpConfigJson }}</pre>
         <div class="text-[11px] text-[var(--tg-muted)] leading-relaxed space-y-1">
-          <div><span class="text-emerald-400 font-mono">read</span>：<code>get_system_overview</code> · <code>list_workflows</code> · <code>get_workflow</code> · <code>get_workflow_run_status</code> · <code>get_workflow_history</code> · <code>list_accounts</code> · <code>get_recent_logs</code> · <code>get_points_ledger</code> · <code>validate_workflow</code> · <code>dry_run_workflow</code></div>
+          <div><span class="text-emerald-400 font-mono">read</span>：<code>get_system_overview</code> · <code>get_daily_briefing</code> · <code>list_workflows</code> · <code>get_workflow</code> · <code>get_workflow_run_status</code> · <code>get_workflow_history</code> · <code>list_accounts</code> · <code>get_recent_logs</code> · <code>get_points_ledger</code> · <code>validate_workflow</code> · <code>dry_run_workflow</code></div>
           <div><span class="text-blue-300 font-mono">control</span>：<code>run_workflow</code> · <code>stop_workflow</code> · <code>retry_failed_accounts</code> · <code>toggle_workflow</code> · <code>diagnose_workflow</code></div>
           <div><span class="text-amber-300 font-mono">write</span>：<code>create_workflow</code> · <code>update_workflow</code> · <code>delete_workflow</code></div>
         </div>

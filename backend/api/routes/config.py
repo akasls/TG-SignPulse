@@ -1378,3 +1378,62 @@ def trigger_sqlite_backup(
         created=created_item,
         items=items,
     )
+
+
+class SqliteBackupRestoreResponse(BaseModel):
+    success: bool
+    restored: str
+    safety_backup: Optional[str] = None
+    items: list[SqliteBackupItem] = []
+
+
+@router.delete("/db-backups/{filename}")
+def remove_sqlite_backup(
+    filename: str,
+    current_user: User = Depends(get_current_user),
+):
+    del current_user
+    from backend.core.database import delete_sqlite_backup, list_sqlite_backups
+
+    try:
+        removed = delete_sqlite_backup(filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if not removed:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="数据库热备文件不存在")
+    return {
+        "success": True,
+        "filename": filename,
+        "items": [SqliteBackupItem(**it) for it in list_sqlite_backups()],
+    }
+
+
+@router.post("/db-backups/{filename}/restore", response_model=SqliteBackupRestoreResponse)
+def restore_sqlite_db_backup(
+    filename: str,
+    http_request: Request,
+    current_user: User = Depends(get_current_user),
+):
+    from backend.core.database import list_sqlite_backups, restore_sqlite_backup
+    from backend.core.rate_limit import compose_rate_limit_key, get_rate_limiter
+
+    get_rate_limiter().hit(
+        scope="config.db_restore",
+        key=compose_rate_limit_key(http_request, str(current_user.id)),
+        max_attempts=3,
+        window_seconds=300,
+        block_seconds=300,
+        detail="数据库恢复操作过于频繁，请稍后再试",
+    )
+    try:
+        res = restore_sqlite_backup(filename)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return SqliteBackupRestoreResponse(
+        success=True,
+        restored=str(res.get("restored") or filename),
+        safety_backup=res.get("safety_backup"),
+        items=[SqliteBackupItem(**it) for it in list_sqlite_backups()],
+    )

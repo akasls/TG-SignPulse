@@ -11,6 +11,8 @@ import {
   deleteConfigSnapshot,
   listSqliteBackups,
   triggerSqliteBackup,
+  deleteSqliteBackup,
+  restoreSqliteBackup,
   getStorageStats,
   runStorageCleanup,
   type ConfigSnapshotItem,
@@ -42,6 +44,8 @@ const snapshotLabel = ref('')
 
 const sqliteBackups = ref<SqliteBackupItem[]>([])
 const sqliteBackingUp = ref(false)
+const sqliteRestoringFile = ref<string | null>(null)
+const sqliteDeletingFile = ref<string | null>(null)
 
 const storageStats = ref<StorageStatsResponse | null>(null)
 const storageCleaning = ref(false)
@@ -61,7 +65,7 @@ const formatBytes = (bytes: number) => {
 const storageBarColor = (key: string) => {
   switch (key) {
     case 'sessions':
-      return 'bg-blue-600 dark:bg-blue-500'
+      return 'bg-blue-500'
     case 'logs_history':
       return 'bg-emerald-500'
     case 'backups':
@@ -69,7 +73,7 @@ const storageBarColor = (key: string) => {
     case 'cache':
       return 'bg-rose-400'
     default:
-      return 'bg-slate-400 dark:bg-slate-500'
+      return 'bg-slate-500'
   }
 }
 
@@ -125,6 +129,59 @@ const handleTriggerSqliteBackup = async () => {
     toast.error(e.message || (locale.value === 'zh' ? '数据库热备失败' : 'Database backup failed'))
   } finally {
     sqliteBackingUp.value = false
+  }
+}
+
+const handleRestoreSqliteBackup = async (item: SqliteBackupItem) => {
+  const ok = await ask({
+    title: locale.value === 'zh' ? '确认回滚 SQLite 数据库？' : 'Restore SQLite database?',
+    message:
+      locale.value === 'zh'
+        ? `即将使用热备「${item.filename}」覆盖当前数据库（系统会先自动备份当前库以防误操作）。`
+        : `Restore database from "${item.filename}"? A safety backup of the current DB will be created first.`,
+    confirmText: locale.value === 'zh' ? '确认回滚' : 'Restore',
+    danger: true,
+  })
+  if (!ok) return
+  const token = getAuthToken()
+  if (!token || sqliteRestoringFile.value) return
+  sqliteRestoringFile.value = item.filename
+  try {
+    const res = await restoreSqliteBackup(token, item.filename)
+    sqliteBackups.value = Array.isArray(res.items) ? res.items : sqliteBackups.value
+    toast.success(
+      locale.value === 'zh'
+        ? `已恢复数据库：${res.restored}`
+        : `Database restored from ${res.restored}`
+    )
+    emit('restored')
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '数据库回滚失败' : 'Database restore failed'))
+  } finally {
+    sqliteRestoringFile.value = null
+  }
+}
+
+const handleDeleteSqliteBackup = async (item: SqliteBackupItem) => {
+  const ok = await ask({
+    title: locale.value === 'zh' ? '删除数据库热备？' : 'Delete SQLite backup?',
+    message: locale.value === 'zh' ? `确认删除热备文件「${item.filename}」？` : `Delete backup file "${item.filename}"?`,
+    confirmText: locale.value === 'zh' ? '确认删除' : 'Delete',
+    danger: true,
+  })
+  if (!ok) return
+  const token = getAuthToken()
+  if (!token || sqliteDeletingFile.value) return
+  sqliteDeletingFile.value = item.filename
+  try {
+    const res = await deleteSqliteBackup(token, item.filename)
+    sqliteBackups.value = Array.isArray(res.items) ? res.items : sqliteBackups.value.filter((x) => x.filename !== item.filename)
+    toast.success(locale.value === 'zh' ? '已删除热备文件' : 'Backup deleted')
+    await loadStorageStats()
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '删除失败' : 'Delete failed'))
+  } finally {
+    sqliteDeletingFile.value = null
   }
 }
 
@@ -426,6 +483,43 @@ onMounted(() => {
           <Database class="w-3.5 h-3.5" />
           <span>{{ sqliteBackingUp ? (locale === 'zh' ? '热备中...' : 'Backing up...') : (locale === 'zh' ? '立即热备' : 'Backup Now') }}</span>
         </button>
+      </div>
+      <div
+        v-if="sqliteBackups.length > 0"
+        class="rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)]/40 divide-y divide-[var(--tg-border)] max-h-44 overflow-y-auto"
+      >
+        <div
+          v-for="item in sqliteBackups"
+          :key="item.filename"
+          class="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div class="min-w-0">
+            <div class="font-mono text-[11px] text-[var(--tg-text)] truncate">{{ item.filename }}</div>
+            <div class="text-[10px] font-mono text-[var(--tg-muted)]">
+              {{ formatSnapshotTime(item.modified_at) }} · {{ formatBytes(item.size_bytes) }}
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              @click="handleRestoreSqliteBackup(item)"
+              :disabled="sqliteRestoringFile === item.filename"
+              class="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-[11px] font-medium bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-500 hover:text-blue-400 transition-colors disabled:opacity-50"
+            >
+              <RotateCcw class="w-3 h-3" />
+              <span>{{ sqliteRestoringFile === item.filename ? (locale === 'zh' ? '恢复中...' : 'Restoring...') : (locale === 'zh' ? '恢复' : 'Restore') }}</span>
+            </button>
+            <button
+              type="button"
+              @click="handleDeleteSqliteBackup(item)"
+              :disabled="sqliteDeletingFile === item.filename"
+              :aria-label="locale === 'zh' ? '删除热备' : 'Delete backup'"
+              class="h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--tg-muted)] hover:text-rose-400 hover:bg-rose-500/10 transition-colors disabled:opacity-50"
+            >
+              <Trash2 class="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
       </div>
     </div>
 

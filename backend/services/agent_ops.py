@@ -148,6 +148,59 @@ def op_get_overview() -> Dict[str, Any]:
     }
 
 
+def op_get_daily_briefing() -> Dict[str, Any]:
+    """One-shot operational briefing for AI agents: today's success rate, failures, expired accounts & upcoming queue."""
+    from datetime import datetime
+
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    overview = op_get_overview()
+    today_logs = op_get_recent_logs(limit=200, date=today_str)
+    today_total = len(today_logs)
+    today_ok = sum(1 for item in today_logs if item.get("success"))
+    today_fail = today_total - today_ok
+    success_rate = round((today_ok / today_total) * 100, 1) if today_total > 0 else 100.0
+
+    wfs = get_workflow_service().list_workflows()
+    upcoming = [
+        {
+            "id": w.get("id"),
+            "name": w.get("name"),
+            "trigger_mode": w.get("trigger_mode"),
+            "next_run_at": w.get("next_run_at"),
+        }
+        for w in wfs
+        if w.get("enabled", True) and w.get("next_run_at")
+    ]
+    upcoming.sort(key=lambda x: str(x.get("next_run_at") or ""))
+
+    failed_today_samples = [
+        {
+            "task_name": item.get("task_name"),
+            "account_name": item.get("account_name"),
+            "time": item.get("created_at"),
+            "summary": item.get("summary") or item.get("message") or "",
+        }
+        for item in today_logs
+        if not item.get("success")
+    ][:10]
+
+    return {
+        "date": today_str,
+        "today": {
+            "total_runs": today_total,
+            "success_runs": today_ok,
+            "failed_runs": today_fail,
+            "success_rate_pct": success_rate,
+        },
+        "runtime": overview.get("runtime", {}),
+        "running_workflows": overview.get("running_workflows", []),
+        "failed_workflows": overview.get("failed_workflows", []),
+        "failed_today_samples": failed_today_samples,
+        "expired_accounts": overview.get("expired_accounts", []),
+        "upcoming_workflows": upcoming[:10],
+    }
+
+
 def op_list_workflows(
     *,
     query: str = "",

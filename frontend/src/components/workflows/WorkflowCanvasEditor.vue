@@ -20,17 +20,18 @@ import {
   RefreshCw,
   Undo2,
   Redo2,
-  Copy,
-  ClipboardPaste,
-  Maximize2,
-  Zap,
+  Code2,
+  Compass,
 } from 'lucide-vue-next'
 import WorkflowMobileFlowView from './WorkflowMobileFlowView.vue'
 import WorkflowTriggerInspector from './WorkflowTriggerInspector.vue'
+import WorkflowStarterCards from './WorkflowStarterCards.vue'
+import WorkflowCanvasContextMenu from './WorkflowCanvasContextMenu.vue'
 
 const ChatPickerModal = defineAsyncComponent(() => import('./ChatPickerModal.vue'))
 const WorkflowAiGenerateModal = defineAsyncComponent(() => import('./WorkflowAiGenerateModal.vue'))
 const WorkflowStepInspector = defineAsyncComponent(() => import('./WorkflowStepInspector.vue'))
+const WorkflowJsonPreviewModal = defineAsyncComponent(() => import('./WorkflowJsonPreviewModal.vue'))
 import {
   COL_GAP,
   allNodeMetas,
@@ -727,14 +728,36 @@ const pasteCopiedNode = () => {
   requestAnimationFrame(fitView)
 }
 
+const showNodeNav = ref(false)
+const showJsonModal = ref(false)
+
+const workflowJsonPreview = computed(() => ({
+  name: name.value.trim() || (locale.value === 'zh' ? '未命名任务' : 'Untitled Workflow'),
+  category: category.value,
+  trigger_mode: triggerMode.value,
+  schedule_time: scheduleTime.value,
+  range_start: rangeStart.value,
+  range_end: rangeEnd.value,
+  interval_minutes: intervalMinutes.value,
+  schedule_days: scheduleDays.value,
+  quiet_hours: scheduleQuietHours.value,
+  enabled: scheduleEnabled.value,
+  account_names: allAccountsMode.value ? ['*'] : selectedAccounts.value,
+  account_interval: accountInterval.value,
+  target_bots: targetBots.value,
+  target_interval: targetInterval.value,
+  continue_on_target_error: continueOnTargetError.value,
+  steps: orderedNodes.value,
+  edges: edges.value,
+}))
+
 const focusStepOnCanvas = (stepId: string) => {
   if (!stepId) return
-  const target = nodes.value.find((n) => n.id === stepId)
-  if (!target) return
-  selectedNodeId.value = target.id
+  if (stepId !== 'trigger' && !nodes.value.some((n) => n.id === stepId)) return
+  selectedNodeId.value = stepId
   const el = canvasRef.value
   if (!el || el.clientWidth === 0) return
-  const box = getNodeBox(target.id)
+  const box = getNodeBox(stepId)
   const nextZoom = Math.max(0.85, Math.min(1.05, zoom.value))
   zoom.value = nextZoom
   const inspectorReserve = window.innerWidth >= 1024 ? 276 : 0
@@ -2506,40 +2529,14 @@ watch(
             <Plus class="w-4 h-4" />
           </button>
 
-          <!-- Empty-Canvas Quick-Start Scenario Cards (only shown when 0 steps exist, disappears automatically once a node is added) -->
-          <div
+          <!-- Empty-Canvas Quick-Start Scenario Cards (Extracted Component) -->
+          <WorkflowStarterCards
             v-if="nodes.length === 0 && !pickerContext"
-            @pointerdown.stop
-            class="absolute z-20 w-[348px] rounded-lg bg-[#141722]/90 backdrop-blur-md border border-white/10 p-3 shadow-xl space-y-2"
-            :style="{
-              left: `${triggerPos.x + TRIGGER_W + 92}px`,
-              top: `${Math.max(40, triggerPos.y - 36)}px`,
-            }"
-          >
-            <div class="flex items-center justify-between gap-2 text-[11px] text-[var(--tg-muted)]">
-              <span class="inline-flex items-center gap-1.5 font-medium text-[var(--tg-text)]">
-                <Zap class="w-3.5 h-3.5 text-amber-400" />
-                <span>{{ locale === 'zh' ? '3 秒套用常用模板' : 'Quick-Start Templates' }}</span>
-              </span>
-              <span class="text-[10px]">{{ locale === 'zh' ? '点 + 也可自建' : 'or click +' }}</span>
-            </div>
-            <div class="grid grid-cols-2 gap-1.5">
-              <button
-                v-for="sc in starterScenarios"
-                :key="sc.id"
-                type="button"
-                @click="applyStarterScenario(sc)"
-                class="text-left p-2 rounded-md border border-[var(--tg-border)] bg-white/[0.03] hover:bg-blue-500/10 hover:border-blue-500/40 transition-colors space-y-0.5"
-              >
-                <div class="text-[11px] font-medium text-[var(--tg-text)] truncate">
-                  {{ locale === 'zh' ? sc.titleZh : sc.titleEn }}
-                </div>
-                <div class="text-[10px] text-[var(--tg-muted)] line-clamp-2 leading-snug">
-                  {{ locale === 'zh' ? sc.descZh : sc.descEn }}
-                </div>
-              </button>
-            </div>
-          </div>
+            :scenarios="starterScenarios"
+            :left="triggerPos.x + TRIGGER_W + 92"
+            :top="Math.max(40, triggerPos.y - 36)"
+            @apply="applyStarterScenario"
+          />
 
           <!-- Condition Dual-Branch Quick-Add Buttons (+ 是 / + 否) -->
           <button
@@ -2598,77 +2595,22 @@ watch(
           </div>
         </div>
 
-        <!-- Right-Click Context Menu (Node / Canvas) -->
-        <div
+        <!-- Right-Click Context Menu (Extracted Component) -->
+        <WorkflowCanvasContextMenu
           v-if="contextMenu"
-          @pointerdown.stop
-          @click.stop
-          class="absolute z-50 w-44 rounded-lg tg-glass p-1 shadow-2xl text-xs space-y-0.5"
-          :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
-        >
-          <template v-if="contextMenu.nodeId">
-            <button
-              type="button"
-              @click="copySelectedNode(contextMenu.nodeId); contextMenu = null"
-              class="w-full px-2.5 py-1.5 rounded text-left text-[var(--tg-text)] hover:bg-white/[0.08] flex items-center justify-between gap-2"
-            >
-              <span class="inline-flex items-center gap-1.5"><Copy class="w-3.5 h-3.5 text-[var(--tg-muted)]" />{{ locale === 'zh' ? '复制节点' : 'Copy Node' }}</span>
-              <span class="text-[10px] font-mono text-[var(--tg-muted)]">Ctrl+C</span>
-            </button>
-            <button
-              type="button"
-              @click="() => { const n = nodes.find(x => x.id === contextMenu?.nodeId); if (n) duplicateNode(n); contextMenu = null }"
-              class="w-full px-2.5 py-1.5 rounded text-left text-[var(--tg-text)] hover:bg-white/[0.08] flex items-center gap-1.5"
-            >
-              <Plus class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
-              <span>{{ locale === 'zh' ? '创建副本' : 'Duplicate' }}</span>
-            </button>
-            <button
-              type="button"
-              @click="() => { const n = nodes.find(x => x.id === contextMenu?.nodeId); if (n) { pushUndoSnapshot(); n.enabled = !n.enabled } contextMenu = null }"
-              class="w-full px-2.5 py-1.5 rounded text-left text-[var(--tg-text)] hover:bg-white/[0.08] flex items-center gap-1.5"
-            >
-              <Power class="w-3.5 h-3.5 text-emerald-400" />
-              <span>{{ nodes.find(x => x.id === contextMenu?.nodeId)?.enabled === false ? (locale === 'zh' ? '启用节点' : 'Enable') : (locale === 'zh' ? '禁用节点' : 'Disable') }}</span>
-            </button>
-            <div class="my-1 border-t border-[var(--tg-border)]"></div>
-            <button
-              type="button"
-              @click="deleteNode(contextMenu.nodeId); contextMenu = null"
-              class="w-full px-2.5 py-1.5 rounded text-left text-rose-400 hover:bg-rose-500/15 flex items-center justify-between gap-2"
-            >
-              <span class="inline-flex items-center gap-1.5"><Trash2 class="w-3.5 h-3.5" />{{ locale === 'zh' ? '删除节点' : 'Delete' }}</span>
-              <span class="text-[10px] font-mono opacity-75">Del</span>
-            </button>
-          </template>
-          <template v-else>
-            <button
-              v-if="copiedNodeSnapshot"
-              type="button"
-              @click="pasteCopiedNode(); contextMenu = null"
-              class="w-full px-2.5 py-1.5 rounded text-left text-[var(--tg-text)] hover:bg-white/[0.08] flex items-center justify-between gap-2"
-            >
-              <span class="inline-flex items-center gap-1.5"><ClipboardPaste class="w-3.5 h-3.5 text-blue-400" />{{ locale === 'zh' ? '粘贴节点' : 'Paste Node' }}</span>
-              <span class="text-[10px] font-mono text-[var(--tg-muted)]">Ctrl+V</span>
-            </button>
-            <button
-              type="button"
-              @click="autoLayout(); contextMenu = null"
-              class="w-full px-2.5 py-1.5 rounded text-left text-[var(--tg-text)] hover:bg-white/[0.08] flex items-center gap-1.5"
-            >
-              <LayoutGrid class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
-              <span>{{ locale === 'zh' ? '一键自动对齐' : 'Auto Align' }}</span>
-            </button>
-            <button
-              type="button"
-              @click="fitView(); contextMenu = null"
-              class="w-full px-2.5 py-1.5 rounded text-left text-[var(--tg-text)] hover:bg-white/[0.08] flex items-center gap-1.5"
-            >
-              <Maximize2 class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
-              <span>{{ locale === 'zh' ? '居中重置视图' : 'Reset View' }}</span>
-            </button>
-          </template>
-        </div>
+          :x="contextMenu.x"
+          :y="contextMenu.y"
+          :nodeId="contextMenu.nodeId"
+          :nodeEnabled="nodes.find((x) => x.id === contextMenu?.nodeId)?.enabled !== false"
+          :hasCopiedNode="Boolean(copiedNodeSnapshot)"
+          @copy-node="if (contextMenu?.nodeId) copySelectedNode(contextMenu.nodeId); contextMenu = null"
+          @duplicate-node="() => { const n = nodes.find((x) => x.id === contextMenu?.nodeId); if (n) duplicateNode(n); contextMenu = null }"
+          @toggle-node-enabled="() => { const n = nodes.find((x) => x.id === contextMenu?.nodeId); if (n) { pushUndoSnapshot(); n.enabled = !n.enabled } contextMenu = null }"
+          @delete-node="if (contextMenu?.nodeId) deleteNode(contextMenu.nodeId); contextMenu = null"
+          @paste-node="pasteCopiedNode(); contextMenu = null"
+          @auto-layout="autoLayout(); contextMenu = null"
+          @fit-view="fitView(); contextMenu = null"
+        />
 
         <!-- ==================== CLEAN BOTTOM-LEFT ZOOM CONTROLS (h-9 = 36px) ==================== -->
         <div
@@ -2711,6 +2653,77 @@ watch(
             >
               <LayoutGrid class="w-3 h-3" />
               <span class="hidden xl:inline">{{ locale === 'zh' ? '对齐' : 'Align' }}</span>
+            </button>
+            <div v-if="orderedNodes.length > 0" class="relative flex items-center">
+              <div class="w-px h-4 bg-[var(--tg-border)] mx-0.5"></div>
+              <button
+                type="button"
+                @click="showNodeNav = !showNodeNav"
+                class="px-2 h-7 rounded text-[11px] inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                :class="
+                  showNodeNav
+                    ? 'bg-blue-500/15 text-blue-300'
+                    : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]'
+                "
+                :title="locale === 'zh' ? '快速定位任意节点' : 'Quick jump to node'"
+              >
+                <Compass class="w-3 h-3" />
+                <span class="font-mono text-[10px]">{{ orderedNodes.length }}</span>
+              </button>
+              <div
+                v-if="showNodeNav"
+                class="absolute left-0 bottom-10 w-56 max-h-60 overflow-y-auto tg-glass rounded-lg p-1.5 shadow-2xl space-y-0.5 z-50"
+              >
+                <div class="px-2 py-1 text-[10px] font-medium text-[var(--tg-muted)] border-b border-[var(--tg-border)] mb-1">
+                  {{ locale === 'zh' ? '点击跳转定位节点' : 'Jump to Node' }}
+                </div>
+                <button
+                  type="button"
+                  @click="focusStepOnCanvas('trigger'); showNodeNav = false"
+                  class="w-full px-2 py-1.5 rounded text-left text-[11px] flex items-center gap-2 hover:bg-white/[0.08] transition-colors"
+                  :class="selectedNodeId === 'trigger' ? 'bg-blue-500/15 text-blue-300' : 'text-[var(--tg-text)]'"
+                >
+                  <span class="font-mono text-[10px] text-amber-400">#00</span>
+                  <span class="truncate">{{ name.trim() || (locale === 'zh' ? '触发起点' : 'Trigger') }}</span>
+                </button>
+                <button
+                  v-for="(node, nIdx) in orderedNodes"
+                  :key="`nav_${node.id}`"
+                  type="button"
+                  @click="focusStepOnCanvas(node.id); showNodeNav = false"
+                  class="w-full px-2 py-1.5 rounded text-left text-[11px] flex items-center justify-between gap-2 hover:bg-white/[0.08] transition-colors"
+                  :class="selectedNodeId === node.id ? 'bg-blue-500/15 text-blue-300' : 'text-[var(--tg-text)]'"
+                >
+                  <span class="flex items-center gap-2 min-w-0">
+                    <span class="font-mono text-[10px] text-[var(--tg-muted)]">#{{ String(nIdx + 1).padStart(2, '0') }}</span>
+                    <span class="truncate" :class="node.enabled === false ? 'line-through opacity-50' : ''">
+                      {{ t(`workflows.step.${node.type}`) }}
+                    </span>
+                  </span>
+                  <span
+                    v-if="failedStepId === node.id"
+                    class="w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0"
+                  ></span>
+                  <span
+                    v-else-if="activeStepId === node.id"
+                    class="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse shrink-0"
+                  ></span>
+                  <span
+                    v-else-if="completedStepIds?.includes(node.id)"
+                    class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"
+                  ></span>
+                </button>
+              </div>
+            </div>
+            <div class="w-px h-4 bg-[var(--tg-border)] mx-0.5"></div>
+            <button
+              type="button"
+              @click="showJsonModal = true; showNodeNav = false"
+              class="w-7 h-7 rounded hover:bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] inline-flex items-center justify-center transition-colors"
+              :title="locale === 'zh' ? '查看 / 复制工作流 JSON 源码' : 'View / Copy Workflow JSON'"
+              :aria-label="locale === 'zh' ? '查看工作流 JSON' : 'View Workflow JSON'"
+            >
+              <Code2 class="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
@@ -2833,6 +2846,14 @@ watch(
       :preferredCategory="category"
       @close="showAiModal = false"
       @generated="handleAiWorkflowGenerated"
+    />
+
+    <!-- Redacted Workflow JSON Preview & Copy Modal -->
+    <WorkflowJsonPreviewModal
+      :isOpen="showJsonModal"
+      :workflowName="name"
+      :jsonPayload="workflowJsonPreview"
+      @close="showJsonModal = false"
     />
   </div>
 </template>

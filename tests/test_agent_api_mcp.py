@@ -304,15 +304,37 @@ def test_mcp_streamable_http_protocol_tools_and_resources(agent_env):
     ctrl_tools = _list_tool_names(ctrl_tok)
     write_tools = _list_tool_names(write_tok)
 
-    assert len(read_tools) == 10
+    assert len(read_tools) == 11
+    assert "get_daily_briefing" in read_tools
     assert "validate_workflow" in read_tools
     assert "dry_run_workflow" in read_tools
     assert "run_workflow" not in read_tools
-    assert len(ctrl_tools) == 15
+    assert len(ctrl_tools) == 16
     assert "run_workflow" in ctrl_tools
     assert "delete_workflow" not in ctrl_tools
-    assert len(write_tools) == 18
+    assert len(write_tools) == 19
     assert "delete_workflow" in write_tools
+
+    # 3b. Daily briefing REST + MCP read tool
+    r_brief_rest = client.get("/api/agent/briefing", headers={"Authorization": f"Bearer {read_tok}"})
+    assert r_brief_rest.status_code == 200
+    brief_rest = r_brief_rest.json()
+    assert "today" in brief_rest and "upcoming_workflows" in brief_rest
+    assert brief_rest["runtime"]["total_workflows"] == 1
+
+    r_brief_mcp = client.post(
+        "/mcp",
+        headers={"Authorization": f"Bearer {read_tok}"},
+        json={
+            "jsonrpc": "2.0",
+            "id": 22,
+            "method": "tools/call",
+            "params": {"name": "get_daily_briefing", "arguments": {}},
+        },
+    )
+    assert r_brief_mcp.status_code == 200
+    brief_mcp = json.loads(r_brief_mcp.json()["result"]["content"][0]["text"])
+    assert brief_mcp["today"]["success_rate_pct"] == 100.0
 
     # 4. Read token calling control tool returns MCP isError=True (INSUFFICIENT_SCOPE)
     r_denied = client.post(

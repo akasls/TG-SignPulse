@@ -769,7 +769,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
         return self._history_dir() / f"{safe_id}.json"
 
-    def _load_store_unlocked(self) -> Dict[str, Any]:
+    def _load_store_unlocked(self, *, readonly: bool = False) -> Dict[str, Any]:
         path = self._store_path()
         if not path.exists():
             self._store_cache_sig = None
@@ -779,7 +779,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             st = path.stat()
             sig = (str(path), st.st_mtime_ns, st.st_size)
             if self._store_cache_sig == sig and self._store_cache_data is not None:
-                return copy.deepcopy(self._store_cache_data)
+                return self._store_cache_data if readonly else copy.deepcopy(self._store_cache_data)
             data = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
             return {"workflows": []}
@@ -787,7 +787,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             return {"workflows": []}
         self._store_cache_sig = sig
         self._store_cache_data = copy.deepcopy(data)
-        return data
+        return self._store_cache_data if readonly else data
 
     def _save_store_unlocked(self, data: Dict[str, Any]) -> None:
         path = self._store_path()
@@ -948,7 +948,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
 
     def list_workflows(self) -> List[Dict[str, Any]]:
         with _WORKFLOW_STORE_LOCK:
-            data = self._load_store_unlocked()
+            data = self._load_store_unlocked(readonly=True)
             workflows = list(data.get("workflows", []))
         workflows.sort(key=lambda w: 0 if w.get("pinned") else 1)
         return [self._enrich_workflow(wf) for wf in workflows]
@@ -956,7 +956,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
     def get_workflow(self, workflow_id: str) -> Optional[Dict[str, Any]]:
         safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
         with _WORKFLOW_STORE_LOCK:
-            data = self._load_store_unlocked()
+            data = self._load_store_unlocked(readonly=True)
             for wf in data.get("workflows", []):
                 if wf.get("id") == safe_id:
                     return self._enrich_workflow(wf)
@@ -2531,7 +2531,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
 
     def _workflow_name_map(self) -> Dict[str, str]:
         with _WORKFLOW_STORE_LOCK:
-            data = self._load_store_unlocked()
+            data = self._load_store_unlocked(readonly=True)
             workflows = list(data.get("workflows", []))
         return {str(w.get("id") or ""): str(w.get("name") or w.get("id") or "") for w in workflows}
 
@@ -3115,14 +3115,39 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                         run_state["failed_step_id"] = sid
                         acc_result["failed_step_id"] = sid
 
-                ok, err_msg, completed, extracted = await self._execute_for_account(
-                    account_name=acc,
-                    workflow=workflow,
-                    steps=enabled_steps,
-                    log_fn=lambda msg, a=acc: _append_log(f"[{a}] {msg}"),
-                    extra_vars=extra_vars,
-                    step_callback=_on_step_event,
-                )
+                def _resolve_account_timeout() -> float:
+                    override = getattr(self, "_account_timeout_seconds", None)
+                    if override is not None:
+                        return max(0.05, float(override))
+                    raw = os.getenv("WORKFLOW_ACCOUNT_TIMEOUT_SECONDS", "300").strip()
+                    try:
+                        val = float(raw)
+                    except ValueError:
+                        val = 300.0
+                    return max(15.0, min(val, 1800.0))
+
+                account_timeout = _resolve_account_timeout()
+                try:
+                    ok, err_msg, completed, extracted = await asyncio.wait_for(
+                        self._execute_for_account(
+                            account_name=acc,
+                            workflow=workflow,
+                            steps=enabled_steps,
+                            log_fn=lambda msg, a=acc: _append_log(f"[{a}] {msg}"),
+                            extra_vars=extra_vars,
+                            step_callback=_on_step_event,
+                        ),
+                        timeout=account_timeout,
+                    )
+                except asyncio.TimeoutError:
+                    ok = False
+                    completed = len(run_state["completed_step_ids"])
+                    extracted = ""
+                    stalled_sid = run_state.get("current_step_id")
+                    if stalled_sid:
+                        run_state["failed_step_id"] = stalled_sid
+                        acc_result["failed_step_id"] = stalled_sid
+                    err_msg = f"单账号执行超时（超过 {account_timeout:g} 秒），已自动中止防止阻塞"
                 acc_result["steps_completed"] = completed
                 acc_result["extracted"] = extracted
                 acc_result["finished_at"] = utc_now_iso()

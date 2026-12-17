@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -177,3 +178,95 @@ def list_sqlite_backups(*, backup_dir: Optional[Path] = None) -> list[dict]:
         except OSError:
             continue
     return items
+
+
+_SAFE_SQLITE_BACKUP_RE = re.compile(r"^app_[A-Za-z0-9_.-]{6,64}\.sqlite3$")
+
+
+def _resolve_sqlite_backup_file(filename: str, backup_dir: Optional[Path] = None) -> Path:
+    clean = str(filename or "").strip()
+    if not clean or "/" in clean or "\\" in clean or ".." in clean or not _SAFE_SQLITE_BACKUP_RE.match(clean):
+        raise ValueError("非法的数据库热备文件名")
+    settings = get_settings()
+    target_dir = (backup_dir or (settings.resolve_base_dir() / "backups")).resolve()
+    candidate = (target_dir / clean).resolve()
+    if candidate.parent != target_dir:
+        raise ValueError("非法的数据库热备路径")
+    return candidate
+
+
+def delete_sqlite_backup(filename: str, *, backup_dir: Optional[Path] = None) -> bool:
+    """Safely delete a named SQLite hot-backup snapshot."""
+    target = _resolve_sqlite_backup_file(filename, backup_dir=backup_dir)
+    if not target.exists() or not target.is_file():
+        return False
+    target.unlink()
+    return True
+
+
+def restore_sqlite_backup(
+    filename: str, *, backup_dir: Optional[Path] = None, create_safety_backup: bool = True
+) -> dict:
+    """Verify and restore a SQLite hot-backup snapshot online using SQLite backup API."""
+    from sqlalchemy.engine.url import make_url
+
+    backup_path = _resolve_sqlite_backup_file(filename, backup_dir=backup_dir)
+    if not backup_path.exists() or not backup_path.is_file():
+        raise FileNotFoundError(f"数据库热备文件不存在: {backup_path.name}")
+
+    # 1. Verify SQLite snapshot integrity before touching live DB
+    verify_conn = None
+    try:
+        verify_conn = sqlite3.connect(str(backup_path), timeout=30)
+        row = verify_conn.execute("PRAGMA quick_check").fetchone()
+        if not row or str(row[0]).lower() != "ok":
+            raise ValueError(f"热备文件校验失败: {row[0] if row else 'corrupted'}")
+    except sqlite3.DatabaseError as exc:
+        raise ValueError(f"热备文件已损坏或非有效 SQLite 数据库: {exc}") from exc
+    finally:
+        if verify_conn is not None:
+            verify_conn.close()
+
+    # 2. Resolve live SQLite DB path
+    settings = get_settings()
+    try:
+        engine = get_engine()
+        parsed_url = engine.url
+    except Exception:
+        engine = None
+        parsed_url = make_url(str(settings.database_url or ""))
+
+    if not parsed_url.drivername.startswith("sqlite"):
+        raise ValueError("当前数据库不是 SQLite，无法执行热备恢复")
+    raw_db_path = str(parsed_url.database or "").strip()
+    if not raw_db_path or raw_db_path == ":memory:":
+        raise ValueError("内存 SQLite 数据库不支持热备恢复")
+    live_path = Path(raw_db_path).resolve()
+
+    # 3. Create an automatic safety backup of the current live DB first
+    safety_path = None
+    if create_safety_backup and live_path.exists():
+        safety_path = backup_sqlite_database(max_backups=10, backup_dir=backup_dir)
+
+    if engine is not None:
+        engine.dispose()
+
+    src_conn = None
+    dst_conn = None
+    try:
+        src_conn = sqlite3.connect(str(backup_path), timeout=30)
+        dst_conn = sqlite3.connect(str(live_path), timeout=30)
+        src_conn.backup(dst_conn)
+    finally:
+        if dst_conn is not None:
+            dst_conn.close()
+        if src_conn is not None:
+            src_conn.close()
+
+    if engine is not None:
+        ensure_schema_migrations(engine)
+
+    return {
+        "restored": backup_path.name,
+        "safety_backup": safety_path.name if safety_path else None,
+    }

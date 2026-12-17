@@ -18,6 +18,7 @@ from backend.services.agent_ops import (
     op_delete_workflow,
     op_diagnose_workflow,
     op_dry_run_workflow,
+    op_get_daily_briefing,
     op_get_overview,
     op_get_points_ledger,
     op_get_recent_logs,
@@ -45,6 +46,16 @@ MCP_TOOLS: List[Dict[str, Any]] = [
         "name": "get_system_overview",
         "scope": "read",
         "description": "获取 TG-SignPulse 系统运行状态概览（内存、磁盘、定时排程、运行中任务、异常任务与失效账号）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_daily_briefing",
+        "scope": "read",
+        "description": "一键获取今日巡检简报（今日成功率、失败任务与样本、掉线账号、当前运行中任务及即将执行的排程队列），适合 AI 单次调用汇总全盘情况。",
         "inputSchema": {
             "type": "object",
             "properties": {},
@@ -392,6 +403,8 @@ async def _execute_tool(
         result: Optional[Dict[str, Any]] = None
         if name == "get_system_overview":
             result = _tool_text_result(op_get_overview())
+        elif name == "get_daily_briefing":
+            result = _tool_text_result(op_get_daily_briefing())
         elif name == "list_workflows":
             result = _tool_text_result(
                 op_list_workflows(

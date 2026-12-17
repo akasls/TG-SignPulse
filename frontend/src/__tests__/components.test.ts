@@ -6,6 +6,8 @@ import MultiSelect from '../components/MultiSelect.vue'
 import WorkflowTriggerInspector from '../components/workflows/WorkflowTriggerInspector.vue'
 import WorkflowStepInspector from '../components/workflows/WorkflowStepInspector.vue'
 import WorkflowMobileFlowView from '../components/workflows/WorkflowMobileFlowView.vue'
+import WorkflowStarterCards from '../components/workflows/WorkflowStarterCards.vue'
+import WorkflowCanvasContextMenu from '../components/workflows/WorkflowCanvasContextMenu.vue'
 import { getStarterScenarios, allNodeMetas } from '../components/workflows/workflowNodeCatalog'
 import SettingsBackupSection from '../components/settings/SettingsBackupSection.vue'
 import SettingsAgentApiSection from '../components/settings/SettingsAgentApiSection.vue'
@@ -304,5 +306,51 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
     )
     expect(populatedHtml).not.toContain('3 秒套用常用模板')
     expect(populatedHtml).toContain('/checkin')
+  })
+
+  it('renders extracted WorkflowStarterCards and WorkflowCanvasContextMenu cleanly', async () => {
+    const scenarios = getStarterScenarios('range', 'scheduled').slice(0, 4)
+    const starterHtml = await renderToString(
+      createSSRApp({
+        render: () =>
+          h(WorkflowStarterCards, {
+            scenarios,
+            left: 320,
+            top: 120,
+          }),
+      })
+    )
+    expect(starterHtml).toContain('3 秒套用常用模板')
+    expect(starterHtml).toContain(scenarios[0].titleZh)
+
+    const nodeMenuHtml = await renderToString(
+      createSSRApp({
+        render: () =>
+          h(WorkflowCanvasContextMenu, {
+            x: 100,
+            y: 120,
+            nodeId: 'step_1',
+            nodeEnabled: true,
+            hasCopiedNode: false,
+          }),
+      })
+    )
+    expect(nodeMenuHtml).toContain('复制节点')
+    expect(nodeMenuHtml).toContain('禁用节点')
+
+    const canvasMenuHtml = await renderToString(
+      createSSRApp({
+        render: () =>
+          h(WorkflowCanvasContextMenu, {
+            x: 100,
+            y: 120,
+            nodeId: null,
+            nodeEnabled: true,
+            hasCopiedNode: true,
+          }),
+      })
+    )
+    expect(canvasMenuHtml).toContain('粘贴节点')
+    expect(canvasMenuHtml).toContain('一键自动对齐')
   })
 })

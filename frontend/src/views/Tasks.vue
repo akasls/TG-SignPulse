@@ -25,6 +25,7 @@ import {
   List,
   Star,
   Crosshair,
+  AlertTriangle,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -36,6 +37,7 @@ import {
   retryFailedWorkflowAccounts,
   exportSingleWorkflow,
   importWorkflowsBatch,
+  batchWorkflowAction,
   staggerWorkflowSchedules,
   validateWorkflowHealth,
   diagnoseWorkflowFailures,
@@ -92,6 +94,8 @@ const { ask } = useConfirm()
 
 const workflows = ref<WorkflowItem[]>([])
 const searchQuery = ref('')
+const taskStatusFilter = ref<'all' | 'enabled' | 'paused' | 'failed'>('all')
+const batchBusy = ref(false)
 const switcherOpen = ref(false)
 
 // Active Canvas Workflow
@@ -146,6 +150,8 @@ watch(
 // Bottom-Right Floating History & Live Log Drawer
 const logDrawerOpen = ref(false)
 const drawerMode = ref<'logs' | 'check'>('logs')
+const logErrorsOnly = ref(false)
+const logAccountFilter = ref('')
 const liveStatus = ref<WorkflowRunStatus | null>(null)
 const liveLogs = ref<string[]>([])
 const recentHistoryLogs = ref<TaskHistoryLog[]>([])
@@ -208,9 +214,27 @@ const editorKey = computed(() => {
   return selectedId.value || `blank_${newSessionSeq.value}`
 })
 
+const failedWorkflowsCount = computed(() =>
+  workflows.value.filter(
+    (wf) => Boolean(wf.last_run && !wf.last_run.success && wf.last_run.state !== 'running' && wf.last_run.state !== 'cancelled')
+  ).length
+)
+
+const hasAnyEnabledWorkflow = computed(() =>
+  workflows.value.some((wf) => wf.trigger_mode !== 'manual' && wf.enabled !== false)
+)
+
 const filteredWorkflows = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   const list = workflows.value.filter((wf) => {
+    if (taskStatusFilter.value === 'enabled' && wf.enabled === false) return false
+    if (taskStatusFilter.value === 'paused' && wf.enabled !== false) return false
+    if (
+      taskStatusFilter.value === 'failed' &&
+      !(wf.last_run && !wf.last_run.success && wf.last_run.state !== 'running' && wf.last_run.state !== 'cancelled')
+    ) {
+      return false
+    }
     if (!q) return true
     const targets = collectWorkflowTargets(wf).join(' ').toLowerCase()
     return (
@@ -222,6 +246,55 @@ const filteredWorkflows = computed(() => {
   return [...list].sort((a, b) => {
     if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1
     return (b.updated_at || '').localeCompare(a.updated_at || '')
+  })
+})
+
+const drawerAccountOptions = computed<string[]>(() => {
+  const set = new Set<string>()
+  for (const r of liveStatus.value?.account_results || []) {
+    if (r?.account_name) set.add(String(r.account_name))
+  }
+  for (const item of recentHistoryLogs.value) {
+    if (item?.account_name) set.add(String(item.account_name))
+  }
+  for (const line of liveLogs.value) {
+    const m = line.match(/\]\s+\[([^\]]+)\]\s/)
+    if (m && m[1] && !/^\d+\/\d+$/.test(m[1]) && m[1] !== 'ERROR') {
+      set.add(m[1])
+    }
+  }
+  return Array.from(set).sort()
+})
+
+const isLogErrorLine = (line: string): boolean => {
+  return (
+    line.includes('ERROR') ||
+    line.includes('FAILED') ||
+    line.includes('失败') ||
+    line.includes('超时') ||
+    line.includes('异常') ||
+    line.includes('报错')
+  )
+}
+
+const filteredLiveLogs = computed(() => {
+  return liveLogs.value.filter((line) => {
+    if (logErrorsOnly.value && !isLogErrorLine(line)) return false
+    if (logAccountFilter.value) {
+      const needle = logAccountFilter.value
+      if (!line.includes(`[${needle}]`) && !line.includes(`账号 ${needle}`) && !line.includes(`${needle}:`)) {
+        return false
+      }
+    }
+    return true
+  })
+})
+
+const filteredRecentHistoryLogs = computed(() => {
+  return recentHistoryLogs.value.filter((item) => {
+    if (logErrorsOnly.value && item.success) return false
+    if (logAccountFilter.value && item.account_name !== logAccountFilter.value) return false
+    return true
   })
 })
 
@@ -730,6 +803,71 @@ const toggleLogDrawer = () => {
   }
 }
 
+const handleBatchToggleAll = async (enable: boolean) => {
+  const token = getAuthToken()
+  const targets = workflows.value.filter((wf) => wf.trigger_mode !== 'manual')
+  if (!token || !targets.length || batchBusy.value) return
+  const ok = await ask({
+    title: enable
+      ? (locale.value === 'zh' ? '批量启用全部定时/监控任务？' : 'Enable all scheduled workflows?')
+      : (locale.value === 'zh' ? '批量暂停全部定时/监控任务？' : 'Pause all scheduled workflows?'),
+    message:
+      locale.value === 'zh'
+        ? `将对 ${targets.length} 个非手动任务执行${enable ? '启用' : '暂停'}并同步调度器。`
+        : `This will ${enable ? 'enable' : 'pause'} ${targets.length} scheduled/monitor workflow(s).`,
+    confirmText: enable ? (locale.value === 'zh' ? '全部启用' : 'Enable All') : (locale.value === 'zh' ? '全部暂停' : 'Pause All'),
+    danger: !enable,
+  })
+  if (!ok) return
+  batchBusy.value = true
+  try {
+    const res = await batchWorkflowAction(token, {
+      workflow_ids: targets.map((w) => w.id),
+      action: enable ? 'enable' : 'disable',
+    })
+    toast.success(
+      locale.value === 'zh'
+        ? `已${enable ? '启用' : '暂停'} ${res.affected || targets.length} 个任务`
+        : `${enable ? 'Enabled' : 'Paused'} ${res.affected || targets.length} workflow(s)`
+    )
+    await loadAll(false)
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '批量操作失败' : 'Batch action failed'))
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+const handleExportAllWorkflows = async () => {
+  const token = getAuthToken()
+  if (!token || !workflows.value.length || batchBusy.value) return
+  batchBusy.value = true
+  try {
+    const res = await batchWorkflowAction(token, {
+      workflow_ids: workflows.value.map((w) => w.id),
+      action: 'export',
+    })
+    const blob = new Blob([JSON.stringify(res.items || [], null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `tg-signpulse-workflows-${new Date().toISOString().slice(0, 10)}.json`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+    toast.success(
+      locale.value === 'zh'
+        ? `已导出全部 ${workflows.value.length} 个工作流（已脱敏）`
+        : `Exported ${workflows.value.length} workflow(s)`
+    )
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '导出失败' : 'Export failed'))
+  } finally {
+    batchBusy.value = false
+  }
+}
+
 const handleStaggerSchedules = async () => {
   const token = getAuthToken()
   if (!token || staggering.value) return
@@ -969,6 +1107,30 @@ onUnmounted(() => {
                 </button>
               </div>
 
+              <div v-if="workflows.length > 0" class="flex items-center gap-1">
+                <button
+                  v-for="tab in [
+                    { id: 'all', zh: '全部', en: 'All' },
+                    { id: 'enabled', zh: '启用', en: 'On' },
+                    { id: 'paused', zh: '暂停', en: 'Off' },
+                    { id: 'failed', zh: '异常', en: 'Err' },
+                  ]"
+                  :key="tab.id"
+                  type="button"
+                  @click="taskStatusFilter = tab.id as any"
+                  class="flex-1 h-6 rounded text-[10px] font-medium border transition-colors"
+                  :class="
+                    taskStatusFilter === tab.id
+                      ? tab.id === 'failed'
+                        ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                        : 'bg-blue-500/15 text-blue-300 border-blue-500/35'
+                      : 'bg-[var(--tg-subtle)]/70 text-[var(--tg-muted)] border-transparent hover:text-[var(--tg-text)]'
+                  "
+                >
+                  {{ locale === 'zh' ? tab.zh : tab.en }}<template v-if="tab.id === 'failed' && failedWorkflowsCount > 0"> ({{ failedWorkflowsCount }})</template>
+                </button>
+              </div>
+
               <div class="max-h-72 overflow-y-auto space-y-1">
                 <div v-if="filteredWorkflows.length === 0" class="py-8 text-center text-xs text-[var(--tg-muted)]">
                   {{ locale === 'zh' ? '暂无已保存工作流，直接在画布编排保存即可' : 'No saved workflows yet' }}
@@ -1067,21 +1229,42 @@ onUnmounted(() => {
 
               <div
                 v-if="workflows.length > 0"
-                class="pt-1.5 border-t border-[var(--tg-border)] flex items-center justify-between px-1 text-[11px] text-[var(--tg-muted)]"
+                class="pt-1.5 border-t border-[var(--tg-border)] flex flex-wrap items-center justify-between gap-1 px-1 text-[11px] text-[var(--tg-muted)]"
               >
-                <span>{{ locale === 'zh' ? `共 ${workflows.length} 个工作流` : `${workflows.length} workflows` }}</span>
-                <button
-                  v-if="workflows.length >= 2"
-                  type="button"
-                  :disabled="staggering"
-                  @click="handleStaggerSchedules"
-                  class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-blue-400 hover:bg-white/[0.06] disabled:opacity-50 transition-colors"
-                  :title="locale === 'zh' ? '自动将同分钟定时任务错开 5 分钟' : 'Stagger overlapping schedules by 5m'"
-                >
-                  <SlidersHorizontal class="w-3 h-3" />
-                  <span>{{ staggering ? (locale === 'zh' ? '错峰中...' : 'Staggering...') : (locale === 'zh' ? '一键错峰' : 'Stagger') }}</span>
-                </button>
-                <span v-else class="text-[10px] text-[var(--tg-muted)]/80">{{ locale === 'zh' ? '点选进入编排与日志' : 'Select to edit & view logs' }}</span>
+                <span class="text-[10px]">{{ locale === 'zh' ? `共 ${workflows.length} 个` : `${workflows.length} total` }}</span>
+                <div class="flex items-center gap-1">
+                  <button
+                    type="button"
+                    :disabled="batchBusy"
+                    @click="handleBatchToggleAll(!hasAnyEnabledWorkflow)"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-amber-300 hover:bg-white/[0.06] disabled:opacity-50 transition-colors"
+                    :title="hasAnyEnabledWorkflow ? (locale === 'zh' ? '一键暂停所有定时/监控任务' : 'Pause all scheduled tasks') : (locale === 'zh' ? '一键启用所有定时/监控任务' : 'Enable all scheduled tasks')"
+                  >
+                    <Power class="w-2.5 h-2.5" />
+                    <span>{{ hasAnyEnabledWorkflow ? (locale === 'zh' ? '全停' : 'Pause') : (locale === 'zh' ? '全启' : 'Resume') }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    :disabled="batchBusy"
+                    @click="handleExportAllWorkflows"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-blue-400 hover:bg-white/[0.06] disabled:opacity-50 transition-colors"
+                    :title="locale === 'zh' ? '导出全部工作流 JSON（已脱敏）' : 'Export all workflows JSON'"
+                  >
+                    <Download class="w-2.5 h-2.5" />
+                    <span>{{ locale === 'zh' ? '导出' : 'Export' }}</span>
+                  </button>
+                  <button
+                    v-if="workflows.length >= 2"
+                    type="button"
+                    :disabled="staggering"
+                    @click="handleStaggerSchedules"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-blue-400 hover:bg-white/[0.06] disabled:opacity-50 transition-colors"
+                    :title="locale === 'zh' ? '自动将同分钟定时任务错开 5 分钟' : 'Stagger overlapping schedules by 5m'"
+                  >
+                    <SlidersHorizontal class="w-2.5 h-2.5" />
+                    <span>{{ staggering ? (locale === 'zh' ? '错峰中' : '...') : (locale === 'zh' ? '错峰' : 'Stagger') }}</span>
+                  </button>
+                </div>
               </div>
             </div>
           </Transition>
@@ -1196,6 +1379,32 @@ onUnmounted(() => {
                 ></div>
               </div>
             </div>
+            <div
+              v-if="drawerMode === 'logs' && (liveLogs.length > 0 || recentHistoryLogs.length > 0)"
+              class="px-2.5 py-1 border-b border-[var(--tg-border)] bg-white/[0.015] flex items-center justify-between gap-1.5 text-[10px]"
+            >
+              <button
+                type="button"
+                @click="logErrorsOnly = !logErrorsOnly"
+                class="inline-flex items-center gap-1 h-5 px-2 rounded border transition-colors"
+                :class="
+                  logErrorsOnly
+                    ? 'border-rose-500/45 bg-rose-500/20 text-rose-300 font-medium'
+                    : 'border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+                "
+              >
+                <AlertTriangle class="w-2.5 h-2.5" />
+                <span>{{ locale === 'zh' ? '仅看报错' : 'Errors Only' }}</span>
+              </button>
+              <select
+                v-if="drawerAccountOptions.length > 1"
+                v-model="logAccountFilter"
+                class="h-5 max-w-[140px] px-1.5 rounded bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[10px] text-[var(--tg-text)] outline-none focus:border-blue-500"
+              >
+                <option value="">{{ locale === 'zh' ? '全部账号' : 'All Accounts' }}</option>
+                <option v-for="acc in drawerAccountOptions" :key="`df_${acc}`" :value="acc">{{ acc }}</option>
+              </select>
+            </div>
             <div class="p-2.5 h-52 overflow-y-auto text-[11px] text-[var(--tg-muted)]">
               <div v-if="drawerMode === 'check'" class="space-y-2">
                 <div class="flex items-center justify-between gap-2">
@@ -1275,11 +1484,11 @@ onUnmounted(() => {
               </div>
               <div v-else-if="liveLogs.length > 0" class="font-mono space-y-1">
                 <div
-                  v-for="(line, idx) in liveLogs"
+                  v-for="(line, idx) in filteredLiveLogs"
                   :key="idx"
                   class="leading-relaxed break-all"
                   :class="
-                    line.includes('ERROR') || line.includes('失败')
+                    isLogErrorLine(line)
                       ? 'text-rose-400'
                       : line.includes('SUCCESS') || line.includes('成功')
                         ? 'text-emerald-400'
@@ -1288,10 +1497,13 @@ onUnmounted(() => {
                 >
                   {{ line }}
                 </div>
+                <div v-if="filteredLiveLogs.length === 0" class="py-8 text-center font-sans text-[var(--tg-muted)]">
+                  {{ locale === 'zh' ? '当前筛选条件下无匹配日志' : 'No matching log lines' }}
+                </div>
               </div>
               <div v-else-if="recentHistoryLogs.length > 0" class="space-y-1">
                 <button
-                  v-for="item in recentHistoryLogs"
+                  v-for="item in filteredRecentHistoryLogs"
                   :key="item.id"
                   type="button"
                   @click="logDrawerOpen = false; emit('open-overlay', 'logs')"
@@ -1312,6 +1524,9 @@ onUnmounted(() => {
                     {{ item.summary || item.message || (item.success ? (locale === 'zh' ? '执行成功' : 'Success') : (locale === 'zh' ? '执行失败' : 'Failed')) }}
                   </div>
                 </button>
+                <div v-if="filteredRecentHistoryLogs.length === 0" class="py-8 text-center text-[var(--tg-muted)]">
+                  {{ locale === 'zh' ? '当前筛选条件下无匹配记录' : 'No matching records' }}
+                </div>
               </div>
               <div v-else-if="loadingRecentLogs" class="py-12 text-center text-[var(--tg-muted)]">
                 {{ locale === 'zh' ? '加载中...' : 'Loading...' }}
@@ -1509,6 +1724,32 @@ onUnmounted(() => {
           ></div>
         </div>
       </div>
+      <div
+        v-if="drawerMode === 'logs' && (liveLogs.length > 0 || recentHistoryLogs.length > 0)"
+        class="px-2.5 py-1 border-b border-[var(--tg-border)] bg-white/[0.015] flex items-center justify-between gap-1.5 text-[10px]"
+      >
+        <button
+          type="button"
+          @click="logErrorsOnly = !logErrorsOnly"
+          class="inline-flex items-center gap-1 h-5 px-2 rounded border transition-colors"
+          :class="
+            logErrorsOnly
+              ? 'border-rose-500/45 bg-rose-500/20 text-rose-300 font-medium'
+              : 'border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+          "
+        >
+          <AlertTriangle class="w-2.5 h-2.5" />
+          <span>{{ locale === 'zh' ? '仅看报错' : 'Errors Only' }}</span>
+        </button>
+        <select
+          v-if="drawerAccountOptions.length > 1"
+          v-model="logAccountFilter"
+          class="h-5 max-w-[140px] px-1.5 rounded bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[10px] text-[var(--tg-text)] outline-none focus:border-blue-500"
+        >
+          <option value="">{{ locale === 'zh' ? '全部账号' : 'All Accounts' }}</option>
+          <option v-for="acc in drawerAccountOptions" :key="`mdf_${acc}`" :value="acc">{{ acc }}</option>
+        </select>
+      </div>
       <div class="p-2.5 h-44 overflow-y-auto text-[11px] text-[var(--tg-muted)]">
         <div v-if="drawerMode === 'check'" class="space-y-2">
           <div class="flex items-center justify-between gap-2">
@@ -1562,11 +1803,17 @@ onUnmounted(() => {
           </template>
         </div>
         <div v-else-if="liveLogs.length > 0" class="font-mono space-y-1">
-          <div v-for="(line, idx) in liveLogs" :key="`m_${idx}`" class="leading-relaxed break-all">{{ line }}</div>
+          <div
+            v-for="(line, idx) in filteredLiveLogs"
+            :key="`m_${idx}`"
+            class="leading-relaxed break-all"
+            :class="isLogErrorLine(line) ? 'text-rose-400' : ''"
+          >{{ line }}</div>
+          <div v-if="filteredLiveLogs.length === 0" class="py-6 text-center font-sans">{{ locale === 'zh' ? '无匹配日志' : 'No matches' }}</div>
         </div>
         <div v-else-if="recentHistoryLogs.length > 0" class="space-y-1">
           <button
-            v-for="item in recentHistoryLogs"
+            v-for="item in filteredRecentHistoryLogs"
             :key="`mh_${item.id}`"
             type="button"
             @click="logDrawerOpen = false; emit('open-overlay', 'logs')"
@@ -1581,6 +1828,7 @@ onUnmounted(() => {
             </div>
             <div class="mt-0.5 pl-3 text-[10px] text-[var(--tg-muted)] truncate">{{ item.summary || item.message }}</div>
           </button>
+          <div v-if="filteredRecentHistoryLogs.length === 0" class="py-6 text-center">{{ locale === 'zh' ? '无匹配记录' : 'No matches' }}</div>
         </div>
         <div v-else class="py-10 text-center">{{ locale === 'zh' ? '暂无历史执行记录' : 'No execution logs yet' }}</div>
       </div>

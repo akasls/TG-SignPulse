@@ -24,6 +24,7 @@ from backend.services.agent_ops import (
     op_delete_workflow,
     op_diagnose_workflow,
     op_dry_run_workflow,
+    op_get_daily_briefing,
     op_get_overview,
     op_get_points_ledger,
     op_get_recent_logs,
@@ -254,6 +255,11 @@ class AgentDiagnoseRequest(BaseModel):
 @router.get("/overview")
 def agent_overview(_ctx: AgentAuthContext = Depends(require_agent_scope("read"))):
     return op_get_overview()
+
+
+@router.get("/briefing")
+def agent_daily_briefing(_ctx: AgentAuthContext = Depends(require_agent_scope("read"))):
+    return op_get_daily_briefing()
 
 
 @router.get("/workflows")
@@ -542,6 +548,13 @@ def _build_agent_openapi_schema(base_url: str) -> Dict[str, Any]:
                     "operationId": "getSystemOverview",
                     "summary": "Get system runtime overview, running tasks, failures, and expired accounts",
                     "responses": {"200": {"description": "System overview JSON"}},
+                }
+            },
+            "/api/agent/briefing": {
+                "get": {
+                    "operationId": "getDailyBriefing",
+                    "summary": "One-shot daily operational briefing: today's success rate, failures, expired accounts, and upcoming queue",
+                    "responses": {"200": {"description": "Daily briefing JSON"}},
                 }
             },
             "/api/agent/workflows": {
