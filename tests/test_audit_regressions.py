@@ -212,3 +212,132 @@ def test_backup_sqlite_database_leaves_no_tmp_files(tmp_path: Path, monkeypatch)
     assert created is not None
     assert created.exists()
     assert list(backup_dir.glob("*.tmp")) == []
+
+
+@pytest.mark.asyncio
+async def test_workflow_concurrent_execution_step_tracking_and_duration(tmp_path: Path, monkeypatch):
+    import asyncio
+    from backend.services import config as cfg_mod
+    from backend.services.workflows import WorkflowService
+
+    monkeypatch.setenv("APP_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        cfg_mod,
+        "get_config_service",
+        lambda: SimpleNamespace(get_global_settings=lambda: {"tg_global_concurrency": 3}),
+    )
+
+    class _FastFakeClient:
+        def __init__(self, acc: str):
+            self.acc = acc
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get_me(self):
+            return SimpleNamespace(id=1, first_name=self.acc, username=self.acc)
+
+        async def get_chat(self, peer):
+            return SimpleNamespace(id=100, username="demo_bot", first_name="Demo")
+
+        async def send_message(self, chat_id, text, **kwargs):
+            await asyncio.sleep(0.05)
+            return SimpleNamespace(id=42, text=text)
+
+    wf_svc = WorkflowService(client_factory=lambda acc: _FastFakeClient(acc))
+    monkeypatch.setattr(wf_svc, "_workflows_dir", lambda: (tmp_path / "workflows"))
+    (tmp_path / "workflows").mkdir(parents=True, exist_ok=True)
+    wf = wf_svc.create_workflow(
+        name="并发步骤追踪测试",
+        target_bot="@demo_bot",
+        account_names=["acc1", "acc2", "acc3"],
+        account_interval="0",
+        steps=[{"id": "step_send_1", "type": "send_message", "text": "/sign"}],
+    )
+    await wf_svc.start_workflow_run(wf["id"])
+    for _ in range(40):
+        st = wf_svc.get_run_status(wf["id"])
+        if st["state"] != "running":
+            break
+        await asyncio.sleep(0.05)
+
+    st = wf_svc.get_run_status(wf["id"])
+    assert st["state"] == "finished"
+    assert st["success"] is True
+    assert st["success_count"] == 3
+    assert isinstance(st["duration_ms"], int) and st["duration_ms"] >= 0
+    assert "step_send_1" in st["completed_step_ids"]
+    assert st["failed_step_id"] is None
+    assert all(isinstance(r.get("duration_ms"), int) for r in st["account_results"])
+
+
+@pytest.mark.asyncio
+async def test_mcp_validate_dry_run_and_agent_audit_log(tmp_path: Path, monkeypatch):
+    from backend.services import agent_audit as audit_mod
+    from backend.services import workflows as wf_mod
+    from backend.services.mcp_server import handle_mcp_jsonrpc
+    from backend.services.workflows import WorkflowService
+
+    monkeypatch.setenv("APP_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(audit_mod, "_audit_file_path", lambda: (tmp_path / "agent_audit.jsonl"))
+    wf_svc = WorkflowService()
+    monkeypatch.setattr(wf_svc, "_workflows_dir", lambda: (tmp_path / "workflows"))
+    (tmp_path / "workflows").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wf_mod, "_workflow_service", wf_svc)
+
+    wf = wf_svc.create_workflow(
+        name="MCP演练测试",
+        target_bot="@demo_bot",
+        steps=[{"type": "send_message", "text": "/checkin"}],
+    )
+
+    # Read scope can call validate_workflow and dry_run_workflow
+    val_resp, _ = await handle_mcp_jsonrpc(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "validate_workflow", "arguments": {"workflow": wf["id"]}},
+        },
+        granted_scope="read",
+        actor="reader_bot",
+    )
+    assert val_resp["result"].get("isError") is not True
+    val_data = json.loads(val_resp["result"]["content"][0]["text"])
+    assert val_data["workflow_id"] == wf["id"]
+
+    dr_resp, _ = await handle_mcp_jsonrpc(
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "dry_run_workflow", "arguments": {"workflow": wf["id"], "sample_reply": "签到成功"}},
+        },
+        granted_scope="read",
+        actor="reader_bot",
+    )
+    assert dr_resp["result"].get("isError") is not True
+    dr_data = json.loads(dr_resp["result"]["content"][0]["text"])
+    assert dr_data["dry_run"]["ok"] is True
+
+    # Control scope invocation is recorded in agent_audit.jsonl
+    tog_resp, _ = await handle_mcp_jsonrpc(
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "toggle_workflow", "arguments": {"workflow": wf["id"], "enabled": False}},
+        },
+        granted_scope="control",
+        actor="ops_agent",
+    )
+    assert tog_resp["result"].get("isError") is not True
+    logs = audit_mod.list_agent_audit_logs(limit=10)
+    assert len(logs) == 1
+    assert logs[0]["channel"] == "mcp"
+    assert logs[0]["action"] == "toggle_workflow"
+    assert logs[0]["actor"] == "ops_agent"
+    assert logs[0]["ok"] is True

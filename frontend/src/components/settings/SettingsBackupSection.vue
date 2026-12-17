@@ -1,4 +1,5 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
+import { getAuthToken } from '../../lib/jwt'
 import { ref, onMounted } from 'vue'
 import { History, RotateCcw, Trash2, Archive, HardDrive, Sparkles, ShieldCheck, Database } from 'lucide-vue-next'
 import {
@@ -73,7 +74,7 @@ const storageBarColor = (key: string) => {
 }
 
 const loadSnapshots = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   snapshotsLoading.value = true
   try {
@@ -87,7 +88,7 @@ const loadSnapshots = async () => {
 }
 
 const loadSqliteBackups = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   try {
     const rows = await listSqliteBackups(token)
@@ -98,7 +99,7 @@ const loadSqliteBackups = async () => {
 }
 
 const loadStorageStats = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   try {
     storageStats.value = await getStorageStats(token)
@@ -108,7 +109,7 @@ const loadStorageStats = async () => {
 }
 
 const handleTriggerSqliteBackup = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token || sqliteBackingUp.value) return
   sqliteBackingUp.value = true
   try {
@@ -128,7 +129,7 @@ const handleTriggerSqliteBackup = async () => {
 }
 
 const handleCreateSnapshot = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token || snapshotCreating.value) return
   snapshotCreating.value = true
   try {
@@ -153,7 +154,7 @@ const handleRestoreSnapshot = async (snap: ConfigSnapshotItem) => {
     danger: true,
   })
   if (!ok) return
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   snapshotRestoringId.value = snap.id
   try {
@@ -177,7 +178,7 @@ const handleDeleteSnapshot = async (snap: ConfigSnapshotItem) => {
     danger: true,
   })
   if (!ok) return
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   try {
     await deleteConfigSnapshot(token, snap.id)
@@ -189,7 +190,7 @@ const handleDeleteSnapshot = async (snap: ConfigSnapshotItem) => {
 }
 
 const handleExport = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   dataLoading.value = true
   try {
     const jsonStr = await exportAllConfigs(token)
@@ -222,7 +223,7 @@ const handleImport = async (e: Event) => {
   const reader = new FileReader()
   reader.onload = async (ev) => {
     const jsonStr = ev.target?.result as string
-    const token = localStorage.getItem('tg-signer-token') || ''
+    const token = getAuthToken()
     dataLoading.value = true
     try {
       await importAllConfigs(token, jsonStr, true)
@@ -238,7 +239,7 @@ const handleImport = async (e: Event) => {
 }
 
 const handleStorageCleanup = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token || storageCleaning.value) return
   storageCleaning.value = true
   try {
@@ -307,7 +308,7 @@ onMounted(() => {
     <div class="space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2">
-          <History class="w-4 h-4 text-blue-600 dark:text-blue-400" />
+          <History class="w-4 h-4 text-blue-400" />
           <div>
             <h3 class="text-xs font-semibold text-[var(--tg-text)]">
               {{ locale === 'zh' ? '配置快照与一键回滚（最多保留 10 份）' : 'Configuration Snapshots & Rollback (Last 10)' }}
@@ -399,7 +400,7 @@ onMounted(() => {
     <div class="pt-5 border-t border-[var(--tg-border)] space-y-2.5">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2">
-          <Database class="w-4 h-4 text-blue-600 dark:text-blue-400" />
+          <Database class="w-4 h-4 text-blue-400" />
           <div>
             <h3 class="text-xs font-semibold text-[var(--tg-text)]">
               {{ locale === 'zh' ? 'SQLite 数据库自动热备（保留最近 7 份）' : 'SQLite Rolling Backups (Last 7)' }}
@@ -435,7 +436,7 @@ onMounted(() => {
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2">
-          <HardDrive class="w-4 h-4 text-blue-600 dark:text-blue-400" />
+          <HardDrive class="w-4 h-4 text-blue-400" />
           <div>
             <h3 class="text-xs font-semibold text-[var(--tg-text)]">
               {{ locale === 'zh' ? 'VPS 存储空间占用与一键瘦身' : 'VPS Storage Footprint & Cleanup' }}
@@ -449,7 +450,7 @@ onMounted(() => {
           type="button"
           @click="handleStorageCleanup"
           :disabled="storageCleaning"
-          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-medium bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-600 hover:text-blue-600 dark:hover:text-blue-400 transition-colors disabled:opacity-50"
+          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-medium bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-600 hover:text-blue-400 transition-colors disabled:opacity-50"
         >
           <Sparkles class="w-3.5 h-3.5" />
           <span>{{ storageCleaning ? (locale === 'zh' ? '瘦身中...' : 'Cleaning...') : (locale === 'zh' ? '清理缓存并压缩数据库' : 'Clean Cache & Vacuum DB') }}</span>

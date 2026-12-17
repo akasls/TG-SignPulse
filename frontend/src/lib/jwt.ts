@@ -1,3 +1,28 @@
+export const AUTH_TOKEN_STORAGE_KEY = 'tg-signer-token'
+
+export function getAuthToken(): string {
+  if (typeof window === 'undefined' || !window.localStorage) return ''
+  try {
+    return window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function setAuthToken(token: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return
+  try {
+    window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token)
+  } catch {}
+}
+
+export function clearAuthToken(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return
+  try {
+    window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY)
+  } catch {}
+}
+
 export interface JwtPayload {
   sub?: string
   exp?: number

@@ -1,4 +1,5 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
+import { getAuthToken } from '../../lib/jwt'
 import { ref, computed, watch } from 'vue'
 import { Search, Bot, Users, Radio, User, Bookmark, Loader2, RefreshCw, Check } from 'lucide-vue-next'
 import Modal from '../Modal.vue'
@@ -54,7 +55,7 @@ const filteredDialogs = computed(() => {
 const loadChats = async () => {
   const acc = selectedAccount.value
   if (!acc) return
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   loading.value = true
   errorMsg.value = ''
@@ -195,7 +196,7 @@ const iconForType = (type: string) => {
           class="px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors"
           :class="
             typeFilter === tab.id
-              ? 'bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100 border-blue-600/40'
+              ? 'bg-blue-600 text-blue-100 border-blue-600/40'
               : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:text-[var(--tg-text)]'
           "
         >
@@ -223,7 +224,7 @@ const iconForType = (type: string) => {
           <Loader2 class="w-4 h-4 animate-spin text-blue-400" />
           <span>{{ locale === 'zh' ? '正在按需读取会话列表...' : 'Loading dialogs...' }}</span>
         </div>
-        <div v-else-if="errorMsg" class="p-4 text-xs text-rose-600 dark:text-rose-400 text-center">
+        <div v-else-if="errorMsg" class="p-4 text-xs text-rose-400 text-center">
           {{ errorMsg }}
         </div>
         <div v-else-if="filteredDialogs.length === 0" class="py-10 text-center text-xs text-[var(--tg-muted)]">
@@ -235,7 +236,7 @@ const iconForType = (type: string) => {
           type="button"
           @click="handlePickValue(formatTargetValue(d))"
           class="w-full px-3 py-2 text-left flex items-center justify-between gap-2 hover:bg-[var(--tg-subtle)] transition-colors"
-          :class="pickedValues.includes(formatTargetValue(d)) ? 'bg-blue-500/10 dark:bg-blue-500/15' : ''"
+          :class="pickedValues.includes(formatTargetValue(d)) ? 'bg-blue-500/15' : ''"
         >
           <div class="flex items-center gap-2 min-w-0">
             <component :is="iconForType(d.type)" class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" />
@@ -246,7 +247,7 @@ const iconForType = (type: string) => {
               </div>
             </div>
           </div>
-          <Check v-if="multi && pickedValues.includes(formatTargetValue(d))" class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+          <Check v-if="multi && pickedValues.includes(formatTargetValue(d))" class="w-3.5 h-3.5 text-blue-400 shrink-0" />
         </button>
       </div>
     </div>

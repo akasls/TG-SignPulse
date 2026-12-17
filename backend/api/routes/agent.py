@@ -14,10 +14,16 @@ from backend.core.auth import get_current_user, verify_token as verify_admin_jwt
 from backend.core.database import get_db
 from backend.core.rate_limit import compose_rate_limit_key, get_rate_limiter
 from backend.models.user import User
+from backend.services.agent_audit import (
+    clear_agent_audit_logs,
+    list_agent_audit_logs,
+    record_agent_audit,
+)
 from backend.services.agent_ops import (
     op_create_workflow,
     op_delete_workflow,
     op_diagnose_workflow,
+    op_dry_run_workflow,
     op_get_overview,
     op_get_points_ledger,
     op_get_recent_logs,
@@ -31,6 +37,7 @@ from backend.services.agent_ops import (
     op_stop_workflow,
     op_toggle_workflow,
     op_update_workflow,
+    op_validate_workflow,
 )
 from backend.services.api_tokens import (
     TOKEN_PREFIX,
@@ -212,6 +219,22 @@ def revoke_agent_token(
     return {"ok": True, "id": token_id}
 
 
+@router.get("/audit-logs")
+def get_agent_audit_logs(
+    limit: int = Query(50, ge=1, le=200),
+    channel: Optional[str] = None,
+    current_user: User = Depends(get_current_user),
+):
+    del current_user
+    return list_agent_audit_logs(limit=limit, channel=channel)
+
+
+@router.post("/audit-logs/clear")
+def clear_agent_audit(current_user: User = Depends(get_current_user)):
+    del current_user
+    return {"ok": True, "cleared": clear_agent_audit_logs()}
+
+
 # ==================== Agent Open REST API (/api/agent/*) ====================
 
 
@@ -283,16 +306,36 @@ def agent_workflow_history(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.post("/workflows/{workflow}/run")
-async def agent_run_workflow(
+class AgentDryRunRequest(BaseModel):
+    sample_reply: str = Field("", max_length=4000)
+    account_name: str = Field("", max_length=64)
+
+
+@router.get("/workflows/{workflow}/validate")
+def agent_validate_workflow(
     workflow: str,
-    payload: Optional[AgentRunRequest] = Body(default=None),
-    _ctx: AgentAuthContext = Depends(require_agent_scope("control")),
+    _ctx: AgentAuthContext = Depends(require_agent_scope("read")),
 ):
     try:
-        return await op_run_workflow(
+        return op_validate_workflow(workflow)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/workflows/{workflow}/dry-run")
+def agent_dry_run_workflow(
+    workflow: str,
+    payload: Optional[AgentDryRunRequest] = Body(default=None),
+    _ctx: AgentAuthContext = Depends(require_agent_scope("read")),
+):
+    req = payload or AgentDryRunRequest()
+    try:
+        return op_dry_run_workflow(
             workflow,
-            account_names=payload.account_names if payload else None,
+            sample_reply=req.sample_reply,
+            account_name=req.account_name,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -300,29 +343,58 @@ async def agent_run_workflow(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/workflows/{workflow}/run")
+async def agent_run_workflow(
+    workflow: str,
+    payload: Optional[AgentRunRequest] = Body(default=None),
+    ctx: AgentAuthContext = Depends(require_agent_scope("control")),
+):
+    try:
+        res = await op_run_workflow(
+            workflow,
+            account_names=payload.account_names if payload else None,
+        )
+        record_agent_audit(channel="rest", action="run_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=True)
+        return res
+    except LookupError as exc:
+        record_agent_audit(channel="rest", action="run_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        record_agent_audit(channel="rest", action="run_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/workflows/{workflow}/stop")
 async def agent_stop_workflow(
     workflow: str,
-    _ctx: AgentAuthContext = Depends(require_agent_scope("control")),
+    ctx: AgentAuthContext = Depends(require_agent_scope("control")),
 ):
     try:
-        return await op_stop_workflow(workflow)
+        res = await op_stop_workflow(workflow)
+        record_agent_audit(channel="rest", action="stop_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=True)
+        return res
     except LookupError as exc:
+        record_agent_audit(channel="rest", action="stop_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
+        record_agent_audit(channel="rest", action="stop_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/workflows/{workflow}/retry-failed")
 async def agent_retry_failed(
     workflow: str,
-    _ctx: AgentAuthContext = Depends(require_agent_scope("control")),
+    ctx: AgentAuthContext = Depends(require_agent_scope("control")),
 ):
     try:
-        return await op_retry_failed_accounts(workflow)
+        res = await op_retry_failed_accounts(workflow)
+        record_agent_audit(channel="rest", action="retry_failed_accounts", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=True)
+        return res
     except LookupError as exc:
+        record_agent_audit(channel="rest", action="retry_failed_accounts", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
+        record_agent_audit(channel="rest", action="retry_failed_accounts", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
@@ -330,13 +402,17 @@ async def agent_retry_failed(
 async def agent_toggle_workflow(
     workflow: str,
     payload: AgentToggleRequest,
-    _ctx: AgentAuthContext = Depends(require_agent_scope("control")),
+    ctx: AgentAuthContext = Depends(require_agent_scope("control")),
 ):
     try:
-        return await op_toggle_workflow(workflow, enabled=payload.enabled)
+        res = await op_toggle_workflow(workflow, enabled=payload.enabled)
+        record_agent_audit(channel="rest", action="toggle_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=True, detail=f"enabled={payload.enabled}")
+        return res
     except LookupError as exc:
+        record_agent_audit(channel="rest", action="toggle_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
+        record_agent_audit(channel="rest", action="toggle_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
@@ -344,15 +420,17 @@ async def agent_toggle_workflow(
 def agent_diagnose_workflow(
     workflow: str,
     payload: Optional[AgentDiagnoseRequest] = Body(default=None),
-    _ctx: AgentAuthContext = Depends(require_agent_scope("control")),
+    ctx: AgentAuthContext = Depends(require_agent_scope("control")),
 ):
     req = payload or AgentDiagnoseRequest()
     try:
-        return op_diagnose_workflow(
+        res = op_diagnose_workflow(
             workflow,
             include_dry_run=req.include_dry_run,
             sample_reply=req.sample_reply,
         )
+        record_agent_audit(channel="rest", action="diagnose_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=True)
+        return res
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -362,11 +440,15 @@ def agent_diagnose_workflow(
 @router.post("/workflows", status_code=status.HTTP_201_CREATED)
 async def agent_create_workflow(
     payload: Dict[str, Any] = Body(...),
-    _ctx: AgentAuthContext = Depends(require_agent_scope("write")),
+    ctx: AgentAuthContext = Depends(require_agent_scope("write")),
 ):
+    target_name = str(payload.get("name") or "") if isinstance(payload, dict) else ""
     try:
-        return await op_create_workflow(payload)
+        res = await op_create_workflow(payload)
+        record_agent_audit(channel="rest", action="create_workflow", actor=ctx.subject, scope=ctx.scope, target=res.get("id") or target_name, ok=True)
+        return res
     except (ValueError, TypeError) as exc:
+        record_agent_audit(channel="rest", action="create_workflow", actor=ctx.subject, scope=ctx.scope, target=target_name, ok=False, detail=str(exc))
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
@@ -374,26 +456,34 @@ async def agent_create_workflow(
 async def agent_update_workflow(
     workflow: str,
     payload: Dict[str, Any] = Body(...),
-    _ctx: AgentAuthContext = Depends(require_agent_scope("write")),
+    ctx: AgentAuthContext = Depends(require_agent_scope("write")),
 ):
     try:
-        return await op_update_workflow(workflow, payload)
+        res = await op_update_workflow(workflow, payload)
+        record_agent_audit(channel="rest", action="update_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=True)
+        return res
     except LookupError as exc:
+        record_agent_audit(channel="rest", action="update_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (ValueError, TypeError) as exc:
+        record_agent_audit(channel="rest", action="update_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.delete("/workflows/{workflow}")
 async def agent_delete_workflow(
     workflow: str,
-    _ctx: AgentAuthContext = Depends(require_agent_scope("write")),
+    ctx: AgentAuthContext = Depends(require_agent_scope("write")),
 ):
     try:
-        return await op_delete_workflow(workflow)
+        res = await op_delete_workflow(workflow)
+        record_agent_audit(channel="rest", action="delete_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=True)
+        return res
     except LookupError as exc:
+        record_agent_audit(channel="rest", action="delete_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
+        record_agent_audit(channel="rest", action="delete_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
@@ -542,6 +632,22 @@ def _build_agent_openapi_schema(base_url: str) -> Dict[str, Any]:
                     "responses": {"200": {"description": "Toggled"}},
                 }
             },
+            "/api/agent/workflows/{workflow}/validate": {
+                "get": {
+                    "operationId": "validateWorkflow",
+                    "summary": "Read-only static configuration health check for a workflow",
+                    "parameters": [{"name": "workflow", "in": "path", "required": True, "schema": {"type": "string"}}],
+                    "responses": {"200": {"description": "Validation result"}},
+                }
+            },
+            "/api/agent/workflows/{workflow}/dry-run": {
+                "post": {
+                    "operationId": "dryRunWorkflow",
+                    "summary": "Side-effect-free simulation trace of workflow steps and branches",
+                    "parameters": [{"name": "workflow", "in": "path", "required": True, "schema": {"type": "string"}}],
+                    "responses": {"200": {"description": "Dry-run trace"}},
+                }
+            },
             "/api/agent/workflows/{workflow}/diagnose": {
                 "post": {
                     "operationId": "diagnoseWorkflow",
@@ -618,6 +724,7 @@ async def _handle_mcp_post(request: Request, db: Session) -> Response:
         payload,
         granted_scope=ctx.scope,
         incoming_session_id=session_id,
+        actor=ctx.subject,
     )
     if result is None:
         return Response(status_code=status.HTTP_202_ACCEPTED, headers=extra_headers)

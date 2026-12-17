@@ -1,4 +1,5 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
+import { getAuthToken } from '../../lib/jwt'
 import { ref, watch } from 'vue'
 import Modal from '../Modal.vue'
 import { updateAccount, testProxyConnectivity } from '../../lib/api'
@@ -41,7 +42,7 @@ const testingProxy = ref(false)
 const error = ref('')
 
 const handleTestProxy = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   if (!form.value.proxy.trim()) {
     toast.info(locale.value === 'zh' ? '请先输入账号代理地址' : 'Enter proxy URL first')
@@ -73,7 +74,7 @@ watch(() => props.isOpen, (val) => {
 })
 
 const handleSave = async () => {
-  const token = localStorage.getItem('tg-signer-token')
+  const token = getAuthToken()
   if (!token || !props.account) return
 
   if (tagInput.value.trim()) {
@@ -102,7 +103,7 @@ const handleSave = async () => {
 <template>
   <Modal :isOpen="isOpen" @close="$emit('close')" :title="t('editAccount.title')">
     <div class="space-y-4">
-      <div v-if="error" class="text-xs text-rose-600 dark:text-rose-400 bg-rose-500/10 p-2.5 rounded-md border border-rose-500/25">
+      <div v-if="error" class="text-xs text-rose-400 bg-rose-500/10 p-2.5 rounded-md border border-rose-500/25">
         {{ error }}
       </div>
 
@@ -196,7 +197,7 @@ const handleSave = async () => {
       <div class="flex-1">
         <button 
           @click="$emit('relogin', account?.name)"
-          class="px-3.5 py-2 rounded-md text-sm text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors border border-rose-500/30"
+          class="px-3.5 py-2 rounded-md text-sm text-rose-400 hover:bg-rose-500/10 transition-colors border border-rose-500/30"
         >
           {{ t('editAccount.relogin') }}
         </button>

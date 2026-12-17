@@ -1,8 +1,8 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { ref, type Component } from 'vue'
-import { ArrowDown, ArrowUp, Plus, Trash2, ZoomIn, ZoomOut } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, Plus, Trash2, Zap, ZoomIn, ZoomOut } from 'lucide-vue-next'
 import type { WorkflowStep, WorkflowStepType } from '../../lib/api'
-import type { NodeMeta } from './workflowNodeCatalog'
+import type { NodeMeta, StarterScenario } from './workflowNodeCatalog'
 import { useI18n } from '../../composables/useI18n'
 
 const { t, locale } = useI18n()
@@ -12,12 +12,16 @@ defineProps<{
   nodePalette: NodeMeta[]
   selectedNodeId: string | null
   isRunning?: boolean
+  activeStepId?: string | null
+  failedStepId?: string | null
+  completedStepIds?: string[]
   workflowName?: string
   triggerIcon: Component
   triggerTargetDisplay: string
   triggerScheduleLabel: string
   triggerAccountSummary: string
   autoStartTarget: boolean
+  starterScenarios?: StarterScenario[]
   getMeta: (type: WorkflowStepType) => NodeMeta
   getNodeSummary: (node: WorkflowStep) => { text: string; needsConfig: boolean }
 }>()
@@ -29,6 +33,7 @@ const emit = defineEmits<{
   (e: 'delete-node', id: string): void
   (e: 'append-step', type: WorkflowStepType): void
   (e: 'append-branch', sourceId: string, branch: 'true' | 'false', type: WorkflowStepType): void
+  (e: 'apply-starter', scenario: StarterScenario): void
 }>()
 
 const mobileInsertIndex = ref<number | null>(null)
@@ -109,7 +114,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
     <template v-for="(node, idx) in orderedNodes" :key="`m_${node.id}`">
       <!-- Vertical Wire + Insert (+) -->
       <div class="flex flex-col items-center my-0.5">
-        <div class="w-px h-3.5 bg-slate-300 dark:bg-white/15"></div>
+        <div class="w-px h-3.5 bg-white/15"></div>
         <button
           type="button"
           @click="mobileInsertIndex = mobileInsertIndex === idx ? null : idx"
@@ -118,7 +123,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
         >
           <Plus class="w-3 h-3" />
         </button>
-        <div class="w-px h-3.5 bg-slate-300 dark:bg-white/15"></div>
+        <div class="w-px h-3.5 bg-white/15"></div>
       </div>
 
       <!-- Inline Insert Picker for Mobile -->
@@ -142,12 +147,20 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
       <div class="w-full max-w-md">
         <div
           @click="emit('select-node', node.id)"
-          class="relative rounded-lg bg-white/95 dark:bg-[#141722]/95 backdrop-blur-md border p-3.5 shadow-md active:scale-[0.99] transition-all cursor-pointer space-y-2"
+          class="relative rounded-lg bg-[#141722]/95 backdrop-blur-md border p-3.5 shadow-md active:scale-[0.99] transition-all cursor-pointer space-y-2"
           :class="[
-            isRunning && node.enabled !== false ? 'node-running-glow' : '',
+            activeStepId === node.id
+              ? 'node-running-glow border-blue-400 ring-1 ring-blue-400/60'
+              : failedStepId === node.id
+                ? 'border-rose-500 ring-1 ring-rose-500/50'
+                : isRunning && !activeStepId && node.enabled !== false
+                  ? 'node-running-glow'
+                  : '',
             selectedNodeId === node.id
               ? 'border-blue-500 shadow-[0_0_0_1px_rgba(59,130,246,0.5)]'
-              : 'border-slate-200 dark:border-white/10',
+              : completedStepIds?.includes(node.id) && failedStepId !== node.id
+                ? 'border-emerald-500/50'
+                : 'border-white/10',
             !node.enabled ? 'opacity-45' : '',
           ]"
         >
@@ -210,16 +223,16 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
             </div>
           </div>
 
-          <div class="pt-2 border-t border-slate-100 dark:border-white/[0.06] flex items-center justify-between gap-2">
+          <div class="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
             <span
               class="text-[11px] truncate font-mono"
-              :class="getNodeSummary(node).needsConfig ? 'text-amber-500 dark:text-amber-400' : 'text-[var(--tg-muted)]'"
+              :class="getNodeSummary(node).needsConfig ? 'text-amber-400' : 'text-[var(--tg-muted)]'"
             >
               {{ getNodeSummary(node).text }}
             </span>
             <span
               v-if="node.delay_after"
-              class="px-2 py-0.5 rounded-full text-[10px] font-mono bg-amber-500/15 text-amber-500 dark:text-amber-300 border border-amber-500/30 shrink-0"
+              class="px-2 py-0.5 rounded-full text-[10px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0"
             >
               {{ node.delay_after }}s
             </span>
@@ -295,7 +308,30 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
     </template>
 
     <!-- Bottom Connector into Mobile Add Grid -->
-    <div class="w-px h-5 bg-slate-300 dark:bg-white/15 my-1"></div>
+    <div class="w-px h-5 bg-white/15 my-1"></div>
+
+    <!-- Mobile Quick-Start Templates when 0 steps exist -->
+    <div
+      v-if="orderedNodes.length === 0 && starterScenarios?.length"
+      class="w-full max-w-md rounded-lg tg-glass p-3 mb-2.5 space-y-2"
+    >
+      <div class="text-[11px] font-medium text-[var(--tg-text)] flex items-center gap-1.5">
+        <Zap class="w-3.5 h-3.5 text-amber-400" />
+        <span>{{ locale === 'zh' ? '3 秒套用常用模板' : 'Quick-Start Templates' }}</span>
+      </div>
+      <div class="grid grid-cols-2 gap-1.5">
+        <button
+          v-for="sc in starterScenarios"
+          :key="`msc_${sc.id}`"
+          type="button"
+          @click="emit('apply-starter', sc)"
+          class="text-left p-2 rounded-md border border-[var(--tg-border)] bg-white/[0.03] hover:border-blue-500/45 transition-colors space-y-0.5"
+        >
+          <div class="text-[11px] font-medium text-[var(--tg-text)] truncate">{{ locale === 'zh' ? sc.titleZh : sc.titleEn }}</div>
+          <div class="text-[10px] text-[var(--tg-muted)] line-clamp-2 leading-snug">{{ locale === 'zh' ? sc.descZh : sc.descEn }}</div>
+        </button>
+      </div>
+    </div>
 
     <div class="w-full max-w-md rounded-lg tg-glass p-3 space-y-2.5">
       <div class="text-[11px] font-medium text-[var(--tg-muted)] flex items-center gap-1.5">

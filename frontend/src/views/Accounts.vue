@@ -1,4 +1,5 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
+import { getAuthToken } from '../lib/jwt'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import {
@@ -71,7 +72,7 @@ const removeVarRow = (idx: number) => {
 }
 
 const handleSaveAccountVars = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token || !varsTargetAccount.value || varsSaving.value) return
   const payload: Record<string, string> = {}
   for (const row of varsRows.value) {
@@ -138,7 +139,7 @@ const toggleSelectAllAccounts = () => {
 }
 
 const handleApplyBatchTags = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token || !selectedAccounts.value.length || batchTagLoading.value) return
   const tags = batchTagInput.value
     .split(/[,，\s]+/)
@@ -171,7 +172,7 @@ const handleApplyBatchTags = async () => {
 }
 
 const handleApplyBatchProxy = async (clearProxy = false) => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token || !selectedAccounts.value.length || batchProxyLoading.value) return
   const proxyVal = clearProxy ? null : batchProxyInput.value.trim() || null
   if (!clearProxy && !proxyVal) {
@@ -212,6 +213,8 @@ const availableTags = computed(() => {
   }
   return Array.from(set).sort()
 })
+
+const errorAccountsCount = computed(() => accounts.value.filter((acc) => acc.status === 'error').length)
 
 const filteredAccounts = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
@@ -256,7 +259,7 @@ const revokeAvatarUrls = () => {
 }
 
 const loadAccounts = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
 
   try {
@@ -333,7 +336,7 @@ const loadAvatar = async (acc: any, signal?: AbortSignal) => {
     acc.avatarLoaded = true
     return
   }
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   try {
     const res = await fetch(`/api/accounts/${encodeURIComponent(acc.name)}/avatar`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -371,7 +374,7 @@ onUnmounted(() => {
 
 const handleDelete = async (name: string) => {
   if (!(await ask({ message: `${t('accounts.deleteConfirm')} ${name} ?`, danger: true }))) return
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   try {
     await deleteAccount(token, name)
     toast.success(locale.value === 'zh' ? `已删除账号 ${name}` : `Deleted ${name}`)
@@ -382,7 +385,7 @@ const handleDelete = async (name: string) => {
 }
 
 const handleCheck = async (name: string) => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   checkingAccount.value = name
   try {
     const res = await checkAccountsStatus(token, { account_names: [name] })
@@ -404,7 +407,7 @@ const handleCheck = async (name: string) => {
 
 const handleBatchCheckAll = async () => {
   if (accounts.value.length === 0 || batchChecking.value) return
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   batchChecking.value = true
   try {
     const res = await checkAccountsStatus(token, {
@@ -447,7 +450,7 @@ const openImportSessionModal = () => {
 }
 
 const handleImportSession = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   if (!importForm.value.account_name.trim() || !importForm.value.session_string.trim()) {
     toast.error(locale.value === 'zh' ? '请填写账号名称与 Session String' : 'Account name and Session String are required')
@@ -513,6 +516,20 @@ const goTasks = (name: string) => {
           <ShieldCheck class="w-3.5 h-3.5" />
           <span>{{ locale === 'zh' ? '仅存本机' : 'Local-only' }}</span>
         </span>
+        <button
+          v-if="errorAccountsCount > 0"
+          type="button"
+          @click="statusFilter = statusFilter === 'error' ? 'all' : 'error'"
+          class="inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] font-medium border transition-colors"
+          :class="
+            statusFilter === 'error'
+              ? 'bg-rose-500/20 text-rose-300 border-rose-500/45'
+              : 'bg-rose-500/10 text-rose-300 border-rose-500/30 hover:bg-rose-500/15'
+          "
+        >
+          <AlertTriangle class="w-3 h-3 shrink-0" />
+          <span>{{ locale === 'zh' ? `仅看异常 (${errorAccountsCount})` : `Errors (${errorAccountsCount})` }}</span>
+        </button>
       </div>
 
       <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -596,7 +613,7 @@ const goTasks = (name: string) => {
               : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:text-[var(--tg-text)]'
           "
         >
-          {{ locale === 'zh' ? sf.zh : sf.en }}
+          {{ locale === 'zh' ? sf.zh : sf.en }}<template v-if="sf.id === 'error' && errorAccountsCount > 0"> ({{ errorAccountsCount }})</template>
         </button>
       </div>
       <div v-if="availableTags.length > 0" class="flex flex-wrap items-center gap-1">
@@ -635,7 +652,7 @@ const goTasks = (name: string) => {
       class="mb-4 px-3.5 py-2.5 rounded-lg tg-panel flex flex-wrap items-center justify-between gap-2 text-xs"
     >
       <div class="flex items-center gap-3">
-        <button type="button" @click="toggleSelectAllAccounts" class="font-medium text-blue-600 dark:text-blue-400 hover:underline">
+        <button type="button" @click="toggleSelectAllAccounts" class="font-medium text-blue-400 hover:underline">
           {{ locale === 'zh' ? `全选可见 (${selectedAccounts.length}/${filteredAccounts.length})` : `Select Visible (${selectedAccounts.length}/${filteredAccounts.length})` }}
         </button>
       </div>
@@ -663,7 +680,7 @@ const goTasks = (name: string) => {
 
     <!-- Page Loading -->
     <div v-if="pageLoading" class="flex items-center justify-center py-20">
-      <svg class="animate-spin w-6 h-6 text-blue-600 dark:text-blue-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+      <svg class="animate-spin w-6 h-6 text-blue-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
     </div>
 
     <!-- Empty State -->
@@ -728,10 +745,10 @@ const goTasks = (name: string) => {
               class="text-[10px]"
               :class="
                 acc.status === 'active'
-                  ? 'text-emerald-600 dark:text-emerald-400'
+                  ? 'text-emerald-400'
                   : acc.status === 'empty'
-                    ? 'text-amber-600 dark:text-amber-500/70'
-                    : 'text-rose-600 dark:text-rose-500'
+                    ? 'text-amber-400/80'
+                    : 'text-rose-400'
               "
             >
               {{ acc.status === 'active' ? (locale === 'zh' ? '正常' : 'Active') : acc.message }}
@@ -760,8 +777,8 @@ const goTasks = (name: string) => {
             class="px-2 py-0.5 rounded-md border"
             :class="
               (diagnosticsMap[acc.name].success_rate ?? 0) >= 80
-                ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-700 dark:text-emerald-400'
-                : 'bg-amber-500/10 border-amber-500/20 text-amber-700 dark:text-amber-300'
+                ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+                : 'bg-amber-500/10 border-amber-500/20 text-amber-300'
             "
           >
             {{ locale === 'zh' ? `7日 ${diagnosticsMap[acc.name].success_rate}%` : `7d ${diagnosticsMap[acc.name].success_rate}%` }}
@@ -769,14 +786,14 @@ const goTasks = (name: string) => {
           <span
             v-if="diagnosticsMap[acc.name].has_proxy"
             :title="diagnosticsMap[acc.name].proxy_label"
-            class="px-2 py-0.5 rounded-md bg-blue-500/10 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 truncate max-w-[140px]"
+            class="px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-300 truncate max-w-[140px]"
           >
             {{ diagnosticsMap[acc.name].proxy_label || 'Proxy' }}
           </span>
           <span
             v-if="diagnosticsMap[acc.name].warnings?.length"
             :title="diagnosticsMap[acc.name].warnings.join(' · ')"
-            class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/12 text-amber-700 dark:text-amber-300 font-sans"
+            class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/12 text-amber-300 font-sans"
           >
             <AlertTriangle class="w-2.5 h-2.5 shrink-0" />
             <span class="truncate max-w-[110px]">{{ diagnosticsMap[acc.name].warnings[0] }}</span>
@@ -790,7 +807,7 @@ const goTasks = (name: string) => {
             :key="tg"
             type="button"
             @click.stop="tagFilter = tagFilter === tg ? '' : tg"
-            class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-blue-500/10 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 hover:opacity-85 transition-opacity"
+            class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-blue-500/15 text-blue-300 hover:opacity-85 transition-opacity"
           >
             #{{ tg }}
           </button>
@@ -799,16 +816,16 @@ const goTasks = (name: string) => {
         <!-- Actions (2-row balanced layout: 4 primary + compact tools bar) -->
         <div @click.stop class="mt-auto pt-3 border-t border-[var(--tg-border)] space-y-2">
           <div class="grid grid-cols-3 gap-1.5">
-            <button @click="handleCheck(acc.name)" :disabled="checkingAccount === acc.name" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-blue-500 dark:hover:text-blue-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-md transition-colors disabled:opacity-50" :title="t('accounts.checkStatus')">
+            <button @click="handleCheck(acc.name)" :disabled="checkingAccount === acc.name" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-blue-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-md transition-colors disabled:opacity-50" :title="t('accounts.checkStatus')">
               <svg v-if="checkingAccount === acc.name" class="animate-spin w-3.5 h-3.5" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
               <Play v-else class="w-3.5 h-3.5" />
               <span class="text-[11px] font-medium">{{ t('accounts.check') }}</span>
             </button>
-            <button @click="goTasks(acc.name)" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-blue-500 dark:hover:text-blue-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-md transition-colors" :title="t('accounts.viewTasks')">
+            <button @click="goTasks(acc.name)" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-blue-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-md transition-colors" :title="t('accounts.viewTasks')">
               <Zap class="w-3.5 h-3.5" />
               <span class="text-[11px] font-medium">{{ t('accounts.tasks') }}</span>
             </button>
-            <button @click="goLogs(acc.name)" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-blue-500 dark:hover:text-blue-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-md transition-colors" :title="t('accounts.viewLogs')">
+            <button @click="goLogs(acc.name)" class="flex items-center justify-center gap-1 py-1.5 text-[var(--tg-text)] hover:text-blue-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-md transition-colors" :title="t('accounts.viewLogs')">
               <FileText class="w-3.5 h-3.5" />
               <span class="text-[11px] font-medium">{{ t('accounts.logs') }}</span>
             </button>

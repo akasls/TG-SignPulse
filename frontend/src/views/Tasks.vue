@@ -1,4 +1,5 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
+import { getAuthToken } from '../lib/jwt'
 import { ref, computed, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -22,6 +23,8 @@ import {
   SlidersHorizontal,
   X,
   List,
+  Star,
+  Crosshair,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -166,6 +169,24 @@ const hasFailedAccountsToRetry = computed(() => {
   return liveFail > 0 || lastFail > 0
 })
 
+const focusStepSignal = ref<{ stepId: string; seq: number } | null>(null)
+
+const focusFailedStep = (closeDrawer = false) => {
+  const sid = liveStatus.value?.failed_step_id
+  if (!sid) return
+  focusStepSignal.value = { stepId: sid, seq: Date.now() }
+  if (closeDrawer) logDrawerOpen.value = false
+}
+
+const runProgress = computed(() => {
+  const total = Number(liveStatus.value?.total_accounts || 0)
+  const ok = Number(liveStatus.value?.success_count || 0)
+  const fail = Number(liveStatus.value?.failed_count || 0)
+  const done = Math.min(total, ok + fail)
+  const percent = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0
+  return { total, ok, fail, done, percent }
+})
+
 // Full History Logs Modal
 const showLogsModal = ref(false)
 const logsWorkflow = ref<WorkflowItem | null>(null)
@@ -212,6 +233,26 @@ const formatListTime = (wf: WorkflowItem): string => {
   return locale.value === 'zh' ? '手动' : 'Man'
 }
 
+const formatDuration = (ms?: number | null): string => {
+  if (!ms || ms <= 0) return ''
+  if (ms < 1000) return `${ms}ms`
+  const sec = ms / 1000
+  return sec < 60 ? `${sec.toFixed(1)}s` : `${Math.floor(sec / 60)}m${Math.round(sec % 60)}s`
+}
+
+const isRanToday = (wf: WorkflowItem): boolean => {
+  const ts = wf.last_run?.finished_at || wf.last_run?.started_at
+  if (!ts) return false
+  const d = new Date(ts)
+  if (Number.isNaN(d.getTime())) return false
+  const now = new Date()
+  return (
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate()
+  )
+}
+
 const getRowDotClass = (wf: WorkflowItem) => {
   if (wf.is_running || wf.last_run?.state === 'running') return 'bg-blue-400 animate-pulse'
   if (wf.enabled === false && wf.trigger_mode !== 'manual') return 'bg-slate-500'
@@ -248,7 +289,7 @@ const stopPolling = () => {
 }
 
 const loadWorkflowDrawerLogs = async (wfId: string) => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token || !wfId) return
   try {
     const st = await getWorkflowRunStatus(token, wfId).catch(() => null)
@@ -281,7 +322,7 @@ const loadWorkflowDrawerLogs = async (wfId: string) => {
 const startHttpFallbackPolling = (wfId: string) => {
   if (pollTimer) return
   pollTimer = setInterval(async () => {
-    const token = localStorage.getItem('tg-signer-token') || ''
+    const token = getAuthToken()
     if (!token || selectedId.value !== wfId) {
       stopPolling()
       return
@@ -307,7 +348,7 @@ const startHttpFallbackPolling = (wfId: string) => {
 
 const startLivePolling = (wfId: string) => {
   stopPolling()
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
 
   // Prefer real-time WebSocket stream with first-frame auth (zero JWT in URL); auto-fallback to HTTP polling
@@ -344,12 +385,31 @@ const startLivePolling = (wfId: string) => {
               total_accounts: msg.total_accounts,
               success_count: msg.success_count,
               failed_count: msg.failed_count,
+              duration_ms: msg.duration_ms ?? liveStatus.value?.duration_ms ?? null,
+              current_step_id: msg.current_step_id ?? null,
+              failed_step_id: msg.failed_step_id ?? liveStatus.value?.failed_step_id ?? null,
+              completed_step_ids: Array.isArray(msg.completed_step_ids)
+                ? msg.completed_step_ids
+                : liveStatus.value?.completed_step_ids || [],
               account_results: msg.account_results,
             } as WorkflowRunStatus
             if (!msg.is_running) {
               isDebugging.value = false
             }
           } else if (msg.type === 'done') {
+            if (liveStatus.value) {
+              liveStatus.value = {
+                ...liveStatus.value,
+                state: msg.state || liveStatus.value.state,
+                success: msg.success ?? liveStatus.value.success,
+                duration_ms: msg.duration_ms ?? liveStatus.value.duration_ms ?? null,
+                current_step_id: null,
+                failed_step_id: msg.failed_step_id ?? liveStatus.value.failed_step_id ?? null,
+                completed_step_ids: Array.isArray(msg.completed_step_ids)
+                  ? msg.completed_step_ids
+                  : liveStatus.value.completed_step_ids || [],
+              }
+            }
             stopPolling()
             isDebugging.value = false
             await loadAll(false)
@@ -432,7 +492,7 @@ const handleCanvasSaved = async (saved: WorkflowItem, runDebugAfter: boolean, te
       toast.success(locale.value === 'zh' ? '监控规则已保存并启用' : 'Monitor rule saved')
       return
     }
-    const token = localStorage.getItem('tg-signer-token') || ''
+    const token = getAuthToken()
     if (!token) return
     drawerMode.value = 'logs'
     logDrawerOpen.value = true
@@ -452,7 +512,7 @@ const handleCanvasSaved = async (saved: WorkflowItem, runDebugAfter: boolean, te
 const handleStopDebug = async () => {
   const wf = selectedWorkflow.value
   if (!wf) return
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   try {
     await stopWorkflowRun(token, wf.id)
@@ -465,7 +525,7 @@ const handleStopDebug = async () => {
 const handleRetryFailedAccounts = async () => {
   const wf = selectedWorkflow.value
   if (!wf || isDebugging.value) return
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   drawerMode.value = 'logs'
   logDrawerOpen.value = true
@@ -482,7 +542,7 @@ const handleRetryFailedAccounts = async () => {
 }
 
 const handleExportWorkflow = async (wf: WorkflowItem) => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   try {
     const data = await exportSingleWorkflow(token, wf.id)
@@ -515,7 +575,7 @@ const handleImportWorkflowFile = async (e: Event) => {
     toast.error(locale.value === 'zh' ? '工作流文件不能超过 512KB' : 'File exceeds 512KB')
     return
   }
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   try {
     const text = await file.text()
@@ -548,7 +608,7 @@ const handleImportWorkflowFile = async (e: Event) => {
 }
 
 const handleToggleEnabled = async (wf: WorkflowItem) => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   const nextEnabled = wf.enabled === false
   try {
@@ -564,8 +624,49 @@ const handleToggleEnabled = async (wf: WorkflowItem) => {
   }
 }
 
+const handleTogglePinned = async (wf: WorkflowItem) => {
+  const token = getAuthToken()
+  if (!token) return
+  const nextPinned = !wf.pinned
+  try {
+    await updateWorkflow(token, wf.id, { pinned: nextPinned })
+    wf.pinned = nextPinned
+    toast.success(
+      nextPinned
+        ? locale.value === 'zh' ? `已置顶「${wf.name}」` : `Pinned "${wf.name}"`
+        : locale.value === 'zh' ? `已取消置顶「${wf.name}」` : `Unpinned "${wf.name}"`
+    )
+  } catch (e: any) {
+    toast.error(e?.message || 'Update failed')
+  }
+}
+
+const handleQuickRun = async (wf: WorkflowItem) => {
+  if (wf.trigger_mode === 'monitor') {
+    await selectWorkflow(wf)
+    toast.info(locale.value === 'zh' ? '监控规则会自动监听消息，无需手动运行' : 'Monitor rules listen automatically')
+    return
+  }
+  const token = getAuthToken()
+  if (!token) return
+  await selectWorkflow(wf)
+  if (selectedId.value !== wf.id) return
+  drawerMode.value = 'logs'
+  logDrawerOpen.value = true
+  isDebugging.value = true
+  liveLogs.value = [`[${new Date().toTimeString().slice(0, 8)}] 快速启动运行：${wf.name}...`]
+  try {
+    await startWorkflowRun(token, wf.id)
+    startLivePolling(wf.id)
+  } catch (e: any) {
+    isDebugging.value = false
+    liveLogs.value.push(`[ERROR] ${e?.message || '触发失败'}`)
+    toast.error(e?.message || (locale.value === 'zh' ? '触发运行失败' : 'Run failed'))
+  }
+}
+
 const handleDuplicate = async (wf: WorkflowItem) => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   try {
     const dup = await duplicateWorkflow(token, wf.id)
@@ -585,7 +686,7 @@ const handleDelete = async (wf: WorkflowItem) => {
     danger: true,
   })
   if (!ok) return
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   try {
     await deleteWorkflow(token, wf.id)
     toast.success(locale.value === 'zh' ? `已删除「${wf.name}」` : `Deleted "${wf.name}"`)
@@ -599,7 +700,7 @@ const handleDelete = async (wf: WorkflowItem) => {
 }
 
 const loadRecentLogs = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   loadingRecentLogs.value = true
   try {
@@ -630,7 +731,7 @@ const toggleLogDrawer = () => {
 }
 
 const handleStaggerSchedules = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token || staggering.value) return
   staggering.value = true
   try {
@@ -655,7 +756,7 @@ const handleStaggerSchedules = async () => {
 
 const runWorkflowCheck = async () => {
   const wf = selectedWorkflow.value
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!wf || !token) return
   drawerMode.value = 'check'
   logDrawerOpen.value = true
@@ -675,7 +776,7 @@ const runWorkflowCheck = async () => {
 
 const handleDryRun = async () => {
   const wf = selectedWorkflow.value
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!wf || !token || runningDryRun.value) return
   runningDryRun.value = true
   try {
@@ -691,7 +792,7 @@ const handleDryRun = async () => {
 
 const handleApplyAutoFix = async (patchId: string) => {
   const wf = selectedWorkflow.value
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!wf || !token || applyingPatchId.value) return
   applyingPatchId.value = patchId
   try {
@@ -723,7 +824,7 @@ const openFullLogsModal = () => {
 }
 
 const loadAll = async (autoSelectFirst = true) => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   const wfRes = await listWorkflows(token).catch(() => [])
   workflows.value = Array.isArray(wfRes) ? wfRes : []
@@ -787,6 +888,10 @@ onUnmounted(() => {
       :embedded="true"
       :openAiOnMount="openAiOnNextMount"
       :isRunning="isDebugging"
+      :activeStepId="liveStatus?.current_step_id || null"
+      :failedStepId="liveStatus?.failed_step_id || null"
+      :completedStepIds="liveStatus?.completed_step_ids || []"
+      :focusStepSignal="focusStepSignal"
       :logDrawerOpen="logDrawerOpen"
       :overlayOpen="Boolean(props.activeOverlay) || showLogsModal"
       @saved="handleCanvasSaved"
@@ -877,12 +982,17 @@ onUnmounted(() => {
                   :class="
                     !isCreatingNew && selectedId === wf.id
                       ? 'bg-blue-500/15 border-blue-500/35'
-                      : 'border-transparent hover:bg-[var(--tg-subtle)] dark:hover:bg-white/[0.06]'
+                      : 'border-transparent hover:bg-white/[0.06]'
                   "
                 >
                   <div class="flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-2 min-w-0">
+                    <div class="flex items-center gap-1.5 min-w-0">
                       <span class="w-2 h-2 rounded-full shrink-0" :class="getRowDotClass(wf)"></span>
+                      <Star
+                        v-if="wf.pinned"
+                        class="w-3 h-3 text-amber-400 fill-amber-400 shrink-0"
+                        :aria-label="locale === 'zh' ? '已置顶' : 'Pinned'"
+                      />
                       <span class="text-xs font-semibold text-[var(--tg-text)] truncate">{{ wf.name }}</span>
                     </div>
                     <span class="text-[10px] font-mono text-[var(--tg-muted)] shrink-0">
@@ -890,8 +1000,33 @@ onUnmounted(() => {
                     </span>
                   </div>
                   <div class="mt-1 pl-4 flex items-center justify-between gap-2 text-[11px] text-[var(--tg-muted)]">
-                    <span class="font-mono truncate">{{ getPrimaryTargetLabel(wf) }}</span>
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <span class="font-mono truncate">{{ getPrimaryTargetLabel(wf) }}</span>
+                      <span
+                        v-if="isRanToday(wf)"
+                        class="px-1 py-0.2 rounded text-[9px] font-mono shrink-0"
+                        :class="wf.last_run?.success ? 'bg-emerald-500/12 text-emerald-400' : 'bg-rose-500/12 text-rose-400'"
+                      >{{ wf.last_run?.success ? (locale === 'zh' ? '今日已跑' : 'Today') : (locale === 'zh' ? '今日异常' : 'Err') }}{{ formatDuration(wf.last_run?.duration_ms) ? ` · ${formatDuration(wf.last_run?.duration_ms)}` : '' }}</span>
+                    </div>
                     <div class="flex md:hidden md:group-hover:flex items-center gap-0.5 shrink-0" @click.stop>
+                      <button
+                        v-if="wf.trigger_mode !== 'monitor'"
+                        type="button"
+                        @click="handleQuickRun(wf)"
+                        class="p-1 rounded-md hover:bg-blue-500/15 hover:text-blue-400 text-[var(--tg-muted)]"
+                        :title="locale === 'zh' ? '立即运行' : 'Run now'"
+                      >
+                        <Play class="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        @click="handleTogglePinned(wf)"
+                        class="p-1 rounded-md hover:bg-white/10"
+                        :class="wf.pinned ? 'text-amber-400' : 'text-[var(--tg-muted)] hover:text-amber-300'"
+                        :title="wf.pinned ? (locale === 'zh' ? '取消置顶' : 'Unpin') : (locale === 'zh' ? '置顶任务' : 'Pin')"
+                      >
+                        <Star class="w-3 h-3" :class="wf.pinned ? 'fill-amber-400' : ''" />
+                      </button>
                       <button
                         type="button"
                         @click="handleToggleEnabled(wf)"
@@ -989,6 +1124,16 @@ onUnmounted(() => {
                   <span>{{ drawerMode === 'check' ? (locale === 'zh' ? '看日志' : 'Logs') : (locale === 'zh' ? '预检' : 'Check') }}</span>
                 </button>
                 <button
+                  v-if="!isDebugging && liveStatus?.failed_step_id"
+                  type="button"
+                  @click="focusFailedStep(false)"
+                  class="h-6 px-2 rounded text-[11px] leading-none text-rose-400 hover:bg-rose-500/15 inline-flex items-center justify-center gap-1 transition-colors"
+                  :title="locale === 'zh' ? '定位并选中画布中报错的步骤节点' : 'Locate failed node on canvas'"
+                >
+                  <Crosshair class="w-3 h-3 shrink-0" />
+                  <span>{{ locale === 'zh' ? '定位报错' : 'Locate' }}</span>
+                </button>
+                <button
                   v-if="isDebugging"
                   type="button"
                   @click="handleStopDebug"
@@ -1034,6 +1179,21 @@ onUnmounted(() => {
                 >
                   <X class="w-3.5 h-3.5 shrink-0" />
                 </button>
+              </div>
+            </div>
+            <div
+              v-if="isDebugging && runProgress.total > 0"
+              class="px-3 py-1.5 border-b border-[var(--tg-border)] bg-blue-500/[0.04]"
+            >
+              <div class="flex items-center justify-between text-[10px] font-mono text-[var(--tg-muted)] mb-1">
+                <span>{{ locale === 'zh' ? `执行进度 ${runProgress.done}/${runProgress.total} 账号` : `Progress ${runProgress.done}/${runProgress.total}` }}</span>
+                <span class="text-blue-300">{{ runProgress.percent }}%</span>
+              </div>
+              <div class="h-1 w-full rounded-full bg-white/[0.08] overflow-hidden">
+                <div
+                  class="h-full rounded-full bg-blue-500 transition-all duration-300"
+                  :style="{ width: `${Math.max(6, runProgress.percent)}%` }"
+                ></div>
               </div>
             </div>
             <div class="p-2.5 h-52 overflow-y-auto text-[11px] text-[var(--tg-muted)]">
@@ -1283,6 +1443,15 @@ onUnmounted(() => {
             <span>{{ drawerMode === 'check' ? (locale === 'zh' ? '日志' : 'Logs') : (locale === 'zh' ? '预检' : 'Check') }}</span>
           </button>
           <button
+            v-if="!isDebugging && liveStatus?.failed_step_id"
+            type="button"
+            @click="focusFailedStep(true)"
+            class="h-6 px-2 rounded text-[11px] leading-none text-rose-400 hover:bg-rose-500/15 inline-flex items-center justify-center gap-1"
+          >
+            <Crosshair class="w-3 h-3 shrink-0" />
+            <span>{{ locale === 'zh' ? '定位' : 'Locate' }}</span>
+          </button>
+          <button
             v-if="isDebugging"
             type="button"
             @click="handleStopDebug"
@@ -1323,6 +1492,21 @@ onUnmounted(() => {
           >
             <X class="w-3.5 h-3.5 shrink-0" />
           </button>
+        </div>
+      </div>
+      <div
+        v-if="isDebugging && runProgress.total > 0"
+        class="px-3 py-1.5 border-b border-[var(--tg-border)] bg-blue-500/[0.04]"
+      >
+        <div class="flex items-center justify-between text-[10px] font-mono text-[var(--tg-muted)] mb-1">
+          <span>{{ locale === 'zh' ? `进度 ${runProgress.done}/${runProgress.total}` : `${runProgress.done}/${runProgress.total}` }}</span>
+          <span class="text-blue-300">{{ runProgress.percent }}%</span>
+        </div>
+        <div class="h-1 w-full rounded-full bg-white/[0.08] overflow-hidden">
+          <div
+            class="h-full rounded-full bg-blue-500 transition-all duration-300"
+            :style="{ width: `${Math.max(6, runProgress.percent)}%` }"
+          ></div>
         </div>
       </div>
       <div class="p-2.5 h-44 overflow-y-auto text-[11px] text-[var(--tg-muted)]">

@@ -100,6 +100,7 @@ class WorkflowExecutorMixin:
         steps: List[Dict[str, Any]],
         log_fn: Callable[[str], None],
         extra_vars: Optional[Dict[str, str]] = None,
+        step_callback: Optional[Callable[[str, str], None]] = None,
     ) -> tuple[bool, str, int, str]:
         (
             _ANTI_BOT_CAPTCHA_MARKERS,
@@ -228,8 +229,14 @@ class WorkflowExecutorMixin:
                                         )
                                     exec_guard += 1
                                     step = steps[cursor]
+                                    step_id = str(step.get("id") or "")
                                     idx = cursor + 1
                                     ctx["next_step_id"] = None
+                                    if step_callback and step_id:
+                                        try:
+                                            step_callback("running", step_id)
+                                        except Exception:
+                                            pass
                                     log_fn(f"节点 {idx}/{len(steps)}: {self._step_label(step)}")
                                     max_retries = max(0, min(int(step.get("retry_count", 0) or 0), 3))
                                     on_error = str(step.get("on_error") or "stop").strip().lower()
@@ -274,7 +281,17 @@ class WorkflowExecutorMixin:
                                         if on_error == "continue" and not is_fatal_auth_error(last_step_exc):
                                             log_fn(f"节点失败已按策略忽略并继续: {last_step_exc}")
                                         else:
+                                            if step_callback and step_id:
+                                                try:
+                                                    step_callback("failed", step_id)
+                                                except Exception:
+                                                    pass
                                             raise last_step_exc or RuntimeError("节点执行失败")
+                                    elif step_callback and step_id:
+                                        try:
+                                            step_callback("done", step_id)
+                                        except Exception:
+                                            pass
                                     if not is_multi_target:
                                         completed += 1
                                     if ctx.get("stop_early"):

@@ -1,4 +1,5 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
+import { getAuthToken } from '../../lib/jwt'
 import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { Loader2, RefreshCw, Square, CheckCircle2, XCircle, Clock, AlertCircle, ArrowUpRight, Copy } from 'lucide-vue-next'
@@ -80,7 +81,7 @@ const scrollLogsToBottom = () => {
 const loadHistory = async () => {
   if (!props.workflow) return
   loadingHistory.value = true
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   try {
     history.value = await getWorkflowHistory(token, props.workflow.id, 20)
   } catch {
@@ -133,7 +134,7 @@ const startPolling = () => {
       disconnect()
       return
     }
-    const token = localStorage.getItem('tg-signer-token') || ''
+    const token = getAuthToken()
     try {
       const status = await getWorkflowRunStatus(token, props.workflow.id)
       if (disposed || !props.isOpen) return
@@ -157,7 +158,7 @@ const connectLive = () => {
   accountResults.value = []
   isRunning.value = true
 
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   const wfId = encodeURIComponent(props.workflow.id)
   const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
   const wsUrl = `${wsProtocol}//${window.location.host}/api/workflows/ws/${wfId}`
@@ -209,7 +210,7 @@ const connectLive = () => {
 
 const handleStop = async () => {
   if (!props.workflow || stopping.value) return
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   stopping.value = true
   try {
     await stopWorkflowRun(token, props.workflow.id)
@@ -229,7 +230,7 @@ watch(
       if (props.liveMode || props.workflow.is_running) {
         connectLive()
       } else {
-        const token = localStorage.getItem('tg-signer-token') || ''
+        const token = getAuthToken()
         try {
           const st = await getWorkflowRunStatus(token, props.workflow.id)
           if (st.state === 'running') {
@@ -374,7 +375,7 @@ const jumpToRoute = (path?: string) => {
   >
     <template #header-extra>
       <div class="flex items-center gap-2">
-        <span v-if="isRunning" class="flex items-center gap-1.5 text-xs text-blue-600 dark:text-blue-400">
+        <span v-if="isRunning" class="flex items-center gap-1.5 text-xs text-blue-400">
           <span class="relative flex h-2 w-2">
             <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-600 opacity-75"></span>
             <span class="relative inline-flex rounded-full h-2 w-2 bg-blue-600"></span>
@@ -386,7 +387,7 @@ const jumpToRoute = (path?: string) => {
           type="button"
           @click="handleStop"
           :disabled="stopping"
-          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs text-rose-600 dark:text-rose-400 border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 transition-colors disabled:opacity-50"
+          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs text-rose-400 border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 transition-colors disabled:opacity-50"
         >
           <Square class="w-3 h-3" />
           {{ t('workflows.stop') }}
@@ -504,6 +505,10 @@ const jumpToRoute = (path?: string) => {
                 {{ item.success_count }}/{{ item.total_accounts }}
               </span>
               <span class="font-mono text-[11px] text-[var(--tg-muted)]">#{{ item.run_id }}</span>
+              <span
+                v-if="item.duration_ms && item.duration_ms > 0"
+                class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/[0.04] text-[var(--tg-muted)] border border-[var(--tg-border)]"
+              >{{ item.duration_ms < 1000 ? `${item.duration_ms}ms` : `${(item.duration_ms / 1000).toFixed(1)}s` }}</span>
             </div>
             <div class="flex items-center gap-2">
               <button

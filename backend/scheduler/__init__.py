@@ -186,6 +186,9 @@ async def _job_run_workflow(workflow_id: str) -> None:
         wf = wf_service.get_workflow(workflow_id)
         if not wf or not wf.get("enabled", True):
             return
+        if wf_service.is_workflow_running(workflow_id):
+            logger.info("Scheduler: 工作流 %s 上一次运行尚未结束，跳过本次重复触发", wf.get("name"))
+            return
 
         if wf.get("trigger_mode") == "interval":
             from backend.services.workflow_modules.triggers import (

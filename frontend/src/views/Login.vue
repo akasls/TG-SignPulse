@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { ref, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { Github, Globe, ShieldCheck } from 'lucide-vue-next'
@@ -123,7 +123,7 @@ const openGithub = () => {
           </button>
         </div>
 
-        <div v-if="errorMsg" class="text-xs text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-md px-3 py-2">
+        <div v-if="errorMsg" class="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-md px-3 py-2">
           {{ errorMsg }}
         </div>
 

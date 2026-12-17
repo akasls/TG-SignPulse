@@ -1,4 +1,5 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
+import { getAuthToken } from '../../lib/jwt'
 import { ref, computed, onMounted } from 'vue'
 import { Bot, Copy, KeyRound, Plus, ShieldCheck, Trash2 } from 'lucide-vue-next'
 import CustomSelect from '../CustomSelect.vue'
@@ -6,6 +7,9 @@ import {
   listAgentTokens,
   createAgentToken,
   revokeAgentToken,
+  listAgentAuditLogs,
+  clearAgentAuditLogs,
+  type AgentAuditLogItem,
   type AgentTokenInfo,
   type AgentTokenScope,
 } from '../../lib/api'
@@ -18,6 +22,7 @@ const toast = useToast()
 const { ask } = useConfirm()
 
 const tokens = ref<AgentTokenInfo[]>([])
+const auditLogs = ref<AgentAuditLogItem[]>([])
 const loading = ref(false)
 const creating = ref(false)
 
@@ -84,12 +89,16 @@ const copyText = async (text: string, okMsg: string) => {
 }
 
 const loadTokens = async () => {
-  const jwt = localStorage.getItem('tg-signer-token') || ''
+  const jwt = getAuthToken()
   if (!jwt) return
   loading.value = true
   try {
-    const rows = await listAgentTokens(jwt)
+    const [rows, logs] = await Promise.all([
+      listAgentTokens(jwt),
+      listAgentAuditLogs(jwt, 20).catch(() => []),
+    ])
     tokens.value = Array.isArray(rows) ? rows : []
+    auditLogs.value = Array.isArray(logs) ? logs : []
   } catch (e: any) {
     toast.error(e?.message || (locale.value === 'zh' ? '加载 API 密钥失败' : 'Failed to load API keys'))
   } finally {
@@ -97,8 +106,20 @@ const loadTokens = async () => {
   }
 }
 
+const handleClearAudit = async () => {
+  const jwt = getAuthToken()
+  if (!jwt) return
+  try {
+    await clearAgentAuditLogs(jwt)
+    auditLogs.value = []
+    toast.success(locale.value === 'zh' ? '已清空 AI 调用审计日志' : 'Cleared AI audit logs')
+  } catch (e: any) {
+    toast.error(e?.message || 'Clear failed')
+  }
+}
+
 const handleCreate = async () => {
-  const jwt = localStorage.getItem('tg-signer-token') || ''
+  const jwt = getAuthToken()
   if (!jwt || creating.value) return
   const cleanName = newName.value.trim() || 'AI Agent'
   creating.value = true
@@ -130,7 +151,7 @@ const handleRevoke = async (item: AgentTokenInfo) => {
     danger: true,
   })
   if (!ok) return
-  const jwt = localStorage.getItem('tg-signer-token') || ''
+  const jwt = getAuthToken()
   if (!jwt) return
   try {
     await revokeAgentToken(jwt, item.id)
@@ -369,15 +390,56 @@ onMounted(() => {
     <!-- Collapsible Quick Config Snippet -->
     <details class="rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)]/50 px-3 py-2">
       <summary class="text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none">
-        {{ locale === 'zh' ? '查看 MCP 配置示例与 16 个内置工具清单' : 'View MCP Config Snippet & Built-in Tools' }}
+        {{ locale === 'zh' ? '查看 MCP 配置示例与 18 个内置工具清单' : 'View MCP Config Snippet & 18 Built-in Tools' }}
       </summary>
       <div class="mt-2.5 space-y-2.5">
         <pre class="p-2.5 rounded bg-[var(--tg-bg)] border border-[var(--tg-border)] text-[11px] font-mono text-[var(--tg-text)] overflow-x-auto leading-relaxed">{{ mcpConfigJson }}</pre>
         <div class="text-[11px] text-[var(--tg-muted)] leading-relaxed space-y-1">
-          <div><span class="text-emerald-400 font-mono">read</span>：<code>get_system_overview</code> · <code>list_workflows</code> · <code>get_workflow</code> · <code>get_workflow_run_status</code> · <code>get_workflow_history</code> · <code>list_accounts</code> · <code>get_recent_logs</code> · <code>get_points_ledger</code></div>
+          <div><span class="text-emerald-400 font-mono">read</span>：<code>get_system_overview</code> · <code>list_workflows</code> · <code>get_workflow</code> · <code>get_workflow_run_status</code> · <code>get_workflow_history</code> · <code>list_accounts</code> · <code>get_recent_logs</code> · <code>get_points_ledger</code> · <code>validate_workflow</code> · <code>dry_run_workflow</code></div>
           <div><span class="text-blue-300 font-mono">control</span>：<code>run_workflow</code> · <code>stop_workflow</code> · <code>retry_failed_accounts</code> · <code>toggle_workflow</code> · <code>diagnose_workflow</code></div>
           <div><span class="text-amber-300 font-mono">write</span>：<code>create_workflow</code> · <code>update_workflow</code> · <code>delete_workflow</code></div>
         </div>
+      </div>
+    </details>
+
+    <!-- Collapsible Agent Audit Log -->
+    <details class="rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)]/50 px-3 py-2">
+      <summary class="text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none flex items-center justify-between">
+        <span>{{ locale === 'zh' ? `AI 调用审计记录 (${auditLogs.length})` : `AI Agent Audit Log (${auditLogs.length})` }}</span>
+      </summary>
+      <div class="mt-2.5 space-y-2">
+        <div v-if="auditLogs.length === 0" class="text-[11px] text-[var(--tg-muted)] py-2">
+          {{ locale === 'zh' ? '暂无 AI 智能体控制/修改操作记录。' : 'No agent control/write invocations yet.' }}
+        </div>
+        <template v-else>
+          <div class="max-h-44 overflow-y-auto divide-y divide-[var(--tg-border)] rounded border border-[var(--tg-border)] bg-[var(--tg-bg)]/60">
+            <div
+              v-for="(entry, idx) in auditLogs"
+              :key="`${entry.timestamp}_${idx}`"
+              class="px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono"
+            >
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="entry.ok ? 'bg-emerald-400' : 'bg-rose-400'"></span>
+                <span class="px-1 rounded bg-white/[0.06] text-[var(--tg-muted)] uppercase">{{ entry.channel }}</span>
+                <span class="text-[var(--tg-text)]">{{ entry.action }}</span>
+                <span v-if="entry.target" class="text-blue-300 truncate max-w-[140px]">{{ entry.target }}</span>
+              </div>
+              <div class="flex items-center gap-2 text-[var(--tg-muted)] shrink-0">
+                <span>{{ entry.actor }}</span>
+                <span>{{ formatTime(entry.timestamp) }}</span>
+              </div>
+            </div>
+          </div>
+          <div class="flex justify-end">
+            <button
+              type="button"
+              @click="handleClearAudit"
+              class="text-[11px] text-[var(--tg-muted)] hover:text-rose-400 transition-colors"
+            >
+              {{ locale === 'zh' ? '清空审计记录' : 'Clear Audit Log' }}
+            </button>
+          </div>
+        </template>
       </div>
     </details>
   </section>

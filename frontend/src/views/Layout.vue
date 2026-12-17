@@ -1,4 +1,5 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
+import { getAuthToken } from '../lib/jwt'
 import { ref, computed, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -10,9 +11,10 @@ import {
 import { useI18n } from '../composables/useI18n'
 import { getRuntimeStatus } from '../lib/api'
 import Tasks from './Tasks.vue'
-import CommandPalette from '../components/CommandPalette.vue'
-import ShortcutsHelpModal from '../components/ShortcutsHelpModal.vue'
 import AsyncChunkFallback from '../components/AsyncChunkFallback.vue'
+
+const CommandPalette = defineAsyncComponent(() => import('../components/CommandPalette.vue'))
+const ShortcutsHelpModal = defineAsyncComponent(() => import('../components/ShortcutsHelpModal.vue'))
 
 const AccountsView = defineAsyncComponent({
   loader: () => import('./Accounts.vue'),
@@ -77,7 +79,7 @@ let lastRuntimeRefreshAt = 0
 const refreshRuntimeCounts = async (force = false) => {
   const now = Date.now()
   if (!force && now - lastRuntimeRefreshAt < 15_000) return
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   lastRuntimeRefreshAt = now
   try {

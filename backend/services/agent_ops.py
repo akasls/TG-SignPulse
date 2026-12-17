@@ -413,6 +413,38 @@ def op_diagnose_workflow(
     return result
 
 
+def op_validate_workflow(identifier: str) -> Dict[str, Any]:
+    wf = resolve_workflow(identifier)
+    wf_id = str(wf["id"])
+    health = get_workflow_service().validate_workflow_health(wf_id)
+    return {
+        "workflow_id": wf_id,
+        "workflow_name": wf.get("name"),
+        "ok": bool((health or {}).get("ok", False)),
+        "checks": (health or {}).get("checks") or [],
+    }
+
+
+def op_dry_run_workflow(
+    identifier: str,
+    *,
+    sample_reply: str = "",
+    account_name: str = "",
+) -> Dict[str, Any]:
+    wf = resolve_workflow(identifier)
+    wf_id = str(wf["id"])
+    sim = get_workflow_service().simulate_workflow_dry_run(
+        wf_id,
+        sample_reply=sample_reply,
+        account_name=account_name,
+    )
+    return {
+        "workflow_id": wf_id,
+        "workflow_name": wf.get("name"),
+        "dry_run": sim,
+    }
+
+
 async def op_create_workflow(payload: Dict[str, Any]) -> Dict[str, Any]:
     svc = get_workflow_service()
     created = svc.create_workflow(

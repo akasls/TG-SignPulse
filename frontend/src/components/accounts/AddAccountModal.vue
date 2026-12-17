@@ -1,4 +1,5 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
+import { getAuthToken } from '../../lib/jwt'
 import { ref, watch, onUnmounted } from 'vue'
 import Modal from '../Modal.vue'
 import { startAccountLogin, verifyAccountLogin, updateAccount, startQrLogin, getQrLoginStatus, submitQrPassword, cancelQrLogin } from '../../lib/api'
@@ -35,7 +36,7 @@ let codeSentTimer: ReturnType<typeof setTimeout> | null = null
 
 const cancelActiveQr = (lid: string) => {
   if (!lid) return
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (token) {
     cancelQrLogin(token, lid).catch(() => {})
   }
@@ -169,7 +170,7 @@ const handleGetQr = async () => {
     error.value = t('addAccount.nameRequired')
     return
   }
-  const token = localStorage.getItem('tg-signer-token')
+  const token = getAuthToken()
   if (!token) return
 
   loading.value = true
@@ -198,7 +199,7 @@ const handleSendCode = async () => {
     error.value = t('addAccount.namePhoneRequired')
     return
   }
-  const token = localStorage.getItem('tg-signer-token')
+  const token = getAuthToken()
   if (!token) return
 
   loading.value = true
@@ -225,7 +226,7 @@ const handleSendCode = async () => {
 }
 
 const handleSave = async () => {
-  const token = localStorage.getItem('tg-signer-token')
+  const token = getAuthToken()
   if (!token) return
 
   loading.value = true
@@ -310,7 +311,7 @@ onUnmounted(() => {
   <Modal :isOpen="isOpen" @close="handleClose" :title="loginMethod === 'code' ? t('addAccount.codeTitle') : t('addAccount.qrTitle')">
     <div class="space-y-4 pb-2">
       
-      <div v-if="error" class="text-xs text-rose-600 dark:text-rose-400 bg-rose-500/10 p-2.5 border border-rose-500/25 rounded-md">
+      <div v-if="error" class="text-xs text-rose-400 bg-rose-500/10 p-2.5 border border-rose-500/25 rounded-md">
         {{ error }}
       </div>
 

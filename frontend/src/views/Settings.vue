@@ -1,4 +1,5 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
+import { getAuthToken } from '../lib/jwt'
 import { ref, onMounted } from 'vue'
 import {
   getGlobalSettings,
@@ -76,7 +77,7 @@ const showToast = (msg: string, isError = false) => {
 }
 
 const loadAllSettings = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
 
   try {
@@ -130,7 +131,7 @@ onMounted(async () => {
 })
 
 const saveSettings = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
 
   loading.value = true
@@ -153,7 +154,7 @@ const saveSettings = async () => {
 const botLoading = ref(false)
 
 const saveBotSettings = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
 
   botLoading.value = true
@@ -188,7 +189,7 @@ const saveBotSettings = async () => {
 }
 
 const handleTestProxy = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   proxyTesting.value = true
   try {
@@ -202,7 +203,7 @@ const handleTestProxy = async () => {
 }
 
 const handleTriggerDigest = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   digestSending.value = true
   try {
@@ -216,7 +217,7 @@ const handleTriggerDigest = async () => {
 }
 
 const handleTestPush = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   pushTesting.value = true
   try {
@@ -238,7 +239,7 @@ const handleTestPush = async () => {
 }
 
 const saveTgConfig = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   tgLoading.value = true
   try {
     await saveTelegramConfig(token, { api_id: tgConfig.value.api_id, api_hash: tgConfig.value.api_hash })
@@ -251,7 +252,7 @@ const saveTgConfig = async () => {
 }
 
 const resetTgConfig = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!(await ask({ message: t('settings.resetConfirm'), danger: true }))) return
   tgLoading.value = true
   try {
@@ -267,7 +268,7 @@ const resetTgConfig = async () => {
 }
 
 const saveAiConfig = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   aiLoading.value = true
   try {
     await saveAIConfig(token, {
@@ -284,7 +285,7 @@ const saveAiConfig = async () => {
 }
 
 const testAi = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   aiLoading.value = true
   try {
     const res = await testAIConnection(token)
@@ -518,7 +519,7 @@ const testAi = async () => {
                 </label>
                 <div class="flex flex-wrap gap-3 text-xs text-[var(--tg-text)] py-1.5">
                   <label v-for="ch in [{ id: 'telegram', label: 'Telegram' }, { id: 'bark', label: 'Bark' }, { id: 'webhook', label: 'Webhook' }]" :key="ch.id" class="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input type="checkbox" :value="ch.id" v-model="settings.notifyChannels" class="w-3.5 h-3.5 accent-blue-600 dark:accent-blue-400" />
+                    <input type="checkbox" :value="ch.id" v-model="settings.notifyChannels" class="w-3.5 h-3.5 accent-blue-400" />
                     <span>{{ ch.label }}</span>
                   </label>
                 </div>
@@ -544,7 +545,7 @@ const testAi = async () => {
                 <span class="text-xs font-medium text-[var(--tg-text)]">
                   {{ locale === 'zh' ? '启用 Telegram Bot 远程微控（仅响应上方 Chat ID 白名单）' : 'Enable Telegram Control Bot (Whitelisted Chat ID Only)' }}
                 </span>
-                <input v-model="settings.controlBotEnabled" type="checkbox" class="w-4 h-4 accent-blue-600 dark:accent-blue-400 rounded" />
+                <input v-model="settings.controlBotEnabled" type="checkbox" class="w-4 h-4 accent-blue-400 rounded" />
               </label>
               <p class="text-[11px] text-[var(--tg-muted)] font-mono">
                 {{ locale === 'zh' ? '支持指令：/status · /tasks · /run 任务名 · /pause · /resume · /ram（关闭时零内存占用）' : 'Commands: /status · /tasks · /run · /pause · /resume · /ram (0 RAM when off)' }}

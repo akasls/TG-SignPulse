@@ -5,10 +5,17 @@ import { Clock, GitBranch, MousePointerClick } from 'lucide-vue-next'
 import MultiSelect from '../components/MultiSelect.vue'
 import WorkflowTriggerInspector from '../components/workflows/WorkflowTriggerInspector.vue'
 import WorkflowStepInspector from '../components/workflows/WorkflowStepInspector.vue'
+import WorkflowMobileFlowView from '../components/workflows/WorkflowMobileFlowView.vue'
+import { getStarterScenarios, allNodeMetas } from '../components/workflows/workflowNodeCatalog'
 import SettingsBackupSection from '../components/settings/SettingsBackupSection.vue'
 import SettingsAgentApiSection from '../components/settings/SettingsAgentApiSection.vue'
 import { redactDiagnosticText } from '../lib/redact'
 import { decodeJwtPayload, isJwtTokenValid } from '../lib/jwt'
+import {
+  buildLinearEdges,
+  getOrderedWorkflowNodes,
+  wouldEdgeCreateCycle,
+} from '../components/workflows/workflowGraphUtils'
 
 describe('Core UI Component SSR Smoke & Contract Tests', () => {
   it('renders MultiSelect all-accounts mode and specific-selection mode cleanly', async () => {
@@ -239,5 +246,63 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
     expect(html).toContain('/mcp')
     expect(html).toContain('/api/agent')
     expect(html).toContain('复制 MCP 配置')
+    expect(html).toContain('AI 调用审计记录')
+  })
+
+  it('orders workflow graph nodes and detects cycles cleanly', () => {
+    const steps: any[] = [
+      { id: 'n1', type: 'send_message', enabled: true },
+      { id: 'n2', type: 'click_button', enabled: true },
+      { id: 'n3', type: 'check_result', enabled: true },
+    ]
+    const edges = buildLinearEdges(steps)
+    expect(getOrderedWorkflowNodes(steps, edges).map((s) => s.id)).toEqual(['n1', 'n2', 'n3'])
+    expect(wouldEdgeCreateCycle(edges, 'n3', 'n1')).toBe(true)
+    expect(wouldEdgeCreateCycle(edges, 'n1', 'n1')).toBe(true)
+    expect(wouldEdgeCreateCycle(edges, 'n1', 'n3')).toBe(false)
+  })
+
+  it('renders 3-second starter templates on empty WorkflowMobileFlowView and hides them when nodes exist', async () => {
+    const scenarios = getStarterScenarios('range', 'scheduled').slice(0, 4)
+    expect(scenarios.length).toBe(4)
+
+    const baseProps = {
+      nodePalette: allNodeMetas,
+      selectedNodeId: 'trigger',
+      workflowName: '未命名任务',
+      triggerIcon: Clock,
+      triggerTargetDisplay: '@demo_bot',
+      triggerScheduleLabel: '08:00-09:30',
+      triggerAccountSummary: '全部账号',
+      autoStartTarget: false,
+      starterScenarios: scenarios,
+      getMeta: (type: string) => allNodeMetas.find((m) => m.type === type) || allNodeMetas[0],
+      getNodeSummary: (s: any) => ({ text: s.text || s.type, needsConfig: false }),
+    }
+
+    const emptyHtml = await renderToString(
+      createSSRApp({
+        render: () =>
+          h(WorkflowMobileFlowView, {
+            ...baseProps,
+            orderedNodes: [],
+          }),
+      })
+    )
+    expect(emptyHtml).toContain('3 秒套用常用模板')
+    expect(emptyHtml).toContain(scenarios[0].titleZh)
+
+    const populatedHtml = await renderToString(
+      createSSRApp({
+        render: () =>
+          h(WorkflowMobileFlowView, {
+            ...baseProps,
+            selectedNodeId: 's1',
+            orderedNodes: [{ id: 's1', type: 'send_message', text: '/checkin', enabled: true }],
+          }),
+      })
+    )
+    expect(populatedHtml).not.toContain('3 秒套用常用模板')
+    expect(populatedHtml).toContain('/checkin')
   })
 })

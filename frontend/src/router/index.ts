@@ -1,7 +1,7 @@
 import { defineComponent } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import Layout from '../views/Layout.vue'
-import { isJwtTokenValid } from '../lib/jwt'
+import { clearAuthToken, getAuthToken, isJwtTokenValid } from '../lib/jwt'
 
 // Overlay routes render on top of the always-mounted full-bleed Canvas inside Layout.vue
 const CanvasOverlayRouteStub = defineComponent({
@@ -40,10 +40,10 @@ const router = createRouter({
 })
 
 router.beforeEach((to) => {
-  const token = localStorage.getItem('tg-signer-token')
+  const token = getAuthToken()
   const isValidToken = isJwtTokenValid(token)
   if (token && !isValidToken) {
-    localStorage.removeItem('tg-signer-token')
+    clearAuthToken()
   }
 
   if (to.name === 'login') {

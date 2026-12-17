@@ -304,12 +304,14 @@ def test_mcp_streamable_http_protocol_tools_and_resources(agent_env):
     ctrl_tools = _list_tool_names(ctrl_tok)
     write_tools = _list_tool_names(write_tok)
 
-    assert len(read_tools) == 8
+    assert len(read_tools) == 10
+    assert "validate_workflow" in read_tools
+    assert "dry_run_workflow" in read_tools
     assert "run_workflow" not in read_tools
-    assert len(ctrl_tools) == 13
+    assert len(ctrl_tools) == 15
     assert "run_workflow" in ctrl_tools
     assert "delete_workflow" not in ctrl_tools
-    assert len(write_tools) == 16
+    assert len(write_tools) == 18
     assert "delete_workflow" in write_tools
 
     # 4. Read token calling control tool returns MCP isError=True (INSUFFICIENT_SCOPE)

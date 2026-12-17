@@ -912,6 +912,9 @@ async def workflow_logs_ws(
                 run_status.get("success"),
                 run_status.get("success_count"),
                 run_status.get("failed_count"),
+                run_status.get("current_step_id"),
+                run_status.get("failed_step_id"),
+                tuple(run_status.get("completed_step_ids") or []),
                 tuple(
                     (r.get("account_name"), r.get("status"), r.get("steps_completed"), r.get("error"))
                     for r in run_status.get("account_results", [])
@@ -930,6 +933,10 @@ async def workflow_logs_ws(
                         "total_accounts": run_status.get("total_accounts", 0),
                         "success_count": run_status.get("success_count", 0),
                         "failed_count": run_status.get("failed_count", 0),
+                        "duration_ms": run_status.get("duration_ms"),
+                        "current_step_id": run_status.get("current_step_id"),
+                        "failed_step_id": run_status.get("failed_step_id"),
+                        "completed_step_ids": list(run_status.get("completed_step_ids") or []),
                         "account_results": run_status.get("account_results", []),
                     }
                 )
@@ -947,6 +954,9 @@ async def workflow_logs_ws(
                         "state": state,
                         "is_running": False,
                         "success": run_status.get("success"),
+                        "duration_ms": run_status.get("duration_ms"),
+                        "failed_step_id": run_status.get("failed_step_id"),
+                        "completed_step_ids": list(run_status.get("completed_step_ids") or []),
                     }
                 )
                 break

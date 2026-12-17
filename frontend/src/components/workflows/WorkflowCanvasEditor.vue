@@ -1,4 +1,5 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
+import { getAuthToken } from '../../lib/jwt'
 import { ref, computed, watch, nextTick, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import {
   Sparkles,
@@ -19,6 +20,10 @@ import {
   RefreshCw,
   Undo2,
   Redo2,
+  Copy,
+  ClipboardPaste,
+  Maximize2,
+  Zap,
 } from 'lucide-vue-next'
 import WorkflowMobileFlowView from './WorkflowMobileFlowView.vue'
 import WorkflowTriggerInspector from './WorkflowTriggerInspector.vue'
@@ -32,9 +37,18 @@ import {
   createDefaultNode,
   delayPresets,
   getMeta,
+  getStarterScenarios,
   makeId,
   type NodeMeta,
+  type StarterScenario,
 } from './workflowNodeCatalog'
+import {
+  buildLinearEdges,
+  getBranchPortY,
+  getOrderedWorkflowNodes,
+  makeBezierPath,
+  wouldEdgeCreateCycle,
+} from './workflowGraphUtils'
 import {
   createWorkflow,
   updateWorkflow,
@@ -62,6 +76,10 @@ const props = defineProps<{
   embedded?: boolean
   openAiOnMount?: boolean
   isRunning?: boolean
+  activeStepId?: string | null
+  failedStepId?: string | null
+  completedStepIds?: string[]
+  focusStepSignal?: { stepId: string; seq: number } | null
   logDrawerOpen?: boolean
   overlayOpen?: boolean
 }>()
@@ -126,7 +144,7 @@ const handleCopyWebhookUrl = async () => {
 
 const handleRotateWebhookSecret = async () => {
   if (!props.workflow?.id || rotatingWebhook.value) return
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   rotatingWebhook.value = true
   try {
@@ -567,7 +585,7 @@ const handleInspectTarget = async () => {
     toast.error(locale.value === 'zh' ? '请先登录至少一个 Telegram 账号' : 'Please login a Telegram account first')
     return
   }
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   inspectLoading.value = true
   inspectResult.value = null
   try {
@@ -630,6 +648,112 @@ const pickerContext = ref<
     }
 >(null)
 
+// Right-click context menu & clipboard node for Ctrl+C / Ctrl+V
+const contextMenu = ref<null | { x: number; y: number; nodeId: string | null }>(null)
+const copiedNodeSnapshot = ref<WorkflowStep | null>(null)
+
+const starterScenarios = computed<StarterScenario[]>(() =>
+  getStarterScenarios(triggerMode.value, category.value).slice(0, 4)
+)
+
+const applyStarterScenario = (scenario: StarterScenario) => {
+  pushUndoSnapshot()
+  const built = scenario.buildSteps()
+  nodes.value = built
+  edges.value = buildLinearEdges(built)
+  selectedNodeId.value = window.innerWidth >= 1024 ? 'trigger' : null
+  isDirty.value = true
+  toast.success(locale.value === 'zh' ? `已套用模板「${scenario.titleZh}」` : `Applied "${scenario.titleEn}"`)
+  requestAnimationFrame(fitView)
+}
+
+const openNodeContextMenu = (nodeId: string, e: MouseEvent) => {
+  e.preventDefault()
+  e.stopPropagation()
+  pickerContext.value = null
+  const rect = canvasRef.value?.getBoundingClientRect()
+  const x = rect ? Math.min(e.clientX - rect.left, Math.max(16, rect.width - 188)) : e.clientX
+  const y = rect ? Math.min(e.clientY - rect.top, Math.max(16, rect.height - 200)) : e.clientY
+  selectedNodeId.value = nodeId
+  contextMenu.value = { x: Math.max(8, x), y: Math.max(8, y), nodeId }
+}
+
+const openCanvasContextMenu = (e: MouseEvent) => {
+  e.preventDefault()
+  pickerContext.value = null
+  const rect = canvasRef.value?.getBoundingClientRect()
+  const x = rect ? Math.min(e.clientX - rect.left, Math.max(16, rect.width - 188)) : e.clientX
+  const y = rect ? Math.min(e.clientY - rect.top, Math.max(16, rect.height - 160)) : e.clientY
+  contextMenu.value = { x: Math.max(8, x), y: Math.max(8, y), nodeId: null }
+}
+
+const copySelectedNode = (nodeId?: string | null) => {
+  const targetId = nodeId ?? selectedNodeId.value
+  if (!targetId || targetId === 'trigger') return
+  const node = nodes.value.find((n) => n.id === targetId)
+  if (!node) return
+  copiedNodeSnapshot.value = JSON.parse(JSON.stringify(node))
+  toast.info(locale.value === 'zh' ? '已复制节点，按 Ctrl+V 粘贴' : 'Node copied (Ctrl+V to paste)')
+}
+
+const pasteCopiedNode = () => {
+  if (!copiedNodeSnapshot.value) return
+  pushUndoSnapshot()
+  const ordered = getOrderedNodes()
+  const anchorId =
+    selectedNodeId.value && selectedNodeId.value !== 'trigger' && nodes.value.some((n) => n.id === selectedNodeId.value)
+      ? selectedNodeId.value
+      : ordered.length > 0
+        ? ordered[ordered.length - 1].id
+        : 'trigger'
+  const anchorBox = getNodeBox(anchorId)
+  const src: WorkflowStep = JSON.parse(JSON.stringify(copiedNodeSnapshot.value))
+  const created: WorkflowStep = {
+    ...src,
+    id: makeId(),
+    ...(src.type === 'condition' ? { true_step_id: '', false_step_id: '' } : {}),
+    x: anchorBox.x + COL_GAP,
+    y: anchorBox.y,
+  }
+  nodes.value.push(created)
+  const anchorNode = nodes.value.find((n) => n.id === anchorId)
+  if (!anchorNode || anchorNode.type !== 'condition') {
+    const hasOut = edges.value.some((e) => e.source === anchorId)
+    if (!hasOut) {
+      edges.value.push({ id: `e_${anchorId}_${created.id}`, source: anchorId, target: created.id })
+    }
+  }
+  selectedNodeId.value = created.id
+  requestAnimationFrame(fitView)
+}
+
+const focusStepOnCanvas = (stepId: string) => {
+  if (!stepId) return
+  const target = nodes.value.find((n) => n.id === stepId)
+  if (!target) return
+  selectedNodeId.value = target.id
+  const el = canvasRef.value
+  if (!el || el.clientWidth === 0) return
+  const box = getNodeBox(target.id)
+  const nextZoom = Math.max(0.85, Math.min(1.05, zoom.value))
+  zoom.value = nextZoom
+  const inspectorReserve = window.innerWidth >= 1024 ? 276 : 0
+  const centerX = (el.clientWidth - inspectorReserve) / 2
+  const centerY = el.clientHeight / 2
+  pan.value = {
+    x: Math.round(centerX - (box.x + box.w / 2) * nextZoom),
+    y: Math.round(centerY - (box.y + box.h / 2) * nextZoom),
+  }
+}
+
+watch(
+  () => props.focusStepSignal?.seq,
+  () => {
+    const sid = props.focusStepSignal?.stepId
+    if (sid) focusStepOnCanvas(sid)
+  }
+)
+
 const accountOptions = computed(() => [
   ...accountTags.value.map((tg) => ({
     label: locale.value === 'zh' ? `分组: #${tg}` : `Group: #${tg}`,
@@ -653,32 +777,8 @@ const getNodeBox = (id: string) => {
   return { x: n?.x ?? 0, y: n?.y ?? 0, w: NODE_W, h: NODE_H }
 }
 
-const getOrderedNodes = (): WorkflowStep[] => {
-  const byId = new Map(nodes.value.map((n) => [n.id, n]))
-  const adj = new Map<string, string[]>()
-  for (const e of edges.value) {
-    const arr = adj.get(e.source) || []
-    arr.push(e.target)
-    adj.set(e.source, arr)
-  }
-  const ordered: WorkflowStep[] = []
-  const visited = new Set<string>()
-  const queue = [...(adj.get('trigger') || [])]
-  while (queue.length > 0) {
-    const id = queue.shift()!
-    if (visited.has(id)) continue
-    visited.add(id)
-    const node = byId.get(id)
-    if (node) ordered.push(node)
-    for (const nextId of adj.get(id) || []) {
-      if (!visited.has(nextId)) queue.push(nextId)
-    }
-  }
-  for (const n of nodes.value) {
-    if (!visited.has(n.id)) ordered.push(n)
-  }
-  return ordered
-}
+const getOrderedNodes = (): WorkflowStep[] =>
+  getOrderedWorkflowNodes(nodes.value, edges.value)
 
 const orderedNodes = computed(() => getOrderedNodes())
 
@@ -895,16 +995,6 @@ const autoLayout = () => {
   requestAnimationFrame(fitView)
 }
 
-const buildLinearEdges = (list: WorkflowStep[]): WorkflowEdge[] => {
-  const res: WorkflowEdge[] = []
-  let prev = 'trigger'
-  for (const n of list) {
-    res.push({ id: `e_${prev}_${n.id}`, source: prev, target: n.id })
-    prev = n.id
-  }
-  return res
-}
-
 const rebuildOrderAndLayout = (list: WorkflowStep[]) => {
   nodes.value = list.map((n, idx) => ({
     ...n,
@@ -916,7 +1006,7 @@ const rebuildOrderAndLayout = (list: WorkflowStep[]) => {
 }
 
 const refreshCanvasAccounts = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   try {
     const res = await listAccounts(token)
@@ -1093,8 +1183,26 @@ const handleEditorKeydown = (e: KeyboardEvent) => {
     }
     return
   }
+  if (mod && key === 'c' && !isTyping) {
+    if (selectedNodeId.value && selectedNodeId.value !== 'trigger') {
+      const sel = window.getSelection()?.toString() || ''
+      if (!sel) {
+        e.preventDefault()
+        copySelectedNode(selectedNodeId.value)
+      }
+    }
+    return
+  }
+  if (mod && key === 'v' && !isTyping) {
+    if (copiedNodeSnapshot.value) {
+      e.preventDefault()
+      pasteCopiedNode()
+    }
+    return
+  }
   if (e.key === 'Escape') {
     pickerContext.value = null
+    contextMenu.value = null
     return
   }
   if ((e.key === 'Delete' || e.key === 'Backspace') && !isTyping) {
@@ -1197,18 +1305,6 @@ watch(
   }
 )
 
-// SVG Bézier helpers
-const makeBezierPath = (x1: number, y1: number, x2: number, y2: number) => {
-  const dx = Math.max(52, Math.abs(x2 - x1) * 0.45)
-  return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
-}
-
-const getBranchPortY = (box: { y: number; h: number }, branch?: 'true' | 'false' | null) => {
-  if (branch === 'true') return box.y + Math.round(box.h * 0.3)
-  if (branch === 'false') return box.y + Math.round(box.h * 0.72)
-  return box.y + box.h / 2
-}
-
 const renderedEdges = computed(() =>
   edges.value.map((e) => {
     const src = getNodeBox(e.source)
@@ -1283,7 +1379,9 @@ const clientToWorld = (clientX: number, clientY: number) => {
 }
 
 const startCanvasPan = (e: PointerEvent) => {
+  if (e.button !== 0) return
   pickerContext.value = null
+  contextMenu.value = null
   selectedNodeId.value = null
   isPanning.value = true
   panStartMouse.value = { x: e.clientX, y: e.clientY }
@@ -1291,8 +1389,10 @@ const startCanvasPan = (e: PointerEvent) => {
 }
 
 const startNodeDrag = (id: string, e: PointerEvent) => {
+  if (e.button !== 0) return
   e.stopPropagation()
   pickerContext.value = null
+  contextMenu.value = null
   draggingNodeId.value = id
   didDragMove.value = false
   dragStartMouse.value = { x: e.clientX, y: e.clientY }
@@ -1342,25 +1442,8 @@ const onPointerMove = (e: PointerEvent) => {
   }
 }
 
-const wouldCreateCycle = (src: string, tgt: string): boolean => {
-  if (src === tgt) return true
-  const adj = new Map<string, string[]>()
-  for (const e of edges.value) {
-    const list = adj.get(e.source) || []
-    list.push(e.target)
-    adj.set(e.source, list)
-  }
-  const visited = new Set<string>()
-  const stack = [tgt]
-  while (stack.length) {
-    const cur = stack.pop()!
-    if (cur === src) return true
-    if (visited.has(cur)) continue
-    visited.add(cur)
-    for (const nxt of adj.get(cur) || []) stack.push(nxt)
-  }
-  return false
-}
+const wouldCreateCycle = (src: string, tgt: string): boolean =>
+  wouldEdgeCreateCycle(edges.value, src, tgt)
 
 const finishConnectOnNode = (targetId: string) => {
   if (!connectingFrom.value || targetId === 'trigger') return
@@ -1850,7 +1933,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         ? 'scheduled'
         : 'workflow'
 
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   const payload = {
     name: name.value.trim(),
     description: description.value.trim(),
@@ -1946,7 +2029,7 @@ watch(
         <button
           type="button"
           @click="showAiModal = true"
-          class="inline-flex items-center gap-1 h-7 px-2 lg:px-2.5 rounded text-[11px] font-medium bg-blue-500/12 text-blue-600 dark:text-blue-300 border border-blue-500/25 hover:bg-blue-500/20 hover:border-blue-400/50 transition-colors"
+          class="inline-flex items-center gap-1 h-7 px-2 lg:px-2.5 rounded text-[11px] font-medium bg-blue-500/12 text-blue-300 border border-blue-500/25 hover:bg-blue-500/20 hover:border-blue-400/50 transition-colors"
           :title="locale === 'zh' ? 'AI 一句话建任务' : 'AI Flow Generator'"
         >
           <Sparkles class="w-3 h-3" />
@@ -1979,8 +2062,8 @@ watch(
           type="button"
           @click="submit(false)"
           :disabled="saving"
-          class="relative inline-flex items-center gap-1 h-7 px-2.5 rounded text-[11px] font-medium bg-[var(--tg-subtle)] dark:bg-white/[0.06] hover:bg-slate-200/80 dark:hover:bg-white/[0.12] text-[var(--tg-text)] border transition-colors disabled:opacity-50"
-          :class="isDirty ? 'border-amber-400/60 dark:border-amber-400/50' : 'border-[var(--tg-border)]'"
+          class="relative inline-flex items-center gap-1 h-7 px-2.5 rounded text-[11px] font-medium bg-white/[0.06] hover:bg-white/[0.12] text-[var(--tg-text)] border transition-colors disabled:opacity-50"
+          :class="isDirty ? 'border-amber-400/50' : 'border-[var(--tg-border)]'"
           :title="isDirty ? (locale === 'zh' ? '有未保存的更改 (Ctrl+S)' : 'Unsaved changes (Ctrl+S)') : (locale === 'zh' ? '保存 (Ctrl+S)' : 'Save (Ctrl+S)')"
         >
           <Save class="w-3 h-3" />
@@ -2034,7 +2117,7 @@ watch(
     <!-- Floating Error Toast Banner -->
     <div
       v-if="errorMsg"
-      class="absolute top-16 md:top-20 left-1/2 -translate-x-1/2 z-40 max-w-lg px-4 py-2 rounded-md text-xs text-rose-600 dark:text-rose-200 bg-rose-50/95 dark:bg-rose-950/90 border border-rose-300 dark:border-rose-500/40 shadow-xl backdrop-blur-md flex items-center gap-3"
+      class="absolute top-16 md:top-20 left-1/2 -translate-x-1/2 z-40 max-w-lg px-4 py-2 rounded-md text-xs text-rose-200 bg-rose-950/90 border border-rose-500/40 shadow-xl backdrop-blur-md flex items-center gap-3"
     >
       <span>{{ errorMsg }}</span>
       <button type="button" @click="errorMsg = ''" :aria-label="locale === 'zh' ? '关闭错误提示' : 'Dismiss error'" class="text-rose-500 hover:text-rose-300 shrink-0">
@@ -2050,12 +2133,16 @@ watch(
         :nodePalette="nodePalette"
         :selectedNodeId="selectedNodeId"
         :isRunning="isRunning"
+        :activeStepId="activeStepId"
+        :failedStepId="failedStepId"
+        :completedStepIds="completedStepIds"
         :workflowName="name"
         :triggerIcon="triggerIcon"
         :triggerTargetDisplay="triggerTargetDisplay"
         :triggerScheduleLabel="triggerScheduleLabel"
         :triggerAccountSummary="triggerAccountSummary"
         :autoStartTarget="autoStartTarget"
+        :starterScenarios="starterScenarios"
         :getMeta="getMeta"
         :getNodeSummary="getNodeSummary"
         @select-node="selectedNodeId = $event"
@@ -2064,12 +2151,14 @@ watch(
         @delete-node="deleteNode"
         @append-step="quickAppendStep"
         @append-branch="mobileAppendBranch"
+        @apply-starter="applyStarterScenario"
       />
 
       <!-- ==================== DESKTOP N8N DOT-GRID CANVAS (md+) ==================== -->
       <div
         ref="canvasRef"
         @pointerdown="startCanvasPan"
+        @contextmenu="openCanvasContextMenu"
         @wheel="onWheel"
         class="hidden md:block relative flex-1 overflow-hidden select-none canvas-grid"
         :class="isPanning ? 'cursor-grabbing' : 'cursor-grab'"
@@ -2091,7 +2180,7 @@ watch(
                 markerHeight="6"
                 orient="auto-start-reverse"
               >
-                <path d="M 0 1.5 L 9 5 L 0 8.5 z" class="fill-gray-400 dark:fill-gray-600" />
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" class="fill-gray-500" />
               </marker>
             </defs>
 
@@ -2107,7 +2196,7 @@ watch(
                       ? isRunning ? 'stroke-rose-400 edge-flowing' : 'stroke-rose-500/80'
                       : isRunning
                         ? 'stroke-blue-500 edge-flowing'
-                        : 'stroke-slate-300 dark:stroke-slate-400/30'
+                        : 'stroke-slate-400/30'
                 "
                 marker-end="url(#wf-arrow)"
               />
@@ -2121,7 +2210,7 @@ watch(
                 :y2="getNodeBox(leafId).y + getNodeBox(leafId).h / 2"
                 stroke-width="1.5"
                 stroke-dasharray="4 4"
-                class="stroke-slate-300 dark:stroke-slate-400/25"
+                class="stroke-slate-400/25"
               />
             </g>
 
@@ -2193,12 +2282,12 @@ watch(
           <!-- Trigger Start Node (Scheme A Dark Glow Card with Amber Icon Badge) -->
           <div
             @pointerdown="startNodeDrag('trigger', $event)"
-            class="absolute rounded-md bg-white/95 dark:bg-[#141722]/95 backdrop-blur-md border transition-shadow cursor-pointer flex flex-col justify-between p-2.5 z-20"
+            class="absolute rounded-md bg-[#141722]/95 backdrop-blur-md border transition-shadow cursor-pointer flex flex-col justify-between p-2.5 z-20"
             :class="[
               isRunning ? 'node-running-glow' : '',
               selectedNodeId === 'trigger'
                 ? 'border-blue-500 shadow-[0_0_0_1px_rgba(59,130,246,0.5),0_12px_32px_rgba(0,0,0,0.45)]'
-                : 'border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/25 shadow-lg dark:shadow-[0_10px_28px_rgba(0,0,0,0.45)]',
+                : 'border-white/10 hover:border-white/25 shadow-[0_10px_28px_rgba(0,0,0,0.45)]',
             ]"
             :style="{
               left: `${triggerPos.x}px`,
@@ -2209,7 +2298,7 @@ watch(
           >
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
-                <div class="w-7 h-7 rounded-md flex items-center justify-center shrink-0 bg-amber-500/15 text-amber-500 dark:text-amber-400 border border-amber-500/35">
+                <div class="w-7 h-7 rounded-md flex items-center justify-center shrink-0 bg-amber-500/15 text-amber-400 border border-amber-500/35">
                   <component :is="triggerIcon" class="w-3.5 h-3.5" />
                 </div>
                 <div class="min-w-0">
@@ -2220,7 +2309,7 @@ watch(
               <span class="text-[10px] font-mono text-[var(--tg-muted)] shrink-0">#00</span>
             </div>
 
-            <div class="pt-1.5 border-t border-slate-100 dark:border-white/[0.06] flex items-center justify-between gap-2 text-[10px]">
+            <div class="pt-1.5 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[10px]">
               <span class="font-mono text-[var(--tg-text)]/85 truncate">{{ triggerScheduleLabel }}</span>
               <span class="text-[var(--tg-muted)] truncate">{{ triggerAccountSummary }}{{ autoStartTarget ? ' · /start' : '' }}</span>
             </div>
@@ -2228,7 +2317,7 @@ watch(
             <button
               type="button"
               @pointerdown="startConnect('trigger', $event)"
-              class="absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-white dark:bg-[#1E2233] border-2 border-blue-400 hover:scale-125 transition-transform cursor-crosshair"
+              class="absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-[#1E2233] border-2 border-blue-400 hover:scale-125 transition-transform cursor-crosshair"
               title="拖拽连线"
             />
           </div>
@@ -2238,14 +2327,23 @@ watch(
             v-for="node in nodes"
             :key="node.id"
             @pointerdown="startNodeDrag(node.id, $event)"
+            @contextmenu="openNodeContextMenu(node.id, $event)"
             @pointerenter="connectingFrom && (hoveredTargetId = node.id)"
             @pointerleave="hoveredTargetId === node.id && (hoveredTargetId = null)"
-            class="group absolute rounded-md bg-white/95 dark:bg-[#141722]/95 backdrop-blur-md border transition-shadow cursor-pointer flex flex-col justify-between p-2.5 z-20"
+            class="group absolute rounded-md bg-[#141722]/95 backdrop-blur-md border transition-shadow cursor-pointer flex flex-col justify-between p-2.5 z-20"
             :class="[
-              isRunning && node.enabled !== false ? 'node-running-glow' : '',
+              activeStepId === node.id
+                ? 'node-running-glow border-blue-400 ring-2 ring-blue-500/50'
+                : failedStepId === node.id
+                  ? 'border-rose-500 ring-2 ring-rose-500/45 shadow-[0_0_24px_rgba(244,63,94,0.28)]'
+                  : isRunning && !activeStepId && node.enabled !== false
+                    ? 'node-running-glow'
+                    : '',
               selectedNodeId === node.id
                 ? 'border-blue-500 shadow-[0_0_0_1px_rgba(59,130,246,0.5),0_12px_32px_rgba(0,0,0,0.45)]'
-                : 'border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/25 shadow-lg dark:shadow-[0_10px_28px_rgba(0,0,0,0.45)]',
+                : completedStepIds?.includes(node.id) && failedStepId !== node.id
+                  ? 'border-emerald-500/55 shadow-[0_10px_28px_rgba(0,0,0,0.45)]'
+                  : 'border-white/10 hover:border-white/25 shadow-[0_10px_28px_rgba(0,0,0,0.45)]',
               hoveredTargetId === node.id ? 'ring-2 ring-emerald-400' : '',
               !node.enabled ? 'opacity-45' : '',
             ]"
@@ -2258,7 +2356,7 @@ watch(
           >
             <!-- Left Input Port -->
             <div
-              class="absolute -left-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-slate-100 dark:bg-[#1E2233] border-2 border-slate-500 transition-transform"
+              class="absolute -left-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-[#1E2233] border-2 border-slate-500 transition-transform"
               :class="hoveredTargetId === node.id ? 'border-emerald-400 scale-125 bg-emerald-400/25' : ''"
             />
 
@@ -2293,8 +2391,23 @@ watch(
 
               <div class="flex items-center gap-1 shrink-0">
                 <span
+                  v-if="activeStepId === node.id"
+                  class="px-1.5 py-0.5 rounded text-[9px] font-mono bg-blue-500/20 text-blue-300 border border-blue-400/40 animate-pulse"
+                >{{ locale === 'zh' ? '执行中' : 'RUN' }}</span>
+                <span
+                  v-else-if="failedStepId === node.id"
+                  class="px-1.5 py-0.5 rounded text-[9px] font-mono bg-rose-500/20 text-rose-300 border border-rose-400/40"
+                >{{ locale === 'zh' ? '报错' : 'ERR' }}</span>
+                <span
+                  v-else
                   class="w-1.5 h-1.5 rounded-full"
-                  :class="getNodeSummary(node).needsConfig ? 'bg-amber-400' : 'bg-emerald-400'"
+                  :class="
+                    completedStepIds?.includes(node.id)
+                      ? 'bg-emerald-400'
+                      : getNodeSummary(node).needsConfig
+                        ? 'bg-amber-400'
+                        : 'bg-emerald-400'
+                  "
                 ></span>
                 <span class="text-[10px] font-mono text-[var(--tg-muted)]">
                   #{{ String(nodeStepIndex[node.id] || '').padStart(2, '0') }}
@@ -2302,10 +2415,10 @@ watch(
               </div>
             </div>
 
-            <div class="pt-2 border-t border-slate-100 dark:border-white/[0.06] space-y-0.5">
+            <div class="pt-2 border-t border-white/[0.06] space-y-0.5">
               <div
                 class="text-[11px] font-mono truncate"
-                :class="getNodeSummary(node).needsConfig ? 'text-amber-500 dark:text-amber-400' : 'text-[var(--tg-text)]/85'"
+                :class="getNodeSummary(node).needsConfig ? 'text-amber-400' : 'text-[var(--tg-text)]/85'"
               >
                 {{ getNodeSummary(node).text }}
               </div>
@@ -2344,7 +2457,7 @@ watch(
               class="absolute -bottom-5 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono border whitespace-nowrap transition-opacity"
               :class="
                 node.delay_after
-                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-500/35 opacity-100'
+                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/35 opacity-100'
                   : 'bg-[var(--tg-surface)]/95 text-[var(--tg-muted)] border-dashed border-[var(--tg-border)] opacity-0 group-hover:opacity-100 hover:text-[var(--tg-text)]'
               "
             >
@@ -2371,7 +2484,7 @@ watch(
               v-else
               type="button"
               @pointerdown="startConnect(node.id, $event)"
-              class="absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-white dark:bg-[#1E2233] border-2 border-blue-400 hover:border-emerald-400 hover:bg-emerald-400 hover:scale-125 transition-all cursor-crosshair"
+              class="absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-[#1E2233] border-2 border-blue-400 hover:border-emerald-400 hover:bg-emerald-400 hover:scale-125 transition-all cursor-crosshair"
               title="拖拽连线到下一步"
             />
           </div>
@@ -2383,7 +2496,7 @@ watch(
             type="button"
             @pointerdown.stop
             @click="openAppendPicker(leafId, $event)"
-            class="absolute -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center bg-[var(--tg-surface)] border border-dashed border-[var(--tg-border-strong)] text-[var(--tg-muted)] hover:text-blue-600 dark:hover:text-blue-400 hover:border-solid hover:border-blue-600 dark:hover:border-blue-400 shadow-xs transition-all z-20"
+            class="absolute -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center bg-[var(--tg-surface)] border border-dashed border-[var(--tg-border-strong)] text-[var(--tg-muted)] hover:text-blue-400 hover:border-solid hover:border-blue-400 shadow-xs transition-all z-20"
             :style="{
               left: `${getNodeBox(leafId).x + getNodeBox(leafId).w + 42}px`,
               top: `${getNodeBox(leafId).y + getNodeBox(leafId).h / 2}px`,
@@ -2392,6 +2505,41 @@ watch(
           >
             <Plus class="w-4 h-4" />
           </button>
+
+          <!-- Empty-Canvas Quick-Start Scenario Cards (only shown when 0 steps exist, disappears automatically once a node is added) -->
+          <div
+            v-if="nodes.length === 0 && !pickerContext"
+            @pointerdown.stop
+            class="absolute z-20 w-[348px] rounded-lg bg-[#141722]/90 backdrop-blur-md border border-white/10 p-3 shadow-xl space-y-2"
+            :style="{
+              left: `${triggerPos.x + TRIGGER_W + 92}px`,
+              top: `${Math.max(40, triggerPos.y - 36)}px`,
+            }"
+          >
+            <div class="flex items-center justify-between gap-2 text-[11px] text-[var(--tg-muted)]">
+              <span class="inline-flex items-center gap-1.5 font-medium text-[var(--tg-text)]">
+                <Zap class="w-3.5 h-3.5 text-amber-400" />
+                <span>{{ locale === 'zh' ? '3 秒套用常用模板' : 'Quick-Start Templates' }}</span>
+              </span>
+              <span class="text-[10px]">{{ locale === 'zh' ? '点 + 也可自建' : 'or click +' }}</span>
+            </div>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button
+                v-for="sc in starterScenarios"
+                :key="sc.id"
+                type="button"
+                @click="applyStarterScenario(sc)"
+                class="text-left p-2 rounded-md border border-[var(--tg-border)] bg-white/[0.03] hover:bg-blue-500/10 hover:border-blue-500/40 transition-colors space-y-0.5"
+              >
+                <div class="text-[11px] font-medium text-[var(--tg-text)] truncate">
+                  {{ locale === 'zh' ? sc.titleZh : sc.titleEn }}
+                </div>
+                <div class="text-[10px] text-[var(--tg-muted)] line-clamp-2 leading-snug">
+                  {{ locale === 'zh' ? sc.descZh : sc.descEn }}
+                </div>
+              </button>
+            </div>
+          </div>
 
           <!-- Condition Dual-Branch Quick-Add Buttons (+ 是 / + 否) -->
           <button
@@ -2448,6 +2596,78 @@ watch(
               </button>
             </div>
           </div>
+        </div>
+
+        <!-- Right-Click Context Menu (Node / Canvas) -->
+        <div
+          v-if="contextMenu"
+          @pointerdown.stop
+          @click.stop
+          class="absolute z-50 w-44 rounded-lg tg-glass p-1 shadow-2xl text-xs space-y-0.5"
+          :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
+        >
+          <template v-if="contextMenu.nodeId">
+            <button
+              type="button"
+              @click="copySelectedNode(contextMenu.nodeId); contextMenu = null"
+              class="w-full px-2.5 py-1.5 rounded text-left text-[var(--tg-text)] hover:bg-white/[0.08] flex items-center justify-between gap-2"
+            >
+              <span class="inline-flex items-center gap-1.5"><Copy class="w-3.5 h-3.5 text-[var(--tg-muted)]" />{{ locale === 'zh' ? '复制节点' : 'Copy Node' }}</span>
+              <span class="text-[10px] font-mono text-[var(--tg-muted)]">Ctrl+C</span>
+            </button>
+            <button
+              type="button"
+              @click="() => { const n = nodes.find(x => x.id === contextMenu?.nodeId); if (n) duplicateNode(n); contextMenu = null }"
+              class="w-full px-2.5 py-1.5 rounded text-left text-[var(--tg-text)] hover:bg-white/[0.08] flex items-center gap-1.5"
+            >
+              <Plus class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
+              <span>{{ locale === 'zh' ? '创建副本' : 'Duplicate' }}</span>
+            </button>
+            <button
+              type="button"
+              @click="() => { const n = nodes.find(x => x.id === contextMenu?.nodeId); if (n) { pushUndoSnapshot(); n.enabled = !n.enabled } contextMenu = null }"
+              class="w-full px-2.5 py-1.5 rounded text-left text-[var(--tg-text)] hover:bg-white/[0.08] flex items-center gap-1.5"
+            >
+              <Power class="w-3.5 h-3.5 text-emerald-400" />
+              <span>{{ nodes.find(x => x.id === contextMenu?.nodeId)?.enabled === false ? (locale === 'zh' ? '启用节点' : 'Enable') : (locale === 'zh' ? '禁用节点' : 'Disable') }}</span>
+            </button>
+            <div class="my-1 border-t border-[var(--tg-border)]"></div>
+            <button
+              type="button"
+              @click="deleteNode(contextMenu.nodeId); contextMenu = null"
+              class="w-full px-2.5 py-1.5 rounded text-left text-rose-400 hover:bg-rose-500/15 flex items-center justify-between gap-2"
+            >
+              <span class="inline-flex items-center gap-1.5"><Trash2 class="w-3.5 h-3.5" />{{ locale === 'zh' ? '删除节点' : 'Delete' }}</span>
+              <span class="text-[10px] font-mono opacity-75">Del</span>
+            </button>
+          </template>
+          <template v-else>
+            <button
+              v-if="copiedNodeSnapshot"
+              type="button"
+              @click="pasteCopiedNode(); contextMenu = null"
+              class="w-full px-2.5 py-1.5 rounded text-left text-[var(--tg-text)] hover:bg-white/[0.08] flex items-center justify-between gap-2"
+            >
+              <span class="inline-flex items-center gap-1.5"><ClipboardPaste class="w-3.5 h-3.5 text-blue-400" />{{ locale === 'zh' ? '粘贴节点' : 'Paste Node' }}</span>
+              <span class="text-[10px] font-mono text-[var(--tg-muted)]">Ctrl+V</span>
+            </button>
+            <button
+              type="button"
+              @click="autoLayout(); contextMenu = null"
+              class="w-full px-2.5 py-1.5 rounded text-left text-[var(--tg-text)] hover:bg-white/[0.08] flex items-center gap-1.5"
+            >
+              <LayoutGrid class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
+              <span>{{ locale === 'zh' ? '一键自动对齐' : 'Auto Align' }}</span>
+            </button>
+            <button
+              type="button"
+              @click="fitView(); contextMenu = null"
+              class="w-full px-2.5 py-1.5 rounded text-left text-[var(--tg-text)] hover:bg-white/[0.08] flex items-center gap-1.5"
+            >
+              <Maximize2 class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
+              <span>{{ locale === 'zh' ? '居中重置视图' : 'Reset View' }}</span>
+            </button>
+          </template>
         </div>
 
         <!-- ==================== CLEAN BOTTOM-LEFT ZOOM CONTROLS (h-9 = 36px) ==================== -->

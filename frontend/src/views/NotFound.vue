@@ -3,13 +3,13 @@ import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { FileQuestion, ArrowLeft, Github, Globe } from 'lucide-vue-next'
 import { useI18n } from '../composables/useI18n'
-import { isJwtTokenValid } from '../lib/jwt'
+import { getAuthToken, isJwtTokenValid } from '../lib/jwt'
 
 const router = useRouter()
 const { locale, toggleLanguage, t } = useI18n()
 
 const isAuthed = computed(() => {
-  return isJwtTokenValid(localStorage.getItem('tg-signer-token'))
+  return isJwtTokenValid(getAuthToken())
 })
 
 const handleRedirect = () => {

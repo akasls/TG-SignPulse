@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, onUnmounted } from 'vue'
 import { ChevronDown, Check } from 'lucide-vue-next'
 
@@ -253,7 +253,7 @@ onUnmounted(() => {
       :disabled="disabled"
       @click="toggle"
       @keydown="handleKeydown"
-      class="w-full flex items-center justify-between border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none transition-all duration-150 focus:border-blue-500 dark:focus:border-blue-400 hover:border-[var(--tg-border-strong,var(--tg-border))] disabled:opacity-50 disabled:cursor-not-allowed text-left"
+      class="w-full flex items-center justify-between border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none transition-all duration-150 focus:border-blue-400 hover:border-[var(--tg-border-strong,var(--tg-border))] disabled:opacity-50 disabled:cursor-not-allowed text-left"
       :class="[
         sizeClasses,
         isOpen ? 'border-blue-600 dark:border-blue-400 ring-2 ring-blue-600/15' : '',
@@ -265,7 +265,7 @@ onUnmounted(() => {
       </span>
       <ChevronDown
         class="flex-shrink-0 text-[var(--tg-muted)] transition-transform duration-150"
-        :class="[size === 'xs' ? 'w-3.5 h-3.5' : 'w-4 h-4', isOpen ? 'rotate-180 text-blue-600 dark:text-blue-400' : '']"
+        :class="[size === 'xs' ? 'w-3.5 h-3.5' : 'w-4 h-4', isOpen ? 'rotate-180 text-blue-400' : '']"
       />
     </button>
 
@@ -302,7 +302,7 @@ onUnmounted(() => {
                 ? 'text-[11px] font-semibold text-[var(--tg-muted)] uppercase tracking-wider cursor-default pt-2.5 pb-1 px-3'
                 : 'cursor-pointer',
               !opt.disabled && normalizedValue === opt.value
-                ? 'text-blue-700 dark:text-blue-300 bg-blue-500/10 dark:bg-blue-500/15 font-medium'
+                ? 'text-blue-300 bg-blue-500/15 font-medium'
                 : !opt.disabled && activeIndex === idx
                   ? 'bg-[var(--tg-subtle)] text-[var(--tg-text)]'
                   : !opt.disabled
@@ -314,7 +314,7 @@ onUnmounted(() => {
             <span class="truncate">{{ opt.label }}</span>
             <Check
               v-if="normalizedValue === opt.value && !opt.disabled"
-              class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 flex-shrink-0"
+              class="w-3.5 h-3.5 text-blue-400 flex-shrink-0"
             />
           </button>
           <div v-if="!options.length" class="px-3 py-2 text-xs text-[var(--tg-muted)] text-center">

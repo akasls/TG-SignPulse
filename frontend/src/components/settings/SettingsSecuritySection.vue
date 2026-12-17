@@ -1,4 +1,5 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
+import { getAuthToken } from '../../lib/jwt'
 import { ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ShieldCheck, LogOut, Copy, KeyRound } from 'lucide-vue-next'
@@ -47,7 +48,7 @@ const revokeTotpQrUrl = () => {
 }
 
 const loadTotpStatus = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   try {
     const res = await getTOTPStatus(token)
@@ -91,7 +92,7 @@ const switchProfileTab = async (tab: 'username' | 'password' | 'totp') => {
 }
 
 const handleUsernameChange = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token || !usernameForm.value.new_username || !usernameForm.value.password) return
   profileLoading.value = true
   try {
@@ -107,7 +108,7 @@ const handleUsernameChange = async () => {
 }
 
 const handlePasswordChange = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token || !passwordForm.value.old_password || !passwordForm.value.new_password) return
   profileLoading.value = true
   try {
@@ -123,7 +124,7 @@ const handlePasswordChange = async () => {
 }
 
 const handleEnableTOTP = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token || !totpCode.value) return
   profileLoading.value = true
   try {
@@ -142,7 +143,7 @@ const handleEnableTOTP = async () => {
 }
 
 const handleDisableTOTP = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token || !totpCode.value) return
   profileLoading.value = true
   try {
@@ -159,7 +160,7 @@ const handleDisableTOTP = async () => {
 }
 
 const handleRegenerateRecoveryCodes = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token || !recoveryRegenPassword.value) return
   profileLoading.value = true
   try {
@@ -199,7 +200,7 @@ const handleLogout = async (allSessions = false) => {
     danger: true,
   })
   if (!ok) return
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (token) {
     await logoutSession(token, allSessions).catch(() => {})
   }
@@ -334,7 +335,7 @@ const handleLogout = async (allSessions = false) => {
         <div class="flex items-center justify-between gap-2 p-2.5 rounded-md bg-emerald-500/10 border border-emerald-500/25">
           <div class="flex items-center gap-2">
             <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
-            <span class="text-xs text-emerald-700 dark:text-emerald-400 font-medium">{{ t('profile.totpEnabled') }}</span>
+            <span class="text-xs text-emerald-400 font-medium">{{ t('profile.totpEnabled') }}</span>
           </div>
           <span class="text-[11px] font-mono text-[var(--tg-muted)]">
             {{ locale === 'zh' ? `剩余恢复码：${totpRecoveryRemaining}` : `Recovery codes: ${totpRecoveryRemaining}` }}
@@ -370,7 +371,7 @@ const handleLogout = async (allSessions = false) => {
             type="button"
             @click="handleDisableTOTP"
             :disabled="profileLoading || !totpCode"
-            class="h-9 px-4 rounded-md text-xs font-medium text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/25 hover:bg-rose-500/20 disabled:opacity-50"
+            class="h-9 px-4 rounded-md text-xs font-medium text-rose-400 bg-rose-500/10 border border-rose-500/25 hover:bg-rose-500/20 disabled:opacity-50"
           >
             {{ profileLoading ? t('settings.processing') : t('profile.disableTotp') }}
           </button>
@@ -380,7 +381,7 @@ const handleLogout = async (allSessions = false) => {
       <div v-else class="space-y-3">
         <div class="flex items-center gap-2 p-2.5 rounded-md bg-amber-500/10 border border-amber-500/25">
           <span class="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
-          <span class="text-xs text-amber-700 dark:text-amber-300 font-medium">{{ t('profile.totpDisabled') }}</span>
+          <span class="text-xs text-amber-300 font-medium">{{ t('profile.totpDisabled') }}</span>
         </div>
         <p class="text-xs text-[var(--tg-muted)]">{{ t('profile.totpScanHint') }}</p>
         <div class="flex flex-col sm:flex-row sm:items-center gap-3">

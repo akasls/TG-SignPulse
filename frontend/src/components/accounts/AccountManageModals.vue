@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { Trash2 } from 'lucide-vue-next'
 import Modal from '../Modal.vue'
 import { useI18n } from '../../composables/useI18n'
@@ -133,7 +133,7 @@ const emit = defineEmits<{
       </p>
     </div>
     <template #footer>
-      <button @click="emit('apply-batch-proxy', true)" :disabled="batchProxyLoading" class="px-3 py-2 rounded-md text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 disabled:opacity-50">
+      <button @click="emit('apply-batch-proxy', true)" :disabled="batchProxyLoading" class="px-3 py-2 rounded-md text-xs text-rose-400 hover:bg-rose-500/10 disabled:opacity-50">
         {{ locale === 'zh' ? '清除独立代理' : 'Clear Proxy' }}
       </button>
       <button @click="showBatchProxyModal = false" class="px-3 py-2 rounded-md text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)]">{{ t('common.cancel') }}</button>

@@ -823,6 +823,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                     "failed_count": latest.get("failed_count", 0),
                     "started_at": latest.get("started_at"),
                     "finished_at": latest.get("finished_at"),
+                    "duration_ms": latest.get("duration_ms"),
                 }
                 if latest
                 else None
@@ -874,6 +875,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 "failed_count": active.get("failed_count", 0),
                 "started_at": active.get("started_at"),
                 "finished_at": active.get("finished_at"),
+                "duration_ms": active.get("duration_ms"),
             }
         else:
             last_run = self._get_latest_history_summary(wf_id)
@@ -3003,6 +3005,10 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "failed_count": 0,
             "started_at": None,
             "finished_at": None,
+            "duration_ms": None,
+            "current_step_id": None,
+            "failed_step_id": None,
+            "completed_step_ids": [],
             "logs": [],
             "account_results": [],
         }
@@ -3038,6 +3044,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
 
         run_id = uuid.uuid4().hex[:12]
         started_at = utc_now_iso()
+        started_mono = time.monotonic()
         enabled_steps = self._order_steps_from_graph(workflow)
 
         run_state: Dict[str, Any] = {
@@ -3051,6 +3058,10 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "failed_count": 0,
             "started_at": started_at,
             "finished_at": None,
+            "duration_ms": None,
+            "current_step_id": None,
+            "failed_step_id": None,
+            "completed_step_ids": [],
             "logs": [],
             "account_results": [
                 {
@@ -3062,6 +3073,8 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                     "steps_total": len(enabled_steps),
                     "started_at": None,
                     "finished_at": None,
+                    "duration_ms": None,
+                    "failed_step_id": None,
                 }
                 for acc in accounts
             ],
@@ -3076,54 +3089,98 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 if len(run_state["logs"]) > 2000:
                     run_state["logs"].pop(0)
 
+            def _resolve_concurrency() -> int:
+                try:
+                    from backend.services.config import get_config_service
+
+                    val = int(get_config_service().get_global_settings().get("tg_global_concurrency") or 1)
+                    return max(1, min(val, 10))
+                except Exception:
+                    return 1
+
+            async def _run_one_account(idx: int, acc: str) -> None:
+                acc_result = run_state["account_results"][idx]
+                acc_result["status"] = "running"
+                acc_result["started_at"] = utc_now_iso()
+                acc_start_mono = time.monotonic()
+                _append_log(f"─── [{idx + 1}/{len(accounts)}] 账号 {acc} 开始执行 ───")
+
+                def _on_step_event(event_kind: str, sid: str) -> None:
+                    if event_kind == "running":
+                        run_state["current_step_id"] = sid
+                    elif event_kind == "done":
+                        if sid not in run_state["completed_step_ids"]:
+                            run_state["completed_step_ids"].append(sid)
+                    elif event_kind == "failed":
+                        run_state["failed_step_id"] = sid
+                        acc_result["failed_step_id"] = sid
+
+                ok, err_msg, completed, extracted = await self._execute_for_account(
+                    account_name=acc,
+                    workflow=workflow,
+                    steps=enabled_steps,
+                    log_fn=lambda msg, a=acc: _append_log(f"[{a}] {msg}"),
+                    extra_vars=extra_vars,
+                    step_callback=_on_step_event,
+                )
+                acc_result["steps_completed"] = completed
+                acc_result["extracted"] = extracted
+                acc_result["finished_at"] = utc_now_iso()
+                acc_result["duration_ms"] = int((time.monotonic() - acc_start_mono) * 1000)
+                if ok:
+                    acc_result["status"] = "success"
+                    run_state["success_count"] += 1
+                    suffix = f"（提取: {extracted}）" if extracted else ""
+                    _append_log(f"[{acc}] 工作流执行完成 ✓{suffix}")
+                else:
+                    acc_result["status"] = "failed"
+                    acc_result["error"] = err_msg
+                    run_state["failed_count"] += 1
+                    _append_log(f"[{acc}] 工作流执行失败: {err_msg}")
+
+            concurrency = _resolve_concurrency()
             _append_log(
                 f"开始执行工作流「{workflow['name']}」，共 {len(accounts)} 个账号，{len(enabled_steps)} 个启用节点"
+                + (f"（并发度 {min(concurrency, len(accounts))}）" if concurrency > 1 and len(accounts) > 1 else "")
             )
             try:
-                for idx, acc in enumerate(accounts):
-                    acc_result = run_state["account_results"][idx]
-                    acc_result["status"] = "running"
-                    acc_result["started_at"] = utc_now_iso()
-                    _append_log(f"─── [{idx + 1}/{len(accounts)}] 账号 {acc} 开始执行 ───")
+                if concurrency > 1 and len(accounts) > 1:
+                    worker_sem = asyncio.Semaphore(min(concurrency, len(accounts)))
 
-                    ok, err_msg, completed, extracted = await self._execute_for_account(
-                        account_name=acc,
-                        workflow=workflow,
-                        steps=enabled_steps,
-                        log_fn=lambda msg, a=acc: _append_log(f"[{a}] {msg}"),
-                        extra_vars=extra_vars,
-                    )
-                    acc_result["steps_completed"] = completed
-                    acc_result["extracted"] = extracted
-                    acc_result["finished_at"] = utc_now_iso()
-                    if ok:
-                        acc_result["status"] = "success"
-                        run_state["success_count"] += 1
-                        suffix = f"（提取: {extracted}）" if extracted else ""
-                        _append_log(f"[{acc}] 工作流执行完成 ✓{suffix}")
-                    else:
-                        acc_result["status"] = "failed"
-                        acc_result["error"] = err_msg
-                        run_state["failed_count"] += 1
-                        _append_log(f"[{acc}] 工作流执行失败: {err_msg}")
+                    async def _bounded_worker(idx: int, acc: str) -> None:
+                        # Stagger initial launch gently when account_interval > 0 to avoid burst spikes
+                        if idx > 0:
+                            base_gap = parse_delay_seconds(workflow.get("account_interval", "2-5"), default=0.0)
+                            if base_gap > 0:
+                                await asyncio.sleep(min(base_gap, 3.0) * min(idx, concurrency))
+                        async with worker_sem:
+                            await _run_one_account(idx, acc)
 
-                    if idx < len(accounts) - 1:
-                        gap = parse_delay_seconds(workflow.get("account_interval", "2-5"), default=2.0)
-                        if gap > 0:
-                            _append_log(f"等待 {gap:.1f} 秒后切换下一个账号...")
-                            await asyncio.sleep(gap)
+                    await asyncio.gather(*(_bounded_worker(i, a) for i, a in enumerate(accounts)))
+                else:
+                    for idx, acc in enumerate(accounts):
+                        await _run_one_account(idx, acc)
+                        if idx < len(accounts) - 1:
+                            gap = parse_delay_seconds(workflow.get("account_interval", "2-5"), default=2.0)
+                            if gap > 0:
+                                _append_log(f"等待 {gap:.1f} 秒后切换下一个账号...")
+                                await asyncio.sleep(gap)
 
                 run_state["state"] = "finished"
                 run_state["success"] = run_state["failed_count"] == 0
+                run_state["current_step_id"] = None
                 run_state["finished_at"] = utc_now_iso()
+                run_state["duration_ms"] = int((time.monotonic() - started_mono) * 1000)
                 _append_log(
                     f"工作流执行结束：成功 {run_state['success_count']}/{run_state['total_accounts']}，"
-                    f"失败 {run_state['failed_count']}/{run_state['total_accounts']}"
+                    f"失败 {run_state['failed_count']}/{run_state['total_accounts']}（耗时 {run_state['duration_ms'] / 1000:.1f}s）"
                 )
             except asyncio.CancelledError:
                 run_state["state"] = "cancelled"
                 run_state["success"] = False
+                run_state["current_step_id"] = None
                 run_state["finished_at"] = utc_now_iso()
+                run_state["duration_ms"] = int((time.monotonic() - started_mono) * 1000)
                 for item in run_state["account_results"]:
                     if item["status"] in ("pending", "running"):
                         item["status"] = "cancelled"
@@ -3131,7 +3188,9 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             except Exception as exc:
                 run_state["state"] = "finished"
                 run_state["success"] = False
+                run_state["current_step_id"] = None
                 run_state["finished_at"] = utc_now_iso()
+                run_state["duration_ms"] = int((time.monotonic() - started_mono) * 1000)
                 _append_log(f"工作流调度异常: {exc}")
             finally:
                 snapshot = {
@@ -3143,6 +3202,8 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                     "failed_count": run_state["failed_count"],
                     "started_at": run_state["started_at"],
                     "finished_at": run_state["finished_at"],
+                    "duration_ms": run_state["duration_ms"],
+                    "failed_step_id": run_state["failed_step_id"],
                     "account_results": [dict(r) for r in run_state["account_results"]],
                     "logs": list(run_state["logs"])[-500:],
                 }
@@ -3316,18 +3377,9 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
 
     @staticmethod
     def _parse_extracted_number(raw: str) -> tuple[Optional[float], str]:
-        text = str(raw or "").strip()
-        if not text:
-            return None, ""
-        m = re.search(r"([+-]?\d+(?:\.\d+)?)\s*([^\d\s,，;；/()（）]{0,12})", text)
-        if not m:
-            return None, ""
-        try:
-            num = float(m.group(1))
-        except ValueError:
-            return None, ""
-        unit = (m.group(2) or "").strip()
-        return num, unit
+        from backend.services.workflow_modules.ledger import parse_extracted_number
+
+        return parse_extracted_number(raw)
 
     def get_extracted_ledger(
         self,
@@ -3336,116 +3388,16 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         limit: int = 200,
     ) -> List[Dict[str, Any]]:
         """Aggregate extracted points/balances & check-in streaks per (account, workflow)."""
-        acc_filter = str(account_name or "").strip()
+        from backend.services.workflow_modules.ledger import build_extracted_ledger
+
         with _WORKFLOW_STORE_LOCK:
             workflows = list(self._load_store_unlocked().get("workflows", []))
-        wf_name_map = {str(w.get("id") or ""): str(w.get("name") or w.get("id") or "") for w in workflows}
-        rows: List[Dict[str, Any]] = []
-
-        for wf_id, wf_name in wf_name_map.items():
-            if not wf_id:
-                continue
-            history = self.get_history(wf_id, limit=60)
-            if not history:
-                continue
-
-            # Group runs by account in chronological order (oldest -> newest)
-            by_acc: Dict[str, List[Dict[str, Any]]] = {}
-            for entry in reversed(history):
-                run_time = str(entry.get("finished_at") or entry.get("started_at") or "").strip()
-                for ar in entry.get("account_results") or []:
-                    if not isinstance(ar, dict):
-                        continue
-                    acc = str(ar.get("account_name") or "").strip()
-                    if not acc:
-                        continue
-                    if acc_filter and acc != acc_filter:
-                        continue
-                    by_acc.setdefault(acc, []).append(
-                        {
-                            "time": str(ar.get("finished_at") or run_time),
-                            "status": str(ar.get("status") or ""),
-                            "extracted": str(ar.get("extracted") or "").strip(),
-                        }
-                    )
-
-            for acc, samples in by_acc.items():
-                total_runs = len(samples)
-                success_runs = sum(1 for s in samples if s["status"] == "success")
-                extracted_samples = [s for s in samples if s["extracted"]]
-                if not extracted_samples and success_runs == 0:
-                    continue
-
-                # Compute check-in streak (consecutive distinct calendar dates ending at latest success day)
-                success_dates = sorted(
-                    {
-                        s["time"][:10]
-                        for s in samples
-                        if s["status"] == "success" and len(s["time"]) >= 10
-                    }
-                )
-                streak = 0
-                if success_dates:
-                    streak = 1
-                    try:
-                        prev_d = datetime.strptime(success_dates[-1], "%Y-%m-%d").date()
-                        for d_str in reversed(success_dates[:-1]):
-                            cur_d = datetime.strptime(d_str, "%Y-%m-%d").date()
-                            if (prev_d - cur_d).days == 1:
-                                streak += 1
-                                prev_d = cur_d
-                            else:
-                                break
-                    except ValueError:
-                        streak = len(success_dates)
-
-                latest_raw = extracted_samples[-1]["extracted"] if extracted_samples else ""
-                latest_num, unit = self._parse_extracted_number(latest_raw)
-                prev_num: Optional[float] = None
-                if len(extracted_samples) >= 2:
-                    prev_num, _ = self._parse_extracted_number(extracted_samples[-2]["extracted"])
-                delta: Optional[float] = None
-                if latest_num is not None and prev_num is not None:
-                    delta = round(latest_num - prev_num, 4)
-
-                recent_points = []
-                for s in extracted_samples[-7:]:
-                    n_val, _ = self._parse_extracted_number(s["extracted"])
-                    recent_points.append(
-                        {
-                            "date": s["time"][5:10] if len(s["time"]) >= 10 else s["time"],
-                            "raw": s["extracted"],
-                            "num": n_val,
-                        }
-                    )
-
-                last_updated = samples[-1]["time"]
-                rows.append(
-                    {
-                        "account_name": acc,
-                        "workflow_id": wf_id,
-                        "workflow_name": wf_name,
-                        "latest_raw": latest_raw,
-                        "latest_num": latest_num,
-                        "unit": unit,
-                        "previous_num": prev_num,
-                        "delta": delta,
-                        "success_runs": success_runs,
-                        "total_runs": total_runs,
-                        "streak_days": streak,
-                        "last_updated": last_updated,
-                        "recent_points": recent_points,
-                    }
-                )
-
-        rows.sort(
-            key=lambda r: (
-                bool(r["latest_raw"]),
-                str(r["last_updated"] or ""),
-            ),
-            reverse=True,
+        return build_extracted_ledger(
+            workflows,
+            lambda wf_id, lim: self.get_history(wf_id, limit=lim),
+            account_name=account_name,
+            limit=limit,
         )
-        return rows[: max(1, min(limit, 500))]
 
     def simulate_workflow_dry_run(
         self,

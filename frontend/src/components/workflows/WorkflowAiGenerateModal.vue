@@ -1,4 +1,5 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
+import { getAuthToken } from '../../lib/jwt'
 import { ref } from 'vue'
 import { Loader2, Sparkles } from 'lucide-vue-next'
 import Modal from '../Modal.vue'
@@ -40,7 +41,7 @@ const quickExamples = [
 const handleGenerate = async () => {
   const prompt = promptText.value.trim()
   if (!prompt || loading.value) return
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   loading.value = true
   try {
     const res = await aiGenerateWorkflow(token, {

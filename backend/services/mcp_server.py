@@ -12,10 +12,12 @@ import json
 import secrets
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend.services.agent_audit import record_agent_audit
 from backend.services.agent_ops import (
     op_create_workflow,
     op_delete_workflow,
     op_diagnose_workflow,
+    op_dry_run_workflow,
     op_get_overview,
     op_get_points_ledger,
     op_get_recent_logs,
@@ -29,6 +31,7 @@ from backend.services.agent_ops import (
     op_stop_workflow,
     op_toggle_workflow,
     op_update_workflow,
+    op_validate_workflow,
 )
 from backend.services.api_tokens import scope_allows
 from tg_signer import __version__ as APP_VERSION
@@ -218,6 +221,34 @@ MCP_TOOLS: List[Dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "validate_workflow",
+        "scope": "read",
+        "description": "对指定工作流运行只读静态配置健康检查（校验目标机器人、节点必填项、分支目标与定时配置，无任何副作用）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workflow": {"type": "string", "description": "工作流 ID 或名称"},
+            },
+            "required": ["workflow"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "dry_run_workflow",
+        "scope": "read",
+        "description": "对指定工作流进行无副作用模拟演练（dry-run），验证模板变量渲染、条件分支路径与提取正则（不连接 Telegram、不发真实消息）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workflow": {"type": "string", "description": "工作流 ID 或名称"},
+                "sample_reply": {"type": "string", "default": "", "description": "模拟机器人回复的示例文本（可选）"},
+                "account_name": {"type": "string", "default": "", "description": "模拟使用的账号名称（可选，用于渲染 {var.xxx}）"},
+            },
+            "required": ["workflow"],
+            "additionalProperties": False,
+        },
+    },
     # ---- WRITE SCOPE ----
     {
         "name": "create_workflow",
@@ -324,13 +355,29 @@ def _tool_text_result(payload: Any, *, is_error: bool = False) -> Dict[str, Any]
     return res
 
 
-async def _execute_tool(name: str, arguments: Dict[str, Any], granted_scope: str) -> Dict[str, Any]:
+async def _execute_tool(
+    name: str,
+    arguments: Dict[str, Any],
+    granted_scope: str,
+    *,
+    actor: str = "agent",
+) -> Dict[str, Any]:
     meta = _TOOL_MAP.get(name)
     if not meta:
         return _tool_text_result({"error": f"Unknown tool: {name}"}, is_error=True)
 
     required_scope = str(meta.get("scope") or "read")
+    target_hint = str(arguments.get("workflow") or arguments.get("name") or "") if isinstance(arguments, dict) else ""
     if not scope_allows(granted_scope, required_scope):
+        record_agent_audit(
+            channel="mcp",
+            action=name,
+            actor=actor,
+            scope=granted_scope,
+            target=target_hint,
+            ok=False,
+            detail=f"INSUFFICIENT_SCOPE (needs {required_scope})",
+        )
         return _tool_text_result(
             {
                 "error": "INSUFFICIENT_SCOPE",
@@ -340,32 +387,34 @@ async def _execute_tool(name: str, arguments: Dict[str, Any], granted_scope: str
         )
 
     args = arguments if isinstance(arguments, dict) else {}
+    should_audit = required_scope in ("control", "write")
     try:
+        result: Optional[Dict[str, Any]] = None
         if name == "get_system_overview":
-            return _tool_text_result(op_get_overview())
-        if name == "list_workflows":
-            return _tool_text_result(
+            result = _tool_text_result(op_get_overview())
+        elif name == "list_workflows":
+            result = _tool_text_result(
                 op_list_workflows(
                     query=str(args.get("query") or ""),
                     enabled=args.get("enabled") if isinstance(args.get("enabled"), bool) else None,
                     trigger_mode=args.get("trigger_mode"),
                 )
             )
-        if name == "get_workflow":
-            return _tool_text_result(op_get_workflow(str(args.get("workflow") or "")))
-        if name == "get_workflow_run_status":
-            return _tool_text_result(op_get_workflow_run_status(str(args.get("workflow") or "")))
-        if name == "get_workflow_history":
-            return _tool_text_result(
+        elif name == "get_workflow":
+            result = _tool_text_result(op_get_workflow(str(args.get("workflow") or "")))
+        elif name == "get_workflow_run_status":
+            result = _tool_text_result(op_get_workflow_run_status(str(args.get("workflow") or "")))
+        elif name == "get_workflow_history":
+            result = _tool_text_result(
                 op_get_workflow_history(
                     str(args.get("workflow") or ""),
                     limit=int(args.get("limit") or 10),
                 )
             )
-        if name == "list_accounts":
-            return _tool_text_result(op_list_accounts())
-        if name == "get_recent_logs":
-            return _tool_text_result(
+        elif name == "list_accounts":
+            result = _tool_text_result(op_list_accounts())
+        elif name == "get_recent_logs":
+            result = _tool_text_result(
                 op_get_recent_logs(
                     limit=int(args.get("limit") or 30),
                     account_name=args.get("account_name"),
@@ -373,52 +422,80 @@ async def _execute_tool(name: str, arguments: Dict[str, Any], granted_scope: str
                     date=args.get("date"),
                 )
             )
-        if name == "get_points_ledger":
-            return _tool_text_result(
+        elif name == "get_points_ledger":
+            result = _tool_text_result(
                 op_get_points_ledger(
                     account_name=args.get("account_name"),
                     limit=int(args.get("limit") or 50),
                 )
             )
-        if name == "run_workflow":
-            return _tool_text_result(
+        elif name == "validate_workflow":
+            result = _tool_text_result(op_validate_workflow(str(args.get("workflow") or "")))
+        elif name == "dry_run_workflow":
+            result = _tool_text_result(
+                op_dry_run_workflow(
+                    str(args.get("workflow") or ""),
+                    sample_reply=str(args.get("sample_reply") or ""),
+                    account_name=str(args.get("account_name") or ""),
+                )
+            )
+        elif name == "run_workflow":
+            result = _tool_text_result(
                 await op_run_workflow(
                     str(args.get("workflow") or ""),
                     account_names=args.get("account_names"),
                 )
             )
-        if name == "stop_workflow":
-            return _tool_text_result(await op_stop_workflow(str(args.get("workflow") or "")))
-        if name == "retry_failed_accounts":
-            return _tool_text_result(await op_retry_failed_accounts(str(args.get("workflow") or "")))
-        if name == "toggle_workflow":
+        elif name == "stop_workflow":
+            result = _tool_text_result(await op_stop_workflow(str(args.get("workflow") or "")))
+        elif name == "retry_failed_accounts":
+            result = _tool_text_result(await op_retry_failed_accounts(str(args.get("workflow") or "")))
+        elif name == "toggle_workflow":
             if "enabled" not in args or not isinstance(args.get("enabled"), bool):
                 raise ValueError("参数 `enabled` 必须为布尔值 (true/false)")
-            return _tool_text_result(
+            result = _tool_text_result(
                 await op_toggle_workflow(str(args.get("workflow") or ""), bool(args["enabled"]))
             )
-        if name == "diagnose_workflow":
-            return _tool_text_result(
+        elif name == "diagnose_workflow":
+            result = _tool_text_result(
                 op_diagnose_workflow(
                     str(args.get("workflow") or ""),
                     include_dry_run=bool(args.get("include_dry_run", False)),
                     sample_reply=str(args.get("sample_reply") or ""),
                 )
             )
-        if name == "create_workflow":
-            return _tool_text_result(await op_create_workflow(args))
-        if name == "update_workflow":
+        elif name == "create_workflow":
+            result = _tool_text_result(await op_create_workflow(args))
+        elif name == "update_workflow":
             updates = args.get("updates")
             if not isinstance(updates, dict):
                 raise ValueError("参数 `updates` 必须为对象字典")
-            return _tool_text_result(await op_update_workflow(str(args.get("workflow") or ""), updates))
-        if name == "delete_workflow":
-            return _tool_text_result(await op_delete_workflow(str(args.get("workflow") or "")))
+            result = _tool_text_result(await op_update_workflow(str(args.get("workflow") or ""), updates))
+        elif name == "delete_workflow":
+            result = _tool_text_result(await op_delete_workflow(str(args.get("workflow") or "")))
+
+        if result is not None:
+            if should_audit:
+                record_agent_audit(
+                    channel="mcp",
+                    action=name,
+                    actor=actor,
+                    scope=granted_scope,
+                    target=target_hint,
+                    ok=True,
+                )
+            return result
     except LookupError as exc:
+        if should_audit:
+            record_agent_audit(channel="mcp", action=name, actor=actor, scope=granted_scope, target=target_hint, ok=False, detail=str(exc))
         return _tool_text_result({"error": "NOT_FOUND", "message": str(exc)}, is_error=True)
     except ValueError as exc:
+        if should_audit:
+            record_agent_audit(channel="mcp", action=name, actor=actor, scope=granted_scope, target=target_hint, ok=False, detail=str(exc))
         return _tool_text_result({"error": "INVALID_ARGUMENT", "message": str(exc)}, is_error=True)
     except Exception as exc:
+        if should_audit:
+            record_agent_audit(channel="mcp", action=name, actor=actor, scope=granted_scope, target=target_hint, ok=False, detail=str(exc))
         return _tool_text_result({"error": "EXECUTION_ERROR", "message": str(exc)}, is_error=True)
 
     return _tool_text_result({"error": f"Unhandled tool: {name}"}, is_error=True)
@@ -429,6 +506,7 @@ async def handle_mcp_jsonrpc(
     *,
     granted_scope: str,
     incoming_session_id: Optional[str] = None,
+    actor: str = "agent",
 ) -> Tuple[Optional[Any], Dict[str, str]]:
     """Process a single JSON-RPC 2.0 request/notification or batch.
 
@@ -447,6 +525,7 @@ async def handle_mcp_jsonrpc(
                 item,
                 granted_scope=granted_scope,
                 incoming_session_id=incoming_session_id,
+                actor=actor,
             )
             extra_headers.update(hdrs)
             if resp is not None:
@@ -457,6 +536,7 @@ async def handle_mcp_jsonrpc(
         payload,
         granted_scope=granted_scope,
         incoming_session_id=incoming_session_id,
+        actor=actor,
     )
 
 
@@ -465,6 +545,7 @@ async def _handle_single_rpc(
     *,
     granted_scope: str,
     incoming_session_id: Optional[str],
+    actor: str = "agent",
 ) -> Tuple[Optional[Dict[str, Any]], Dict[str, str]]:
     headers: Dict[str, str] = {}
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
@@ -536,7 +617,7 @@ async def _handle_single_rpc(
             arguments = {}
         if not isinstance(arguments, dict):
             return _jsonrpc_error(req_id, -32602, "Param `arguments` must be an object"), headers
-        res = await _execute_tool(tool_name, arguments, granted_scope=granted_scope)
+        res = await _execute_tool(tool_name, arguments, granted_scope=granted_scope, actor=actor)
         return _jsonrpc_result(req_id, res), headers
 
     if method == "resources/list":

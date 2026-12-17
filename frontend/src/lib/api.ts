@@ -1,4 +1,5 @@
 import type { TokenResponse } from "./types";
+import { clearAuthToken, getAuthToken } from "./jwt";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "/api";
 
@@ -126,10 +127,10 @@ async function executeRequest<T>(
     if (res.status === 401 && token) {
       clearReadCache();
       if (typeof window !== "undefined") {
-        const currentToken = localStorage.getItem("tg-signer-token");
+        const currentToken = getAuthToken();
         if (currentToken === token) {
-          localStorage.removeItem("tg-signer-token");
-          window.location.href = "/";
+          clearAuthToken();
+          window.location.href = "/login";
         }
       }
     }
@@ -1240,6 +1241,7 @@ export interface WorkflowLastRun {
   failed_count: number;
   started_at?: string | null;
   finished_at?: string | null;
+  duration_ms?: number | null;
 }
 
 export type WorkflowTriggerMode = "manual" | "daily" | "range" | "interval" | "monitor";
@@ -1310,6 +1312,8 @@ export interface WorkflowAccountResult {
   steps_total: number;
   started_at?: string | null;
   finished_at?: string | null;
+  duration_ms?: number | null;
+  failed_step_id?: string | null;
 }
 
 export interface WorkflowRunStatus {
@@ -1323,6 +1327,10 @@ export interface WorkflowRunStatus {
   failed_count: number;
   started_at?: string | null;
   finished_at?: string | null;
+  duration_ms?: number | null;
+  current_step_id?: string | null;
+  failed_step_id?: string | null;
+  completed_step_ids?: string[];
   logs: string[];
   account_results: WorkflowAccountResult[];
 }
@@ -1336,6 +1344,8 @@ export interface WorkflowHistoryItem {
   failed_count: number;
   started_at?: string | null;
   finished_at?: string | null;
+  duration_ms?: number | null;
+  failed_step_id?: string | null;
   account_results: WorkflowAccountResult[];
   logs: string[];
 }
@@ -1941,3 +1951,20 @@ export const revokeAgentToken = (token: string, tokenId: string) =>
     { method: "DELETE" },
     token
   );
+
+export interface AgentAuditLogItem {
+  timestamp: string;
+  channel: "mcp" | "rest" | string;
+  action: string;
+  actor: string;
+  scope: string;
+  target: string;
+  ok: boolean;
+  detail: string;
+}
+
+export const listAgentAuditLogs = (token: string, limit = 30) =>
+  request<AgentAuditLogItem[]>(`/agent/audit-logs?limit=${limit}`, {}, token);
+
+export const clearAgentAuditLogs = (token: string) =>
+  request<{ ok: boolean; cleared: number }>("/agent/audit-logs/clear", { method: "POST" }, token);

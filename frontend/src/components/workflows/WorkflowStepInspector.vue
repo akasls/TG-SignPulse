@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import type { Component } from 'vue'
 import { Clock, Copy, Eye, ListChecks, Loader2, Trash2, X } from 'lucide-vue-next'
 import CustomSelect from '../CustomSelect.vue'
@@ -99,7 +99,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
               type="button"
               @click="emit('inspect-target')"
               :disabled="inspectLoading"
-              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-blue-600 dark:text-blue-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-subtle)] disabled:opacity-50 shrink-0 transition-colors"
+              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-blue-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-subtle)] disabled:opacity-50 shrink-0 transition-colors"
             >
               <Loader2 v-if="inspectLoading" class="w-3 h-3 animate-spin" />
               <Eye v-else class="w-3 h-3" />
@@ -125,7 +125,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
               :key="btn"
               type="button"
               @click="selectedNode.button_text = btn; emit('mark-dirty')"
-              class="px-2 py-0.5 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-blue-600 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+              class="px-2 py-0.5 rounded-lg text-[11px] border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-blue-600 hover:text-blue-400 transition-colors"
             >
               {{ btn }}
             </button>
@@ -137,7 +137,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
       </div>
 
       <label class="flex items-center gap-2 text-xs text-[var(--tg-muted)] cursor-pointer select-none">
-        <input type="checkbox" v-model="selectedNode.optional" class="accent-blue-600 dark:accent-blue-400" />
+        <input type="checkbox" v-model="selectedNode.optional" class="accent-blue-400" />
         <span>{{ t('workflows.field.optionalStep') }}</span>
       </label>
 
@@ -160,7 +160,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
               <button
                 type="button"
                 @click="emit('open-chat-picker', 'node_target', { title: locale === 'zh' ? '选择本步目标会话' : 'Pick Step Target' })"
-                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] text-[var(--tg-muted)] hover:text-blue-600 dark:hover:text-blue-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] transition-colors"
+                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] text-[var(--tg-muted)] hover:text-blue-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] transition-colors"
               >
                 <ListChecks class="w-2.5 h-2.5" /> {{ locale === 'zh' ? '选会话' : 'Pick' }}
               </button>
@@ -191,7 +191,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
             :key="chip.token"
             type="button"
             @click="emit('append-var', 'text', chip.token)"
-            class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+            class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600 hover:text-blue-400 transition-colors"
           >
             {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
           </button>
@@ -216,7 +216,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
               <button
                 type="button"
                 @click="emit('open-chat-picker', 'node_target', { allowMe: true, title: locale === 'zh' ? '选择本步目标会话' : 'Pick Step Target' })"
-                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] text-[var(--tg-muted)] hover:text-blue-600 dark:hover:text-blue-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] transition-colors"
+                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] text-[var(--tg-muted)] hover:text-blue-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] transition-colors"
               >
                 <ListChecks class="w-2.5 h-2.5" /> {{ locale === 'zh' ? '选会话' : 'Pick' }}
               </button>
@@ -234,7 +234,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
     <!-- 3. verify_group -->
     <template v-else-if="selectedNode.type === 'verify_group'">
       <label class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none">
-        <input type="checkbox" v-model="selectedNode.use_ai" class="accent-blue-600 dark:accent-blue-400" />
+        <input type="checkbox" v-model="selectedNode.use_ai" class="accent-blue-400" />
         <span>{{ t('workflows.canvas.useAiVerify') }}</span>
       </label>
 
@@ -276,7 +276,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
             />
           </div>
           <label class="flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" v-model="selectedNode.optional" class="accent-blue-600 dark:accent-blue-400" />
+            <input type="checkbox" v-model="selectedNode.optional" class="accent-blue-400" />
             <span>{{ t('workflows.field.optionalStep') }}</span>
           </label>
         </div>
@@ -286,7 +286,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
     <!-- 4. join_chat -->
     <template v-else-if="selectedNode.type === 'join_chat'">
       <label class="flex items-start gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none p-2.5 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)]">
-        <input type="checkbox" v-model="selectedNode.auto_extract_from_reply" class="mt-0.5 accent-blue-600 dark:accent-blue-400" />
+        <input type="checkbox" v-model="selectedNode.auto_extract_from_reply" class="mt-0.5 accent-blue-400" />
         <span>
           <span class="font-medium block">{{ t('workflows.field.autoExtractJoin') }}</span>
           <span class="text-[10px] text-[var(--tg-muted)] block mt-0.5">{{ t('workflows.field.autoJoinHint') }}</span>
@@ -302,7 +302,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
           <button
             type="button"
             @click="emit('open-chat-picker', 'node_targets', { multi: true, title: locale === 'zh' ? '选择群组 / 频道' : 'Pick Chats' })"
-            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-blue-600 dark:hover:text-blue-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] transition-colors"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-blue-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] transition-colors"
           >
             <ListChecks class="w-3 h-3" />
             <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
@@ -317,7 +317,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
       </div>
 
       <label class="flex items-start gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none">
-        <input type="checkbox" v-model="selectedNode.auto_verify_group" class="mt-0.5 accent-blue-600 dark:accent-blue-400" />
+        <input type="checkbox" v-model="selectedNode.auto_verify_group" class="mt-0.5 accent-blue-400" />
         <span>
           <span class="font-medium block">{{ t('workflows.canvas.autoVerifyGroup') }}</span>
           <span class="text-[10px] text-[var(--tg-muted)] block mt-0.5">{{ t('workflows.canvas.autoVerifyDesc') }}</span>
@@ -337,15 +337,15 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
         <summary class="text-[11px] text-[var(--tg-muted)] cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
         <div class="mt-3 space-y-3 text-xs text-[var(--tg-muted)]">
           <label class="flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" v-model="selectedNode.use_ai_verify" class="accent-blue-600 dark:accent-blue-400" />
+            <input type="checkbox" v-model="selectedNode.use_ai_verify" class="accent-blue-400" />
             <span>{{ t('workflows.canvas.useAiVerify') }}</span>
           </label>
           <label class="flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" v-model="selectedNode.resend_start_after_join" class="accent-blue-600 dark:accent-blue-400" />
+            <input type="checkbox" v-model="selectedNode.resend_start_after_join" class="accent-blue-400" />
             <span>{{ t('workflows.field.resendStart') }}</span>
           </label>
           <label class="flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" v-model="selectedNode.ignore_errors" class="accent-blue-600 dark:accent-blue-400" />
+            <input type="checkbox" v-model="selectedNode.ignore_errors" class="accent-blue-400" />
             <span>{{ t('workflows.field.ignoreErrors') }}</span>
           </label>
           <div class="space-y-1">
@@ -377,7 +377,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
             type="button"
             @click="emit('inspect-target')"
             :disabled="inspectLoading"
-            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-blue-600 dark:text-blue-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-subtle)] disabled:opacity-50 transition-colors"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-blue-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-subtle)] disabled:opacity-50 transition-colors"
           >
             <Loader2 v-if="inspectLoading" class="w-3 h-3 animate-spin" />
             <Eye v-else class="w-3 h-3" />
@@ -437,7 +437,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
             :key="rp.pattern"
             type="button"
             @click="selectedNode.extract_regex = rp.pattern; emit('mark-dirty')"
-            class="px-2 py-0.5 rounded-lg text-[10px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+            class="px-2 py-0.5 rounded-lg text-[10px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600 hover:text-blue-400 transition-colors"
           >
             +{{ locale === 'zh' ? rp.labelZh : rp.labelEn }}
           </button>
@@ -464,10 +464,10 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
             class="px-2 py-0.5 rounded-full text-[10px] font-medium"
             :class="
               checkResultLivePreview.verdict === 'pass'
-                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                ? 'bg-emerald-500/15 text-emerald-300'
                 : checkResultLivePreview.verdict === 'fail'
-                  ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                  ? 'bg-rose-500/15 text-rose-400'
+                  : 'bg-amber-500/15 text-amber-300'
             "
           >
             {{ checkResultLivePreview.verdictText }}
@@ -480,18 +480,18 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
           class="w-full p-2 text-[11px] font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] outline-none focus:border-blue-500"
         ></textarea>
         <div v-if="checkResultLivePreview" class="text-[11px] flex flex-wrap items-center gap-1.5">
-          <span v-if="checkResultLivePreview.regexError" class="text-rose-600 dark:text-rose-400 font-mono">
+          <span v-if="checkResultLivePreview.regexError" class="text-rose-400 font-mono">
             {{ locale === 'zh' ? '正则语法错误：' : 'Regex error: ' }}{{ checkResultLivePreview.regexError }}
           </span>
           <template v-else-if="selectedNode.extract_regex">
             <span class="text-[var(--tg-muted)]">{{ locale === 'zh' ? '提取预览：' : 'Extracted:' }}</span>
             <span
               v-if="checkResultLivePreview.extracted !== null"
-              class="px-2 py-0.5 rounded-lg font-mono bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300"
+              class="px-2 py-0.5 rounded-lg font-mono bg-blue-500/15 text-blue-300"
             >
               {{ checkResultLivePreview.varToken }} = {{ checkResultLivePreview.extracted }}
             </span>
-            <span v-else class="text-amber-600 dark:text-amber-400">
+            <span v-else class="text-amber-400">
               {{ locale === 'zh' ? '当前正则未匹配到内容' : 'Regex did not match sample' }}
             </span>
           </template>
@@ -517,7 +517,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
               <button
                 type="button"
                 @click="emit('open-chat-picker', 'node_target', { title: locale === 'zh' ? '选择本步目标会话' : 'Pick Step Target' })"
-                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] text-[var(--tg-muted)] hover:text-blue-600 dark:hover:text-blue-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] transition-colors"
+                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] text-[var(--tg-muted)] hover:text-blue-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] transition-colors"
               >
                 <ListChecks class="w-2.5 h-2.5" /> {{ locale === 'zh' ? '选会话' : 'Pick' }}
               </button>
@@ -644,7 +644,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
           <button
             type="button"
             @click="emit('open-chat-picker', 'node_target_chat', { allowMe: true, title: locale === 'zh' ? '选择转发目标会话' : 'Pick Forward Target' })"
-            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-blue-600 dark:hover:text-blue-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] transition-colors"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-blue-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] transition-colors"
           >
             <ListChecks class="w-3 h-3" />
             <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
@@ -680,7 +680,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
             :key="chip.token"
             type="button"
             @click="emit('append-var', 'copy_prefix', chip.token)"
-            class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+            class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600 hover:text-blue-400 transition-colors"
           >
             {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
           </button>
@@ -723,14 +723,14 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
             :key="chip.token"
             type="button"
             @click="emit('append-var', 'body', chip.token)"
-            class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+            class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600 hover:text-blue-400 transition-colors"
           >
             {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
           </button>
         </div>
       </div>
       <label class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer">
-        <input type="checkbox" v-model="selectedNode.include_url" class="accent-blue-600 dark:accent-blue-400" />
+        <input type="checkbox" v-model="selectedNode.include_url" class="accent-blue-400" />
         <span>{{ locale === 'zh' ? '附带原消息直达链接' : 'Include message link' }}</span>
       </label>
     </template>
@@ -751,14 +751,14 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
             :key="chip.token"
             type="button"
             @click="emit('append-var', 'text', chip.token)"
-            class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+            class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600 hover:text-blue-400 transition-colors"
           >
             {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
           </button>
         </div>
       </div>
       <label class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer">
-        <input type="checkbox" v-model="selectedNode.quote_trigger" class="accent-blue-600 dark:accent-blue-400" />
+        <input type="checkbox" v-model="selectedNode.quote_trigger" class="accent-blue-400" />
         <span>{{ locale === 'zh' ? '引用原消息回复' : 'Quote triggered message' }}</span>
       </label>
     </template>
@@ -778,7 +778,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
             :key="chip.token"
             type="button"
             @click="emit('append-var', 'prompt', chip.token)"
-            class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+            class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600 hover:text-blue-400 transition-colors"
           >
             {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
           </button>
@@ -802,7 +802,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
           <button
             type="button"
             @click="emit('open-chat-picker', 'node_target_chat', { allowMe: true, title: locale === 'zh' ? '选择 AI 发送目标会话' : 'Pick AI Output Chat' })"
-            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-blue-600 dark:hover:text-blue-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] transition-colors"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-blue-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] transition-colors"
           >
             <ListChecks class="w-3 h-3" />
             <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
@@ -815,7 +815,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
         />
       </div>
       <label v-if="selectedNode.action === 'reply'" class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer">
-        <input type="checkbox" v-model="selectedNode.quote_trigger" class="accent-blue-600 dark:accent-blue-400" />
+        <input type="checkbox" v-model="selectedNode.quote_trigger" class="accent-blue-400" />
         <span>{{ locale === 'zh' ? '引用原消息回复' : 'Quote triggered message' }}</span>
       </label>
     </template>
@@ -895,7 +895,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
           <button
             type="button"
             @click="emit('open-chat-picker', 'node_switch_target', { allowMe: true, title: locale === 'zh' ? '选择要切换的目标会话' : 'Pick Target to Switch To' })"
-            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-blue-600 dark:hover:text-blue-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] transition-colors"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-blue-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] transition-colors"
           >
             <ListChecks class="w-3 h-3" />
             <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
@@ -908,7 +908,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
         />
       </div>
       <label class="flex items-start gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none">
-        <input type="checkbox" v-model="selectedNode.auto_start" class="mt-0.5 accent-blue-600 dark:accent-blue-400" />
+        <input type="checkbox" v-model="selectedNode.auto_start" class="mt-0.5 accent-blue-400" />
         <span class="leading-snug">{{ locale === 'zh' ? '切换后自动发送 /start（适用于需要激活菜单的 Bot）' : 'Auto-send /start after switching' }}</span>
       </label>
       <div v-if="selectedNode.auto_start" class="space-y-1">
@@ -959,7 +959,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
     <details v-if="selectedNode.type !== 'wait'" class="pt-3 border-t border-[var(--tg-border)]">
       <summary class="text-[11px] text-[var(--tg-muted)] cursor-pointer select-none">
         {{ locale === 'zh' ? '高级容错与延迟（重试 / 忽略失败 / 延迟）' : 'Retries, Error Handling & Delay' }}
-        <span v-if="(selectedNode.retry_count ?? 0) > 0 || selectedNode.on_error === 'continue' || selectedNode.delay_after" class="ml-1 text-blue-600 dark:text-blue-400">· 已配置</span>
+        <span v-if="(selectedNode.retry_count ?? 0) > 0 || selectedNode.on_error === 'continue' || selectedNode.delay_after" class="ml-1 text-blue-400">· 已配置</span>
       </summary>
       <div class="mt-3 space-y-3">
         <div class="grid grid-cols-2 gap-2">
@@ -1011,7 +1011,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
               class="px-2 py-0.5 text-[11px] font-mono border transition-colors"
               :class="
                 (selectedNode.delay_after || '') === preset.value
-                  ? 'rounded-lg bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100 border-blue-600/50'
+                  ? 'rounded-lg bg-blue-600 text-blue-100 border-blue-600/50'
                   : 'rounded-lg bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:border-blue-500/50'
               "
             >

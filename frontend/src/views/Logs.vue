@@ -1,7 +1,8 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
+import { getAuthToken } from '../lib/jwt'
 import { ref, onMounted, watch, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { RefreshCw, Trash2, ArrowUpRight, Download, Flame, Coins, TrendingUp, FileText, ShieldCheck, Copy } from 'lucide-vue-next'
+import { RefreshCw, Trash2, ArrowUpRight, Download, Flame, Coins, TrendingUp, FileText, ShieldCheck, Copy, AlertTriangle } from 'lucide-vue-next'
 import { redactDiagnosticText } from '../lib/redact'
 import {
   getTaskHistoryLogs,
@@ -70,7 +71,7 @@ const statusOptions = computed(() => [
 ])
 
 const loadAccounts = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   try {
     const res = await listAccounts(token)
@@ -86,6 +87,8 @@ const formatTime = (isoString: string) => {
   const loc = locale.value === 'zh' ? 'zh-CN' : 'en-US'
   return d.toLocaleString(loc, { hour12: false })
 }
+
+const failedTaskLogsCount = computed(() => rawTaskLogs.value.filter((l: any) => !l.success).length)
 
 const logs = computed(() => {
   let filtered = rawTaskLogs.value
@@ -111,7 +114,7 @@ const logs = computed(() => {
 })
 
 const loadTaskLogs = async (append = false) => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
 
   if (append) {
@@ -171,7 +174,7 @@ const loginLogsOffset = ref(0)
 const hasMoreLoginLogs = ref(false)
 const loadingMoreLogins = ref(false)
 const loadLoginLogs = async (append = false) => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
 
   if (append) {
@@ -206,7 +209,7 @@ const loadLoginLogs = async (append = false) => {
 }
 
 const loadLedger = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token) return
   try {
     const res = await getPointsLedger(token, filterAccount.value || undefined)
@@ -217,7 +220,7 @@ const loadLedger = async () => {
 }
 
 const handleExportLedgerCsv = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token || exportingCsv.value) return
   exportingCsv.value = true
   try {
@@ -239,7 +242,7 @@ const handleExportLedgerCsv = async () => {
 }
 
 const handleExportTaskLogsCsv = async () => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token || exportingCsv.value) return
   exportingCsv.value = true
   try {
@@ -298,7 +301,7 @@ const openLogDetail = async (log: any) => {
   logDetail.value = null
 
   // Fetch full detail with flow_logs
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   if (!token || !log.account || !log.task || !log.created_at) return
 
   detailLoading.value = true
@@ -322,7 +325,7 @@ const handleClearLogs = async () => {
     ? (locale.value === 'zh' ? '确定要清空全部任务执行日志吗？此操作不可恢复。' : 'Clear all task history logs?')
     : (locale.value === 'zh' ? '确定要清空全部登录审计日志吗？此操作不可恢复。' : 'Clear all login audit logs?')
   if (!(await ask({ message: msg, danger: true }))) return
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   try {
     const res = isTasks ? await clearTaskHistoryLogs(token) : await clearLoginAuditLogs(token)
     toast.success(
@@ -338,7 +341,7 @@ const handleClearLogs = async () => {
 
 const handleDeleteTaskLog = async (log: any, e: MouseEvent) => {
   e.stopPropagation()
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   try {
     await deleteTaskHistoryLog(token, {
       account_name: log.account,
@@ -353,7 +356,7 @@ const handleDeleteTaskLog = async (log: any, e: MouseEvent) => {
 }
 
 const handleDeleteLoginLog = async (logId: number) => {
-  const token = localStorage.getItem('tg-signer-token') || ''
+  const token = getAuthToken()
   try {
     await deleteLoginAuditLog(token, logId)
     toast.success(locale.value === 'zh' ? '已删除该条日志' : 'Log deleted')
@@ -417,7 +420,7 @@ onMounted(() => {
         <button
           @click="activeTab = 'tasks'"
           class="px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
-          :class="activeTab === 'tasks' ? 'bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
+          :class="activeTab === 'tasks' ? 'bg-blue-600 text-blue-100' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
         >
           <FileText class="w-3.5 h-3.5" />
           <span>{{ t('logs.taskLogs') }}</span>
@@ -425,7 +428,7 @@ onMounted(() => {
         <button
           @click="activeTab = 'ledger'"
           class="px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
-          :class="activeTab === 'ledger' ? 'bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
+          :class="activeTab === 'ledger' ? 'bg-blue-600 text-blue-100' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
         >
           <Coins class="w-3.5 h-3.5" />
           <span>{{ locale === 'zh' ? '积分与收益账本' : 'Points Ledger' }}</span>
@@ -433,13 +436,29 @@ onMounted(() => {
         <button
           @click="activeTab = 'login'"
           class="px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
-          :class="activeTab === 'login' ? 'bg-blue-50 dark:bg-blue-600 text-blue-700 dark:text-blue-100' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
+          :class="activeTab === 'login' ? 'bg-blue-600 text-blue-100' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-surface)]'"
         >
           <ShieldCheck class="w-3.5 h-3.5" />
           <span>{{ t('logs.auditLogs') }}</span>
         </button>
       </div>
       <div class="flex items-center gap-1.5">
+        <button
+          v-if="activeTab === 'tasks'"
+          type="button"
+          @click="filterStatus = filterStatus === 'error' ? '' : 'error'"
+          class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs border transition-colors"
+          :class="
+            filterStatus === 'error'
+              ? 'border-rose-500/45 bg-rose-500/20 text-rose-300 font-medium'
+              : failedTaskLogsCount > 0
+                ? 'border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/15'
+                : 'border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+          "
+        >
+          <AlertTriangle class="w-3.5 h-3.5" />
+          <span>{{ locale === 'zh' ? '仅看失败' : 'Failed Only' }}<template v-if="failedTaskLogsCount > 0"> ({{ failedTaskLogsCount }})</template></span>
+        </button>
         <button
           v-if="activeTab === 'tasks'"
           type="button"
@@ -473,7 +492,7 @@ onMounted(() => {
           type="button"
           @click="handleClearLogs"
           :disabled="activeTab === 'tasks' ? logs.length === 0 : loginLogs.length === 0"
-          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs text-[var(--tg-muted)] border border-[var(--tg-border)] hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-400 bg-[var(--tg-surface)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-[var(--tg-border)] disabled:hover:text-[var(--tg-muted)]"
+          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs text-[var(--tg-muted)] border border-[var(--tg-border)] hover:border-rose-400 hover:text-rose-400 bg-[var(--tg-surface)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-[var(--tg-border)] disabled:hover:text-[var(--tg-muted)]"
         >
           <Trash2 class="w-3.5 h-3.5" />
           <span>{{ locale === 'zh' ? '清空日志' : 'Clear' }}</span>
@@ -502,11 +521,11 @@ onMounted(() => {
       </div>
       <div class="p-3 rounded-lg tg-panel">
         <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '累计成功打卡' : 'Success Runs' }}</div>
-        <div class="text-lg font-semibold font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">{{ ledgerSummary.totalSuccess }}</div>
+        <div class="text-lg font-semibold font-mono text-emerald-400 mt-0.5">{{ ledgerSummary.totalSuccess }}</div>
       </div>
       <div class="p-3 rounded-lg tg-panel">
         <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '最高连签天数' : 'Best Streak' }}</div>
-        <div class="text-lg font-semibold font-mono text-amber-600 dark:text-amber-400 mt-0.5 flex items-center gap-1">
+        <div class="text-lg font-semibold font-mono text-amber-400 mt-0.5 flex items-center gap-1">
           <Flame class="w-4 h-4" />
           <span>{{ ledgerSummary.maxStreak }} {{ locale === 'zh' ? '天' : 'd' }}</span>
         </div>
@@ -520,7 +539,7 @@ onMounted(() => {
     <div class="rounded-lg tg-panel p-3 sm:p-5 flex-1 min-h-[500px] overflow-y-auto">
       <!-- Page Loading -->
       <div v-if="pageLoading" class="flex items-center justify-center py-20">
-        <svg class="animate-spin w-6 h-6 text-blue-600 dark:text-blue-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+        <svg class="animate-spin w-6 h-6 text-blue-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
       </div>
       <div v-else-if="activeTab === 'tasks'" class="font-mono text-xs space-y-0">
         <!-- Empty state -->
@@ -546,7 +565,7 @@ onMounted(() => {
               class="truncate max-w-[360px] flex-1"
               :class="{
                 'text-[var(--tg-text)]': log.status === 'success',
-                'text-rose-600 dark:text-rose-400/90': log.status === 'error',
+                'text-rose-400/90': log.status === 'error',
               }"
             >
               {{ log.text }}
@@ -603,7 +622,7 @@ onMounted(() => {
               </div>
               <span
                 v-if="item.streak_days > 0"
-                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono bg-amber-500/12 text-amber-700 dark:text-amber-300 shrink-0"
+                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono bg-amber-500/12 text-amber-300 shrink-0"
               >
                 <Flame class="w-3 h-3" />
                 {{ item.streak_days }}{{ locale === 'zh' ? '天' : 'd' }}
@@ -618,7 +637,7 @@ onMounted(() => {
                 <span
                   v-if="item.delta !== null && item.delta !== undefined && item.delta !== 0"
                   class="text-xs font-mono font-medium shrink-0"
-                  :class="item.delta > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'"
+                  :class="item.delta > 0 ? 'text-emerald-400' : 'text-rose-400'"
                 >
                   {{ item.delta > 0 ? `+${item.delta}` : item.delta }}
                 </span>
@@ -630,7 +649,7 @@ onMounted(() => {
                   v-for="(pt, pIdx) in item.recent_points"
                   :key="pIdx"
                   :title="`${pt.date}: ${pt.raw}`"
-                  class="w-2 rounded-t bg-blue-600/75 dark:bg-blue-500/80"
+                  class="w-2 rounded-t bg-blue-500/80"
                   :style="{
                     height: `${Math.max(20, Math.round(((pt.num ?? 1) / Math.max(...item.recent_points.map(p => Math.abs(p.num ?? 1)), 1)) * 100))}%`
                   }"
@@ -663,7 +682,7 @@ onMounted(() => {
               class="truncate max-w-[360px] flex-1"
               :class="{
                 'text-[var(--tg-text)]': log.status === 'success',
-                'text-rose-600 dark:text-rose-400/90': log.status === 'error'
+                'text-rose-400/90': log.status === 'error'
               }"
             >
               {{ log.text }}
