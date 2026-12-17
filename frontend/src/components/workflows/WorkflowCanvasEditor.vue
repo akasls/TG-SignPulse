@@ -2017,21 +2017,21 @@ watch(
 
 <template>
   <div class="relative flex flex-col h-full w-full canvas-grid overflow-hidden">
-    <!-- ==================== SCHEME A: TOP FLOATING GLASS TOOLBAR (SYMMETRIC 36px OUTER / 28px INNER) ==================== -->
+    <!-- ==================== SCHEME A: TOP FLOATING GLASS TOOLBAR (UNIFIED h-9 rounded-lg, ZERO NESTED BORDERS) ==================== -->
     <div class="hidden md:flex absolute top-3.5 left-3.5 right-3.5 z-30 items-center justify-between gap-2.5 pointer-events-none">
       <!-- Top-Left Task List Capsule (h-9 = 36px, p-1 = 4px, child h-7 = 28px) -->
-      <div class="pointer-events-auto h-9 p-1 flex items-center tg-glass rounded-md shrink-0">
+      <div class="pointer-events-auto h-9 p-1 flex items-center tg-glass rounded-lg shrink-0">
         <slot name="switcher"></slot>
       </div>
 
       <!-- Top-Right Unified Glass Capsule (exact mirror: h-9 = 36px, p-1 = 4px, all children h-7 = 28px) -->
-      <div class="pointer-events-auto h-9 p-1 flex items-center gap-1 tg-glass rounded-md shrink-0">
-        <div v-if="undoStack.length > 0 || redoStack.length > 0" class="flex items-center gap-0.5 pr-1 border-r border-[var(--tg-border)]">
+      <div class="pointer-events-auto h-9 p-1 flex items-center gap-0.5 tg-glass rounded-lg shrink-0">
+        <div v-if="undoStack.length > 0 || redoStack.length > 0" class="flex items-center gap-0.5 pr-1 mr-0.5 border-r border-white/[0.08]">
           <button
             type="button"
             @click="handleUndo"
             :disabled="undoStack.length === 0"
-            class="inline-flex items-center justify-center w-7 h-7 rounded text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-30"
+            class="tg-dock-btn inline-flex items-center justify-center w-7 h-7 rounded-md text-xs disabled:opacity-30"
             :title="locale === 'zh' ? '撤销 (Ctrl+Z)' : 'Undo (Ctrl+Z)'"
             :aria-label="locale === 'zh' ? '撤销' : 'Undo'"
           >
@@ -2041,7 +2041,7 @@ watch(
             type="button"
             @click="handleRedo"
             :disabled="redoStack.length === 0"
-            class="inline-flex items-center justify-center w-7 h-7 rounded text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-30"
+            class="tg-dock-btn inline-flex items-center justify-center w-7 h-7 rounded-md text-xs disabled:opacity-30"
             :title="locale === 'zh' ? '重做 (Ctrl+Y)' : 'Redo (Ctrl+Y)'"
             :aria-label="locale === 'zh' ? '重做' : 'Redo'"
           >
@@ -2052,18 +2052,37 @@ watch(
         <button
           type="button"
           @click="showAiModal = true"
-          class="inline-flex items-center gap-1 h-7 px-2 lg:px-2.5 rounded text-[11px] font-medium bg-blue-500/12 text-blue-300 border border-blue-500/25 hover:bg-blue-500/20 hover:border-blue-400/50 transition-colors"
+          class="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium text-blue-300/90 hover:text-blue-200 hover:bg-blue-500/12 transition-colors"
           :title="locale === 'zh' ? 'AI 一句话建任务' : 'AI Flow Generator'"
         >
-          <Sparkles class="w-3 h-3" />
+          <Sparkles class="w-3.5 h-3.5 text-blue-400" />
           <span class="hidden lg:inline">{{ locale === 'zh' ? 'AI 生成' : 'AI' }}</span>
         </button>
+
+        <button
+          type="button"
+          @click="submit(false)"
+          :disabled="saving"
+          class="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium transition-colors disabled:opacity-50"
+          :class="
+            isDirty
+              ? 'text-amber-200 hover:bg-amber-500/12'
+              : 'text-[var(--tg-text)]/85 hover:text-[var(--tg-text)] hover:bg-white/[0.07]'
+          "
+          :title="isDirty ? (locale === 'zh' ? '有未保存的更改 (Ctrl+S)' : 'Unsaved changes (Ctrl+S)') : (locale === 'zh' ? '保存 (Ctrl+S)' : 'Save (Ctrl+S)')"
+        >
+          <Save class="w-3.5 h-3.5" :class="isDirty ? 'text-amber-400' : 'text-[var(--tg-muted)]'" />
+          <span>{{ saving ? t('workflows.saving') : t('common.save') }}</span>
+          <span v-if="isDirty && !saving" class="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"></span>
+        </button>
+
+        <div class="w-px h-4 bg-white/[0.08] mx-0.5"></div>
 
         <button
           v-if="props.isRunning"
           type="button"
           @click="emit('stop-debug')"
-          class="inline-flex items-center gap-1 h-7 px-2.5 rounded text-[11px] font-medium bg-rose-500/15 text-rose-300 border border-rose-500/35 hover:bg-rose-500/25 transition-colors"
+          class="inline-flex items-center gap-1.5 h-7 px-3 rounded-md text-xs font-medium bg-rose-500/18 text-rose-300 border border-rose-500/35 hover:bg-rose-500/25 transition-colors"
           :title="locale === 'zh' ? '停止当前调试运行' : 'Stop debug run'"
         >
           <Square class="w-2.5 h-2.5 fill-current" />
@@ -2074,42 +2093,44 @@ watch(
           type="button"
           @click="submit(true)"
           :disabled="saving"
-          class="inline-flex items-center gap-1 h-7 px-2.5 rounded text-[11px] font-medium tg-accent-btn !shadow-none disabled:opacity-50"
+          class="inline-flex items-center gap-1.5 h-7 px-3 rounded-md text-xs tg-accent-btn disabled:opacity-50"
           :title="locale === 'zh' ? '保存并试运行调试' : 'Save & debug run'"
         >
           <Play class="w-3 h-3 fill-current" />
           <span>{{ locale === 'zh' ? '调试' : 'Debug' }}</span>
         </button>
-
-        <button
-          type="button"
-          @click="submit(false)"
-          :disabled="saving"
-          class="relative inline-flex items-center gap-1 h-7 px-2.5 rounded text-[11px] font-medium bg-white/[0.06] hover:bg-white/[0.12] text-[var(--tg-text)] border transition-colors disabled:opacity-50"
-          :class="isDirty ? 'border-amber-400/50' : 'border-[var(--tg-border)]'"
-          :title="isDirty ? (locale === 'zh' ? '有未保存的更改 (Ctrl+S)' : 'Unsaved changes (Ctrl+S)') : (locale === 'zh' ? '保存 (Ctrl+S)' : 'Save (Ctrl+S)')"
-        >
-          <Save class="w-3 h-3" />
-          <span>{{ saving ? t('workflows.saving') : t('common.save') }}</span>
-          <span v-if="isDirty && !saving" class="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-amber-400"></span>
-        </button>
       </div>
     </div>
 
-    <!-- Single-Row Mobile Toolbar (< md · Task List + AI / Debug / Save) -->
-    <div class="md:hidden flex items-center justify-between gap-2 px-3 py-2 border-b border-[var(--tg-border)] bg-[var(--tg-surface)] shrink-0 z-30">
+    <!-- Single-Row Mobile Toolbar (< md · Task List + AI / Save / Debug) -->
+    <div class="md:hidden flex items-center justify-between gap-2 px-3 py-2 border-b border-[var(--tg-border)] bg-[var(--tg-surface)]/95 backdrop-blur-md shrink-0 z-30">
       <div class="flex items-center min-w-0">
         <slot name="switcher"></slot>
       </div>
       <div class="flex items-center gap-1 shrink-0">
-        <button type="button" @click="showAiModal = true" class="h-7 w-7 rounded bg-blue-500/12 text-blue-300 border border-blue-500/25 flex items-center justify-center" :aria-label="locale === 'zh' ? 'AI 生成' : 'AI'">
+        <button
+          type="button"
+          @click="showAiModal = true"
+          class="h-7 w-7 rounded-md text-blue-400 hover:bg-blue-500/12 flex items-center justify-center transition-colors"
+          :aria-label="locale === 'zh' ? 'AI 生成' : 'AI'"
+        >
           <Sparkles class="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          @click="submit(false)"
+          :disabled="saving"
+          class="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+          :class="isDirty ? 'text-amber-200 bg-amber-500/10' : 'text-[var(--tg-text)]/85 hover:bg-white/[0.07]'"
+        >
+          <span>{{ t('common.save') }}</span>
+          <span v-if="isDirty && !saving" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
         </button>
         <button
           v-if="props.isRunning"
           type="button"
           @click="emit('stop-debug')"
-          class="h-7 px-2 rounded text-[11px] font-medium bg-rose-500/15 text-rose-300 border border-rose-500/35 inline-flex items-center gap-1"
+          class="h-7 px-2.5 rounded-md text-xs font-medium bg-rose-500/18 text-rose-300 border border-rose-500/35 inline-flex items-center gap-1"
         >
           <Square class="w-2.5 h-2.5 fill-current" />
           <span>{{ locale === 'zh' ? '停止' : 'Stop' }}</span>
@@ -2119,20 +2140,10 @@ watch(
           type="button"
           @click="submit(true)"
           :disabled="saving"
-          class="h-7 px-2 rounded text-[11px] font-medium tg-accent-btn !shadow-none inline-flex items-center gap-1"
+          class="h-7 px-2.5 rounded-md text-xs tg-accent-btn inline-flex items-center gap-1"
         >
           <Play class="w-3 h-3 fill-current" />
           <span>{{ locale === 'zh' ? '调试' : 'Debug' }}</span>
-        </button>
-        <button
-          type="button"
-          @click="submit(false)"
-          :disabled="saving"
-          class="relative h-7 px-2 rounded text-[11px] font-medium border bg-[var(--tg-subtle)] text-[var(--tg-text)] inline-flex items-center gap-1"
-          :class="isDirty ? 'border-amber-400/60' : 'border-[var(--tg-border)]'"
-        >
-          <span>{{ t('common.save') }}</span>
-          <span v-if="isDirty && !saving" class="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-amber-400"></span>
         </button>
       </div>
     </div>
@@ -2612,16 +2623,16 @@ watch(
           @fit-view="fitView(); contextMenu = null"
         />
 
-        <!-- ==================== CLEAN BOTTOM-LEFT ZOOM CONTROLS (h-9 = 36px) ==================== -->
+        <!-- ==================== CLEAN BOTTOM-LEFT ZOOM CONTROLS (h-9 = 36px, rounded-lg) ==================== -->
         <div
           @pointerdown.stop
           class="absolute bottom-3.5 left-3.5 z-30 flex items-center pointer-events-none"
         >
-          <div class="pointer-events-auto h-9 p-1 flex items-center tg-glass rounded-md text-[11px] text-[var(--tg-text)]">
+          <div class="pointer-events-auto h-9 p-1 flex items-center gap-0.5 tg-glass rounded-lg text-xs text-[var(--tg-text)]">
             <button
               type="button"
               @click="zoom = Math.max(0.5, Number((zoom - 0.1).toFixed(2)))"
-              class="w-7 h-7 rounded hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] transition-colors"
+              class="tg-dock-btn w-7 h-7 rounded-md flex items-center justify-center"
               :aria-label="locale === 'zh' ? '缩小画布' : 'Zoom out'"
               :title="locale === 'zh' ? '缩小画布' : 'Zoom out'"
             >
@@ -2630,7 +2641,7 @@ watch(
             <button
               type="button"
               @click="fitView"
-              class="h-7 px-1.5 rounded hover:bg-[var(--tg-subtle)] font-mono text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] min-w-[42px] inline-flex items-center justify-center transition-colors"
+              class="tg-dock-btn h-7 px-1.5 rounded-md font-mono text-[11px] min-w-[42px] inline-flex items-center justify-center"
               :title="locale === 'zh' ? '点击重置缩放与居中' : 'Click to reset zoom & fit view'"
             >
               {{ Math.round(zoom * 100) }}%
@@ -2638,37 +2649,37 @@ watch(
             <button
               type="button"
               @click="zoom = Math.min(1.5, Number((zoom + 0.1).toFixed(2)))"
-              class="w-7 h-7 rounded hover:bg-[var(--tg-subtle)] flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] transition-colors"
+              class="tg-dock-btn w-7 h-7 rounded-md flex items-center justify-center"
               :aria-label="locale === 'zh' ? '放大画布' : 'Zoom in'"
               :title="locale === 'zh' ? '放大画布' : 'Zoom in'"
             >
               <ZoomIn class="w-3.5 h-3.5" />
             </button>
-            <div class="w-px h-4 bg-[var(--tg-border)] mx-0.5"></div>
+            <div class="w-px h-4 bg-white/[0.08] mx-0.5"></div>
             <button
               type="button"
               @click="autoLayout"
-              class="px-2 h-7 rounded hover:bg-[var(--tg-subtle)] text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+              class="tg-dock-btn px-2 h-7 rounded-md text-xs inline-flex items-center gap-1 whitespace-nowrap"
               :title="t('workflows.canvas.autoLayout')"
             >
-              <LayoutGrid class="w-3 h-3" />
+              <LayoutGrid class="w-3.5 h-3.5" />
               <span class="hidden xl:inline">{{ locale === 'zh' ? '对齐' : 'Align' }}</span>
             </button>
             <div v-if="orderedNodes.length > 0" class="relative flex items-center">
-              <div class="w-px h-4 bg-[var(--tg-border)] mx-0.5"></div>
+              <div class="w-px h-4 bg-white/[0.08] mx-0.5"></div>
               <button
                 type="button"
                 @click="showNodeNav = !showNodeNav"
-                class="px-2 h-7 rounded text-[11px] inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                class="px-2 h-7 rounded-md text-xs inline-flex items-center gap-1 whitespace-nowrap transition-colors"
                 :class="
                   showNodeNav
-                    ? 'bg-blue-500/15 text-blue-300'
-                    : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]'
+                    ? 'bg-white/[0.1] text-[var(--tg-text)]'
+                    : 'tg-dock-btn'
                 "
                 :title="locale === 'zh' ? '快速定位任意节点' : 'Quick jump to node'"
               >
-                <Compass class="w-3 h-3" />
-                <span class="font-mono text-[10px]">{{ orderedNodes.length }}</span>
+                <Compass class="w-3.5 h-3.5" :class="showNodeNav ? 'text-blue-400' : ''" />
+                <span class="font-mono text-[11px]">{{ orderedNodes.length }}</span>
               </button>
               <div
                 v-if="showNodeNav"
@@ -2715,11 +2726,11 @@ watch(
                 </button>
               </div>
             </div>
-            <div class="w-px h-4 bg-[var(--tg-border)] mx-0.5"></div>
+            <div class="w-px h-4 bg-white/[0.08] mx-0.5"></div>
             <button
               type="button"
               @click="showJsonModal = true; showNodeNav = false"
-              class="w-7 h-7 rounded hover:bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] inline-flex items-center justify-center transition-colors"
+              class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center"
               :title="locale === 'zh' ? '查看 / 复制工作流 JSON 源码' : 'View / Copy Workflow JSON'"
               :aria-label="locale === 'zh' ? '查看工作流 JSON' : 'View Workflow JSON'"
             >
