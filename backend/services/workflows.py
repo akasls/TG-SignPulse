@@ -3398,6 +3398,21 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
+    def list_waiting_human_workflows(self) -> List[Dict[str, Any]]:
+        """List workflows currently paused awaiting manual human CAPTCHA verification."""
+        items: List[Dict[str, Any]] = []
+        for wf_id, run in list(self._active_runs.items()):
+            wh = run.get("waiting_human")
+            if run.get("state") == "running" and isinstance(wh, dict):
+                items.append(
+                    {
+                        "workflow_id": wf_id,
+                        "workflow_name": run.get("workflow_name") or wf_id,
+                        **wh,
+                    }
+                )
+        return items
+
     def resume_human_verification(self, workflow_id: str) -> Dict[str, Any]:
         """Signal a paused human-in-the-loop verification step to resume immediately."""
         safe_id = validate_storage_name(workflow_id, field_name="workflow_id")

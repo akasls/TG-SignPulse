@@ -548,7 +548,7 @@ const testAi = async () => {
                 <input v-model="settings.controlBotEnabled" type="checkbox" class="w-4 h-4 accent-blue-400 rounded" />
               </label>
               <p class="text-[11px] text-[var(--tg-muted)] font-mono">
-                {{ locale === 'zh' ? '支持指令：/status · /tasks · /run 任务名 · /pause · /resume · /ram（关闭时零内存占用）' : 'Commands: /status · /tasks · /run · /pause · /resume · /ram (0 RAM when off)' }}
+                {{ locale === 'zh' ? '支持指令：/status · /brief · /tasks · /run 任务名 · /ok · /pause · /resume · /ram（关闭时零内存占用）' : 'Commands: /status · /brief · /tasks · /run · /ok · /pause · /resume · /ram (0 RAM when off)' }}
               </p>
             </div>
 

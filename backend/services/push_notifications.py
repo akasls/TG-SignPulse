@@ -494,7 +494,7 @@ async def send_human_verification_notification(
     if button_label:
         lines.append(f"按钮: {button_label}")
     lines.append(
-        f"检测到小程序包含人机验证（如 Cloudflare Turnstile），请在 {int(timeout_seconds)} 秒内打开 Telegram 手动完成验证，或在面板点击「已完成验证，继续执行」。"
+        f"检测到小程序包含人机验证（如 Cloudflare Turnstile），请在 {int(timeout_seconds)} 秒内打开 Telegram 手动完成验证，完成后直接回复 /ok 或在面板点击「已完成，继续」。"
     )
     try:
         return await send_system_notification(

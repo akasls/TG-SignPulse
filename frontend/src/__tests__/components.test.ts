@@ -301,6 +301,7 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
   it('renders 3-second starter templates on empty WorkflowMobileFlowView and hides them when nodes exist', async () => {
     const scenarios = getStarterScenarios('range', 'scheduled').slice(0, 4)
     expect(scenarios.length).toBe(4)
+    expect(scenarios.some((s) => s.id === 'sched_miniapp_sign')).toBe(true)
 
     const baseProps = {
       nodePalette: allNodeMetas,

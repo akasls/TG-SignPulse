@@ -33,6 +33,7 @@ from backend.services.agent_ops import (
     op_get_workflow_run_status,
     op_list_accounts,
     op_list_workflows,
+    op_resume_human_verification,
     op_retry_failed_accounts,
     op_run_workflow,
     op_stop_workflow,
@@ -387,6 +388,23 @@ async def agent_stop_workflow(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/workflows/{workflow}/resume-human")
+def agent_resume_human_verification(
+    workflow: str,
+    ctx: AgentAuthContext = Depends(require_agent_scope("control")),
+):
+    try:
+        res = op_resume_human_verification(workflow)
+        record_agent_audit(channel="rest", action="resume_human_verification", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=True)
+        return res
+    except LookupError as exc:
+        record_agent_audit(channel="rest", action="resume_human_verification", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        record_agent_audit(channel="rest", action="resume_human_verification", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/workflows/{workflow}/retry-failed")
 async def agent_retry_failed(
     workflow: str,
@@ -627,6 +645,14 @@ def _build_agent_openapi_schema(base_url: str) -> Dict[str, Any]:
                     "summary": "Stop a running workflow (requires control scope)",
                     "parameters": [{"name": "workflow", "in": "path", "required": True, "schema": {"type": "string"}}],
                     "responses": {"200": {"description": "Stop requested"}},
+                }
+            },
+            "/api/agent/workflows/{workflow}/resume-human": {
+                "post": {
+                    "operationId": "resumeHumanVerification",
+                    "summary": "Resume a workflow paused for manual human CAPTCHA verification (requires control scope)",
+                    "parameters": [{"name": "workflow", "in": "path", "required": True, "schema": {"type": "string"}}],
+                    "responses": {"200": {"description": "Resumed"}},
                 }
             },
             "/api/agent/workflows/{workflow}/retry-failed": {

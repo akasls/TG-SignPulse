@@ -642,3 +642,80 @@ async def test_open_webapp_init_data_extraction_and_hitl_captcha_resume(tmp_path
     assert st_done["state"] == "finished"
     assert st_done["success"] is True
     assert st_done["waiting_human"] is None
+
+
+@pytest.mark.asyncio
+async def test_open_webapp_dry_run_diagnostics_ai_and_control_bot_ok(tmp_path, monkeypatch):
+    """open_webapp integrates across dry-run, diagnostics, AI generator, and Telegram control bot /ok & /brief."""
+    import asyncio
+    from backend.core.config import get_settings
+    from backend.services.telegram_control_bot import TelegramControlBotService
+    from backend.services.workflows import WorkflowService
+
+    monkeypatch.setenv("APP_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+
+    svc = WorkflowService()
+    monkeypatch.setattr("backend.services.workflows._workflow_service", svc)
+    monkeypatch.setattr("backend.services.workflows.get_workflow_service", lambda: svc)
+    monkeypatch.setattr("backend.services.agent_ops.get_workflow_service", lambda: svc)
+
+    # 1. AI heuristic generator recognizes Mini App requests
+    gen = await svc.generate_workflow_draft("每天早上8点打开 @mini_bot 小程序签到并验证结果")
+    step_types = [s["type"] for s in gen["draft"]["steps"]]
+    assert "open_webapp" in step_types
+
+    # 2. Dry-run injects mock {webapp.init_data} into downstream http_request
+    wf = svc.create_workflow(
+        name="MiniApp Chain",
+        account_names=["acc1"],
+        target_bot="@mini_bot",
+        trigger_mode="manual",
+        steps=[
+            {
+                "id": "w1",
+                "type": "open_webapp",
+                "webapp_url": "https://mini.example.com/app",
+                "save_as": "webapp",
+                "wait_for_human_on_captcha": True,
+                "enabled": True,
+            },
+            {
+                "id": "h1",
+                "type": "http_request",
+                "method": "POST",
+                "url": "https://mini.example.com/api/sign",
+                "body": '{"initData":"{webapp.init_data}"}',
+                "enabled": True,
+            },
+        ],
+    )
+    dr = svc.simulate_workflow_dry_run(wf["id"])
+    assert dr is not None and dr["ok"] is True
+    assert "mock_sig" in dr["final_vars"].get("webapp.init_data", "")
+    assert "mock_sig" in dr["steps"][1]["rendered_preview"]
+
+    # 3. Diagnostics warns when HITL wait is enabled without push notification channels
+    monkeypatch.setattr(
+        "backend.services.config.get_config_service",
+        lambda: type("Cfg", (), {"get_global_settings": lambda self: {}})(),
+    )
+    health = svc.validate_workflow_health(wf["id"])
+    assert health is not None
+    assert any("未配置通知推送渠道" in c["title"] for c in health["checks"])
+
+    # 4. Control Bot /ok resumes paused waiting_human workflow & /brief summarizes status
+    ev = asyncio.Event()
+    svc._human_resume_events[wf["id"]] = ev
+    svc._active_runs[wf["id"]] = {
+        "workflow_id": wf["id"],
+        "workflow_name": wf["name"],
+        "state": "running",
+        "waiting_human": {"account_name": "acc1", "target_label": "@mini_bot"},
+    }
+    bot = TelegramControlBotService()
+    brief_reply = await bot.handle_command("/brief")
+    assert "等待人工验证: 1" in brief_reply and "MiniApp Chain" in brief_reply
+
+    ok_reply = await bot.handle_command("/ok")
+    assert "已放行并继续执行" in ok_reply and ev.is_set() is True

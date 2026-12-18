@@ -310,6 +310,40 @@ def run_workflow_dry_run(
                 "detail": f"标题：{title_r}",
                 "rendered_preview": body_r,
             })
+        elif st_type == "open_webapp":
+            btn_lbl = str(step.get("button_text") or "").strip()
+            raw_url = render_template(str(step.get("webapp_url") or "").strip(), sim_vars)
+            safe = (not raw_url) or is_safe_outbound_url(raw_url)
+            save_prefix = sanitize_var_name(step.get("save_as"), default="webapp")
+            mock_init_data = "query_id=AAHdF6IQAAAAAN0XohDhrOrc&user=%7B%22id%22%3A123456%7D&hash=mock_sig"
+            mock_url = raw_url or "https://miniapp.example.com/checkin"
+            if safe:
+                sim_vars["webapp.url"] = mock_url
+                sim_vars["webapp.init_data"] = mock_init_data
+                sim_vars[f"{save_prefix}_url"] = mock_url
+                sim_vars[f"{save_prefix}_init_data"] = mock_init_data
+                sim_vars["webapp.status"] = "200"
+            else:
+                overall_ok = False
+            hitl_note = (
+                f"遇人机验证暂停等待最多 {int(step.get('human_wait_timeout', 180) or 180)}s"
+                if step.get("wait_for_human_on_captcha", True)
+                else "不等待人工接管"
+            )
+            trace.append({
+                "index": idx,
+                "id": step_id,
+                "type": st_type,
+                "status": "pass" if safe else "error",
+                "target": raw_url or eff_target,
+                "summary": (
+                    f"模拟打开小程序（{btn_lbl or raw_url or '自动匹配按钮'}）→ 写入 {{{save_prefix}_init_data}}"
+                    if safe
+                    else f"小程序直连 URL 校验不通过：{raw_url}"
+                ),
+                "detail": f"{hitl_note} · 变量 {{webapp.init_data}} 已可供下游 HTTP 节点使用",
+                "rendered_preview": mock_init_data if safe else "",
+            })
         elif st_type == "http_request":
             method = str(step.get("method") or "POST").upper()
             url_r = render_template(str(step.get("url") or "").strip(), sim_vars)

@@ -194,6 +194,7 @@ def op_get_daily_briefing() -> Dict[str, Any]:
         },
         "runtime": overview.get("runtime", {}),
         "running_workflows": overview.get("running_workflows", []),
+        "waiting_human_workflows": get_workflow_service().list_waiting_human_workflows(),
         "failed_workflows": overview.get("failed_workflows", []),
         "failed_today_samples": failed_today_samples,
         "expired_accounts": overview.get("expired_accounts", []),
@@ -410,6 +411,18 @@ async def op_stop_workflow(identifier: str) -> Dict[str, Any]:
         "workflow_id": wf_id,
         "workflow_name": wf.get("name"),
         "run": _sanitize_run_status(res),
+    }
+
+
+def op_resume_human_verification(identifier: str) -> Dict[str, Any]:
+    wf = resolve_workflow(identifier)
+    wf_id = str(wf["id"])
+    res = get_workflow_service().resume_human_verification(wf_id)
+    return {
+        "ok": True,
+        "resumed": bool(res.get("resumed")),
+        "workflow_id": wf_id,
+        "workflow_name": wf.get("name"),
     }
 
 

@@ -84,6 +84,8 @@ class WorkflowAIGeneratorMixin:
                 '    // 9. push_notify: {"type":"push_notify","channel":"default","title":"监控命中","body":"{chat_title}: {text}","include_url":true}\n'
                 '    // 10. reply_message: {"type":"reply_message","text":"{group1}","quote_trigger":true}\n'
                 '    // 11. ai_reply: {"type":"ai_reply","prompt":"总结重点","action":"push","target_chat":"me"}\n'
+                '    // 12. open_webapp: {"type":"open_webapp","button_text":"签到","save_as":"webapp","fetch_page":true,"wait_for_human_on_captcha":true,"human_wait_timeout":180}\n'
+                '    // 13. http_request: {"type":"http_request","method":"POST","url":"https://api.example.com/sign","headers":"Authorization: {webapp.init_data}"}\n'
                 "  ],\n"
                 '  "summary": "用一句大白话向用户总结生成的执行流程"\n'
                 "}\n"
@@ -396,8 +398,24 @@ class WorkflowAIGeneratorMixin:
                 }
             )
 
+        # Detect open_webapp (Mini App check-in / verification)
+        if any(w in lower for w in ("小程序", "mini app", "miniapp", "webapp", "web app")):
+            steps.append(
+                {
+                    "type": "open_webapp",
+                    "button_text": "",
+                    "webapp_url": "",
+                    "save_as": "webapp",
+                    "fetch_page": True,
+                    "wait_for_human_on_captcha": True,
+                    "human_wait_timeout": 180,
+                }
+            )
+
         # Detect verify_group
-        if any(w in text for w in ("验证", "算术", "人机", "captcha")):
+        if any(w in text for w in ("验证", "算术", "人机", "captcha")) and not any(
+            s.get("type") == "open_webapp" for s in steps
+        ):
             steps.append({"type": "verify_group", "use_ai": True, "wait_timeout": 12, "optional": True})
 
         # Detect condition (e.g., 已签到跳过)

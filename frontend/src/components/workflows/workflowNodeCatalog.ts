@@ -431,15 +431,14 @@ export function getStarterScenarios(triggerMode: WorkflowTriggerMode, category: 
         ],
       },
       {
-        id: 'sched_multi_bot',
-        titleZh: '多机器人一条龙签到',
-        titleEn: 'Multi-Bot Chain Check-in',
-        descZh: '先操作第 1 个 Bot → 切换目标到第 2 个 Bot → 继续执行不同步骤',
-        descEn: 'Run step on Bot A -> Switch Target to Bot B -> Continue workflow',
+        id: 'sched_miniapp_sign',
+        titleZh: '小程序签到 / 认证',
+        titleEn: 'Mini App Check-in',
+        descZh: '打开机器人小程序提取 initData，遇 CF 验证推送提醒并等待人工接管续跑',
+        descEn: 'Open Mini App to extract initData, pause & alert on CAPTCHA, then check result',
         buildSteps: () => [
-          { ...createDefaultNode('click_button', 296, 140), button_text: '签到' },
-          createDefaultNode('switch_target', 296 + COL_GAP, 140),
-          { ...createDefaultNode('click_button', 296 + COL_GAP * 2, 140), button_text: '签到' },
+          createDefaultNode('open_webapp', 296, 140),
+          createDefaultNode('check_result', 296 + COL_GAP, 140),
         ],
       },
     ]

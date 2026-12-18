@@ -304,6 +304,16 @@ def validate_workflow_health_data(
                         "title": f"第 {idx} 步 {branch_label} 分支目标不存在或已禁用",
                         "detail": f"目标节点 ID ({ref_id}) 未在启用步骤列表中，运行时将自动跳过。",
                     })
+        elif st == "open_webapp":
+            raw_wurl = str(s.get("webapp_url") or "").strip()
+            if raw_wurl and "{" not in raw_wurl and not is_safe_outbound_url(raw_wurl):
+                checks.append({
+                    "level": "error",
+                    "title": f"第 {idx} 步小程序链接不安全",
+                    "detail": "小程序直连 URL 必须为合法 http(s) 地址，且禁止访问内网或云元数据地址。",
+                })
+            if s.get("wait_for_human_on_captcha", True):
+                needs_push = True
         elif st == "http_request":
             raw_url = str(s.get("url") or "").strip()
             if not raw_url:

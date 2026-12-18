@@ -309,18 +309,26 @@ def test_mcp_streamable_http_protocol_tools_and_resources(agent_env):
     assert "validate_workflow" in read_tools
     assert "dry_run_workflow" in read_tools
     assert "run_workflow" not in read_tools
-    assert len(ctrl_tools) == 16
+    assert len(ctrl_tools) == 17
     assert "run_workflow" in ctrl_tools
+    assert "resume_human_verification" in ctrl_tools
     assert "delete_workflow" not in ctrl_tools
-    assert len(write_tools) == 19
+    assert len(write_tools) == 20
     assert "delete_workflow" in write_tools
 
-    # 3b. Daily briefing REST + MCP read tool
+    # 3b. Daily briefing REST + MCP read tool + resume-human endpoint
     r_brief_rest = client.get("/api/agent/briefing", headers={"Authorization": f"Bearer {read_tok}"})
     assert r_brief_rest.status_code == 200
     brief_rest = r_brief_rest.json()
-    assert "today" in brief_rest and "upcoming_workflows" in brief_rest
+    assert "today" in brief_rest and "upcoming_workflows" in brief_rest and "waiting_human_workflows" in brief_rest
     assert brief_rest["runtime"]["total_workflows"] == 1
+
+    r_resume_rest = client.post(
+        f"/api/agent/workflows/{seeded['id']}/resume-human",
+        headers={"Authorization": f"Bearer {ctrl_tok}"},
+    )
+    assert r_resume_rest.status_code == 200
+    assert r_resume_rest.json()["ok"] is True
 
     r_brief_mcp = client.post(
         "/mcp",

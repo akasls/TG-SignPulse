@@ -27,6 +27,7 @@ from backend.services.agent_ops import (
     op_get_workflow_run_status,
     op_list_accounts,
     op_list_workflows,
+    op_resume_human_verification,
     op_retry_failed_accounts,
     op_run_workflow,
     op_stop_workflow,
@@ -181,6 +182,19 @@ MCP_TOOLS: List[Dict[str, Any]] = [
         "name": "stop_workflow",
         "scope": "control",
         "description": "立即请求停止正在运行中的工作流。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workflow": {"type": "string", "description": "工作流 ID 或名称"},
+            },
+            "required": ["workflow"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "resume_human_verification",
+        "scope": "control",
+        "description": "在用户手动完成小程序人机验证后，通知挂起等待中的工作流继续执行后续步骤。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -461,6 +475,8 @@ async def _execute_tool(
             )
         elif name == "stop_workflow":
             result = _tool_text_result(await op_stop_workflow(str(args.get("workflow") or "")))
+        elif name == "resume_human_verification":
+            result = _tool_text_result(op_resume_human_verification(str(args.get("workflow") or "")))
         elif name == "retry_failed_accounts":
             result = _tool_text_result(await op_retry_failed_accounts(str(args.get("workflow") or "")))
         elif name == "toggle_workflow":
