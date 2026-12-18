@@ -945,6 +945,8 @@ class KeywordMonitorService:
             }
         if not cfg:
             try:
+                from backend.services.config import get_config_service
+
                 cfg = get_config_service().get_ai_config()
             except Exception:
                 cfg = None
