@@ -719,3 +719,179 @@ async def test_open_webapp_dry_run_diagnostics_ai_and_control_bot_ok(tmp_path, m
 
     ok_reply = await bot.handle_command("/ok")
     assert "已放行并继续执行" in ok_reply and ev.is_set() is True
+
+
+@pytest.mark.asyncio
+async def test_push_retry_inline_buttons_callback_query_and_runtime_waiting_human(tmp_path, monkeypatch):
+    """Push transient retry, Telegram inline button + callback_query resume, and runtime waiting_human list."""
+    import asyncio
+    from backend.api.routes.config import _collect_runtime_status
+    from backend.core.config import get_settings
+    from backend.services import push_notifications as pn
+    from backend.services.telegram_control_bot import TelegramControlBotService
+    from backend.services.workflows import WorkflowService
+
+    monkeypatch.setenv("APP_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    monkeypatch.setattr(pn, "_PUSH_RETRY_DELAYS", (0.0, 0.0))
+
+    # 1. Transient HTTP 503 retries and succeeds; HTTP 401 fails immediately without retry
+    class _FakeResp:
+        def __init__(self, status_code: int, text: str = ""):
+            self.status_code = status_code
+            self.text = text
+
+    class _FakeHttp:
+        def __init__(self, statuses):
+            self.statuses = list(statuses)
+            self.calls = []
+
+        async def post(self, url, json=None, **kwargs):
+            self.calls.append((url, json))
+            code = self.statuses.pop(0) if self.statuses else 200
+            return _FakeResp(code, "err" if code >= 400 else "ok")
+
+    retry_client = _FakeHttp([503, 200])
+    monkeypatch.setattr(pn, "_get_http_client", lambda: retry_client)
+    token = "123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ_12345"
+    await pn.send_telegram_bot_message(bot_token=token, chat_id="999", text="hello")
+    assert len(retry_client.calls) == 2
+
+    fail_client = _FakeHttp([401, 200])
+    monkeypatch.setattr(pn, "_get_http_client", lambda: fail_client)
+    with pytest.raises(RuntimeError, match="HTTP 401"):
+        await pn.send_telegram_bot_message(bot_token=token, chat_id="999", text="bad")
+    assert len(fail_client.calls) == 1
+
+    # 2. Human verification notification embeds safe URL button + ok:<wf_id> inline callback button
+    ok_client = _FakeHttp([200, 200, 200, 200])
+    monkeypatch.setattr(pn, "_get_http_client", lambda: ok_client)
+    sent = await pn.send_human_verification_notification(
+        {
+            "telegram_bot_notify_enabled": True,
+            "notify_channel": "telegram",
+            "telegram_bot_token": token,
+            "telegram_bot_chat_id": "999",
+        },
+        workflow_name="MiniApp Sign",
+        account_name="acc1",
+        target_label="@mini_bot",
+        workflow_id="wf_demo_1",
+        webapp_url="https://mini.example.com/verify",
+    )
+    assert sent is True
+    payload = ok_client.calls[0][1]
+    kb = payload["reply_markup"]["inline_keyboard"]
+    assert kb[0][0]["url"] == "https://mini.example.com/verify"
+    assert kb[1][0]["callback_data"] == "ok:wf_demo_1"
+
+    # 3. RuntimeStatus exposes waiting_human_workflows & ControlBot callback_query resumes with whitelist check
+    svc = WorkflowService()
+    monkeypatch.setattr("backend.services.workflows._workflow_service", svc)
+    monkeypatch.setattr("backend.services.workflows.get_workflow_service", lambda: svc)
+
+    ev = asyncio.Event()
+    svc._human_resume_events["wf_demo_1"] = ev
+    svc._active_runs["wf_demo_1"] = {
+        "workflow_id": "wf_demo_1",
+        "workflow_name": "MiniApp Sign",
+        "state": "running",
+        "waiting_human": {"account_name": "acc1", "target_label": "@mini_bot"},
+    }
+    rt = _collect_runtime_status()
+    assert len(rt.waiting_human_workflows) == 1
+    assert rt.waiting_human_workflows[0]["workflow_id"] == "wf_demo_1"
+
+    bot = TelegramControlBotService()
+    unauth = await bot.process_update(
+        {
+            "callback_query": {
+                "id": "cb_bad",
+                "data": "ok:wf_demo_1",
+                "message": {"message_id": 10, "chat": {"id": 888}},
+            }
+        },
+        bot_token=token,
+        allowed_chat_id="999",
+    )
+    assert unauth is False and ev.is_set() is False
+
+    authed = await bot.process_update(
+        {
+            "callback_query": {
+                "id": "cb_ok",
+                "data": "ok:wf_demo_1",
+                "message": {"message_id": 10, "chat": {"id": 999}},
+            }
+        },
+        bot_token=token,
+        allowed_chat_id="999",
+    )
+    assert authed is True and ev.is_set() is True
+    called_urls = [u for u, _ in ok_client.calls]
+    assert any("answerCallbackQuery" in u for u in called_urls)
+    assert any("editMessageReplyMarkup" in u for u in called_urls)
+
+
+@pytest.mark.asyncio
+async def test_http_request_header_cookie_extraction_and_template_encoding_filters(monkeypatch):
+    """_render_wf_template supports |url & |json filters; http_request captures Set-Cookie & header/cookie extracts."""
+    import json
+    from backend.services.workflow_modules import executor as exec_mod
+    from backend.services.workflows import WorkflowService, _render_wf_template
+
+    # 1. Template filters prevent breaking URL queries and JSON payloads
+    raw_vars = {"webapp.init_data": 'user={"id":1}&auth_date=1700000000&hash=abc'}
+    url_rendered = _render_wf_template("https://api.example.com/sign?d={webapp.init_data|url}", raw_vars)
+    assert "user%3D%7B%22id%22%3A1%7D%26auth_date%3D1700000000%26hash%3Dabc" in url_rendered
+
+    json_rendered = _render_wf_template('{"initData":"{webapp.init_data|json}"}', raw_vars)
+    parsed = json.loads(json_rendered)
+    assert parsed["initData"] == raw_vars["webapp.init_data"]
+
+    # 2. http_request stores Set-Cookie into {http_cookies}/{save_as}_cookies and supports header:/cookie: extractors
+    async def _fake_fetch(method, url, **kwargs):
+        hdrs_out = kwargs.get("response_headers_out")
+        if hdrs_out is not None:
+            hdrs_out["x-auth-token"] = "tok_xyz_999"
+        sc_out = kwargs.get("set_cookies_out")
+        if sc_out is not None:
+            sc_out.extend(["sid=s_12345; Path=/; HttpOnly", "theme=dark; Path=/"])
+        return 200, '{"ok":true}', url
+
+    monkeypatch.setattr(exec_mod, "safe_fetch_bounded", _fake_fetch)
+    svc = WorkflowService()
+    ctx = {"trigger_vars": {}, "extracted_values": []}
+    logs = []
+
+    await svc._execute_step(
+        client=None,
+        step={
+            "id": "s1",
+            "type": "http_request",
+            "method": "POST",
+            "url": "https://api.example.com/login",
+            "extract_path": "header:X-Auth-Token",
+            "save_as": "auth",
+        },
+        ctx=ctx,
+        log_fn=logs.append,
+    )
+    assert ctx["trigger_vars"]["auth"] == "tok_xyz_999"
+    assert "sid=s_12345" in ctx["trigger_vars"]["http_cookies"]
+    assert "theme=dark" in ctx["trigger_vars"]["auth_cookies"]
+
+    await svc._execute_step(
+        client=None,
+        step={
+            "id": "s2",
+            "type": "http_request",
+            "method": "GET",
+            "url": "https://api.example.com/me",
+            "extract_path": "cookie:sid",
+            "save_as": "session_id",
+        },
+        ctx=ctx,
+        log_fn=logs.append,
+    )
+    assert ctx["trigger_vars"]["session_id"] == "s_12345"

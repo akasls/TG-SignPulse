@@ -116,7 +116,7 @@ SUPPORTED_STEP_TYPES = {
 }
 
 SUPPORTED_CATEGORIES = {"scheduled", "monitor", "workflow"}
-_WF_TEMPLATE_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_.]*)\}")
+_WF_TEMPLATE_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_.]*)(?:\|(url|json))?\}")
 _WEEKDAY_CRON_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
@@ -206,11 +206,18 @@ def compute_next_run_text(
 def _render_wf_template(text: str, variables: Optional[Dict[str, str]]) -> str:
     if not text or not variables:
         return text
+    from urllib.parse import quote
 
     def _replace(match: re.Match[str]) -> str:
         key = match.group(1)
+        filt = match.group(2)
         if key in variables:
-            return str(variables.get(key) or "")
+            val = str(variables.get(key) or "")
+            if filt == "url":
+                return quote(val, safe="")
+            if filt == "json":
+                return json.dumps(val, ensure_ascii=False)[1:-1]
+            return val
         return match.group(0)
 
     return _WF_TEMPLATE_RE.sub(_replace, text)

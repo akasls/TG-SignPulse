@@ -8,7 +8,11 @@ from typing import Any, Dict, Optional
 
 import httpx
 
-from backend.services.push_notifications import send_telegram_bot_message
+from backend.services.push_notifications import (
+    answer_telegram_callback_query,
+    clear_telegram_message_reply_markup,
+    send_telegram_bot_message,
+)
 from tg_signer.async_utils import create_logged_task
 
 logger = logging.getLogger("backend.control_bot")
@@ -195,6 +199,45 @@ class TelegramControlBotService:
 
     async def process_update(self, update: Dict[str, Any], *, bot_token: str, allowed_chat_id: str) -> bool:
         """Process a single Telegram getUpdates payload; strictly rejects non-whitelisted chat_ids."""
+        cb = update.get("callback_query")
+        if isinstance(cb, dict):
+            cb_id = str(cb.get("id") or "").strip()
+            cb_msg = cb.get("message") or {}
+            cb_chat = cb_msg.get("chat") or {}
+            cb_chat_id = str(cb_chat.get("id") or "").strip()
+            if not cb_chat_id or cb_chat_id != str(allowed_chat_id).strip():
+                logger.debug("ControlBot ignored callback_query from unauthorized chat_id=%s", cb_chat_id)
+                return False
+            data = str(cb.get("data") or "").strip()
+            if not data.startswith("ok:"):
+                await answer_telegram_callback_query(
+                    bot_token=bot_token, callback_query_id=cb_id, text="不支持的操作"
+                )
+                return False
+            wf_arg = data[3:].strip()
+            cmd_text = "/ok" if (not wf_arg or wf_arg == "all") else f"/ok {wf_arg}"
+            reply = await self.handle_command(cmd_text)
+            await answer_telegram_callback_query(
+                bot_token=bot_token,
+                callback_query_id=cb_id,
+                text=reply or "已处理",
+            )
+            msg_id = cb_msg.get("message_id")
+            if msg_id:
+                await clear_telegram_message_reply_markup(
+                    bot_token=bot_token,
+                    chat_id=cb_chat_id,
+                    message_id=int(msg_id),
+                )
+            if reply:
+                await send_telegram_bot_message(
+                    bot_token=bot_token,
+                    chat_id=cb_chat_id,
+                    text=reply,
+                    message_thread_id=cb_msg.get("message_thread_id"),
+                )
+            return True
+
         msg = update.get("message") or update.get("edited_message")
         if not isinstance(msg, dict):
             return False
@@ -218,13 +261,14 @@ class TelegramControlBotService:
 
     async def _poll_loop(self, bot_token: str, allowed_chat_id: str) -> None:
         url = f"https://api.telegram.org/bot{bot_token}/getUpdates"
+        allowed_updates = '["message","callback_query"]'
         async with httpx.AsyncClient(timeout=httpx.Timeout(35.0, connect=10.0)) as client:
             # On cold start, drain stale queued updates so hours-old /run commands are never replayed
             if self._offset == 0:
                 try:
                     drain = await client.get(
                         url,
-                        params={"offset": -1, "timeout": 0, "allowed_updates": '["message"]'},
+                        params={"offset": -1, "timeout": 0, "allowed_updates": allowed_updates},
                     )
                     if drain.status_code == 200:
                         ddata = drain.json()
@@ -240,7 +284,7 @@ class TelegramControlBotService:
                         params={
                             "offset": self._offset,
                             "timeout": 25,
-                            "allowed_updates": '["message"]',
+                            "allowed_updates": allowed_updates,
                         },
                     )
                     if resp.status_code == 200:

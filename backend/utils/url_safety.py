@@ -6,7 +6,7 @@ import ipaddress
 import os
 import re
 import socket
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urljoin, urlparse
 
 _BLOCKED_METADATA_HOSTS = frozenset(
@@ -201,6 +201,20 @@ async def is_safe_proxy_host_async(host: str, port: int) -> bool:
     return await asyncio.to_thread(_check_dns)
 
 
+def parse_set_cookie_pairs(raw_cookies: List[str]) -> Dict[str, str]:
+    """Extract cookie name=value pairs from raw Set-Cookie header lines (stripping attributes)."""
+    pairs: Dict[str, str] = {}
+    for line in raw_cookies or []:
+        first = str(line or "").split(";", 1)[0].strip()
+        if "=" not in first:
+            continue
+        name, val = first.split("=", 1)
+        name = name.strip()
+        if name:
+            pairs[name] = val.strip()
+    return pairs
+
+
 async def safe_fetch_bounded(
     method: str,
     url: str,
@@ -212,6 +226,8 @@ async def safe_fetch_bounded(
     max_bytes: int = 262144,
     max_redirects: int = 0,
     block_private: Optional[bool] = None,
+    response_headers_out: Optional[Dict[str, str]] = None,
+    set_cookies_out: Optional[List[str]] = None,
 ) -> Tuple[int, str, str]:
     """Perform an SSRF-safe, redirect-validated, byte-capped streaming HTTP request."""
     import httpx
@@ -277,6 +293,16 @@ async def safe_fetch_bounded(
 
                 encoding = resp.encoding or "utf-8"
                 body_text = b"".join(chunks).decode(encoding, errors="replace")
+                if response_headers_out is not None:
+                    for hk, hv in resp.headers.items():
+                        response_headers_out[str(hk).lower()] = str(hv)
+                if set_cookies_out is not None:
+                    if hasattr(resp.headers, "get_list"):
+                        set_cookies_out.extend(str(c) for c in resp.headers.get_list("set-cookie"))
+                    else:
+                        sc = resp.headers.get("set-cookie")
+                        if sc:
+                            set_cookies_out.append(str(sc))
                 return status_code, body_text, current_url
 
     raise ValueError("Too many redirects")

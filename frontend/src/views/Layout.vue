@@ -7,9 +7,15 @@ import {
   Settings,
   ScrollText,
   X,
+  AlertTriangle,
 } from 'lucide-vue-next'
 import { useI18n } from '../composables/useI18n'
-import { getRuntimeStatus } from '../lib/api'
+import { useToast } from '../composables/useToast'
+import {
+  getRuntimeStatus,
+  resumeWorkflowHumanVerification,
+  type WaitingHumanWorkflow,
+} from '../lib/api'
 import Tasks from './Tasks.vue'
 import AsyncChunkFallback from '../components/AsyncChunkFallback.vue'
 
@@ -35,10 +41,14 @@ const LogsView = defineAsyncComponent({
 const route = useRoute()
 const router = useRouter()
 const { locale } = useI18n()
+const toast = useToast()
 
 const showCommandPalette = ref(false)
 const showShortcutsModal = ref(false)
 const expiredAccountsCount = ref(0)
+const waitingHumanList = ref<WaitingHumanWorkflow[]>([])
+const resumingHumanId = ref<string | null>(null)
+let runtimePollTimer: ReturnType<typeof setInterval> | null = null
 
 type OverlayPanel = 'accounts' | 'settings' | 'logs' | null
 
@@ -78,7 +88,7 @@ let lastRuntimeRefreshAt = 0
 
 const refreshRuntimeCounts = async (force = false) => {
   const now = Date.now()
-  if (!force && now - lastRuntimeRefreshAt < 15_000) return
+  if (!force && now - lastRuntimeRefreshAt < 10_000) return
   const token = getAuthToken()
   if (!token) return
   lastRuntimeRefreshAt = now
@@ -86,8 +96,38 @@ const refreshRuntimeCounts = async (force = false) => {
     const rt = await getRuntimeStatus(token).catch(() => null)
     if (rt) {
       expiredAccountsCount.value = Number(rt.expired_accounts_count || 0)
+      waitingHumanList.value = Array.isArray(rt.waiting_human_workflows)
+        ? rt.waiting_human_workflows
+        : []
     }
   } catch {}
+}
+
+const handleGlobalResumeHuman = async (item: WaitingHumanWorkflow) => {
+  const token = getAuthToken()
+  if (!token || !item.workflow_id || resumingHumanId.value) return
+  resumingHumanId.value = item.workflow_id
+  try {
+    const res = await resumeWorkflowHumanVerification(token, item.workflow_id)
+    waitingHumanList.value = waitingHumanList.value.filter(
+      (w) => w.workflow_id !== item.workflow_id
+    )
+    toast.success(
+      res.resumed
+        ? (locale.value === 'zh' ? `已放行「${item.workflow_name || item.workflow_id}」继续执行` : 'Resumed workflow')
+        : (locale.value === 'zh' ? '该任务当前已恢复或结束' : 'Already resumed or finished')
+    )
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '放行失败' : 'Resume failed'))
+  } finally {
+    resumingHumanId.value = null
+    refreshRuntimeCounts(true)
+  }
+}
+
+const focusWaitingWorkflow = (workflowId: string) => {
+  if (!workflowId) return
+  router.push({ name: 'tasks', query: { wf: workflowId } })
 }
 
 const handleAccountsUpdatedEvent = () => {
@@ -146,12 +186,21 @@ onMounted(() => {
   window.addEventListener('tg-accounts-updated', handleAccountsUpdatedEvent)
   document.addEventListener('visibilitychange', handleVisibilityChange)
   refreshRuntimeCounts(true)
+  runtimePollTimer = setInterval(() => {
+    if (document.visibilityState === 'visible') {
+      refreshRuntimeCounts(false)
+    }
+  }, 12_000)
 })
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleGlobalShortcutKey)
   window.removeEventListener('tg-accounts-updated', handleAccountsUpdatedEvent)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
+  if (runtimePollTimer) {
+    clearInterval(runtimePollTimer)
+    runtimePollTimer = null
+  }
 })
 </script>
 
@@ -165,6 +214,54 @@ onUnmounted(() => {
         @open-overlay="openOverlay"
       />
     </main>
+
+    <!-- ==================== GLOBAL FLOATING HUMAN VERIFICATION ALERT PILL ==================== -->
+    <Transition
+      enter-active-class="transition duration-150 ease-out"
+      enter-from-class="opacity-0 -translate-y-2"
+      enter-to-class="opacity-100 translate-y-0"
+      leave-active-class="transition duration-120 ease-in"
+      leave-from-class="opacity-100 translate-y-0"
+      leave-to-class="opacity-0 -translate-y-2"
+    >
+      <div
+        v-if="waitingHumanList.length > 0"
+        class="fixed bottom-14 left-2.5 right-2.5 sm:bottom-auto sm:top-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-auto sm:max-w-[500px] z-40 tg-glass rounded-lg border border-amber-500/40 bg-[#1a150b]/95 px-3 py-2 shadow-xl space-y-1.5"
+      >
+        <div
+          v-for="item in waitingHumanList.slice(0, 2)"
+          :key="`wh_${item.workflow_id}`"
+          class="flex items-center justify-between gap-2.5 text-xs"
+        >
+          <button
+            type="button"
+            @click="focusWaitingWorkflow(item.workflow_id)"
+            class="min-w-0 flex-1 flex items-center gap-2 text-left hover:opacity-90 transition-opacity"
+          >
+            <AlertTriangle class="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <div class="min-w-0 flex-1">
+              <div class="font-medium text-amber-200 truncate">
+                {{ locale === 'zh' ? '等待人工验证' : 'Waiting Human' }} · {{ item.workflow_name || item.workflow_id }}
+              </div>
+              <div class="text-[10px] text-amber-200/75 truncate">
+                {{ item.account_name || '' }} {{ item.target_label ? `· ${item.target_label}` : '' }}
+              </div>
+            </div>
+          </button>
+          <button
+            type="button"
+            :disabled="resumingHumanId === item.workflow_id"
+            @click="handleGlobalResumeHuman(item)"
+            class="h-7 px-2.5 rounded-md text-[11px] font-medium tg-accent-btn whitespace-nowrap shrink-0 disabled:opacity-50"
+          >
+            {{ resumingHumanId === item.workflow_id ? '...' : (locale === 'zh' ? '已完成，继续' : 'Resume') }}
+          </button>
+        </div>
+        <div v-if="waitingHumanList.length > 2" class="text-[10px] text-amber-300/75 pl-5">
+          {{ locale === 'zh' ? `另有 ${waitingHumanList.length - 2} 个任务等待人工验证` : `+${waitingHumanList.length - 2} more awaiting verification` }}
+        </div>
+      </div>
+    </Transition>
 
     <!-- ==================== FOCUSED SINGLE-PURPOSE GLASS OVERLAY (NO CROSS-PAGE TABS) ==================== -->
     <Transition

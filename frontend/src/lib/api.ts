@@ -657,6 +657,16 @@ export interface GlobalSettings {
   account_health_check_time?: string | null;
 }
 
+export interface WaitingHumanWorkflow {
+  workflow_id: string;
+  workflow_name?: string;
+  account_name?: string;
+  target_label?: string;
+  button_label?: string;
+  timeout_seconds?: number;
+  reason?: string;
+}
+
 export interface RuntimeStatus {
   rss_mb: number;
   web_chat_connected: boolean;
@@ -669,6 +679,7 @@ export interface RuntimeStatus {
   storage_mb?: number;
   expired_accounts_count?: number;
   failed_workflows_count?: number;
+  waiting_human_workflows?: WaitingHumanWorkflow[];
 }
 
 export interface StorageCategoryStat {

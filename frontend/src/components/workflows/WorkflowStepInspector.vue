@@ -583,10 +583,10 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
 
       <div class="grid grid-cols-2 gap-2 items-end">
         <div class="space-y-1">
-          <label class="text-[11px] text-[var(--tg-muted)] block truncate">{{ locale === 'zh' ? '响应提取 (路径/正则)' : 'Extract Path / Regex' }}</label>
+          <label class="text-[11px] text-[var(--tg-muted)] block truncate">{{ locale === 'zh' ? '响应提取 (JSON/Header/Cookie)' : 'Extract (JSON / Header / Cookie)' }}</label>
           <input
             v-model="selectedNode.extract_path"
-            placeholder="data.code"
+            placeholder="data.code / header:X-Token / cookie:sid"
             class="w-full h-8 px-2.5 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
           />
         </div>
@@ -608,9 +608,16 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
             <textarea
               v-model="selectedNode.headers"
               rows="2"
-              placeholder="Authorization: Bearer xxx"
+              placeholder="Authorization: Bearer xxx&#10;Cookie: {http_cookies}"
               class="w-full p-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
             ></textarea>
+            <p class="text-[10px] text-[var(--tg-muted)] leading-relaxed">
+              {{
+                locale === 'zh'
+                  ? '支持安全转义：URL 参数用 {webapp.init_data|url}，JSON 体内用 {webapp.init_data|json}；响应 Set-Cookie 会自动存入 {http_cookies}。'
+                  : 'Safe filters: use {var|url} in query strings and {var|json} inside JSON strings. Set-Cookie is saved to {http_cookies}.'
+              }}
+            </p>
           </div>
           <div class="grid grid-cols-2 gap-2">
             <div class="space-y-1">

@@ -43,6 +43,7 @@ from backend.utils.time import utc_now_iso
 from backend.utils.url_safety import (
     extract_json_path,
     is_safe_outbound_url,
+    parse_set_cookie_pairs,
     safe_fetch_bounded,
     sanitize_var_name,
 )
@@ -155,6 +156,7 @@ class WorkflowExecutorMixin:
             "extracted_values": [],
             "me": None,
             "account_name": account_name,
+            "workflow_id": str((workflow or {}).get("id") or ""),
             "workflow_name": str((workflow or {}).get("name") or ""),
             "human_wait_callback": human_wait_callback,
         }
@@ -861,6 +863,7 @@ class WorkflowExecutorMixin:
         timeout_seconds: int,
         resume_keywords: str,
         log_fn: Callable[[str], None],
+        webapp_url: str = "",
     ) -> bool:
         """Pause and alert the user to manually complete a third-party CAPTCHA/Turnstile check."""
         from backend.services.config import get_config_service
@@ -868,6 +871,7 @@ class WorkflowExecutorMixin:
 
         safe_ctx = ctx or {}
         account_name = str(safe_ctx.get("account_name") or (safe_ctx.get("trigger_vars") or {}).get("account") or "")
+        workflow_id = str(safe_ctx.get("workflow_id") or "")
         workflow_name = str(safe_ctx.get("workflow_name") or (safe_ctx.get("trigger_vars") or {}).get("workflow") or "")
         target_label = str((safe_ctx.get("trigger_vars") or {}).get("target") or chat_id or "")
         human_wait_cb = safe_ctx.get("human_wait_callback")
@@ -880,6 +884,8 @@ class WorkflowExecutorMixin:
                 target_label=target_label,
                 button_label=button_label,
                 timeout_seconds=timeout_seconds,
+                workflow_id=workflow_id,
+                webapp_url=webapp_url,
             )
         except Exception:
             pass
@@ -1085,6 +1091,7 @@ class WorkflowExecutorMixin:
                     timeout_seconds=human_wait_timeout,
                     resume_keywords=resume_keywords,
                     log_fn=log_fn,
+                    webapp_url=signed_url,
                 )
             log_fn("请在 Telegram 中手动完成该验证")
             return False
@@ -2376,6 +2383,8 @@ class WorkflowExecutorMixin:
                 else:
                     req_content = body_raw.encode("utf-8")
 
+            resp_headers: Dict[str, str] = {}
+            raw_set_cookies: List[str] = []
             status_code, full_resp_text, _ = await safe_fetch_bounded(
                 method,
                 url,
@@ -2385,11 +2394,19 @@ class WorkflowExecutorMixin:
                 timeout=timeout,
                 max_bytes=262144,
                 max_redirects=0,
+                response_headers_out=resp_headers,
+                set_cookies_out=raw_set_cookies,
             )
 
             resp_text = (full_resp_text or "")[:4000]
             trigger_vars["http_status"] = str(status_code)
             trigger_vars["http_body"] = resp_text[:1000]
+            cookie_map = parse_set_cookie_pairs(raw_set_cookies)
+            save_var = sanitize_var_name(step.get("save_as"), default="http_value")
+            if cookie_map:
+                cookie_header = "; ".join(f"{ck}={cv}" for ck, cv in cookie_map.items())
+                trigger_vars["http_cookies"] = cookie_header
+                trigger_vars[f"{save_var}_cookies"] = cookie_header
 
             expect = str(step.get("expect_status") or "2xx").strip().lower()
             status_ok = False
@@ -2404,26 +2421,33 @@ class WorkflowExecutorMixin:
                 raise RuntimeError(f"外部接口返回非预期状态码 HTTP {status_code}: {resp_text[:160]}")
 
             extract_path = str(step.get("extract_path") or "").strip()
-            save_var = sanitize_var_name(step.get("save_as"), default="http_value")
             extracted_val = ""
             if extract_path:
-                is_json_resp = False
-                try:
-                    parsed_json = json.loads(full_resp_text)
-                    is_json_resp = True
-                    extracted_val = extract_json_path(parsed_json, extract_path)
-                except Exception:
-                    extracted_val = ""
-                if not extracted_val and not is_json_resp:
+                ep_low = extract_path.lower()
+                if ep_low.startswith("header:"):
+                    hdr_name = extract_path.split(":", 1)[1].strip().lower()
+                    extracted_val = resp_headers.get(hdr_name, "").strip()
+                elif ep_low.startswith("cookie:"):
+                    ck_name = extract_path.split(":", 1)[1].strip()
+                    extracted_val = cookie_map.get(ck_name, "").strip()
+                else:
+                    is_json_resp = False
                     try:
-                        from backend.utils.url_safety import validate_safe_regex
+                        parsed_json = json.loads(full_resp_text)
+                        is_json_resp = True
+                        extracted_val = extract_json_path(parsed_json, extract_path)
+                    except Exception:
+                        extracted_val = ""
+                    if not extracted_val and not is_json_resp:
+                        try:
+                            from backend.utils.url_safety import validate_safe_regex
 
-                        validate_safe_regex(extract_path)
-                        m = re.search(extract_path, resp_text)
-                        if m:
-                            extracted_val = (m.group(1) if m.groups() else m.group(0)).strip()
-                    except (re.error, ValueError):
-                        pass
+                            validate_safe_regex(extract_path)
+                            m = re.search(extract_path, resp_text)
+                            if m:
+                                extracted_val = (m.group(1) if m.groups() else m.group(0)).strip()
+                        except (re.error, ValueError):
+                            pass
             if extracted_val:
                 trigger_vars[save_var] = extracted_val
                 ctx.setdefault("extracted_values", []).append(extracted_val)

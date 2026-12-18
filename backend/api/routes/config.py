@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
@@ -452,6 +452,7 @@ class RuntimeStatusResponse(BaseModel):
     storage_mb: float = 0.0
     expired_accounts_count: int = 0
     failed_workflows_count: int = 0
+    waiting_human_workflows: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class StorageCategoryStat(BaseModel):
@@ -739,6 +740,7 @@ def _collect_runtime_status() -> RuntimeStatusResponse:
 
     active_runs = 0
     failed_workflows_count = 0
+    waiting_human_workflows: list[dict[str, Any]] = []
     try:
         from backend.services.workflows import get_workflow_service
 
@@ -746,6 +748,7 @@ def _collect_runtime_status() -> RuntimeStatusResponse:
         active_runs = sum(
             1 for t in (getattr(wf_svc, "_active_tasks", {}) or {}).values() if not t.done()
         )
+        waiting_human_workflows = wf_svc.list_waiting_human_workflows()
         for wf in wf_svc.list_workflows():
             lr = wf.get("last_run") or {}
             if not lr or lr.get("state") in ("running", "cancelled"):
@@ -786,6 +789,7 @@ def _collect_runtime_status() -> RuntimeStatusResponse:
         storage_mb=_collect_storage_stats().total_mb,
         expired_accounts_count=expired_accounts_count,
         failed_workflows_count=failed_workflows_count,
+        waiting_human_workflows=waiting_human_workflows,
     )
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from datetime import datetime
@@ -78,6 +79,36 @@ async def close_http_client() -> None:
 
 
 _PUSH_RESPONSE_MAX_BYTES = 65536
+_PUSH_RETRY_DELAYS = (0.8, 2.0)
+_RETRYABLE_HTTP_STATUS = frozenset({429, 500, 502, 503, 504})
+
+
+class _TransientPushError(RuntimeError):
+    """Internal marker for retryable HTTP 429/5xx push responses."""
+
+
+def _is_retryable_push_exc(exc: Exception) -> bool:
+    if isinstance(exc, (_TransientPushError, httpx.TimeoutException, httpx.NetworkError)):
+        return True
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
+        return int(exc.response.status_code) in _RETRYABLE_HTTP_STATUS
+    return False
+
+
+async def _run_with_push_retry(op):
+    """Retry transient network/429/5xx push errors with light exponential backoff."""
+    attempts = 1 + len(_PUSH_RETRY_DELAYS)
+    for attempt in range(attempts):
+        try:
+            return await op()
+        except Exception as exc:
+            if attempt >= attempts - 1 or not _is_retryable_push_exc(exc):
+                if isinstance(exc, _TransientPushError):
+                    raise RuntimeError(str(exc)) from exc
+                raise
+            delay = _PUSH_RETRY_DELAYS[attempt]
+            if delay > 0:
+                await asyncio.sleep(delay)
 
 
 def _is_valid_url(url: str) -> bool:
@@ -107,35 +138,38 @@ async def _bounded_push_request(
             req_kwargs["json"] = json_body
 
     # Real httpx.AsyncClient uses streaming byte-capped reads to prevent OOM on hostile endpoints
-    if isinstance(client, httpx.AsyncClient):
-        async with client.stream(method, url, **req_kwargs) as response:
-            total = 0
-            chunks: list[bytes] = []
-            async for chunk in response.aiter_bytes():
-                if not chunk:
-                    continue
-                remaining = _PUSH_RESPONSE_MAX_BYTES - total
-                if remaining <= 0:
-                    break
-                chunks.append(chunk[:remaining])
-                total += min(len(chunk), remaining)
-                if total >= _PUSH_RESPONSE_MAX_BYTES:
-                    break
-            if response.status_code >= 400:
-                body_preview = b"".join(chunks[:2]).decode("utf-8", errors="replace")[:200]
-                raise httpx.HTTPStatusError(
-                    f"Push endpoint returned HTTP {response.status_code}: {body_preview}",
-                    request=response.request,
-                    response=response,
-                )
-        return
+    async def _do_request() -> None:
+        if isinstance(client, httpx.AsyncClient):
+            async with client.stream(method, url, **req_kwargs) as response:
+                total = 0
+                chunks: list[bytes] = []
+                async for chunk in response.aiter_bytes():
+                    if not chunk:
+                        continue
+                    remaining = _PUSH_RESPONSE_MAX_BYTES - total
+                    if remaining <= 0:
+                        break
+                    chunks.append(chunk[:remaining])
+                    total += min(len(chunk), remaining)
+                    if total >= _PUSH_RESPONSE_MAX_BYTES:
+                        break
+                if response.status_code >= 400:
+                    body_preview = b"".join(chunks[:2]).decode("utf-8", errors="replace")[:200]
+                    raise httpx.HTTPStatusError(
+                        f"Push endpoint returned HTTP {response.status_code}: {body_preview}",
+                        request=response.request,
+                        response=response,
+                    )
+            return
 
-    # Test-injected fake HTTP client compatibility path
-    if method == "GET":
-        response = await client.get(url, **req_kwargs)
-    else:
-        response = await client.post(url, **req_kwargs)
-    response.raise_for_status()
+        # Test-injected fake HTTP client compatibility path
+        if method == "GET":
+            response = await client.get(url, **req_kwargs)
+        else:
+            response = await client.post(url, **req_kwargs)
+        response.raise_for_status()
+
+    await _run_with_push_retry(_do_request)
 
 
 def _as_int_or_none(value: Any) -> Optional[int]:
@@ -153,6 +187,7 @@ async def send_telegram_bot_message(
     chat_id: str,
     text: str,
     message_thread_id: Optional[int] = None,
+    reply_markup: Optional[Dict[str, Any]] = None,
 ) -> None:
     clean_token = str(bot_token or "").strip()
     if not _BOT_TOKEN_RE.match(clean_token):
@@ -164,15 +199,65 @@ async def send_telegram_bot_message(
     }
     if message_thread_id is not None:
         payload["message_thread_id"] = message_thread_id
+    if isinstance(reply_markup, dict) and reply_markup:
+        payload["reply_markup"] = reply_markup
 
     client = _get_http_client()
-    response = await client.post(
-        f"https://api.telegram.org/bot{clean_token}/sendMessage",
-        json=payload,
-    )
-    if response.status_code >= 400:
-        err_preview = redact_sensitive_text((response.text or "")[:200])
-        raise RuntimeError(f"Telegram Bot API returned HTTP {response.status_code}: {err_preview}")
+
+    async def _send() -> None:
+        response = await client.post(
+            f"https://api.telegram.org/bot{clean_token}/sendMessage",
+            json=payload,
+        )
+        if response.status_code >= 400:
+            err_preview = redact_sensitive_text((response.text or "")[:200])
+            msg = f"Telegram Bot API returned HTTP {response.status_code}: {err_preview}"
+            if int(response.status_code) in _RETRYABLE_HTTP_STATUS:
+                raise _TransientPushError(msg)
+            raise RuntimeError(msg)
+
+    await _run_with_push_retry(_send)
+
+
+async def answer_telegram_callback_query(
+    *,
+    bot_token: str,
+    callback_query_id: str,
+    text: str = "",
+) -> None:
+    clean_token = str(bot_token or "").strip()
+    if not _BOT_TOKEN_RE.match(clean_token) or not str(callback_query_id or "").strip():
+        return
+    client = _get_http_client()
+    payload: Dict[str, Any] = {"callback_query_id": str(callback_query_id).strip()}
+    if text:
+        payload["text"] = str(text)[:190]
+    try:
+        await client.post(
+            f"https://api.telegram.org/bot{clean_token}/answerCallbackQuery",
+            json=payload,
+        )
+    except Exception:
+        pass
+
+
+async def clear_telegram_message_reply_markup(
+    *,
+    bot_token: str,
+    chat_id: str,
+    message_id: int,
+) -> None:
+    clean_token = str(bot_token or "").strip()
+    if not _BOT_TOKEN_RE.match(clean_token) or not chat_id or not message_id:
+        return
+    client = _get_http_client()
+    try:
+        await client.post(
+            f"https://api.telegram.org/bot{clean_token}/editMessageReplyMarkup",
+            json={"chat_id": chat_id, "message_id": int(message_id), "reply_markup": {"inline_keyboard": []}},
+        )
+    except Exception:
+        pass
 
 
 async def send_keyword_push(settings: Dict[str, Any], payload: Dict[str, Any]) -> None:
@@ -279,6 +364,7 @@ async def _dispatch_single_channel(
     title: str,
     body: str,
     url: str = "",
+    telegram_reply_markup: Optional[Dict[str, Any]] = None,
 ) -> bool:
     if channel == "bark":
         bark_url = (
@@ -338,14 +424,17 @@ async def _dispatch_single_channel(
     text = f"{title}\n\n{body}" if body else title
     if url:
         text += f"\n\n链接: {url}"
-    await send_telegram_bot_message(
-        bot_token=bot_token,
-        chat_id=chat_id,
-        text=text,
-        message_thread_id=_as_int_or_none(
+    tg_kwargs: Dict[str, Any] = {
+        "bot_token": bot_token,
+        "chat_id": chat_id,
+        "text": text,
+        "message_thread_id": _as_int_or_none(
             settings.get("telegram_bot_message_thread_id")
         ),
-    )
+    }
+    if telegram_reply_markup:
+        tg_kwargs["reply_markup"] = telegram_reply_markup
+    await send_telegram_bot_message(**tg_kwargs)
     return True
 
 
@@ -358,6 +447,7 @@ async def send_system_notification(
     channel_override: Optional[str] = None,
     respect_quiet_hours: bool = False,
     dedupe_key: Optional[str] = None,
+    telegram_reply_markup: Optional[Dict[str, Any]] = None,
 ) -> bool:
     """Unified notification sender supporting multi-channel fan-out, presets, quiet hours & cooldown dedupe."""
     import time
@@ -405,7 +495,12 @@ async def send_system_notification(
 
     if len(channels) == 1:
         ok = await _dispatch_single_channel(
-            settings, channel=channels[0], title=title, body=body, url=url
+            settings,
+            channel=channels[0],
+            title=title,
+            body=body,
+            url=url,
+            telegram_reply_markup=telegram_reply_markup,
         )
         if ok:
             _record_cooldown()
@@ -415,7 +510,14 @@ async def send_system_notification(
     last_exc: Optional[Exception] = None
     for ch in channels:
         try:
-            await _dispatch_single_channel(settings, channel=ch, title=title, body=body, url=url)
+            await _dispatch_single_channel(
+                settings,
+                channel=ch,
+                title=title,
+                body=body,
+                url=url,
+                telegram_reply_markup=telegram_reply_markup,
+            )
             succeeded += 1
         except Exception as exc:
             last_exc = exc
@@ -482,6 +584,8 @@ async def send_human_verification_notification(
     target_label: str,
     button_label: str = "",
     timeout_seconds: int = 180,
+    workflow_id: str = "",
+    webapp_url: str = "",
 ) -> bool:
     """Alert the operator when a Mini App requires manual human CAPTCHA / Turnstile verification."""
     if not settings.get("telegram_bot_notify_enabled"):
@@ -494,7 +598,19 @@ async def send_human_verification_notification(
     if button_label:
         lines.append(f"按钮: {button_label}")
     lines.append(
-        f"检测到小程序包含人机验证（如 Cloudflare Turnstile），请在 {int(timeout_seconds)} 秒内打开 Telegram 手动完成验证，完成后直接回复 /ok 或在面板点击「已完成，继续」。"
+        f"检测到小程序包含人机验证（如 Cloudflare Turnstile），请在 {int(timeout_seconds)} 秒内打开 Telegram 手动完成验证，完成后点击下方按钮、回复 /ok 或在面板点击「已完成，继续」。"
+    )
+    inline_rows: list[list[Dict[str, str]]] = []
+    clean_url = str(webapp_url or "").strip()
+    if (
+        clean_url.lower().startswith("https://")
+        and len(clean_url) <= 512
+        and is_safe_outbound_url(clean_url, resolve_dns=False)
+    ):
+        inline_rows.append([{"text": "🌐 打开验证页", "url": clean_url}])
+    cb_wf = str(workflow_id or "").strip()[:56]
+    inline_rows.append(
+        [{"text": "✅ 已完成验证，继续执行", "callback_data": f"ok:{cb_wf}" if cb_wf else "ok:all"}]
     )
     try:
         return await send_system_notification(
@@ -502,6 +618,7 @@ async def send_human_verification_notification(
             title="TG-SignPulse 等待人工完成人机验证",
             body="\n".join(lines),
             respect_quiet_hours=False,
+            telegram_reply_markup={"inline_keyboard": inline_rows},
         )
     except Exception as exc:
         logger.warning("Human verification notification skipped/failed: %s", exc)
