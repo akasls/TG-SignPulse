@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from backend.core.auth import authenticate_websocket, get_current_user
 from backend.core.database import get_db
+from backend.core.logging_utils import redact_sensitive_text
 from backend.core.rate_limit import compose_rate_limit_key, get_rate_limiter
 from backend.services.workflows import (
     get_builtin_templates,
@@ -29,6 +30,29 @@ from backend.services.workflows import (
 )
 
 router = APIRouter()
+_ACTIVE_WS_CONNECTIONS: set[int] = set()
+_MAX_WORKFLOW_WS_CONNECTIONS = 100
+
+
+def _hit_workflow_rate_limit(
+    http_request: Optional[Request],
+    scope: str,
+    detail: str,
+    *,
+    max_attempts: int = 20,
+    window_seconds: int = 60,
+    block_seconds: int = 120,
+) -> None:
+    if http_request is None:
+        return
+    get_rate_limiter().hit(
+        scope=scope,
+        key=compose_rate_limit_key(http_request),
+        max_attempts=max_attempts,
+        window_seconds=window_seconds,
+        block_seconds=block_seconds,
+        detail=detail,
+    )
 
 
 async def _sync_all_runtime() -> None:
@@ -122,6 +146,7 @@ class InspectTargetRequest(BaseModel):
     account_name: str = Field(..., min_length=1)
     target: str = Field(..., min_length=1, max_length=256)
     limit: int = Field(3, ge=1, le=8)
+    send_start: bool = False
 
 
 class MigrateLegacyTaskRequest(BaseModel):
@@ -267,20 +292,28 @@ def preview_monitor_rule(
 async def inspect_workflow_target(
     payload: InspectTargetRequest,
     current_user=Depends(get_current_user),
+    http_request: Request = None,  # type: ignore[assignment]
 ):
     del current_user
+    _hit_workflow_rate_limit(
+        http_request,
+        "workflow.inspect_target",
+        "探测目标会话过于频繁，请稍后再试",
+        max_attempts=20,
+    )
     try:
         return await get_workflow_service().inspect_target_messages(
             account_name=payload.account_name,
             target=payload.target,
             limit=payload.limit,
+            send_start=payload.send_start,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=502,
-            detail=f"读取目标会话失败: {str(exc) or type(exc).__name__}",
+            detail=f"读取目标会话失败: {redact_sensitive_text(str(exc) or type(exc).__name__)}",
         ) from exc
 
 
@@ -288,8 +321,15 @@ async def inspect_workflow_target(
 async def ai_generate_workflow(
     payload: AIGenerateWorkflowRequest,
     current_user=Depends(get_current_user),
+    http_request: Request = None,  # type: ignore[assignment]
 ):
     del current_user
+    _hit_workflow_rate_limit(
+        http_request,
+        "workflow.ai_generate",
+        "AI 生成工作流过于频繁，请稍后再试",
+        max_attempts=20,
+    )
     try:
         return await get_workflow_service().generate_workflow_draft(
             payload.prompt,
@@ -527,8 +567,15 @@ async def nl_edit_workflow(
     workflow_id: str,
     payload: NLEditWorkflowRequest,
     current_user=Depends(get_current_user),
+    http_request: Request = None,  # type: ignore[assignment]
 ):
     del current_user
+    _hit_workflow_rate_limit(
+        http_request,
+        "workflow.nl_edit",
+        "AI 编排修改过于频繁，请稍后再试",
+        max_attempts=20,
+    )
     try:
         res = await get_workflow_service().edit_workflow_from_prompt(
             workflow_id,
@@ -901,10 +948,16 @@ async def workflow_logs_ws(
 ):
     from backend.core.database import get_session_local
 
+    if len(_ACTIVE_WS_CONNECTIONS) >= _MAX_WORKFLOW_WS_CONNECTIONS:
+        await websocket.close(code=1013, reason="Too many active log streams")
+        return
+
     with get_session_local()() as db:
         user = await authenticate_websocket(websocket, db, ticket=ticket)
     if not user:
         return
+    ws_id = id(websocket)
+    _ACTIVE_WS_CONNECTIONS.add(ws_id)
     last_log_idx = 0
     last_snapshot_sig = None
     seen_activity = False
@@ -982,6 +1035,7 @@ async def workflow_logs_ws(
     except Exception:
         pass
     finally:
+        _ACTIVE_WS_CONNECTIONS.discard(ws_id)
         try:
             await websocket.close()
         except Exception:

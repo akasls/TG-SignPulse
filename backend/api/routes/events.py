@@ -5,7 +5,7 @@ import json
 import time
 from typing import AsyncGenerator, Optional, Set
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 
 from backend.core.auth import get_current_user
@@ -15,6 +15,7 @@ from backend.models.task_log import TaskLog
 router = APIRouter()
 
 _LOG_SUBSCRIBERS: Set[asyncio.Event] = set()
+_MAX_LOG_SUBSCRIBERS = 64
 _HEARTBEAT_INTERVAL_SECONDS = 15.0
 
 
@@ -49,6 +50,16 @@ def _fetch_logs_since(last_id: int) -> list[dict]:
         db.close()
 
 
+def _fetch_latest_log_id() -> int:
+    session_local = get_session_local()
+    db = session_local()
+    try:
+        latest = db.query(TaskLog.id).order_by(TaskLog.id.desc()).first()
+        return int(latest[0]) if latest else 0
+    finally:
+        db.close()
+
+
 async def _logs_event_stream(
     request: Request,
     current_user,
@@ -58,13 +69,7 @@ async def _logs_event_stream(
     if since_id is not None:
         last_id = since_id
     else:
-        session_local = get_session_local()
-        db = session_local()
-        try:
-            latest = db.query(TaskLog.id).order_by(TaskLog.id.desc()).first()
-            last_id = latest[0] if latest else 0
-        finally:
-            db.close()
+        last_id = await asyncio.to_thread(_fetch_latest_log_id)
 
     wake_event = asyncio.Event()
     _LOG_SUBSCRIBERS.add(wake_event)
@@ -92,7 +97,7 @@ async def _logs_event_stream(
                 break
 
             if woken:
-                records = _fetch_logs_since(last_id)
+                records = await asyncio.to_thread(_fetch_logs_since, last_id)
                 if records:
                     for payload in records:
                         last_id = payload["id"]
@@ -116,6 +121,12 @@ async def logs_events(
     since_id: Optional[int] = Query(None),
     current_user=Depends(get_current_user),
 ):
+    if len(_LOG_SUBSCRIBERS) >= _MAX_LOG_SUBSCRIBERS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="实时日志订阅连接数已达上限，请稍后重试",
+        )
+
     async def event_generator():
         async for chunk in _logs_event_stream(request, current_user, since_id=since_id):
             yield chunk

@@ -1,9 +1,11 @@
 ﻿<script setup lang="ts">
 import { getAuthToken } from '../lib/jwt'
-import { ref, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import {
   getGlobalSettings,
   saveGlobalSettings,
+  testCaptchaProvider,
+  detectTelegramBotChatId,
   testPushNotification,
   testProxyConnectivity,
   triggerDailyDigest,
@@ -51,6 +53,10 @@ const settings = ref({
   dailyDigestTime: '22:00',
   accountHealthCheckEnabled: false,
   accountHealthCheckTime: '07:30',
+  captchaProvider: '',
+  captchaApiKey: '',
+  captchaProxy: '',
+  captchaBaseUrl: '',
 })
 
 const tgConfig = ref({
@@ -68,15 +74,89 @@ const loading = ref(false)
 const tgLoading = ref(false)
 const aiLoading = ref(false)
 const pushTesting = ref(false)
+const detectingChatId = ref(false)
 const proxyTesting = ref(false)
 const digestSending = ref(false)
+const aiConfigured = ref(false)
+const activeTab = ref<'basic' | 'ai' | 'security' | 'developer'>('basic')
+
+const captchaReady = computed(() =>
+  Boolean(settings.value.captchaProvider && settings.value.captchaApiKey.trim())
+)
+const pushReady = computed(() =>
+  Boolean(
+    settings.value.botEnabled &&
+      ((settings.value.notifyChannel === 'telegram' && settings.value.botToken.trim() && settings.value.botChatId.trim()) ||
+        (settings.value.notifyChannel === 'bark' && settings.value.notifyBarkUrl.trim()) ||
+        (settings.value.notifyChannel === 'webhook' && settings.value.notifyWebhookUrl.trim()))
+  )
+)
+const aiReady = computed(() => Boolean(aiConfigured.value || aiConfig.value.api_key.trim()))
+
+const settingsTabs = computed(() => {
+  const zh = locale.value === 'zh'
+  return [
+    {
+      id: 'basic' as const,
+      label: zh ? '常用设置' : 'General',
+      ready: Boolean(settings.value.proxy.trim() || captchaReady.value || pushReady.value),
+    },
+    {
+      id: 'ai' as const,
+      label: zh ? 'AI 与 TG API' : 'AI & TG API',
+      ready: aiReady.value,
+    },
+    {
+      id: 'security' as const,
+      label: zh ? '安全与备份' : 'Security & Backup',
+      ready: false,
+    },
+    {
+      id: 'developer' as const,
+      label: zh ? '开发者 (MCP)' : 'Developer',
+      ready: false,
+    },
+  ]
+})
+
+const hasAdvancedGeneralConfig = computed(() =>
+  Boolean(
+    (settings.value.dataDir || '').trim() ||
+      Number(settings.value.concurrency || 1) > 1 ||
+      Number(settings.value.logDays || 7) !== 7
+  )
+)
+
+const hasAdvancedPushConfig = computed(() =>
+  Boolean(
+    settings.value.botThreadId.trim() ||
+      settings.value.notifyChannels.length > 0 ||
+      Number(settings.value.notifyCooldownMinutes || 0) > 0 ||
+      settings.value.controlBotEnabled ||
+      settings.value.dailyDigestEnabled ||
+      settings.value.accountHealthCheckEnabled ||
+      settings.value.notifyTitlePrefix.trim() ||
+      settings.value.notifyQuietHours.trim()
+  )
+)
 
 const showToast = (msg: string, isError = false) => {
   if (isError) toast.error(msg)
   else toast.success(msg)
 }
 
-const loadAllSettings = async () => {
+const settingsSnapshot = () =>
+  JSON.stringify({
+    settings: settings.value,
+    tgConfig: tgConfig.value,
+    aiConfig: aiConfig.value,
+  })
+let lastLoadedSnapshot = ''
+const hasUnsavedChanges = () =>
+  Boolean(lastLoadedSnapshot) && settingsSnapshot() !== lastLoadedSnapshot
+
+const loadAllSettings = async (force = false) => {
+  if (!force && hasUnsavedChanges()) return
   const token = getAuthToken()
   if (!token) return
 
@@ -84,7 +164,7 @@ const loadAllSettings = async () => {
     const [res, tgRes, aiRes] = await Promise.all([
       getGlobalSettings(token),
       getTelegramConfig(token).catch(() => null),
-      getAIConfig(token).catch(() => null)
+      getAIConfig(token).catch(() => null),
     ])
     settings.value.checkInterval = res.sign_interval ? String(res.sign_interval) : ''
     settings.value.logDays = res.log_retention_days || 7
@@ -110,6 +190,10 @@ const loadAllSettings = async () => {
     settings.value.dailyDigestTime = res.daily_digest_time || '22:00'
     settings.value.accountHealthCheckEnabled = Boolean(res.account_health_check_enabled)
     settings.value.accountHealthCheckTime = res.account_health_check_time || '07:30'
+    settings.value.captchaProvider = res.captcha_provider || ''
+    settings.value.captchaApiKey = res.captcha_api_key || ''
+    settings.value.captchaProxy = res.captcha_proxy || ''
+    settings.value.captchaBaseUrl = res.captcha_base_url || ''
 
     if (tgRes && tgRes.is_custom) {
       tgConfig.value.api_id = tgRes.api_id
@@ -117,17 +201,38 @@ const loadAllSettings = async () => {
     }
 
     if (aiRes && aiRes.has_config) {
+      aiConfigured.value = true
       aiConfig.value.base_url = aiRes.base_url || ''
       aiConfig.value.model = aiRes.model || ''
+    } else {
+      aiConfigured.value = false
     }
 
+    lastLoadedSnapshot = settingsSnapshot()
   } catch (e) {
     console.error('Failed to load settings', e)
   }
 }
 
+const handleSettingsVisibility = () => {
+  if (document.visibilityState === 'visible' && !loading.value && !botLoading.value && !captchaLoading.value && !tgLoading.value && !aiLoading.value) {
+    loadAllSettings(false)
+  }
+}
+
+watch(activeTab, (tab) => {
+  if (tab === 'basic' || tab === 'ai') {
+    loadAllSettings(false)
+  }
+})
+
 onMounted(async () => {
-  await loadAllSettings()
+  await loadAllSettings(true)
+  document.addEventListener('visibilitychange', handleSettingsVisibility)
+})
+
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', handleSettingsVisibility)
 })
 
 const saveSettings = async () => {
@@ -143,6 +248,7 @@ const saveSettings = async () => {
       global_proxy: settings.value.proxy || null,
       tg_global_concurrency: settings.value.concurrency || 1,
     })
+    lastLoadedSnapshot = settingsSnapshot()
     showToast(t('settings.saveSuccess'))
   } catch (e: any) {
     showToast(e.message || t('settings.saveFailed'), true)
@@ -180,11 +286,130 @@ const saveBotSettings = async () => {
       account_health_check_enabled: settings.value.accountHealthCheckEnabled,
       account_health_check_time: settings.value.accountHealthCheckTime || '07:30',
     })
+    lastLoadedSnapshot = settingsSnapshot()
     showToast(t('settings.saveSuccess'))
   } catch (e: any) {
     showToast(e.message || t('settings.saveFailed'), true)
   } finally {
     botLoading.value = false
+  }
+}
+
+const captchaLoading = ref(false)
+const captchaTesting = ref(false)
+
+const captchaBaseUrlPresets = computed(() => {
+  switch (settings.value.captchaProvider) {
+    case 'yescaptcha':
+      return [
+        { label: locale.value === 'zh' ? '国际节点 (默认)' : 'Global (default)', url: '' },
+        { label: locale.value === 'zh' ? '国内节点 (cn.yescaptcha.com)' : 'China (cn.yescaptcha.com)', url: 'https://cn.yescaptcha.com' },
+      ]
+    case 'captcharun':
+      return [
+        { label: locale.value === 'zh' ? '全球节点 (默认)' : 'Global (default)', url: '' },
+        { label: 'Cloudflare (apicf)', url: 'https://apicf.captcha-run.com' },
+        { label: 'AWS (apihw)', url: 'https://apihw.captcha-run.com' },
+      ]
+    default:
+      return []
+  }
+})
+
+const captchaProviderOptions = computed(() => [
+  { value: '', label: locale.value === 'zh' ? '关闭（仅无头浏览器自动）' : 'Off (browser auto only)' },
+  { value: 'capsolver', label: 'CapSolver' },
+  { value: '2captcha', label: '2Captcha' },
+  { value: 'capmonster', label: 'CapMonster Cloud' },
+  { value: 'captcharun', label: 'Captcha.run' },
+  { value: 'yescaptcha', label: 'YesCaptcha' },
+])
+
+const captchaApiKeyPlaceholder = computed(() => {
+  const isZh = locale.value === 'zh'
+  switch (settings.value.captchaProvider) {
+    case 'capmonster':
+      return isZh ? '填写 CapMonster Cloud Client Key' : 'Enter CapMonster Cloud Client Key'
+    case 'captcharun':
+      return isZh ? '填写 Captcha.run API Token (Bearer)' : 'Enter Captcha.run API Token (Bearer)'
+    case 'yescaptcha':
+      return isZh ? '填写 YesCaptcha ClientKey' : 'Enter YesCaptcha ClientKey'
+    case 'capsolver':
+      return isZh ? '填写 CapSolver API Key' : 'Enter CapSolver API Key'
+    case '2captcha':
+      return isZh ? '填写 2Captcha API Key' : 'Enter 2Captcha API Key'
+    default:
+      return isZh ? '选择平台后填写 API Key' : 'Enter API key for selected provider'
+  }
+})
+
+const captchaProviderHint = computed(() => {
+  const isZh = locale.value === 'zh'
+  switch (settings.value.captchaProvider) {
+    case 'capmonster':
+      return isZh
+        ? 'CapMonster Cloud (capmonster.cloud)：支持 Turnstile / reCAPTCHA v2 / hCaptcha 与 CF 托管挑战（托管挑战需配置固定出口代理）。'
+        : 'CapMonster Cloud (capmonster.cloud): supports Turnstile / reCAPTCHA v2 / hCaptcha and CF managed challenges (fixed proxy required).'
+    case 'captcharun':
+      return isZh
+        ? 'Captcha.run (captcha.run)：使用 Bearer Token 鉴权，支持 Turnstile / reCAPTCHA v2 / hCaptcha 与 CloudFlare 5 秒盾（5 秒盾需配置固定出口代理）。'
+        : 'Captcha.run (captcha.run): uses Bearer Token auth; supports Turnstile / reCAPTCHA v2 / hCaptcha and CloudFlare 5s shield (proxy required).'
+    case 'yescaptcha':
+      return isZh
+        ? 'YesCaptcha (yescaptcha.com)：支持 Turnstile / reCAPTCHA v2 / hCaptcha 与 CF 5 秒盾 (CloudFlareTaskS2，需配置代理)；国内网络可切换 cn.yescaptcha.com。'
+        : 'YesCaptcha (yescaptcha.com): supports Turnstile / reCAPTCHA v2 / hCaptcha and CF challenge (CloudFlareTaskS2, proxy required).'
+    case 'capsolver':
+      return isZh
+        ? 'CapSolver (capsolver.com)：支持 Turnstile / reCAPTCHA v2 / hCaptcha 与 AntiCloudflareTask 托管挑战（托管挑战需配置代理）。'
+        : 'CapSolver (capsolver.com): supports Turnstile / reCAPTCHA v2 / hCaptcha and AntiCloudflareTask managed challenges (proxy required).'
+    case '2captcha':
+      return isZh
+        ? '2Captcha (2captcha.com)：支持 Turnstile / reCAPTCHA v2 / hCaptcha（含挑战页 Token 模式）。'
+        : '2Captcha (2captcha.com): supports Turnstile / reCAPTCHA v2 / hCaptcha (including challenge token mode).'
+    default:
+      return ''
+  }
+})
+
+const saveCaptchaSettings = async () => {
+  const token = getAuthToken()
+  if (!token) return
+  captchaLoading.value = true
+  try {
+    await saveGlobalSettings(token, {
+      captcha_provider: settings.value.captchaProvider || null,
+      captcha_api_key: settings.value.captchaApiKey.trim() || null,
+      captcha_proxy: settings.value.captchaProxy.trim() || null,
+      captcha_base_url: settings.value.captchaBaseUrl.trim() || null,
+    })
+    lastLoadedSnapshot = settingsSnapshot()
+    showToast(t('settings.saveSuccess'))
+  } catch (e: any) {
+    showToast(e.message || t('settings.saveFailed'), true)
+  } finally {
+    captchaLoading.value = false
+  }
+}
+
+const handleTestCaptcha = async () => {
+  const token = getAuthToken()
+  if (!token) return
+  if (!settings.value.captchaProvider) {
+    showToast(locale.value === 'zh' ? '请先选择打码平台' : 'Select a CAPTCHA provider first', true)
+    return
+  }
+  captchaTesting.value = true
+  try {
+    const res = await testCaptchaProvider(token, {
+      captcha_provider: settings.value.captchaProvider || null,
+      captcha_api_key: settings.value.captchaApiKey.trim() || null,
+      captcha_base_url: settings.value.captchaBaseUrl.trim() || null,
+    })
+    showToast(res.message, !res.ok)
+  } catch (e: any) {
+    showToast(e.message || (locale.value === 'zh' ? '打码平台连接测试失败' : 'CAPTCHA provider test failed'), true)
+  } finally {
+    captchaTesting.value = false
   }
 }
 
@@ -238,11 +463,34 @@ const handleTestPush = async () => {
   }
 }
 
+const handleDetectBotChatId = async () => {
+  const token = getAuthToken()
+  if (!token) return
+  detectingChatId.value = true
+  try {
+    const res = await detectTelegramBotChatId(token, settings.value.botToken || null)
+    if (res.ok && res.chat_id) {
+      settings.value.botChatId = res.chat_id
+      if (res.message_thread_id) {
+        settings.value.botThreadId = String(res.message_thread_id)
+      }
+      showToast(res.message)
+    } else {
+      showToast(res.message || (locale.value === 'zh' ? '未获取到 Chat ID' : 'Failed to detect Chat ID'), true)
+    }
+  } catch (e: any) {
+    showToast(e.message || (locale.value === 'zh' ? '自动获取失败' : 'Auto-detect failed'), true)
+  } finally {
+    detectingChatId.value = false
+  }
+}
+
 const saveTgConfig = async () => {
   const token = getAuthToken()
   tgLoading.value = true
   try {
     await saveTelegramConfig(token, { api_id: tgConfig.value.api_id, api_hash: tgConfig.value.api_hash })
+    lastLoadedSnapshot = settingsSnapshot()
     showToast(t('settings.tgConfigSaved'))
   } catch (e: any) {
     showToast(e.message || t('settings.saveFailed'), true)
@@ -259,6 +507,7 @@ const resetTgConfig = async () => {
     await resetTelegramConfig(token)
     tgConfig.value.api_id = ''
     tgConfig.value.api_hash = ''
+    lastLoadedSnapshot = settingsSnapshot()
     showToast(t('settings.resetSuccess'))
   } catch (e: any) {
     showToast(e.message || t('settings.resetFailed'), true)
@@ -276,6 +525,8 @@ const saveAiConfig = async () => {
       model: aiConfig.value.model || undefined,
       api_key: aiConfig.value.api_key || undefined
     })
+    aiConfigured.value = true
+    lastLoadedSnapshot = settingsSnapshot()
     showToast(t('settings.aiConfigSaved'))
   } catch (e: any) {
     showToast(e.message || t('settings.saveFailed'), true)
@@ -303,128 +554,156 @@ const testAi = async () => {
 </script>
 
 <template>
-  <div class="max-w-4xl mx-auto pb-4 space-y-3.5 sm:space-y-4">
-    <!-- 账号与安全 -->
-    <SettingsSecuritySection />
+  <div class="w-full pb-4 space-y-3.5">
+    <!-- Unified Full-Width Top Tab Bar (identical layout grammar to Workflows / Accounts / Logs) -->
+    <div
+      class="rounded-md tg-panel px-3.5 py-2 flex items-center gap-1 overflow-x-auto no-scrollbar"
+      role="tablist"
+    >
+      <button
+        v-for="tab in settingsTabs"
+        :key="tab.id"
+        type="button"
+        role="tab"
+        :aria-selected="activeTab === tab.id"
+        @click="activeTab = tab.id"
+        class="relative inline-flex items-center gap-1.5 h-8 px-2.5 text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+        :class="
+          activeTab === tab.id
+            ? 'text-[var(--tg-text)] font-medium'
+            : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+        "
+      >
+        <span>{{ tab.label }}</span>
+        <span v-if="tab.ready" class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
+        <span v-if="activeTab === tab.id" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-emerald-400"></span>
+      </button>
+    </div>
 
-    <!-- AI 智能体 API / MCP 接入 -->
-    <SettingsAgentApiSection />
-
-    <!-- 常规与网络 -->
-    <section class="rounded-lg tg-panel p-4 sm:p-5">
-          <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-start justify-between gap-2">
-            <div class="min-w-0">
-              <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.general') }}</h2>
-              <p class="text-[11px] text-[var(--tg-muted)] mt-0.5">{{ t('settings.generalDesc') }}</p>
-            </div>
-            <span v-if="loading" class="text-xs text-[var(--tg-muted)] shrink-0">{{ t('settings.saving') }}</span>
+    <!-- ==================== TAB 1: 常用设置（代理 + 小程序打码 + 推送通知） ==================== -->
+    <template v-if="activeTab === 'basic'">
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+    <!-- 网络代理与常规 -->
+    <section id="sec-general" class="rounded-md tg-panel p-4 sm:p-5 flex flex-col scroll-mt-4">
+          <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ locale === 'zh' ? '网络代理' : t('settings.general') }}</h2>
+            <button
+              type="button"
+              @click="handleTestProxy"
+              :disabled="proxyTesting || !settings.proxy.trim()"
+              class="tg-btn-secondary h-7.5 px-3 rounded-md text-[11px] disabled:opacity-40 shrink-0"
+            >
+              {{ proxyTesting ? (locale === 'zh' ? '测试中...' : 'Testing...') : (locale === 'zh' ? '测试连通性' : 'Test Proxy') }}
+            </button>
           </div>
-          <div class="space-y-3.5">
+          <div class="space-y-3.5 flex-1 flex flex-col">
+            <div class="space-y-1.5">
+              <label class="text-xs text-[var(--tg-muted)] block">{{ locale === 'zh' ? '全局代理地址（直连可留空）' : 'Global Proxy URL (optional)' }}</label>
+              <input v-model="settings.proxy" type="text" placeholder="socks5://127.0.0.1:1080" class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono placeholder:text-[var(--tg-muted)]">
+            </div>
+            <details :open="hasAdvancedGeneralConfig" class="rounded-md border border-white/[0.07] bg-white/[0.02] p-3">
+              <summary class="text-[11px] font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none">
+                {{ locale === 'zh' ? '日志天数、并发数与数据目录（选填）' : 'Log retention, concurrency & data dir (optional)' }}
+              </summary>
+              <div class="mt-3 space-y-3">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div class="space-y-1.5">
+                    <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.logRetention') }}</label>
+                    <input v-model.number="settings.logDays" type="number" min="1" max="365" class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono">
+                  </div>
+                  <div class="space-y-1.5">
+                    <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.concurrency') }}</label>
+                    <input v-model.number="settings.concurrency" type="number" min="1" max="10" :placeholder="t('settings.concurrencyPlaceholder')" class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono placeholder:text-[var(--tg-muted)]">
+                  </div>
+                </div>
+                <div class="space-y-1.5">
+                  <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.dataDir') }}</label>
+                  <input v-model="settings.dataDir" type="text" placeholder="/data" class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono placeholder:text-[var(--tg-muted)]">
+                </div>
+              </div>
+            </details>
+            <div class="pt-3 mt-auto border-t border-white/[0.06] flex justify-end">
+              <button @click="saveSettings" :disabled="loading" class="h-8.5 px-4 rounded-md text-xs tg-accent-btn disabled:opacity-50">{{ loading ? t('settings.saving') : (locale === 'zh' ? '保存代理设置' : t('common.save')) }}</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 小程序人机验证自动过 -->
+        <section id="sec-captcha" class="rounded-md tg-panel p-4 sm:p-5 flex flex-col scroll-mt-4">
+          <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ locale === 'zh' ? '小程序人机验证' : 'Mini App CAPTCHA' }}</h2>
+            <button
+              type="button"
+              @click="handleTestCaptcha"
+              :disabled="captchaTesting || !settings.captchaProvider"
+              class="tg-btn-secondary h-7.5 px-3 rounded-md text-[11px] disabled:opacity-40 shrink-0"
+            >
+              {{ captchaTesting ? (locale === 'zh' ? '检测中...' : 'Testing...') : (locale === 'zh' ? '测试连接 & 查余额' : 'Test & Balance') }}
+            </button>
+          </div>
+          <div class="space-y-3.5 flex-1 flex flex-col">
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div class="space-y-1.5">
-                <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.logRetention') }}</label>
-                <input v-model.number="settings.logDays" type="number" min="1" max="365" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
+                <label class="text-xs text-[var(--tg-muted)] block">{{ locale === 'zh' ? '打码平台' : 'CAPTCHA Provider' }}</label>
+                <CustomSelect
+                  v-model="settings.captchaProvider"
+                  size="sm"
+                  :options="captchaProviderOptions"
+                />
               </div>
               <div class="space-y-1.5">
-                <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.concurrency') }}</label>
-                <input v-model.number="settings.concurrency" type="number" min="1" max="10" :placeholder="t('settings.concurrencyPlaceholder')" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500 placeholder:text-[var(--tg-muted)]">
+                <label class="text-xs text-[var(--tg-muted)] block">{{ locale === 'zh' ? 'API Key / Token' : 'API Key / Token' }}</label>
+                <input v-model="settings.captchaApiKey" type="password" :placeholder="captchaApiKeyPlaceholder" class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono">
               </div>
             </div>
-            <div class="space-y-1.5">
-              <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.dataDir') }}</label>
-              <input v-model="settings.dataDir" type="text" placeholder="/data" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500 placeholder:text-[var(--tg-muted)]">
+            <div v-if="captchaProviderHint" class="p-2.5 rounded-md bg-white/[0.025] border border-white/[0.07] text-[11px] text-[var(--tg-muted)] leading-relaxed">
+              {{ captchaProviderHint }}
             </div>
-            <div class="space-y-1.5">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.proxy') }}</label>
-                <button
-                  type="button"
-                  @click="handleTestProxy"
-                  :disabled="proxyTesting || !settings.proxy.trim()"
-                  class="px-2.5 py-1 rounded-md text-[11px] tg-btn-secondary !text-blue-400 disabled:opacity-40"
-                >
-                  {{ proxyTesting ? (locale === 'zh' ? '测试中...' : 'Testing...') : (locale === 'zh' ? '测试连通性' : 'Test Proxy') }}
-                </button>
+            <details :open="Boolean(settings.captchaProxy || settings.captchaBaseUrl)" class="rounded-md border border-white/[0.07] bg-white/[0.02] p-3">
+              <summary class="text-[11px] font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none">
+                {{ locale === 'zh' ? '高级网络选项（留空自动复用全局代理与官方默认节点）' : 'Advanced network options (optional, reuses global proxy)' }}
+              </summary>
+              <div class="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="space-y-1.5">
+                  <label class="text-xs text-[var(--tg-muted)] block">{{ locale === 'zh' ? '独立出口代理（留空自动复用全局代理）' : 'Override proxy (blank = reuse global proxy)' }}</label>
+                  <input v-model="settings.captchaProxy" type="text" placeholder="socks5://127.0.0.1:1080" class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono placeholder:text-[var(--tg-muted)]">
+                </div>
+                <div class="space-y-1.5">
+                  <div class="flex flex-wrap items-center justify-between gap-1">
+                    <label class="text-xs text-[var(--tg-muted)] block">{{ locale === 'zh' ? '自定义 API 接入点（留空使用默认）' : 'Custom API Base URL (optional)' }}</label>
+                    <div v-if="captchaBaseUrlPresets.length" class="flex flex-wrap gap-1">
+                      <button
+                        v-for="preset in captchaBaseUrlPresets"
+                        :key="preset.label"
+                        type="button"
+                        @click="settings.captchaBaseUrl = preset.url"
+                        class="tg-chip px-1.5 py-0.5 rounded text-[10px]"
+                      >
+                        {{ preset.label }}
+                      </button>
+                    </div>
+                  </div>
+                  <input v-model="settings.captchaBaseUrl" type="text" :placeholder="locale === 'zh' ? '留空使用官方默认地址' : 'Leave blank for default endpoint'" class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono placeholder:text-[var(--tg-muted)]">
+                </div>
               </div>
-              <input v-model="settings.proxy" type="text" placeholder="socks5://127.0.0.1:1080" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500 placeholder:text-[var(--tg-muted)]">
-            </div>
-            <div class="pt-1">
-              <button @click="saveSettings" :disabled="loading" class="w-full h-9 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50">{{ loading ? t('settings.saving') : t('settings.saveGeneral') }}</button>
-            </div>
-          </div>
-        </section>
-
-        <!-- AI 与 Telegram API -->
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5 sm:gap-4">
-        <!-- Telegram API -->
-        <section class="rounded-lg tg-panel p-4 sm:p-5 flex flex-col">
-          <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-start justify-between gap-2">
-            <div class="min-w-0">
-              <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.tgApi') }}</h2>
-              <p class="text-[11px] text-[var(--tg-muted)] mt-0.5">{{ t('settings.tgApiDesc') }}</p>
-            </div>
-            <button @click="resetTgConfig" :disabled="tgLoading" class="h-7 px-2.5 rounded-md text-[11px] tg-btn-secondary !text-[var(--tg-muted)] hover:!text-[var(--tg-text)] disabled:opacity-50">{{ t('settings.resetDefault') }}</button>
-          </div>
-          <div class="space-y-3.5 flex-1 flex flex-col">
-            <div class="space-y-1.5">
-              <label class="text-xs text-[var(--tg-muted)] block">API ID</label>
-              <input v-model="tgConfig.api_id" type="password" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
-            </div>
-            <div class="space-y-1.5">
-              <label class="text-xs text-[var(--tg-muted)] block">API Hash</label>
-              <input v-model="tgConfig.api_hash" type="password" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
-            </div>
-            <div class="p-2.5 rounded-md bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-300 leading-relaxed">
-              <p>建议申请自有 Telegram 开发者 API 以提升账号权重，申请地址：<a href="https://my.telegram.org/auth" target="_blank" rel="noopener noreferrer" class="underline hover:opacity-80 font-medium break-all">https://my.telegram.org/auth</a></p>
-            </div>
-            <div class="pt-1 mt-auto">
-              <button @click="saveTgConfig" :disabled="tgLoading || !tgConfig.api_id || !tgConfig.api_hash" class="w-full h-9 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50">{{ tgLoading ? t('settings.saving') : t('settings.saveTgConfig') }}</button>
+            </details>
+            <div class="pt-3 mt-auto border-t border-white/[0.06] flex justify-end">
+              <button @click="saveCaptchaSettings" :disabled="captchaLoading" class="h-8.5 px-4 rounded-md text-xs tg-accent-btn disabled:opacity-50">{{ captchaLoading ? t('settings.saving') : (locale === 'zh' ? '保存人机验证设置' : 'Save CAPTCHA Settings') }}</button>
             </div>
           </div>
         </section>
-        <!-- AI 模型配置 -->
-        <section class="rounded-lg tg-panel p-4 sm:p-5 flex flex-col">
-          <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-start justify-between gap-2">
-            <div class="min-w-0">
-              <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.aiConfig') }}</h2>
-              <p class="text-[11px] text-[var(--tg-muted)] mt-0.5">{{ t('settings.aiDesc') }}</p>
-            </div>
-            <button @click="testAi" :disabled="aiLoading" class="h-7 px-2.5 rounded-md text-[11px] tg-btn-secondary !text-[var(--tg-muted)] hover:!text-[var(--tg-text)] disabled:opacity-50">{{ t('settings.testConnection') }}</button>
-          </div>
-          <div class="space-y-3.5 flex-1 flex flex-col">
-            <div class="space-y-1.5">
-              <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.apiBaseUrl') }}</label>
-              <input v-model="aiConfig.base_url" type="text" placeholder="https://api.openai.com/v1" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
-            </div>
-            <div class="space-y-1.5">
-              <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.model') }}</label>
-              <input v-model="aiConfig.model" type="text" placeholder="gpt-4o-mini" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
-            </div>
-            <div class="space-y-1.5">
-              <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.apiKey') }}</label>
-              <input v-model="aiConfig.api_key" type="password" placeholder="sk-..." class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
-            </div>
-            <div class="pt-1 mt-auto">
-              <button @click="saveAiConfig" :disabled="aiLoading" class="w-full h-9 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50">{{ aiLoading ? t('settings.saving') : t('settings.saveAiConfig') }}</button>
-            </div>
-          </div>
-        </section>
-
-        </div>
+    </div>
 
         <!-- 系统推送通知（Telegram Bot / Bark / Webhook） -->
-        <section class="rounded-lg tg-panel p-4 sm:p-5 flex-1">
-          <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-start justify-between gap-2.5">
-            <div class="min-w-0 flex-1">
-              <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ locale === 'zh' ? '通知推送中心' : 'Push Notification Center' }}</h2>
-              <p class="text-[11px] text-[var(--tg-muted)] mt-0.5">{{ locale === 'zh' ? '统一配置 Telegram Bot / Bark / Webhook 推送渠道与定时报告' : 'Configure Telegram Bot, Bark, or Webhook alerts and daily digests' }}</p>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
+        <section id="sec-push" class="rounded-md tg-panel p-4 sm:p-5 flex-1 scroll-mt-4">
+          <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-2.5">
+            <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ locale === 'zh' ? '通知推送' : 'Notifications' }}</h2>
+            <div class="flex items-center gap-2.5 shrink-0">
               <button
                 type="button"
                 @click="handleTestPush"
                 :disabled="pushTesting"
-                class="h-7 px-2.5 rounded-md text-[11px] tg-btn-secondary !text-[var(--tg-muted)] hover:!text-[var(--tg-text)] disabled:opacity-50"
+                class="tg-btn-secondary h-7.5 px-3 rounded-md text-[11px] disabled:opacity-50"
               >
                 {{ pushTesting ? (locale === 'zh' ? '发送中...' : 'Sending...') : (locale === 'zh' ? '测试推送' : 'Test Push') }}
               </button>
@@ -433,7 +712,7 @@ const testAi = async () => {
                 @click="settings.botEnabled = !settings.botEnabled"
                 :aria-label="locale === 'zh' ? '启用或关闭通知推送' : 'Toggle push notifications'"
                 class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none"
-                :class="settings.botEnabled ? 'bg-blue-500' : 'bg-white/15'"
+                :class="settings.botEnabled ? 'bg-emerald-500' : 'bg-white/15'"
               >
                 <span class="inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform" :class="settings.botEnabled ? 'translate-x-4' : 'translate-x-1'" />
               </button>
@@ -443,7 +722,7 @@ const testAi = async () => {
           <div class="space-y-3.5">
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">{{ locale === 'zh' ? '推送渠道' : 'Push Channel' }}</label>
-              <div class="grid grid-cols-3 gap-1.5">
+              <div class="flex items-center gap-1 border-b border-[var(--tg-border)]">
                 <button
                   v-for="ch in [
                     { id: 'telegram', label: 'Telegram Bot' },
@@ -453,43 +732,53 @@ const testAi = async () => {
                   :key="ch.id"
                   type="button"
                   @click="settings.notifyChannel = ch.id"
-                  class="h-8 px-2 rounded-md text-xs border whitespace-nowrap truncate transition-colors"
+                  class="relative h-8 px-3 text-xs whitespace-nowrap transition-colors cursor-pointer"
                   :class="
                     settings.notifyChannel === ch.id
-                      ? 'bg-blue-500/15 text-blue-300 border-blue-500/35 font-medium'
-                      : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:text-[var(--tg-text)]'
+                      ? 'text-[var(--tg-text)] font-medium'
+                      : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
                   "
                 >
-                  {{ ch.label }}
+                  <span>{{ ch.label }}</span>
+                  <span
+                    v-if="settings.notifyChannel === ch.id"
+                    class="absolute bottom-0 inset-x-1.5 h-[2px] bg-emerald-400"
+                  ></span>
                 </button>
               </div>
             </div>
 
             <template v-if="settings.notifyChannel === 'telegram'">
-              <div class="space-y-1.5">
-                <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.botToken') }}</label>
-                <input v-model="settings.botToken" type="password" placeholder="123456:ABC-DEF..." class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
-              </div>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div class="space-y-1.5">
-                  <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.targetChatId') }}</label>
-                  <input v-model="settings.botChatId" type="text" placeholder="-1001234567890" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
+                  <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.botToken') }}</label>
+                  <input v-model="settings.botToken" type="password" placeholder="123456:ABC-DEF..." class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono">
                 </div>
                 <div class="space-y-1.5">
-                  <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.threadId') }}</label>
-                  <input v-model="settings.botThreadId" type="text" :placeholder="t('settings.threadIdPlaceholder')" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
+                  <div class="flex items-center justify-between gap-2">
+                    <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.targetChatId') }}</label>
+                    <button
+                      type="button"
+                      @click="handleDetectBotChatId"
+                      :disabled="detectingChatId || !settings.botToken.trim()"
+                      class="tg-btn-soft h-5.5 px-2 rounded text-[10px] disabled:opacity-40"
+                    >
+                      {{ detectingChatId ? (locale === 'zh' ? '获取中...' : 'Detecting...') : (locale === 'zh' ? '自动获取' : 'Auto-Detect') }}
+                    </button>
+                  </div>
+                  <input v-model="settings.botChatId" type="text" placeholder="-1001234567890" class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono">
                 </div>
               </div>
             </template>
 
             <div v-else-if="settings.notifyChannel === 'bark'" class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">Bark URL</label>
-              <input v-model="settings.notifyBarkUrl" type="text" placeholder="https://api.day.app/your_key/" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
+              <input v-model="settings.notifyBarkUrl" type="text" placeholder="https://api.day.app/your_key/" class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono">
             </div>
 
             <div v-else class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">Webhook URL</label>
-              <input v-model="settings.notifyWebhookUrl" type="text" placeholder="https://example.com/hook?title={title}&body={body}" class="w-full h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 text-xs font-mono outline-none transition-colors focus:border-blue-500">
+              <input v-model="settings.notifyWebhookUrl" type="text" placeholder="https://example.com/hook?title={title}&body={body}" class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono">
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 items-end">
                 <div class="space-y-1">
                   <label class="text-[11px] text-[var(--tg-muted)] block">{{ locale === 'zh' ? '平台报文预设' : 'Webhook Preset' }}</label>
@@ -511,166 +800,243 @@ const testAi = async () => {
               </div>
             </div>
 
-            <!-- Multi-Channel Simultaneous Dispatch & Cooldown -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 items-end">
-              <div class="space-y-1.5">
-                <label class="text-xs text-[var(--tg-muted)] block">
-                  {{ locale === 'zh' ? '多渠道同时推送（选填，留空仅用主渠道）' : 'Multi-Channel Fan-out (Optional)' }}
-                </label>
-                <div class="flex flex-wrap gap-3 text-xs text-[var(--tg-text)] py-1.5">
-                  <label v-for="ch in [{ id: 'telegram', label: 'Telegram' }, { id: 'bark', label: 'Bark' }, { id: 'webhook', label: 'Webhook' }]" :key="ch.id" class="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input type="checkbox" :value="ch.id" v-model="settings.notifyChannels" class="w-3.5 h-3.5 accent-blue-400" />
-                    <span>{{ ch.label }}</span>
-                  </label>
+            <details :open="hasAdvancedPushConfig" class="rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)]/40 p-3">
+              <summary class="text-[11px] font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none">
+                {{ locale === 'zh' ? '高级推送、远程微控与定时汇总（选填）' : 'Advanced Push, Remote Control & Daily Digest (Optional)' }}
+              </summary>
+              <div class="mt-3 space-y-3.5">
+                <div v-if="settings.notifyChannel === 'telegram'" class="space-y-1.5">
+                  <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.threadId') }}</label>
+                  <input v-model="settings.botThreadId" type="text" :placeholder="t('settings.threadIdPlaceholder')" class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono">
                 </div>
-              </div>
-              <div class="space-y-1.5">
-                <label class="text-xs text-[var(--tg-muted)] block">
-                  {{ locale === 'zh' ? '同任务失败告警冷却 (分钟，0=不去重)' : 'Failure Alert Cooldown (min, 0=off)' }}
-                </label>
-                <input
-                  v-model.number="settings.notifyCooldownMinutes"
-                  type="number"
-                  min="0"
-                  max="1440"
-                  placeholder="0"
-                  class="w-full rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-xs font-mono outline-none focus:border-blue-500"
-                />
-              </div>
-            </div>
 
-            <!-- Optional Lightweight Telegram Control Bot -->
-            <div class="p-3 rounded-md bg-[var(--tg-subtle)]/75 border border-[var(--tg-border)] space-y-1.5">
-              <label class="flex items-center justify-between gap-2 cursor-pointer">
-                <span class="text-xs font-medium text-[var(--tg-text)]">
-                  {{ locale === 'zh' ? '启用 Telegram Bot 远程微控（仅响应上方 Chat ID 白名单）' : 'Enable Telegram Control Bot (Whitelisted Chat ID Only)' }}
-                </span>
-                <input v-model="settings.controlBotEnabled" type="checkbox" class="w-4 h-4 accent-blue-400 rounded" />
-              </label>
-              <p class="text-[11px] text-[var(--tg-muted)] font-mono">
-                {{ locale === 'zh' ? '支持指令：/status · /brief · /tasks · /run 任务名 · /ok · /pause · /resume · /ram（关闭时零内存占用）' : 'Commands: /status · /brief · /tasks · /run · /ok · /pause · /resume · /ram (0 RAM when off)' }}
-              </p>
-            </div>
-
-            <div class="flex flex-wrap gap-x-5 gap-y-2.5 pt-1">
-              <label class="flex items-center gap-2 cursor-pointer group">
-                <input v-model="settings.botLoginNotify" type="checkbox" class="w-3.5 h-3.5 accent-blue-500 rounded">
-                <span class="text-xs text-[var(--tg-text)]">{{ t('settings.loginFailNotify') }}</span>
-              </label>
-              <label class="flex items-center gap-2 cursor-pointer group">
-                <input v-model="settings.botTaskFailure" type="checkbox" class="w-3.5 h-3.5 accent-blue-500 rounded">
-                <span class="text-xs text-[var(--tg-text)]">{{ t('settings.taskFailNotify') }}</span>
-              </label>
-            </div>
-
-            <!-- Scheduled Daily Digest & Account Health Check (aligned time inputs) -->
-            <div class="pt-3 border-t border-[var(--tg-border)] space-y-2.5">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <label class="flex items-center gap-2 cursor-pointer min-w-0 flex-1">
-                  <input v-model="settings.dailyDigestEnabled" type="checkbox" class="w-3.5 h-3.5 accent-blue-500 rounded shrink-0">
-                  <span class="text-xs font-medium text-[var(--tg-text)]">
-                    {{ locale === 'zh' ? '每日签到汇总日报（总结当日成功/失败与积分）' : 'Daily Digest Summary' }}
-                  </span>
-                </label>
-                <div class="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    @click="handleTriggerDigest"
-                    :disabled="digestSending"
-                    class="h-7 px-2.5 rounded-md text-[11px] tg-btn-secondary disabled:opacity-50"
-                  >
-                    {{ digestSending ? (locale === 'zh' ? '发送中...' : 'Sending...') : (locale === 'zh' ? '立即发一次' : 'Send Now') }}
-                  </button>
-                  <input
-                    v-model="settings.dailyDigestTime"
-                    type="time"
-                    :aria-label="locale === 'zh' ? '每日汇总发送时间' : 'Daily digest time'"
-                    class="h-7 w-[90px] px-2 rounded-md text-xs font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none"
-                  />
-                </div>
-              </div>
-
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <label class="flex items-center gap-2 cursor-pointer min-w-0 flex-1">
-                  <input v-model="settings.accountHealthCheckEnabled" type="checkbox" class="w-3.5 h-3.5 accent-blue-500 rounded shrink-0">
-                  <span class="text-xs font-medium text-[var(--tg-text)]">
-                    {{ locale === 'zh' ? '账号 Session 每日轻巡检（掉线立即推送告警）' : 'Daily Account Session Health Check' }}
-                  </span>
-                </label>
-                <input
-                  v-model="settings.accountHealthCheckTime"
-                  type="time"
-                  :aria-label="locale === 'zh' ? '账号轻巡检时间' : 'Health check time'"
-                  class="h-7 w-[90px] px-2 rounded-md text-xs font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none shrink-0"
-                />
-              </div>
-            </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 items-end">
-              <div class="space-y-1.5">
-                <label class="text-xs text-[var(--tg-muted)] block">
-                  {{ locale === 'zh' ? '通知标题前缀（多机识别）' : 'Alert Title Prefix' }}
-                </label>
-                <input
-                  v-model="settings.notifyTitlePrefix"
-                  type="text"
-                  maxlength="40"
-                  placeholder="[VPS-SG]"
-                  class="w-full rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-xs font-mono outline-none focus:border-blue-500"
-                />
-              </div>
-              <div class="space-y-1.5">
-                <div class="flex items-center justify-between gap-2">
-                  <label class="text-xs text-[var(--tg-muted)] block">
-                    {{ locale === 'zh' ? '夜间免打扰时段' : 'Global Quiet Hours' }}
-                  </label>
-                  <div class="flex items-center gap-1">
-                    <button
-                      type="button"
-                      @click="settings.notifyQuietHours = '23:00-07:00'"
-                      class="px-1.5 py-0.5 rounded-md text-[10px] font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:border-blue-500 hover:text-blue-400"
-                    >
-                      23-07
-                    </button>
-                    <button
-                      type="button"
-                      @click="settings.notifyQuietHours = ''"
-                      class="px-1.5 py-0.5 rounded-md text-[10px] bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:border-blue-500"
-                    >
-                      {{ locale === 'zh' ? '关' : 'Off' }}
-                    </button>
+                <!-- Multi-Channel Simultaneous Dispatch & Cooldown -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                  <div class="space-y-1.5">
+                    <label class="text-xs text-[var(--tg-muted)] block">
+                      {{ locale === 'zh' ? '多渠道同时推送（选填，留空仅用主渠道）' : 'Multi-Channel Fan-out (Optional)' }}
+                    </label>
+                    <div class="flex flex-wrap gap-3 text-xs text-[var(--tg-text)] py-1.5">
+                      <label v-for="ch in [{ id: 'telegram', label: 'Telegram' }, { id: 'bark', label: 'Bark' }, { id: 'webhook', label: 'Webhook' }]" :key="ch.id" class="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input type="checkbox" :value="ch.id" v-model="settings.notifyChannels" class="w-3.5 h-3.5 accent-emerald-500" />
+                        <span>{{ ch.label }}</span>
+                      </label>
+                    </div>
+                  </div>
+                  <div class="space-y-1.5">
+                    <label class="text-xs text-[var(--tg-muted)] block">
+                      {{ locale === 'zh' ? '同任务失败告警冷却 (分钟，0=不去重)' : 'Failure Alert Cooldown (min, 0=off)' }}
+                    </label>
+                    <input
+                      v-model.number="settings.notifyCooldownMinutes"
+                      type="number"
+                      min="0"
+                      max="1440"
+                      placeholder="0"
+                      class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono"
+                    />
                   </div>
                 </div>
-                <input
-                  v-model="settings.notifyQuietHours"
-                  type="text"
-                  placeholder="23:00-07:00"
-                  class="w-full rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-2 text-xs font-mono outline-none focus:border-blue-500"
-                />
-              </div>
-            </div>
 
-            <!-- Live Push Notification Preview Bubble -->
-            <div class="p-3 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)] space-y-1">
-              <div class="flex items-center justify-between gap-2 text-[10px] text-[var(--tg-muted)]">
-                <span>{{ locale === 'zh' ? '推送样式实时预览' : 'Live Alert Preview' }}</span>
-                <span class="font-mono">
-                  {{ (settings.notifyChannels.length ? settings.notifyChannels.join(' + ') : settings.notifyChannel).toUpperCase() }}{{ settings.notifyQuietHours ? ` · 静默 ${settings.notifyQuietHours}` : '' }}{{ settings.notifyCooldownMinutes > 0 ? ` · 冷却 ${settings.notifyCooldownMinutes}m` : '' }}
-                </span>
-              </div>
-              <div class="text-xs font-semibold text-[var(--tg-text)] truncate">
-                {{ settings.notifyTitlePrefix.trim() ? `${settings.notifyTitlePrefix.trim()} ` : '' }}TG-SignPulse 工作流执行失败
-              </div>
-              <div class="text-[11px] text-[var(--tg-muted)] font-mono">
-                工作流: Emby 每日签到 · 失败账号: 1/3
-              </div>
-            </div>
+                <!-- Optional Lightweight Telegram Control Bot -->
+                <div class="p-3 rounded-md bg-[var(--tg-subtle)]/75 border border-[var(--tg-border)] space-y-1.5">
+                  <label class="flex items-center justify-between gap-2 cursor-pointer">
+                    <span class="text-xs font-medium text-[var(--tg-text)]">
+                      {{ locale === 'zh' ? '启用 Telegram Bot 远程微控（仅响应上方 Chat ID 白名单）' : 'Enable Telegram Control Bot (Whitelisted Chat ID Only)' }}
+                    </span>
+                    <input v-model="settings.controlBotEnabled" type="checkbox" class="w-4 h-4 accent-emerald-500 rounded" />
+                  </label>
+                  <p class="text-[11px] text-[var(--tg-muted)] font-mono">
+                    {{ locale === 'zh' ? '支持指令：/status · /brief · /tasks · /run 任务名 · /ok · /pause · /resume · /ram（关闭时零内存占用）' : 'Commands: /status · /brief · /tasks · /run · /ok · /pause · /resume · /ram (0 RAM when off)' }}
+                  </p>
+                </div>
 
-            <div class="pt-1">
-              <button @click="saveBotSettings" :disabled="botLoading" class="w-full h-9 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50">{{ botLoading ? t('settings.saving') : t('settings.saveChanges') }}</button>
+                <div class="flex flex-wrap gap-x-5 gap-y-2.5 pt-1">
+                  <label class="flex items-center gap-2 cursor-pointer group">
+                    <input v-model="settings.botLoginNotify" type="checkbox" class="w-3.5 h-3.5 accent-emerald-500 rounded">
+                    <span class="text-xs text-[var(--tg-text)]">{{ t('settings.loginFailNotify') }}</span>
+                  </label>
+                  <label class="flex items-center gap-2 cursor-pointer group">
+                    <input v-model="settings.botTaskFailure" type="checkbox" class="w-3.5 h-3.5 accent-emerald-500 rounded">
+                    <span class="text-xs text-[var(--tg-text)]">{{ t('settings.taskFailNotify') }}</span>
+                  </label>
+                </div>
+
+                <!-- Scheduled Daily Digest & Account Health Check (aligned time inputs) -->
+                <div class="pt-3 border-t border-[var(--tg-border)] space-y-2.5">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <label class="flex items-center gap-2 cursor-pointer min-w-0 flex-1">
+                      <input v-model="settings.dailyDigestEnabled" type="checkbox" class="w-3.5 h-3.5 accent-emerald-500 rounded shrink-0">
+                      <span class="text-xs font-medium text-[var(--tg-text)]">
+                        {{ locale === 'zh' ? '每日签到汇总日报（总结当日成功/失败与积分）' : 'Daily Digest Summary' }}
+                      </span>
+                    </label>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        @click="handleTriggerDigest"
+                        :disabled="digestSending"
+                        class="h-7 px-2.5 rounded-md text-[11px] tg-btn-secondary disabled:opacity-50"
+                      >
+                        {{ digestSending ? (locale === 'zh' ? '发送中...' : 'Sending...') : (locale === 'zh' ? '立即发一次' : 'Send Now') }}
+                      </button>
+                      <input
+                        v-model="settings.dailyDigestTime"
+                        type="time"
+                        :aria-label="locale === 'zh' ? '每日汇总发送时间' : 'Daily digest time'"
+                        class="h-7 w-[90px] px-2 rounded-md text-xs font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <label class="flex items-center gap-2 cursor-pointer min-w-0 flex-1">
+                      <input v-model="settings.accountHealthCheckEnabled" type="checkbox" class="w-3.5 h-3.5 accent-emerald-500 rounded shrink-0">
+                      <span class="text-xs font-medium text-[var(--tg-text)]">
+                        {{ locale === 'zh' ? '账号 Session 每日轻巡检（掉线立即推送告警）' : 'Daily Account Session Health Check' }}
+                      </span>
+                    </label>
+                    <input
+                      v-model="settings.accountHealthCheckTime"
+                      type="time"
+                      :aria-label="locale === 'zh' ? '账号轻巡检时间' : 'Health check time'"
+                      class="h-7 w-[90px] px-2 rounded-md text-xs font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none shrink-0"
+                    />
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 items-end">
+                  <div class="space-y-1.5">
+                    <label class="text-xs text-[var(--tg-muted)] block">
+                      {{ locale === 'zh' ? '通知标题前缀（多机识别）' : 'Alert Title Prefix' }}
+                    </label>
+                    <input
+                      v-model="settings.notifyTitlePrefix"
+                      type="text"
+                      maxlength="40"
+                      placeholder="[VPS-SG]"
+                      class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono"
+                    />
+                  </div>
+                  <div class="space-y-1.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <label class="text-xs text-[var(--tg-muted)] block">
+                        {{ locale === 'zh' ? '夜间免打扰时段' : 'Global Quiet Hours' }}
+                      </label>
+                      <div class="flex items-center gap-1">
+                        <button
+                          type="button"
+                          @click="settings.notifyQuietHours = '23:00-07:00'"
+                          class="tg-chip px-1.5 py-0.5 rounded text-[10px] font-mono"
+                        >
+                          23-07
+                        </button>
+                        <button
+                          type="button"
+                          @click="settings.notifyQuietHours = ''"
+                          class="tg-chip px-1.5 py-0.5 rounded text-[10px]"
+                        >
+                          {{ locale === 'zh' ? '关' : 'Off' }}
+                        </button>
+                      </div>
+                    </div>
+                    <input
+                      v-model="settings.notifyQuietHours"
+                      type="text"
+                      placeholder="23:00-07:00"
+                      class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono"
+                    />
+                  </div>
+                </div>
+
+                <!-- Live Push Notification Preview Bubble -->
+                <div class="p-3 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)] space-y-1">
+                  <div class="flex items-center justify-between gap-2 text-[10px] text-[var(--tg-muted)]">
+                    <span>{{ locale === 'zh' ? '推送样式实时预览' : 'Live Alert Preview' }}</span>
+                    <span class="font-mono">
+                      {{ (settings.notifyChannels.length ? settings.notifyChannels.join(' + ') : settings.notifyChannel).toUpperCase() }}{{ settings.notifyQuietHours ? ` · 静默 ${settings.notifyQuietHours}` : '' }}{{ settings.notifyCooldownMinutes > 0 ? ` · 冷却 ${settings.notifyCooldownMinutes}m` : '' }}
+                    </span>
+                  </div>
+                  <div class="text-xs font-semibold text-[var(--tg-text)] truncate">
+                    {{ settings.notifyTitlePrefix.trim() ? `${settings.notifyTitlePrefix.trim()} ` : '' }}TG-SignPulse 工作流执行失败
+                  </div>
+                  <div class="text-[11px] text-[var(--tg-muted)] font-mono">
+                    工作流: Emby 每日签到 · 失败账号: 1/3
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <div class="pt-2 border-t border-white/[0.06] flex justify-end">
+              <button @click="saveBotSettings" :disabled="botLoading" class="h-8.5 px-4 rounded-md text-xs tg-accent-btn disabled:opacity-50">{{ botLoading ? t('settings.saving') : t('settings.saveChanges') }}</button>
             </div>
           </div>
         </section>
-      <!-- 数据管理、本地快照与数据库热备 -->
-      <SettingsBackupSection :logDays="settings.logDays" @restored="loadAllSettings" />
+    </template>
+
+    <!-- ==================== TAB 2: AI 与 Telegram API ==================== -->
+    <template v-else-if="activeTab === 'ai'">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5 sm:gap-4">
+        <!-- AI 模型配置 -->
+        <section id="sec-ai" class="rounded-md tg-panel p-4 sm:p-5 flex flex-col scroll-mt-4">
+          <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.aiConfig') }}</h2>
+            <button @click="testAi" :disabled="aiLoading" class="tg-btn-secondary h-7.5 px-3 rounded-md text-[11px] disabled:opacity-50">{{ t('settings.testConnection') }}</button>
+          </div>
+          <div class="space-y-3.5 flex-1 flex flex-col">
+            <div class="space-y-1.5">
+              <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.apiBaseUrl') }}</label>
+              <input v-model="aiConfig.base_url" type="text" placeholder="https://api.openai.com/v1" class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono">
+            </div>
+            <div class="space-y-1.5">
+              <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.model') }}</label>
+              <input v-model="aiConfig.model" type="text" placeholder="gpt-4o-mini" class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono">
+            </div>
+            <div class="space-y-1.5">
+              <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.apiKey') }}</label>
+              <input v-model="aiConfig.api_key" type="password" placeholder="sk-..." class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono">
+            </div>
+            <div class="pt-3 mt-auto border-t border-white/[0.06] flex justify-end">
+              <button @click="saveAiConfig" :disabled="aiLoading" class="h-8.5 px-4 rounded-md text-xs tg-accent-btn disabled:opacity-50">{{ aiLoading ? t('settings.saving') : t('settings.saveAiConfig') }}</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Telegram API（选填） -->
+        <section class="rounded-md tg-panel p-4 sm:p-5 flex flex-col">
+          <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.tgApi') }}</h2>
+            <button @click="resetTgConfig" :disabled="tgLoading" class="tg-btn-secondary h-7.5 px-3 rounded-md text-[11px] disabled:opacity-50">{{ t('settings.resetDefault') }}</button>
+          </div>
+          <div class="space-y-3.5 flex-1 flex flex-col">
+            <div class="space-y-1.5">
+              <label class="text-xs text-[var(--tg-muted)] block">API ID</label>
+              <input v-model="tgConfig.api_id" type="password" class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono">
+            </div>
+            <div class="space-y-1.5">
+              <label class="text-xs text-[var(--tg-muted)] block">API Hash</label>
+              <input v-model="tgConfig.api_hash" type="password" class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono">
+            </div>
+            <div class="text-[11px] text-[var(--tg-muted)]">
+              <a href="https://my.telegram.org/auth" target="_blank" rel="noopener noreferrer" class="text-emerald-400 hover:underline font-mono">my.telegram.org/auth</a>
+            </div>
+            <div class="pt-3 mt-auto border-t border-white/[0.06] flex justify-end">
+              <button @click="saveTgConfig" :disabled="tgLoading || !tgConfig.api_id || !tgConfig.api_hash" class="h-8.5 px-4 rounded-md text-xs tg-accent-btn disabled:opacity-50">{{ tgLoading ? t('settings.saving') : t('settings.saveTgConfig') }}</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </template>
+
+    <!-- ==================== TAB 3: 安全与备份 ==================== -->
+    <template v-else-if="activeTab === 'security'">
+      <SettingsSecuritySection />
+      <SettingsBackupSection :logDays="settings.logDays" @restored="loadAllSettings(true)" />
+    </template>
+
+    <!-- ==================== TAB 4: 开发者 (API / MCP) ==================== -->
+    <template v-else>
+      <SettingsAgentApiSection />
+    </template>
   </div>
 </template>

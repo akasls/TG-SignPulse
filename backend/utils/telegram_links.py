@@ -676,18 +676,21 @@ def message_mentions_user(message: Any, user: Any) -> bool:
 
 
 def extract_webapp_buttons_from_message(message: Any) -> List[tuple[str, str]]:
-    """Extract (button_text, web_app_url) pairs from inline keyboard WebApp buttons."""
+    """Extract (button_text, web_app_url) pairs from inline or reply keyboard WebApp buttons."""
     if message is None:
         return []
     results: List[tuple[str, str]] = []
     reply_markup = getattr(message, "reply_markup", None)
-    for row in getattr(reply_markup, "inline_keyboard", None) or []:
-        for btn in row or []:
-            label = str(getattr(btn, "text", "") or "").strip()
-            web_app = getattr(btn, "web_app", None)
-            web_url = getattr(web_app, "url", None) if web_app is not None else None
-            if isinstance(web_url, str) and web_url.strip():
-                results.append((label or "WebApp", web_url.strip()))
+    for kb_attr in ("inline_keyboard", "keyboard"):
+        for row in getattr(reply_markup, kb_attr, None) or []:
+            for btn in row or []:
+                if isinstance(btn, str):
+                    continue
+                label = str(getattr(btn, "text", "") or "").strip()
+                web_app = getattr(btn, "web_app", None)
+                web_url = getattr(web_app, "url", None) if web_app is not None else None
+                if isinstance(web_url, str) and web_url.strip():
+                    results.append((label or "WebApp", web_url.strip()))
     return results
 
 
@@ -752,4 +755,75 @@ def find_direct_verify_button(
         content = f"{getattr(message, 'text', None) or ''}\n{getattr(message, 'caption', None) or ''}"
         if solve_simple_math_expression(content) is None:
             return callback_buttons[0]
+    return None
+
+
+_POST_VERIFY_CONFIRM_KEYWORDS = (
+    "已验证，继续",
+    "已验证,继续",
+    "已完成验证",
+    "完成验证",
+    "我已验证",
+    "已验证",
+    "验证完成",
+    "确认验证",
+    "继续签到",
+    "继续",
+    "重新签到",
+    "i have verified",
+    "verified",
+    "continue",
+    "done",
+    "check",
+    "confirm",
+)
+
+_POST_VERIFY_EXCLUDE_KEYWORDS = (
+    "主菜单",
+    "返回",
+    "取消",
+    "关闭",
+    "帮助",
+    "客服",
+    "main menu",
+    "menu",
+    "back",
+    "cancel",
+    "close",
+    "help",
+)
+
+
+def find_post_verify_confirm_button(
+    message: Any,
+    custom_keywords: Sequence[str] = (),
+) -> Optional[Any]:
+    """Find a callback confirmation button (e.g. '✅ 已验证，继续') on a Mini App verification message."""
+    if message is None:
+        return None
+    reply_markup = getattr(message, "reply_markup", None)
+    inline_kb = getattr(reply_markup, "inline_keyboard", None) or []
+    callback_buttons = []
+    for row in inline_kb:
+        for btn in row or []:
+            if getattr(btn, "callback_data", None) is not None and getattr(btn, "text", None):
+                callback_buttons.append(btn)
+    if not callback_buttons:
+        return None
+
+    custom = [k.strip() for k in custom_keywords if k and k.strip()]
+    if custom:
+        for kw in custom:
+            for btn in callback_buttons:
+                if button_text_matches(kw, str(btn.text)):
+                    return btn
+        return None
+
+    for kw in _POST_VERIFY_CONFIRM_KEYWORDS:
+        for btn in callback_buttons:
+            lbl = str(btn.text)
+            if any(button_text_matches(ex, lbl) for ex in _POST_VERIFY_EXCLUDE_KEYWORDS):
+                continue
+            if button_text_matches(kw, lbl):
+                return btn
     return None

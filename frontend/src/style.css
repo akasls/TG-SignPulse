@@ -4,23 +4,23 @@
 :root,
 .dark {
   color-scheme: dark;
-  --tg-bg: #0b0c0e;
-  --tg-surface: #141518;
-  --tg-subtle: #1c1e24;
-  --tg-border: rgba(255, 255, 255, 0.08);
+  --tg-bg: #08090d;
+  --tg-surface: #101217;
+  --tg-subtle: #161921;
+  --tg-border: rgba(255, 255, 255, 0.085);
   --tg-border-strong: rgba(255, 255, 255, 0.16);
   --tg-text: #eceef2;
-  --tg-muted: #8b919d;
-  --tg-accent: #3b82f6;
-  --tg-accent-hover: #2563eb;
-  --tg-accent-soft: rgba(59, 130, 246, 0.14);
-  --tg-canvas-dot: rgba(255, 255, 255, 0.09);
+  --tg-muted: #848b99;
+  --tg-accent: #10b981;
+  --tg-accent-hover: #14c98e;
+  --tg-accent-soft: rgba(16, 185, 129, 0.12);
+  --tg-canvas-dot: rgba(255, 255, 255, 0.085);
 }
 
 body {
   background-color: var(--tg-bg);
   color: var(--tg-text);
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -34,30 +34,55 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
-  border-radius: 3px;
+  background: rgba(148, 163, 184, 0.18);
+  border-radius: 2px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.4);
+  background: rgba(148, 163, 184, 0.34);
 }
 
-/* Restrained Neutral Dark Surfaces */
+/* Shared Content Grid Container (strictly aligned with top nav) */
+.tg-container {
+  width: 100%;
+  max-width: 1360px;
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: 1rem;
+  padding-right: 1rem;
+}
+@media (min-width: 640px) {
+  .tg-container {
+    padding-left: 1.5rem;
+    padding-right: 1.5rem;
+  }
+}
+@media (min-width: 1024px) {
+  .tg-container {
+    padding-left: 2rem;
+    padding-right: 2rem;
+  }
+}
+
+/* Safe area padding for mobile bottom navigation */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Crisp Grounded Dark Panels (restrained elevation, zero neon glow) */
 .tg-panel {
-  background-color: var(--tg-surface);
-  border: 1px solid var(--tg-border);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.03),
-    0 2px 10px rgba(0, 0, 0, 0.28);
+  background-color: rgba(15, 17, 23, 0.9);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
 }
 
 .tg-glass {
-  background-color: rgba(20, 22, 27, 0.92);
+  background-color: rgba(14, 16, 22, 0.94);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.05),
-    0 8px 24px rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.095);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
 }
 
 .tg-subtle-box {
@@ -65,59 +90,112 @@ body {
   border: 1px solid var(--tg-border);
 }
 
-/* Refined Cobalt Primary Button (Linear / Figma dark-mode craft — crisp without blinding white glare) */
+/* Matte Precision Primary Button (solid craft, zero candy gradient / neon shadow) */
 .tg-accent-btn {
-  background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
-  color: #ffffff;
+  background-color: #10b981;
+  color: #04150f;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  border: 1px solid rgba(110, 231, 183, 0.25);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
+  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+.tg-accent-btn:hover:not(:disabled) {
+  background-color: #16c78c;
+  border-color: rgba(167, 243, 208, 0.38);
+}
+.tg-accent-btn:active:not(:disabled) {
+  background-color: #0ea572;
+}
+
+/* Soft Tinted Secondary Action Button */
+.tg-btn-soft {
+  background-color: rgba(16, 185, 129, 0.1);
+  color: #6ee7b7;
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
-  border: 1px solid rgba(96, 165, 250, 0.32);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    0 1px 2px rgba(0, 0, 0, 0.35);
-  transition: filter 140ms ease, background-color 140ms ease, transform 120ms ease, opacity 140ms ease;
+  border: 1px solid rgba(52, 211, 153, 0.22);
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
-.tg-accent-btn:hover:not(:disabled) {
-  filter: brightness(1.09);
-}
-.tg-accent-btn:active:not(:disabled) {
-  transform: translateY(0.5px);
-  filter: brightness(0.97);
+.tg-btn-soft:hover:not(:disabled) {
+  background-color: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.36);
+  color: #a7f3d0;
 }
 
-/* Seamless Toolbar Ghost Button (zero nested box borders inside .tg-glass docks) */
+/* Seamless Toolbar Ghost Button */
 .tg-dock-btn {
   color: var(--tg-muted);
   white-space: nowrap;
   flex-shrink: 0;
-  transition: color 140ms ease, background-color 140ms ease;
+  transition: color 120ms ease, background-color 120ms ease;
 }
 .tg-dock-btn:hover:not(:disabled) {
   color: var(--tg-text);
-  background-color: rgba(255, 255, 255, 0.07);
+  background-color: rgba(255, 255, 255, 0.065);
 }
 
-/* Unified Subtle Secondary Button for Overlays & Dialogs */
+/* Unified Neutral Secondary Button */
 .tg-btn-secondary {
-  background-color: rgba(255, 255, 255, 0.045);
-  color: var(--tg-text);
+  background-color: rgba(255, 255, 255, 0.035);
+  color: rgba(236, 238, 242, 0.88);
+  font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease;
+  border: 1px solid rgba(255, 255, 255, 0.095);
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 .tg-btn-secondary:hover:not(:disabled) {
-  background-color: rgba(255, 255, 255, 0.085);
-  border-color: rgba(255, 255, 255, 0.18);
+  background-color: rgba(255, 255, 255, 0.075);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
 }
 
-/* Subtle Engineering Dot-Grid Canvas */
-.canvas-grid {
-  background-color: var(--tg-bg);
-  background-image: radial-gradient(var(--tg-canvas-dot) 1px, transparent 1px);
-  background-size: 22px 22px;
+/* Unified Compact Chip / Preset Tag */
+.tg-chip {
+  background-color: rgba(255, 255, 255, 0.03);
+  color: var(--tg-muted);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.tg-chip:hover:not(:disabled) {
+  background-color: rgba(255, 255, 255, 0.065);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: var(--tg-text);
+}
+.tg-chip-active {
+  background-color: rgba(16, 185, 129, 0.13);
+  color: #6ee7b7;
+  border: 1px solid rgba(52, 211, 153, 0.34);
+}
+
+/* Unified Crisp Input */
+.tg-input {
+  background-color: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: var(--tg-text);
+  outline: none;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.tg-input:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+.tg-input:focus {
+  background-color: rgba(255, 255, 255, 0.045);
+  border-color: rgba(52, 211, 153, 0.58);
+}
+
+/* Deep Starry Night Background (subtle cold nebula depth + crisp fine stars) */
+.canvas-grid,
+.tg-starry-bg {
+  background-color: #08090d;
+  background-image:
+    radial-gradient(46% 38% at 16% 10%, rgba(56, 189, 248, 0.055) 0%, transparent 65%),
+    radial-gradient(44% 42% at 86% 88%, rgba(99, 102, 241, 0.06) 0%, transparent 68%),
+    radial-gradient(rgba(255, 255, 255, 0.085) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 22px 22px;
 }
 
 /* Animated Flowing SVG Edges */
@@ -131,21 +209,21 @@ body {
   animation: dashFlow 0.7s linear infinite;
 }
 
-/* Running Node Subtle Blue Pulse */
-@keyframes pulseRingBlue {
+/* Running Node Subtle Emerald Pulse */
+@keyframes pulseRingEmerald {
   0% {
-    box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.45);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.35);
   }
   70% {
-    box-shadow: 0 0 0 6px rgba(59, 130, 246, 0);
+    box-shadow: 0 0 0 5px rgba(16, 185, 129, 0);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(59, 130, 246, 0);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
   }
 }
 .node-running-glow {
-  animation: pulseRingBlue 1.4s infinite;
-  border-color: #3b82f6 !important;
+  animation: pulseRingEmerald 1.5s infinite;
+  border-color: #10b981 !important;
 }
 
 .no-scrollbar {

@@ -28,18 +28,27 @@ COPY backend/ ./backend/
 COPY tg_signer/ ./tg_signer/
 COPY tools/ ./tools/
 
+ARG INSTALL_BROWSER=false
+
 RUN python -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir --upgrade pip wheel \
-    && /opt/venv/bin/pip install --no-cache-dir ".[speedup]"
+    && if [ "$INSTALL_BROWSER" = "true" ]; then \
+         /opt/venv/bin/pip install --no-cache-dir ".[speedup,browser]"; \
+       else \
+         /opt/venv/bin/pip install --no-cache-dir ".[speedup]"; \
+       fi
 
 # ==========================================
 # Stage 3: Minimal Production Runtime (Non-Root, Graceful SIGTERM)
 # ==========================================
 FROM python:3.12-slim-bookworm
 
+ARG INSTALL_BROWSER=false
+
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PATH="/opt/venv/bin:$PATH" \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     APP_DATA_DIR=/data \
     TZ=Asia/Shanghai \
     PORT=8080
@@ -52,10 +61,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1000 appuser \
     && useradd --uid 1000 --gid 1000 --shell /usr/sbin/nologin --create-home appuser \
-    && mkdir -p /data /web \
-    && chown -R appuser:appuser /app /data /web
+    && mkdir -p /data /web /ms-playwright \
+    && chown -R appuser:appuser /app /data /web /ms-playwright
 
 COPY --from=backend-builder --chown=appuser:appuser /opt/venv /opt/venv
+RUN if [ "$INSTALL_BROWSER" = "true" ]; then \
+      /opt/venv/bin/playwright install --with-deps chromium \
+      && chown -R appuser:appuser /ms-playwright; \
+    fi
 COPY --chown=appuser:appuser backend/ ./backend/
 COPY --chown=appuser:appuser tg_signer/ ./tg_signer/
 COPY --chown=appuser:appuser tools/ ./tools/

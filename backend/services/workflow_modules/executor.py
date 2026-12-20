@@ -27,6 +27,7 @@ from backend.utils.telegram_links import (
     extract_join_targets_from_message,
     extract_webapp_buttons_from_message,
     find_direct_verify_button,
+    find_post_verify_confirm_button,
     is_verification_message,
     message_mentions_user,
     parse_bot_url,
@@ -69,6 +70,11 @@ def _resolve_step_hard_timeout(step: Dict[str, Any]) -> float:
             hint = max(hint, float(step.get(key) or 0))
         except (TypeError, ValueError):
             pass
+    if step.get("type") == "open_webapp" and step.get("captcha_auto_solve"):
+        if step.get("wait_for_human_on_captcha", True):
+            hint = hint + 100.0
+        else:
+            hint = max(hint, 100.0)
     return max(base, hint + 45.0)
 
 
@@ -200,6 +206,7 @@ class WorkflowExecutorMixin:
                             ctx["last_joined_chat_id"] = None
                             ctx["last_sent_msg_id"] = 0
                             ctx["last_callback_answer"] = ""
+                            ctx["started_chats"] = set()
                             ctx["extracted_values"] = []
                             ctx["stop_early"] = False
                             now_local = datetime.now()
@@ -249,6 +256,7 @@ class WorkflowExecutorMixin:
                                         ctx["current_start_param"] = parsed.start_param
                                         log_fn(f"已定位目标会话: {title} ({parsed.display}, ID={chat_id})")
                                         if bool((workflow or {}).get("auto_start_target", False)):
+                                            ctx.setdefault("started_chats", set()).add(chat_id)
                                             sent = await self._send_start_command(
                                                 client, chat_id, username, parsed.start_param, log_fn
                                             )
@@ -981,12 +989,17 @@ class WorkflowExecutorMixin:
         wait_for_human_on_captcha: bool = False,
         human_wait_timeout: int = 180,
         resume_keywords: str = "验证成功, 验证通过, 已验证, 签到成功, 通过",
+        captcha_auto_solve: bool = False,
+        post_click_text: str = "",
+        post_click_selector: str = "",
     ) -> bool:
         """
         Open Telegram Mini App via RequestWebView, extract tgWebAppData (initData) into template vars,
         and optionally perform a bounded GET check.
-        Never attempts to bypass third-party anti-bot CAPTCHA gates (Turnstile/reCAPTCHA/hCaptcha);
-        instead optionally pauses and alerts the user for manual human completion.
+        When a third-party anti-bot CAPTCHA gate (Turnstile/reCAPTCHA/hCaptcha) is detected:
+        - captcha_auto_solve=True: try a headless browser (+ optional CAPTCHA platform) to auto-pass it
+          for any Mini App domain, otherwise fall through to the manual pause below.
+        - wait_for_human_on_captcha=True: pause and alert the user for manual completion.
         """
         (
             _ANTI_BOT_CAPTCHA_MARKERS,
@@ -1049,38 +1062,140 @@ class WorkflowExecutorMixin:
             if init_data:
                 log_fn(f"已提取小程序 initData → {{{prefix}_init_data}} / {{webapp.init_data}} ✓")
 
-        if not fetch_page:
+        if not fetch_page and not captcha_auto_solve:
             log_fn("已获取小程序会话链接（按配置跳过页面加载）✓")
             return True
 
-        # 2. Load the signed WebView URL with SSRF + redirect + byte-cap protection
-        try:
-            if hasattr(client, "fetch_web_view_url"):
-                status_code, body = await client.fetch_web_view_url(signed_url)
-            else:
-                if not is_safe_outbound_url(signed_url):
-                    log_fn("拒绝访问不安全的小程序链接")
+        status_code: Optional[int] = None
+        body = ""
+        fetch_error: Optional[Exception] = None
+        if fetch_page:
+            # 2. Load the signed WebView URL with SSRF + redirect + byte-cap protection
+            try:
+                if hasattr(client, "fetch_web_view_url"):
+                    status_code, body = await client.fetch_web_view_url(signed_url)
+                else:
+                    if not is_safe_outbound_url(signed_url):
+                        log_fn("拒绝访问不安全的小程序链接")
+                        return False
+                    status_code, raw_body, _ = await safe_fetch_bounded(
+                        "GET",
+                        signed_url,
+                        headers={"User-Agent": "Mozilla/5.0 (Linux; Android 13) TelegramWebApp"},
+                        timeout=15.0,
+                        max_bytes=131072,
+                        max_redirects=3,
+                    )
+                    body = raw_body[:8000]
+            except Exception as exc:
+                fetch_error = exc
+                if not captcha_auto_solve:
+                    log_fn(f"访问小程序验证页失败: {exc}")
                     return False
-                status_code, raw_body, _ = await safe_fetch_bounded(
-                    "GET",
-                    signed_url,
-                    headers={"User-Agent": "Mozilla/5.0 (Linux; Android 13) TelegramWebApp"},
-                    timeout=15.0,
-                    max_bytes=131072,
-                    max_redirects=3,
-                )
-                body = raw_body[:8000]
-        except Exception as exc:
-            log_fn(f"访问小程序验证页失败: {exc}")
-            return False
+                log_fn(f"轻量访问小程序首页失败（将改用无头浏览器打开）: {exc}")
 
-        if ctx is not None:
+        if ctx is not None and status_code is not None:
             ctx.setdefault("trigger_vars", {})["webapp.status"] = str(status_code)
 
         body_lower = str(body or "").lower()
-        if any(marker in body_lower for marker in _ANTI_BOT_CAPTCHA_MARKERS):
+        has_captcha_gate = any(marker in body_lower for marker in _ANTI_BOT_CAPTCHA_MARKERS)
+        if (
+            not has_captcha_gate
+            and captcha_auto_solve
+            and (
+                fetch_error is not None
+                or status_code is None
+                or int(status_code) in (403, 429, 503)
+            )
+        ):
+            # Cloudflare challenge pages may omit known markers in truncated HTML or block raw HTTP GET
+            has_captcha_gate = True
+
+        # When captcha_auto_solve is enabled, always run the headless browser so SPA Mini Apps
+        # that mount Cloudflare Turnstile dynamically via JS are also solved properly.
+        if captcha_auto_solve:
+            if has_captcha_gate:
+                log_fn(
+                    "检测到小程序包含第三方人机验证挑战（如 Turnstile/reCAPTCHA/hCaptcha）"
+                )
+            log_fn("已开启自动过 CF 人机验证，尝试无头浏览器 + 可选打码平台自动通过...")
+            auto_res: Dict[str, Any] = {"ok": False, "reason": "自动过 CF 验证未执行"}
+            used_proxy = ""
+            try:
+                from backend.services.captcha_solver import resolve_captcha_config
+                from backend.services.config import get_config_service
+                from backend.services.workflow_modules.webapp_browser import (
+                    auto_pass_webapp_captcha,
+                )
+
+                captcha_cfg = resolve_captcha_config(
+                    get_config_service().get_global_settings()
+                )
+                used_proxy = captcha_cfg.get("proxy", "")
+                auto_kwargs: Dict[str, Any] = {
+                    "log_fn": log_fn,
+                    "captcha_provider": captcha_cfg.get("provider", ""),
+                    "captcha_api_key": captcha_cfg.get("api_key", ""),
+                    "proxy": used_proxy,
+                }
+                optional_auto_kwargs = {
+                    "captcha_base_url": captcha_cfg.get("base_url", ""),
+                    "post_click_text": str(post_click_text or "").strip(),
+                    "post_click_selector": str(post_click_selector or "").strip(),
+                    "initial_html": str(body or ""),
+                }
+                try:
+                    import inspect
+
+                    sig = inspect.signature(auto_pass_webapp_captcha)
+                    has_varkw = any(
+                        p.kind == inspect.Parameter.VAR_KEYWORD
+                        for p in sig.parameters.values()
+                    )
+                    for k, v in optional_auto_kwargs.items():
+                        if has_varkw or k in sig.parameters:
+                            auto_kwargs[k] = v
+                except Exception:
+                    auto_kwargs.update(optional_auto_kwargs)
+                auto_res = await auto_pass_webapp_captcha(
+                    signed_url,
+                    **auto_kwargs,
+                )
+            except Exception as exc:
+                auto_res = {"ok": False, "reason": f"自动过 CF 验证异常: {exc}"}
+
+            if auto_res.get("ok"):
+                prefix = sanitize_var_name(save_as, default="webapp")
+                cookies_val = str(auto_res.get("cookies") or "")
+                cf_clearance = str(auto_res.get("cf_clearance") or "")
+                ua_val = str(auto_res.get("user_agent") or "")
+                token_val = str(auto_res.get("token") or "")
+                page_text_val = str(auto_res.get("page_text") or "")
+                if ctx is not None:
+                    tvars = ctx.setdefault("trigger_vars", {})
+                    tvars["webapp.cookies"] = cookies_val
+                    tvars["webapp.cf_clearance"] = cf_clearance
+                    tvars["webapp.user_agent"] = ua_val
+                    tvars["webapp.turnstile_token"] = token_val
+                    tvars["webapp.captcha_token"] = token_val
+                    tvars["webapp.page_text"] = page_text_val
+                    tvars[f"{prefix}_cookies"] = cookies_val
+                    tvars[f"{prefix}_cf_clearance"] = cf_clearance
+                    tvars[f"{prefix}_user_agent"] = ua_val
+                    tvars[f"{prefix}_turnstile_token"] = token_val
+                    tvars[f"{prefix}_captcha_token"] = token_val
+                    tvars[f"{prefix}_page_text"] = page_text_val
+                    if page_text_val:
+                        tvars["last_reply"] = page_text_val[:1000]
+                    if used_proxy:
+                        ctx["webapp_proxy"] = used_proxy
+                extra_hint = "，cf_clearance 已写入 {webapp.cf_clearance} / cookies 已写入 {webapp.cookies}" if cf_clearance or cookies_val else ""
+                log_fn(
+                    f"已自动通过 CF 人机验证 ✓（{auto_res.get('reason') or 'Turnstile 已通过'}）{extra_hint}"
+                )
+                return True
             log_fn(
-                "检测到小程序包含第三方人机验证挑战（如 Turnstile/reCAPTCHA/hCaptcha），系统不会绕过此类挑战"
+                f"自动过 CF 人机验证失败: {auto_res.get('reason') or '未知原因'}"
             )
             if wait_for_human_on_captcha:
                 return await self._await_human_verification(
@@ -1096,7 +1211,25 @@ class WorkflowExecutorMixin:
             log_fn("请在 Telegram 中手动完成该验证")
             return False
 
-        if 200 <= int(status_code) < 400:
+        if has_captcha_gate:
+            log_fn(
+                "检测到小程序包含第三方人机验证挑战（如 Turnstile/reCAPTCHA/hCaptcha）"
+            )
+            if wait_for_human_on_captcha:
+                return await self._await_human_verification(
+                    client,
+                    chat_id,
+                    ctx,
+                    button_label=label,
+                    timeout_seconds=human_wait_timeout,
+                    resume_keywords=resume_keywords,
+                    log_fn=log_fn,
+                    webapp_url=signed_url,
+                )
+            log_fn("请在 Telegram 中手动完成该验证")
+            return False
+
+        if status_code is not None and 200 <= int(status_code) < 400:
             log_fn(f"已自动打开小程序验证页 (HTTP {status_code}) ✓")
             return True
 
@@ -1204,8 +1337,25 @@ class WorkflowExecutorMixin:
         # 1.5. Telegram Mini App / WebApp verification button
         webapp_buttons = extract_webapp_buttons_from_message(msg)
         if webapp_buttons:
+            auto_captcha = False
+            try:
+                from backend.services.captcha_solver import resolve_captcha_config
+                from backend.services.config import get_config_service
+
+                cfg = resolve_captcha_config(get_config_service().get_global_settings())
+                auto_captcha = bool(cfg.get("provider") and cfg.get("api_key"))
+            except Exception:
+                auto_captcha = False
             for label, web_url in webapp_buttons:
-                if await self._try_webapp_verification(client, chat_id, msg, label, web_url, log_fn):
+                if await self._try_webapp_verification(
+                    client,
+                    chat_id,
+                    msg,
+                    label,
+                    web_url,
+                    log_fn,
+                    captcha_auto_solve=auto_captcha,
+                ):
                     return True
 
         content = f"{getattr(msg, 'text', None) or ''}\n{getattr(msg, 'caption', None) or ''}".strip()
@@ -1483,6 +1633,106 @@ class WorkflowExecutorMixin:
         log_fn(f"已发送启动命令: {cmd}")
         return sent
 
+    async def _click_post_verify_confirm(
+        self,
+        client: Any,
+        chat_id: Any,
+        matched_msg: Any,
+        confirm_candidates: List[str],
+        log_fn: Callable[[str], None],
+        *,
+        ctx: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        """Click the post-verification confirmation button (e.g. '✅ 已验证，继续').
+
+        When confirm_candidates is empty, automatically detects common confirmation buttons
+        on matched_msg so users don't have to manually type button text.
+        """
+        confirmed = False
+        btn = find_post_verify_confirm_button(matched_msg, custom_keywords=confirm_candidates)
+        if btn is not None and matched_msg is not None:
+            lbl = str(getattr(btn, "text", "") or "").strip()
+            log_fn(f"小程序验证通过，自动点击确认按钮 [{lbl}]...")
+            confirmed = await self._click_inline_callback(
+                client, chat_id, matched_msg, btn, log_fn, ctx=ctx
+            )
+        if not confirmed and confirm_candidates:
+            for kw in confirm_candidates:
+                confirmed = await self._click_button_in_chat(
+                    client,
+                    chat_id,
+                    kw,
+                    wait_timeout=4.0,
+                    min_message_id=int((ctx or {}).get("last_sent_msg_id") or 0),
+                    log_fn=log_fn,
+                    ctx=ctx,
+                    _allow_auto_gate=False,
+                )
+                if confirmed:
+                    break
+        if confirmed:
+            await asyncio.sleep(1.2)
+            log_fn("已点击验证后确认继续按钮 ✓")
+        elif confirm_candidates:
+            log_fn(f"未找到确认按钮「{', '.join(confirm_candidates)}」，继续执行后续节点")
+        return confirmed
+
+    @staticmethod
+    def _has_global_captcha_solver() -> bool:
+        try:
+            from backend.services.captcha_solver import resolve_captcha_config
+            from backend.services.config import get_config_service
+
+            cfg = resolve_captcha_config(get_config_service().get_global_settings())
+            return bool(cfg.get("provider") and cfg.get("api_key"))
+        except Exception:
+            return False
+
+    async def _try_auto_pass_verify_gate_messages(
+        self,
+        client: Any,
+        chat_id: Any,
+        messages: Sequence[Any],
+        tried_gate_ids: set[int],
+        log_fn: Callable[[str], None],
+        *,
+        ctx: Optional[Dict[str, Any]] = None,
+        reason_hint: str = "",
+    ) -> bool:
+        """Transparently solve a Mini App security verification gate and click its confirm button."""
+        if not self._has_global_captcha_solver():
+            return False
+        for msg in messages:
+            mid = int(getattr(msg, "id", 0) or 0)
+            if mid in tried_gate_ids:
+                continue
+            if not is_verification_message(msg):
+                continue
+            wa_btns = extract_webapp_buttons_from_message(msg)
+            if not wa_btns:
+                continue
+            tried_gate_ids.add(mid)
+            wa_label, wa_url = wa_btns[0]
+            hint_suffix = f"（{reason_hint}）" if reason_hint else ""
+            log_fn(f"检测到前置安全验证小程序 [{wa_label}]，自动过验证{hint_suffix}...")
+            ok_gate = await self._try_webapp_verification(
+                client,
+                chat_id,
+                msg,
+                wa_label,
+                wa_url,
+                log_fn,
+                ctx=ctx,
+                wait_for_human_on_captcha=True,
+                captcha_auto_solve=True,
+            )
+            if ok_gate:
+                await self._click_post_verify_confirm(
+                    client, chat_id, msg, [], log_fn, ctx=ctx
+                )
+                return True
+        return False
+
     async def _click_button_in_chat(
         self,
         client: Any,
@@ -1493,8 +1743,10 @@ class WorkflowExecutorMixin:
         min_message_id: int = 0,
         log_fn: Callable[[str], None],
         ctx: Optional[Dict[str, Any]] = None,
+        _allow_auto_gate: bool = True,
     ) -> bool:
         deadline = time.perf_counter() + max(wait_timeout, 1.0)
+        tried_gate_ids: set[int] = set()
         while True:
             messages = await self._fetch_recent_messages(client, chat_id, limit=10)
             ordered = [m for m in messages if (getattr(m, "id", 0) or 0) >= min_message_id]
@@ -1524,7 +1776,8 @@ class WorkflowExecutorMixin:
                             )
 
                         if web_url:
-                            return await self._try_webapp_verification(
+                            auto_captcha = self._has_global_captcha_solver()
+                            ok_w = await self._try_webapp_verification(
                                 client,
                                 chat_id,
                                 msg,
@@ -1533,7 +1786,13 @@ class WorkflowExecutorMixin:
                                 log_fn,
                                 ctx=ctx,
                                 wait_for_human_on_captcha=True,
+                                captcha_auto_solve=auto_captcha,
                             )
+                            if ok_w:
+                                await self._click_post_verify_confirm(
+                                    client, chat_id, msg, [], log_fn, ctx=ctx
+                                )
+                            return ok_w
 
                         if btn_url:
                             log_fn(f"按钮 [{label}] 为链接按钮: {btn_url}")
@@ -1551,6 +1810,22 @@ class WorkflowExecutorMixin:
                         label = btn if isinstance(btn, str) else str(getattr(btn, "text", "") or "").strip()
                         if not label or not button_text_matches(button_text, label):
                             continue
+                        web_app = None if isinstance(btn, str) else getattr(btn, "web_app", None)
+                        web_url = getattr(web_app, "url", None) if web_app is not None else None
+                        if web_url:
+                            log_fn(f"匹配到菜单小程序按钮 [{label}]")
+                            auto_captcha = self._has_global_captcha_solver()
+                            return await self._try_webapp_verification(
+                                client,
+                                chat_id,
+                                msg,
+                                label,
+                                str(web_url),
+                                log_fn,
+                                ctx=ctx,
+                                wait_for_human_on_captcha=True,
+                                captcha_auto_solve=auto_captcha,
+                            )
                         log_fn(f"匹配到菜单按钮 [{label}]，发送按钮文本")
                         await self._call_tg_with_flood_retry(
                             lambda lbl=label: client.send_message(chat_id, lbl),
@@ -1558,6 +1833,45 @@ class WorkflowExecutorMixin:
                             f"点击菜单 [{label}]",
                         )
                         return True
+
+            # Transparent auto-pass: if the target button (e.g. "签到") hasn't appeared yet
+            # because the Bot showed a Mini App security verification gate first, automatically
+            # solve it and click its confirmation button when a global CAPTCHA solver is configured.
+            if _allow_auto_gate and await self._try_auto_pass_verify_gate_messages(
+                client,
+                chat_id,
+                ordered,
+                tried_gate_ids,
+                log_fn,
+                ctx=ctx,
+                reason_hint=f"完成后再点击「{button_text}」",
+            ):
+                deadline = max(deadline, time.perf_counter() + 6.0)
+                continue
+
+            # Self-healing wake-up: if target button wasn't found and we haven't sent /start
+            # to this chat yet in the current run, send /start once automatically so beginners
+            # never hit "button not found" just because they forgot to toggle auto-/start.
+            if _allow_auto_gate and ctx is not None:
+                started_chats = ctx.setdefault("started_chats", set())
+                if chat_id not in started_chats and not ctx.get("last_sent_msg_id"):
+                    started_chats.add(chat_id)
+                    log_fn(f"未在最近消息中看到按钮「{button_text}」，自动发送 /start 唤醒机器人菜单...")
+                    try:
+                        sent_wake = await self._send_start_command(
+                            client,
+                            chat_id,
+                            ctx.get("current_bot_username"),
+                            ctx.get("current_start_param"),
+                            log_fn,
+                        )
+                        if sent_wake is not None:
+                            ctx["last_sent_msg_id"] = getattr(sent_wake, "id", 0) or 0
+                        deadline = max(deadline, time.perf_counter() + 6.0)
+                        await asyncio.sleep(1.5)
+                        continue
+                    except Exception as exc:
+                        log_fn(f"自动发送 /start 唤醒失败（继续等待）: {exc}")
 
             if time.perf_counter() >= deadline:
                 return False
@@ -1601,6 +1915,447 @@ class WorkflowExecutorMixin:
                 log_fn=log_fn,
             )
 
+    async def _execute_smart_checkin(
+        self,
+        client: Any,
+        step: Dict[str, Any],
+        ctx: Dict[str, Any],
+        log_fn: Callable[[str], None],
+    ) -> None:
+        """Adaptive all-in-one bot check-in state machine.
+
+        Automatically orchestrates /start wake-up, Mini App CAPTCHA gates, required channel joins,
+        in-chat math/image/button captchas, check-in button clicking (or command fallback),
+        and reward/result verification without requiring users to wire 5-7 plumbing nodes.
+        """
+        (
+            _ANTI_BOT_CAPTCHA_MARKERS,
+            _render_wf_template,
+            _split_lines_or_commas,
+            _summarize_message,
+            normalize_target_bots,
+        ) = _wf_helpers()
+
+        chat_id, bot_username = await self._resolve_step_chat(
+            client, step.get("target", ""), ctx, log_fn
+        )
+        action_hint = _render_wf_template(
+            str(step.get("action_hint") or "").strip(), ctx.get("trigger_vars") or {}
+        ).strip()
+        auto_join = bool(step.get("auto_join", True))
+        auto_verify = bool(step.get("auto_verify", True))
+        max_rounds = max(2, min(int(step.get("max_rounds", 5) or 5), 8))
+        wait_timeout = max(2.0, min(float(step.get("wait_timeout", 8) or 8), 30.0))
+        settle_sleep = min(1.8, max(0.2, wait_timeout * 0.2))
+
+        def _split_kw(raw_str: Any) -> List[str]:
+            parts = str(raw_str or "").replace("，", ",").replace("\n", ",").split(",")
+            return [p.strip() for p in parts if p.strip()]
+
+        custom_success_kws = _split_kw(step.get("success_keywords"))
+        custom_failure_kws = _split_kw(step.get("failure_keywords"))
+        default_strong_success = (
+            "签到成功",
+            "已签到",
+            "今日已签",
+            "今天已经签",
+            "打卡成功",
+            "领取成功",
+            "already checked",
+            "checked in",
+            "check-in successful",
+        )
+        default_post_action_success = default_strong_success + (
+            "获得",
+            "积分",
+            "金币",
+            "奖励",
+            "成功",
+        )
+        failure_kws = custom_failure_kws or [
+            "黑名单",
+            "已封禁",
+            "账号异常",
+            "禁止签到",
+            "签到失败",
+            "验证失败",
+            "维护中",
+        ]
+        extract_pattern = str(step.get("extract_regex") or "").strip() or (
+            r"(\d+(?:\.\d+)?)\s*(?:积分|金币|分|GB|MB|天|元)"
+        )
+        save_var = sanitize_var_name(step.get("save_as"), default="")
+
+        btn_hints_custom = (
+            [p.strip() for p in action_hint.replace("，", ",").split(",") if p.strip()]
+            if (action_hint and not action_hint.startswith("/"))
+            else []
+        )
+        default_btn_hints = (
+            "签到",
+            "打卡",
+            "每日签到",
+            "领取",
+            "每日福利",
+            "福利",
+            "领积分",
+            "check-in",
+            "checkin",
+            "sign in",
+            "sign",
+            "claim",
+            "daily",
+        )
+        confirm_exclude_hints = (
+            "已验证",
+            "我已验证",
+            "验证完成",
+            "verified",
+            "继续",
+            "主菜单",
+            "返回",
+            "取消",
+            "关闭",
+            "立即验证",
+            "安全验证",
+        )
+        join_cue_words = ("加入", "关注", "频道", "群组", "订阅", "join", "subscribe", "channel", "group")
+        join_confirm_hints = ("我已加入", "已加入", "已关注", "验证", "刷新", "继续")
+
+        started_chats = ctx.setdefault("started_chats", set())
+        did_checkin_action = False
+        sent_command = False
+
+        # Step 0: Wake up bot (either direct slash command from action_hint or /start)
+        if action_hint.startswith("/"):
+            log_fn(f"智能签到：发送指定指令「{action_hint}」...")
+            sent = await self._call_tg_with_flood_retry(
+                lambda: client.send_message(chat_id, action_hint),
+                log_fn,
+                f"智能签到发送 {action_hint}",
+            )
+            if sent is not None:
+                ctx["last_sent_msg_id"] = getattr(sent, "id", 0) or 0
+            sent_command = True
+            did_checkin_action = True
+            await asyncio.sleep(settle_sleep)
+        elif chat_id not in started_chats:
+            started_chats.add(chat_id)
+            log_fn("智能签到：发送 /start 唤醒机器人...")
+            sent = await self._send_start_command(
+                client,
+                chat_id,
+                bot_username or ctx.get("current_bot_username"),
+                ctx.get("current_start_param"),
+                log_fn,
+            )
+            if sent is not None:
+                ctx["last_sent_msg_id"] = getattr(sent, "id", 0) or 0
+            await asyncio.sleep(settle_sleep)
+
+        tried_gate_ids: set[int] = set()
+        tried_verify_ids: set[int] = set()
+        joined_keys: set[str] = set()
+        clicked_btns: set[str] = set()
+        settled_once = False
+        last_seen_reply = ""
+
+        def _extract_reward(raw_text: str) -> None:
+            if not raw_text:
+                return
+            try:
+                m = re.search(extract_pattern, raw_text)
+                if m:
+                    val = (m.group(1) if m.groups() else m.group(0)).strip()
+                    if val:
+                        ctx.setdefault("extracted_values", []).append(val)
+                        tv = ctx.setdefault("trigger_vars", {})
+                        tv["extracted"] = ", ".join(ctx["extracted_values"])
+                        if save_var:
+                            tv[save_var] = val
+                            log_fn(f"智能签到提取结果: {val} (已存入 {{{save_var}}})")
+                        else:
+                            log_fn(f"智能签到提取结果: {val}")
+            except re.error:
+                pass
+
+        for round_idx in range(1, max_rounds + 1):
+            min_msg_id = int(ctx.get("last_sent_msg_id") or 0)
+            recent = await self._fetch_recent_messages(client, chat_id, limit=8)
+            fresh = [m for m in recent if (getattr(m, "id", 0) or 0) >= min_msg_id]
+            ordered = fresh or recent
+            bot_msgs = [
+                m for m in ordered if not getattr(getattr(m, "from_user", None), "is_self", False)
+            ]
+
+            texts: List[str] = []
+            cb_toast = str(ctx.get("last_callback_answer") or "").strip()
+            if cb_toast:
+                texts.append(cb_toast)
+            for msg in bot_msgs:
+                content = f"{getattr(msg, 'text', None) or ''} {getattr(msg, 'caption', None) or ''}".strip()
+                if content:
+                    texts.append(content)
+            if texts:
+                last_seen_reply = texts[0]
+                tv = ctx.setdefault("trigger_vars", {})
+                tv["last_reply"] = last_seen_reply
+                if not tv.get("text"):
+                    tv["text"] = last_seen_reply
+
+            joined_raw = "\n".join(texts)
+            joined_lower = joined_raw.lower()
+
+            # 1. Explicit failure keyword check
+            for fkw in failure_kws:
+                if fkw.lower() in joined_lower:
+                    raise RuntimeError(
+                        f"智能签到失败（命中「{fkw}」）：{last_seen_reply[:160]}"
+                    )
+
+            # 2. Success check
+            active_success_kws = (
+                custom_success_kws
+                if custom_success_kws
+                else (list(default_post_action_success) if did_checkin_action else list(default_strong_success))
+            )
+            matched_skw = next((kw for kw in active_success_kws if kw.lower() in joined_lower), None)
+            if matched_skw:
+                _extract_reward(joined_raw)
+                log_fn(f"智能签到完成（命中「{matched_skw}」）: {last_seen_reply[:120]} ✓")
+                return
+
+            # 3. Mini App security verification gate
+            if auto_verify and await self._try_auto_pass_verify_gate_messages(
+                client,
+                chat_id,
+                bot_msgs,
+                tried_gate_ids,
+                log_fn,
+                ctx=ctx,
+                reason_hint="智能签到前置安全验证",
+            ):
+                await asyncio.sleep(settle_sleep)
+                continue
+
+            # 4. Required channel / group join gate
+            if auto_join:
+                exclude_u = [bot_username] if bot_username else []
+                pending_joins = []
+                for msg in bot_msgs:
+                    m_txt = f"{getattr(msg, 'text', None) or ''} {getattr(msg, 'caption', None) or ''}".lower()
+                    if not any(c in m_txt for c in join_cue_words):
+                        continue
+                    for jt in extract_join_targets_from_message(msg, exclude_usernames=exclude_u):
+                        if jt.dedupe_key not in joined_keys:
+                            joined_keys.add(jt.dedupe_key)
+                            pending_joins.append(jt)
+                if pending_joins:
+                    log_fn(
+                        f"智能签到检测到需先加入 {len(pending_joins)} 个群组/频道："
+                        + ", ".join(j.display for j in pending_joins[:5])
+                    )
+                    for jt in pending_joins[:6]:
+                        try:
+                            j_status, j_cid = await self._join_single_target(
+                                client, jt.target, jt.display, log_fn
+                            )
+                            await self._post_join_verify_if_needed(
+                                client,
+                                j_status,
+                                j_cid,
+                                ctx,
+                                auto_verify=auto_verify,
+                                verify_timeout=10.0,
+                                use_ai=True,
+                                log_fn=log_fn,
+                            )
+                        except Exception as exc:
+                            log_fn(f"智能签到加群 {jt.display} 跳过: {exc}")
+                    # Try clicking a post-join confirm button or resend /start
+                    refreshed = False
+                    for msg in bot_msgs:
+                        rm = getattr(msg, "reply_markup", None)
+                        for row in (getattr(rm, "inline_keyboard", None) or []):
+                            for btn in row or []:
+                                lbl = str(getattr(btn, "text", "") or "").strip()
+                                if lbl and getattr(btn, "callback_data", None) is not None and any(
+                                    h in lbl.lower() for h in join_confirm_hints
+                                ):
+                                    await self._click_inline_callback(client, chat_id, msg, btn, log_fn, ctx=ctx)
+                                    refreshed = True
+                                    break
+                            if refreshed:
+                                break
+                        if refreshed:
+                            break
+                    if not refreshed:
+                        sent = await self._send_start_command(
+                            client, chat_id, bot_username, ctx.get("current_start_param"), log_fn
+                        )
+                        if sent is not None:
+                            ctx["last_sent_msg_id"] = getattr(sent, "id", 0) or 0
+                    await asyncio.sleep(settle_sleep)
+                    continue
+
+            # 5. In-chat verification challenge (math / AI image / direct verify button)
+            if auto_verify:
+                solved_challenge = False
+                for msg in bot_msgs:
+                    mid = int(getattr(msg, "id", 0) or 0)
+                    if mid in tried_verify_ids:
+                        continue
+                    content = f"{getattr(msg, 'text', None) or ''}\n{getattr(msg, 'caption', None) or ''}".strip()
+                    has_challenge = (
+                        getattr(msg, "photo", None) is not None
+                        or (content and is_verification_message(content))
+                        or (content and solve_simple_math_expression(content) is not None)
+                    )
+                    if not has_challenge:
+                        continue
+                    tried_verify_ids.add(mid)
+                    log_fn(f"智能签到检测到聊天验证题（第 {round_idx} 轮），自动处理中...")
+                    if await self._solve_verification_message(
+                        client,
+                        chat_id,
+                        msg,
+                        extra_keywords=[],
+                        use_ai=True,
+                        ai_prompt="",
+                        allow_pm_redirect=True,
+                        log_fn=log_fn,
+                    ):
+                        solved_challenge = True
+                        break
+                if solved_challenge:
+                    await asyncio.sleep(settle_sleep)
+                    continue
+
+            # 6. Click check-in button (custom hint first, then built-in check-in vocabulary)
+            clicked_this_round = False
+            search_hints = btn_hints_custom or list(default_btn_hints)
+            for msg in bot_msgs:
+                rm = getattr(msg, "reply_markup", None)
+                if rm is None:
+                    continue
+                for row in (getattr(rm, "inline_keyboard", None) or []):
+                    for btn in row or []:
+                        lbl = str(getattr(btn, "text", "") or "").strip()
+                        if not lbl:
+                            continue
+                        bl = lbl.lower()
+                        if any(ex in bl for ex in confirm_exclude_hints):
+                            continue
+                        btn_key = f"inline:{getattr(msg, 'id', 0)}:{bl}"
+                        if btn_key in clicked_btns:
+                            continue
+                        if not any(button_text_matches(h, lbl) for h in search_hints):
+                            continue
+                        cb_data = getattr(btn, "callback_data", None)
+                        web_app = getattr(btn, "web_app", None)
+                        web_url = getattr(web_app, "url", None) if web_app is not None else None
+                        if cb_data is not None:
+                            clicked_btns.add(btn_key)
+                            log_fn(f"智能签到匹配到按钮「{lbl}」，自动点击...")
+                            await self._click_inline_callback(client, chat_id, msg, btn, log_fn, ctx=ctx)
+                            did_checkin_action = True
+                            clicked_this_round = True
+                            break
+                        if web_url:
+                            clicked_btns.add(btn_key)
+                            ok_wa = await self._try_webapp_verification(
+                                client,
+                                chat_id,
+                                msg,
+                                lbl,
+                                str(web_url),
+                                log_fn,
+                                ctx=ctx,
+                                wait_for_human_on_captcha=True,
+                                captcha_auto_solve=self._has_global_captcha_solver(),
+                            )
+                            if ok_wa:
+                                await self._click_post_verify_confirm(client, chat_id, msg, [], log_fn, ctx=ctx)
+                            did_checkin_action = True
+                            clicked_this_round = True
+                            break
+                    if clicked_this_round:
+                        break
+                if clicked_this_round:
+                    break
+
+                for row in (getattr(rm, "keyboard", None) or []):
+                    for btn in row or []:
+                        lbl = btn if isinstance(btn, str) else str(getattr(btn, "text", "") or "").strip()
+                        if not lbl:
+                            continue
+                        bl = lbl.lower()
+                        if any(ex in bl for ex in confirm_exclude_hints):
+                            continue
+                        btn_key = f"reply:{bl}"
+                        if btn_key in clicked_btns:
+                            continue
+                        if not any(button_text_matches(h, lbl) for h in search_hints):
+                            continue
+                        clicked_btns.add(btn_key)
+                        log_fn(f"智能签到匹配到菜单按钮「{lbl}」，自动发送...")
+                        sent = await self._call_tg_with_flood_retry(
+                            lambda t=lbl: client.send_message(chat_id, t),
+                            log_fn,
+                            f"智能签到点击菜单 [{lbl}]",
+                        )
+                        if sent is not None:
+                            ctx["last_sent_msg_id"] = getattr(sent, "id", 0) or 0
+                        did_checkin_action = True
+                        clicked_this_round = True
+                        break
+                    if clicked_this_round:
+                        break
+                if clicked_this_round:
+                    break
+
+            if clicked_this_round:
+                await asyncio.sleep(settle_sleep)
+                continue
+
+            # 7. Fallback command if no button matched yet
+            if not did_checkin_action and not sent_command:
+                fallback_cmd = action_hint or "/checkin"
+                log_fn(f"智能签到未见签到按钮，尝试发送「{fallback_cmd}」...")
+                sent = await self._call_tg_with_flood_retry(
+                    lambda c=fallback_cmd: client.send_message(chat_id, c),
+                    log_fn,
+                    f"智能签到发送 {fallback_cmd}",
+                )
+                if sent is not None:
+                    ctx["last_sent_msg_id"] = getattr(sent, "id", 0) or 0
+                sent_command = True
+                did_checkin_action = True
+                await asyncio.sleep(settle_sleep)
+                continue
+
+            if not settled_once:
+                settled_once = True
+                await asyncio.sleep(settle_sleep)
+                continue
+            break
+
+        if did_checkin_action:
+            _extract_reward(last_seen_reply)
+            if custom_success_kws:
+                raise RuntimeError(
+                    f"智能签到已执行动作，但回复未命中成功关键词（最新回复：{last_seen_reply[:140] or '无'}）"
+                )
+            log_fn(
+                f"智能签到动作已执行 ✓"
+                + (f"（最新回复：{last_seen_reply[:120]}）" if last_seen_reply else "")
+            )
+            return
+
+        raise RuntimeError(
+            f"智能签到未能识别到签到按钮或有效回复（最新回复：{last_seen_reply[:140] or '无'}），可在「签到按钮/指令」中指定具体文字"
+        )
+
     async def _execute_step(
         self,
         client: Any,
@@ -1616,6 +2371,10 @@ class WorkflowExecutorMixin:
             normalize_target_bots,
         ) = _wf_helpers()
         step_type = step["type"]
+
+        if step_type == "smart_checkin":
+            await self._execute_smart_checkin(client, step, ctx, log_fn)
+            return
 
         if step_type == "wait":
             delay = parse_delay_seconds(step.get("seconds", "2"), default=2.0)
@@ -1984,20 +2743,26 @@ class WorkflowExecutorMixin:
 
             success_kws = _split_kw(step.get("success_keywords"))
             failure_kws = _split_kw(step.get("failure_keywords"))
+            if not success_kws and not failure_kws:
+                success_kws = ["签到成功", "已签到", "打卡成功", "领取成功", "获得", "积分", "金币", "成功", "验证成功"]
+                failure_kws = ["失败", "错误", "封禁", "黑名单", "上限"]
             wait_timeout = float(step.get("wait_timeout", 8) or 8)
             deadline = time.perf_counter() + max(wait_timeout, 1.0)
             min_msg_id = int(ctx.get("last_sent_msg_id") or 0)
             last_seen_reply = ""
+            tried_gate_ids: set[int] = set()
 
             while True:
                 texts_to_check: List[str] = []
                 cb_toast = str(ctx.get("last_callback_answer") or "").strip()
                 if cb_toast:
                     texts_to_check.append(cb_toast)
+                fresh_msgs: List[Any] = []
                 try:
                     recent = await self._fetch_recent_messages(client, chat_id, limit=6)
                     fresh = [m for m in recent if (getattr(m, "id", 0) or 0) >= min_msg_id]
-                    for msg in (fresh or recent):
+                    fresh_msgs = fresh or recent
+                    for msg in fresh_msgs:
                         if getattr(getattr(msg, "from_user", None), "is_self", False):
                             continue
                         content = f"{getattr(msg, 'text', None) or ''} {getattr(msg, 'caption', None) or ''}".strip()
@@ -2005,6 +2770,18 @@ class WorkflowExecutorMixin:
                             texts_to_check.append(content)
                 except Exception:
                     pass
+
+                if await self._try_auto_pass_verify_gate_messages(
+                    client,
+                    chat_id,
+                    fresh_msgs,
+                    tried_gate_ids,
+                    log_fn,
+                    ctx=ctx,
+                    reason_hint="完成后再校验结果",
+                ):
+                    deadline = max(deadline, time.perf_counter() + 6.0)
+                    continue
 
                 if texts_to_check:
                     last_seen_reply = texts_to_check[0]
@@ -2107,6 +2884,18 @@ class WorkflowExecutorMixin:
                 await asyncio.sleep(wait_reply)
                 try:
                     recent = await self._fetch_recent_messages(client, chat_id, limit=3)
+                    min_id = int(ctx.get("last_sent_msg_id") or 0)
+                    fresh_recent = [m for m in recent if (getattr(m, "id", 0) or 0) >= min_id] or recent
+                    if await self._try_auto_pass_verify_gate_messages(
+                        client,
+                        chat_id,
+                        fresh_recent,
+                        set(),
+                        log_fn,
+                        ctx=ctx,
+                        reason_hint="发送消息后自动过验证",
+                    ):
+                        recent = await self._fetch_recent_messages(client, chat_id, limit=3)
                     for msg in recent:
                         from_user = getattr(msg, "from_user", None)
                         if not getattr(from_user, "is_self", False):
@@ -2385,17 +3174,28 @@ class WorkflowExecutorMixin:
 
             resp_headers: Dict[str, str] = {}
             raw_set_cookies: List[str] = []
+            raw_step_tpl = f"{step.get('url') or ''} {step.get('headers') or ''} {step.get('body') or ''}"
+            uses_webapp_clearance = any(
+                marker in raw_step_tpl
+                for marker in ("webapp.cookies", "webapp.cf_clearance", "_cookies}", "_cf_clearance}")
+            )
+            http_proxy = str(ctx.get("webapp_proxy") or "").strip() if uses_webapp_clearance else ""
+            fetch_kwargs: Dict[str, Any] = {
+                "headers": req_headers,
+                "json_body": req_json,
+                "content": req_content,
+                "timeout": timeout,
+                "max_bytes": 262144,
+                "max_redirects": 0,
+                "response_headers_out": resp_headers,
+                "set_cookies_out": raw_set_cookies,
+            }
+            if http_proxy:
+                fetch_kwargs["proxy"] = http_proxy
             status_code, full_resp_text, _ = await safe_fetch_bounded(
                 method,
                 url,
-                headers=req_headers,
-                json_body=req_json,
-                content=req_content,
-                timeout=timeout,
-                max_bytes=262144,
-                max_redirects=0,
-                response_headers_out=resp_headers,
-                set_cookies_out=raw_set_cookies,
+                **fetch_kwargs,
             )
 
             resp_text = (full_resp_text or "")[:4000]
@@ -2463,6 +3263,10 @@ class WorkflowExecutorMixin:
             )
             trigger_vars = ctx.setdefault("trigger_vars", {})
             button_text = str(step.get("button_text") or "").strip()
+            button_candidates = _split_lines_or_commas(button_text)
+            confirm_btn_raw = str(step.get("confirm_button_text") or "").strip()
+            confirm_candidates = _split_lines_or_commas(confirm_btn_raw)
+            optional_webapp = bool(step.get("optional", False))
             direct_url = _render_wf_template(str(step.get("webapp_url") or "").strip(), trigger_vars)
             save_as = sanitize_var_name(step.get("save_as"), default="webapp")
             fetch_page = bool(step.get("fetch_page", True))
@@ -2470,9 +3274,14 @@ class WorkflowExecutorMixin:
             human_timeout = int(step.get("human_wait_timeout", 180) or 180)
             resume_kw = str(step.get("resume_keywords") or "验证成功, 验证通过, 已验证, 签到成功, 通过")
             wait_timeout = float(step.get("wait_timeout", 12) or 12)
+            captcha_auto = bool(step.get("captcha_auto_solve", False))
+            post_click_text = _render_wf_template(
+                str(step.get("post_click_text") or "").strip(), trigger_vars
+            )
+            post_click_selector = str(step.get("post_click_selector") or "").strip()
 
             matched_msg = None
-            matched_label = button_text or "Mini App"
+            matched_label = (button_candidates[0] if button_candidates else button_text) or "Mini App"
             matched_url = direct_url
 
             if not matched_url:
@@ -2484,7 +3293,9 @@ class WorkflowExecutorMixin:
                     for msg in ordered:
                         btns = extract_webapp_buttons_from_message(msg)
                         for lbl, wurl in btns:
-                            if not button_text or button_text_matches(button_text, lbl):
+                            if not button_candidates or any(
+                                button_text_matches(kw, lbl) for kw in button_candidates
+                            ):
                                 matched_msg = msg
                                 matched_label = lbl
                                 matched_url = wurl
@@ -2496,6 +3307,11 @@ class WorkflowExecutorMixin:
                     await asyncio.sleep(1.0)
 
             if not matched_url:
+                if optional_webapp:
+                    log_fn(
+                        f"未检测到小程序验证按钮{f'「{button_text}」' if button_text else ''}（可能已验证过），已自动跳过 ✓"
+                    )
+                    return
                 raise RuntimeError(
                     f"未在最近消息中找到小程序按钮{f'「{button_text}」' if button_text else ''}"
                 )
@@ -2513,9 +3329,23 @@ class WorkflowExecutorMixin:
                 wait_for_human_on_captcha=wait_human,
                 human_wait_timeout=human_timeout,
                 resume_keywords=resume_kw,
+                captcha_auto_solve=captcha_auto,
+                post_click_text=post_click_text,
+                post_click_selector=post_click_selector,
             )
             if not ok_web:
                 raise RuntimeError(f"打开小程序「{matched_label}」未通过或等待人工验证超时")
+
+            # After Mini App verification succeeds, click the Bot's confirmation button
+            # (auto-detecting common buttons like "✅ 已验证，继续" even when left blank).
+            await self._click_post_verify_confirm(
+                client,
+                chat_id,
+                matched_msg,
+                confirm_candidates,
+                log_fn,
+                ctx=ctx,
+            )
             return
 
         if step_type == "click_button":

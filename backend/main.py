@@ -154,6 +154,14 @@ async def lifespan(app_instance: FastAPI):
         except Exception:
             pass
         try:
+            from backend.services.captcha_solver import (
+                close_http_client as close_captcha_http_client,
+            )
+
+            await close_captcha_http_client()
+        except Exception:
+            pass
+        try:
             from tg_signer.core import close_all_clients
 
             await close_all_clients()

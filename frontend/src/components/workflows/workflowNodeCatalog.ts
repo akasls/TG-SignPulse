@@ -43,6 +43,16 @@ const NODE_ICON_CLS = 'rounded-md text-blue-400 bg-blue-500/15 border border-blu
 
 export const allNodeMetas: NodeMeta[] = [
   {
+    type: 'smart_checkin',
+    icon: Sparkles,
+    badge: '智能签到',
+    hex: '#10B981',
+    colorBar: 'bg-emerald-500',
+    iconClass: 'rounded-md text-emerald-400 bg-emerald-500/15 border border-emerald-500/30',
+    hintZh: '一步闭环：自动发 /start、加群、过小程序/算术/AI验证、点签到并提积分',
+    hintEn: 'All-in-one: auto /start, join, verify (Mini App/math/AI), check-in & extract',
+  },
+  {
     type: 'send_message',
     icon: Send,
     badge: '发消息',
@@ -165,12 +175,12 @@ export const allNodeMetas: NodeMeta[] = [
   {
     type: 'open_webapp',
     icon: AppWindow,
-    badge: '小程序',
+    badge: '小程序验证',
     hex: '#06B6D4',
     colorBar: 'bg-cyan-500',
     iconClass: 'rounded-md text-cyan-400 bg-cyan-500/15 border border-cyan-500/30',
-    hintZh: '打开 Telegram 小程序提取 initData；遇到 CF 人机验证时自动推送提醒并等待人工接管续跑',
-    hintEn: 'Open Telegram Mini App & extract initData; alerts and pauses for human CAPTCHA completion',
+    hintZh: '自动打开机器人弹出的安全验证小程序过 Cloudflare/人机验证，完成后自动点「已验证，继续」',
+    hintEn: 'Auto-pass Mini App CAPTCHA verification and click the Bot confirm button afterwards',
   },
 ]
 
@@ -224,6 +234,20 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140): Wor
     y,
   }
   switch (type) {
+    case 'smart_checkin':
+      return {
+        ...base,
+        target: '',
+        action_hint: '',
+        auto_join: true,
+        auto_verify: true,
+        success_keywords: '',
+        failure_keywords: '',
+        extract_regex: '',
+        save_as: '',
+        max_rounds: 5,
+        wait_timeout: 8,
+      }
     case 'click_button':
       return { ...base, button_text: '', target: '', wait_timeout: 15, optional: false }
     case 'open_webapp':
@@ -234,6 +258,11 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140): Wor
         target: '',
         save_as: 'webapp',
         fetch_page: true,
+        captcha_auto_solve: true,
+        confirm_button_text: '',
+        optional: true,
+        post_click_text: '',
+        post_click_selector: '',
         wait_for_human_on_captcha: true,
         human_wait_timeout: 180,
         resume_keywords: '验证成功, 验证通过, 已验证, 签到成功, 通过',
@@ -432,13 +461,20 @@ export function getStarterScenarios(triggerMode: WorkflowTriggerMode, category: 
       },
       {
         id: 'sched_miniapp_sign',
-        titleZh: '小程序签到 / 认证',
-        titleEn: 'Mini App Check-in',
-        descZh: '打开机器人小程序提取 initData，遇 CF 验证推送提醒并等待人工接管续跑',
-        descEn: 'Open Mini App to extract initData, pause & alert on CAPTCHA, then check result',
+        titleZh: '小程序安全验证 + 签到',
+        titleEn: 'Mini App Verify & Check-in',
+        descZh: '自动过「立即验证」CF 小程序 → 点「已验证，继续」→ 签到（每天仅验一次时自动跳过）',
+        descEn: 'Auto-pass Mini App CF verification -> Click Verified -> Check in (skips if already verified)',
         buildSteps: () => [
-          createDefaultNode('open_webapp', 296, 140),
-          createDefaultNode('check_result', 296 + COL_GAP, 140),
+          {
+            ...createDefaultNode('open_webapp', 296, 140),
+            button_text: '',
+            confirm_button_text: '',
+            captcha_auto_solve: true,
+            optional: true,
+          },
+          { ...createDefaultNode('click_button', 296 + COL_GAP, 140), button_text: '签到', optional: true },
+          createDefaultNode('check_result', 296 + COL_GAP * 2, 140),
         ],
       },
     ]

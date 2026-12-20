@@ -24,7 +24,7 @@ dependencies = [
     "croniter",
     "json_repair",
     "typing-extensions",
-    "httpx",
+    "httpx[socks]",
     "fastapi>=0.109.2",
     "uvicorn[standard]",
     "sqlalchemy",
@@ -47,6 +47,9 @@ dev = [
 [project.optional-dependencies]
 speedup = [
     "tgcrypto"
+]
+browser = [
+    "playwright>=1.45"
 ]
 
 [project.urls]

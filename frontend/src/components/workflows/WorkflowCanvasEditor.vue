@@ -373,6 +373,14 @@ const templateVarChips = computed(() => {
   const seen = new Set(base.map((b) => b.token))
   for (const n of nodes.value) {
     if (n.type === 'open_webapp') {
+      if (n.captcha_auto_solve) {
+        for (const tok of ['{webapp.page_text}', '{webapp.turnstile_token}', '{webapp.user_agent}', '{webapp.cf_clearance}', '{webapp.cookies}']) {
+          if (!seen.has(tok)) {
+            seen.add(tok)
+            base.unshift({ labelZh: `+${tok}`, labelEn: `+${tok}`, token: tok })
+          }
+        }
+      }
       if (!seen.has('{webapp.init_data}')) {
         seen.add('{webapp.init_data}')
         base.unshift({ labelZh: '+{webapp.init_data}', labelEn: '+{webapp.init_data}', token: '{webapp.init_data}' })
@@ -566,6 +574,89 @@ const appendVarToSelectedField = (field: 'text' | 'copy_prefix' | 'title' | 'bod
   const cur = String((selectedNode.value as any)[field] || '')
   ;(selectedNode.value as any)[field] = cur ? `${cur}${token}` : token
   isDirty.value = true
+}
+
+const commonNodeTypes = new Set<WorkflowStepType>([
+  'smart_checkin',
+  'send_message',
+  'click_button',
+  'open_webapp',
+  'check_result',
+  'verify_group',
+  'push_notify',
+  'reply_message',
+])
+const commonNodePalette = computed(() => nodePalette.value.filter((item) => commonNodeTypes.has(item.type)))
+const advancedNodePalette = computed(() => nodePalette.value.filter((item) => !commonNodeTypes.has(item.type)))
+
+const autoProbeLoading = ref(false)
+
+const handleAutoProbeBot = async () => {
+  if (targetBotInput.value.trim()) {
+    addTargetBotsFromRaw()
+  }
+  syncTargetBotPrimary()
+  const effectiveTarget = (targetBots.value[0] || targetBot.value || '').trim()
+  if (!effectiveTarget) {
+    toast.error(locale.value === 'zh' ? '请先输入目标机器人 @username 或链接' : 'Please enter a target bot first')
+    return
+  }
+  const explicitAcc = !allAccountsMode.value
+    ? selectedAccounts.value.find((a) => !a.toLowerCase().startsWith('@tag:') && accounts.value.includes(a))
+    : undefined
+  const acc = explicitAcc || accounts.value[0] || ''
+  if (!acc) {
+    toast.error(locale.value === 'zh' ? '请先登录至少一个 Telegram 账号' : 'Please login a Telegram account first')
+    return
+  }
+  const token = getAuthToken()
+  autoProbeLoading.value = true
+  try {
+    const res = await inspectWorkflowTarget(token, {
+      account_name: acc,
+      target: effectiveTarget,
+      limit: 5,
+      send_start: true,
+    })
+    inspectResult.value = res
+    const suggested = Array.isArray(res.suggested_steps) ? res.suggested_steps : []
+    if (suggested.length === 0) {
+      toast.info(locale.value === 'zh' ? '已读取机器人回复，但未识别到可自动生成的步骤' : 'No suggested steps detected')
+      return
+    }
+    pushUndoSnapshot()
+    const laidOut: WorkflowStep[] = suggested.map((step, idx) => ({
+      ...step,
+      id: step.id || `probe_${Date.now().toString(36)}_${idx + 1}`,
+      enabled: step.enabled !== false,
+      delay_after: step.delay_after || '',
+      retry_count: step.retry_count ?? 0,
+      on_error: step.on_error || 'stop',
+      x: 40 + (idx + 1) * COL_GAP,
+      y: 140,
+    }))
+    nodes.value = laidOut
+    edges.value = buildLinearEdges(laidOut)
+    if (res.suggested_auto_start) {
+      autoStartTarget.value = true
+    }
+    if (!name.value.trim() && res.chat_title) {
+      name.value = `${res.chat_title} 自动签到`
+    }
+    isDirty.value = true
+    selectedNodeId.value = laidOut[0]?.id || 'trigger'
+    requestAnimationFrame(fitView)
+    toast.success(
+      res.suggested_summary ||
+        (locale.value === 'zh'
+          ? `已自动生成 ${laidOut.length} 个步骤，直接保存或试跑即可`
+          : `Generated ${laidOut.length} steps`)
+    )
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '探测机器人失败' : 'Auto-probe failed'))
+  } finally {
+    autoProbeLoading.value = false
+  }
 }
 
 const handleInspectTarget = async () => {
@@ -798,7 +889,7 @@ const accountOptions = computed(() => [
 const nodePalette = computed<NodeMeta[]>(() => {
   const order: WorkflowStepType[] = isMonitorMode.value
     ? ['forward_message', 'push_notify', 'http_request', 'reply_message', 'ai_reply', 'condition', 'switch_target', 'click_button', 'open_webapp', 'send_message', 'join_chat']
-    : ['send_message', 'click_button', 'open_webapp', 'verify_group', 'check_result', 'condition', 'push_notify', 'switch_target', 'join_chat', 'http_request', 'forward_message']
+    : ['smart_checkin', 'send_message', 'click_button', 'open_webapp', 'verify_group', 'check_result', 'condition', 'push_notify', 'switch_target', 'join_chat', 'http_request', 'forward_message']
   return order.map((tp) => allNodeMetas.find((m) => m.type === tp)!).filter(Boolean)
 })
 
@@ -1175,8 +1266,14 @@ const initCanvas = async () => {
     }
     allAccountsMode.value = true
     selectedAccounts.value = [...accounts.value]
-    nodes.value = []
-    edges.value = []
+    if (initCat === 'scheduled') {
+      const smartNode = createDefaultNode('smart_checkin', 40 + COL_GAP, 140)
+      nodes.value = [smartNode]
+      edges.value = buildLinearEdges([smartNode])
+    } else {
+      nodes.value = []
+      edges.value = []
+    }
     selectedNodeId.value = window.innerWidth >= 1024 ? 'trigger' : null
   }
   undoStack.value = []
@@ -1718,6 +1815,18 @@ const duplicateNode = (node: WorkflowStep) => {
 
 const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolean } => {
   switch (node.type) {
+    case 'smart_checkin': {
+      const hint = (node.action_hint || '').trim()
+      const caps = [
+        node.auto_verify !== false ? '自动过验证' : '',
+        node.auto_join !== false ? '自动加群' : '',
+      ].filter(Boolean)
+      const head = hint ? `签到「${hint}」` : '全自动识别签到'
+      return {
+        text: caps.length ? `${head} · ${caps.join('/')}` : head,
+        needsConfig: false,
+      }
+    }
     case 'start_bot': {
       const url = (node.bot_url || '').trim()
       if (!url) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
@@ -1816,11 +1925,19 @@ const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolea
       return { text: `${node.method || 'POST'} ${shortU}`, needsConfig: false }
     }
     case 'open_webapp': {
-      const lbl = (node.button_text || '').trim()
+      const lbl = (node.button_text || '').trim().split(/[,，\n]/)[0].trim()
+      const confirm = (node.confirm_button_text || '').trim().split(/[,，\n]/)[0].trim()
       const url = (node.webapp_url || '').trim()
-      if (lbl) return { text: `打开「${lbl}」`, needsConfig: false }
+      if (lbl && confirm) return { text: `验证「${lbl}」→「${confirm}」`, needsConfig: false }
+      if (lbl) return { text: `验证「${lbl}」`, needsConfig: false }
+      if (confirm) return { text: `过小程序验证 →「${confirm}」`, needsConfig: false }
       if (url) return { text: url.replace(/^https?:\/\//i, '').slice(0, 26), needsConfig: false }
-      return { text: locale.value === 'zh' ? '自动匹配小程序按钮' : 'Auto-match Mini App', needsConfig: false }
+      return {
+        text: locale.value === 'zh'
+          ? (node.optional ? '自动过验证 → 点确认（可跳过）' : '自动过验证 → 点确认')
+          : 'Auto Verify -> Confirm',
+        needsConfig: false,
+      }
     }
     case 'wait':
       return { text: `等 ${node.seconds || '2'} 秒`, needsConfig: false }
@@ -2034,21 +2151,21 @@ watch(
 
 <template>
   <div class="relative flex flex-col h-full w-full canvas-grid overflow-hidden">
-    <!-- ==================== SCHEME A: TOP FLOATING GLASS TOOLBAR (UNIFIED h-9 rounded-lg, ZERO NESTED BORDERS) ==================== -->
-    <div class="hidden md:flex absolute top-3.5 left-3.5 right-3.5 z-30 items-center justify-between gap-2.5 pointer-events-none">
-      <!-- Top-Left Task List Capsule (h-9 = 36px, p-1 = 4px, child h-7 = 28px) -->
-      <div class="pointer-events-auto h-9 p-1 flex items-center tg-glass rounded-lg shrink-0">
+    <!-- ==================== SCHEME 3: SWISS GROUNDED EDITOR SUB-HEADER (Desktop & Mobile) ==================== -->
+    <div class="shrink-0 h-11 px-3 sm:px-4 border-b border-[var(--tg-border)] bg-[#0d0f15]/90 backdrop-blur-md flex items-center justify-between gap-2 z-30">
+      <!-- Left: Back to List + Task Switcher Slot -->
+      <div class="flex items-center gap-1.5 min-w-0">
         <slot name="switcher"></slot>
       </div>
 
-      <!-- Top-Right Unified Glass Capsule (exact mirror: h-9 = 36px, p-1 = 4px, all children h-7 = 28px) -->
-      <div class="pointer-events-auto h-9 p-1 flex items-center gap-0.5 tg-glass rounded-lg shrink-0">
-        <div v-if="undoStack.length > 0 || redoStack.length > 0" class="flex items-center gap-0.5 pr-1 mr-0.5 border-r border-white/[0.08]">
+      <!-- Right: Undo/Redo + AI + Save + Debug -->
+      <div class="flex items-center gap-1.5 shrink-0">
+        <div v-if="undoStack.length > 0 || redoStack.length > 0" class="hidden md:flex items-center gap-0.5 pr-1.5 mr-0.5 border-r border-white/[0.08]">
           <button
             type="button"
             @click="handleUndo"
             :disabled="undoStack.length === 0"
-            class="tg-dock-btn inline-flex items-center justify-center w-7 h-7 rounded-md text-xs disabled:opacity-30"
+            class="tg-dock-btn inline-flex items-center justify-center w-7 h-7 rounded-lg text-xs disabled:opacity-30"
             :title="locale === 'zh' ? '撤销 (Ctrl+Z)' : 'Undo (Ctrl+Z)'"
             :aria-label="locale === 'zh' ? '撤销' : 'Undo'"
           >
@@ -2058,7 +2175,7 @@ watch(
             type="button"
             @click="handleRedo"
             :disabled="redoStack.length === 0"
-            class="tg-dock-btn inline-flex items-center justify-center w-7 h-7 rounded-md text-xs disabled:opacity-30"
+            class="tg-dock-btn inline-flex items-center justify-center w-7 h-7 rounded-lg text-xs disabled:opacity-30"
             :title="locale === 'zh' ? '重做 (Ctrl+Y)' : 'Redo (Ctrl+Y)'"
             :aria-label="locale === 'zh' ? '重做' : 'Redo'"
           >
@@ -2069,37 +2186,31 @@ watch(
         <button
           type="button"
           @click="showAiModal = true"
-          class="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium text-blue-300/90 hover:text-blue-200 hover:bg-blue-500/12 transition-colors"
+          class="tg-dock-btn inline-flex items-center justify-center gap-1.5 h-7.5 px-2 sm:px-2.5 rounded-md text-xs font-medium"
           :title="locale === 'zh' ? 'AI 一句话建任务' : 'AI Flow Generator'"
         >
-          <Sparkles class="w-3.5 h-3.5 text-blue-400" />
-          <span class="hidden lg:inline">{{ locale === 'zh' ? 'AI 生成' : 'AI' }}</span>
+          <Sparkles class="w-3.5 h-3.5 text-emerald-400" />
+          <span class="hidden sm:inline">{{ locale === 'zh' ? 'AI 生成' : 'AI' }}</span>
         </button>
 
         <button
           type="button"
           @click="submit(false)"
           :disabled="saving"
-          class="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium transition-colors disabled:opacity-50"
-          :class="
-            isDirty
-              ? 'text-amber-200 hover:bg-amber-500/12'
-              : 'text-[var(--tg-text)]/85 hover:text-[var(--tg-text)] hover:bg-white/[0.07]'
-          "
+          class="tg-btn-secondary inline-flex items-center gap-1.5 h-7.5 px-2.5 sm:px-3 rounded-md text-xs disabled:opacity-50"
+          :class="isDirty ? '!border-amber-500/45 !text-amber-200' : ''"
           :title="isDirty ? (locale === 'zh' ? '有未保存的更改 (Ctrl+S)' : 'Unsaved changes (Ctrl+S)') : (locale === 'zh' ? '保存 (Ctrl+S)' : 'Save (Ctrl+S)')"
         >
-          <Save class="w-3.5 h-3.5" :class="isDirty ? 'text-amber-400' : 'text-[var(--tg-muted)]'" />
+          <Save class="w-3.5 h-3.5 hidden sm:block" :class="isDirty ? 'text-amber-400' : 'text-[var(--tg-muted)]'" />
           <span>{{ saving ? t('workflows.saving') : t('common.save') }}</span>
           <span v-if="isDirty && !saving" class="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"></span>
         </button>
-
-        <div class="w-px h-4 bg-white/[0.08] mx-0.5"></div>
 
         <button
           v-if="props.isRunning"
           type="button"
           @click="emit('stop-debug')"
-          class="inline-flex items-center gap-1.5 h-7 px-3 rounded-md text-xs font-medium bg-rose-500/18 text-rose-300 border border-rose-500/35 hover:bg-rose-500/25 transition-colors"
+          class="inline-flex items-center gap-1.5 h-7.5 px-3 rounded-md text-xs font-medium bg-rose-500/18 text-rose-300 border border-rose-500/35 hover:bg-rose-500/25 transition-colors"
           :title="locale === 'zh' ? '停止当前调试运行' : 'Stop debug run'"
         >
           <Square class="w-2.5 h-2.5 fill-current" />
@@ -2110,54 +2221,8 @@ watch(
           type="button"
           @click="submit(true)"
           :disabled="saving"
-          class="inline-flex items-center gap-1.5 h-7 px-3 rounded-md text-xs tg-accent-btn disabled:opacity-50"
+          class="inline-flex items-center gap-1.5 h-7.5 px-3 sm:px-3.5 rounded-md text-xs tg-accent-btn disabled:opacity-50"
           :title="locale === 'zh' ? '保存并试运行调试' : 'Save & debug run'"
-        >
-          <Play class="w-3 h-3 fill-current" />
-          <span>{{ locale === 'zh' ? '调试' : 'Debug' }}</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- Single-Row Mobile Toolbar (< md · Task List + AI / Save / Debug) -->
-    <div class="md:hidden flex items-center justify-between gap-2 px-3 py-2 border-b border-[var(--tg-border)] bg-[var(--tg-surface)]/95 backdrop-blur-md shrink-0 z-30">
-      <div class="flex items-center min-w-0">
-        <slot name="switcher"></slot>
-      </div>
-      <div class="flex items-center gap-1 shrink-0">
-        <button
-          type="button"
-          @click="showAiModal = true"
-          class="h-7 w-7 rounded-md text-blue-400 hover:bg-blue-500/12 flex items-center justify-center transition-colors"
-          :aria-label="locale === 'zh' ? 'AI 生成' : 'AI'"
-        >
-          <Sparkles class="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          @click="submit(false)"
-          :disabled="saving"
-          class="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
-          :class="isDirty ? 'text-amber-200 bg-amber-500/10' : 'text-[var(--tg-text)]/85 hover:bg-white/[0.07]'"
-        >
-          <span>{{ t('common.save') }}</span>
-          <span v-if="isDirty && !saving" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
-        </button>
-        <button
-          v-if="props.isRunning"
-          type="button"
-          @click="emit('stop-debug')"
-          class="h-7 px-2.5 rounded-md text-xs font-medium bg-rose-500/18 text-rose-300 border border-rose-500/35 inline-flex items-center gap-1"
-        >
-          <Square class="w-2.5 h-2.5 fill-current" />
-          <span>{{ locale === 'zh' ? '停止' : 'Stop' }}</span>
-        </button>
-        <button
-          v-else
-          type="button"
-          @click="submit(true)"
-          :disabled="saving"
-          class="h-7 px-2.5 rounded-md text-xs tg-accent-btn inline-flex items-center gap-1"
         >
           <Play class="w-3 h-3 fill-current" />
           <span>{{ locale === 'zh' ? '调试' : 'Debug' }}</span>
@@ -2168,16 +2233,16 @@ watch(
     <!-- Floating Error Toast Banner -->
     <div
       v-if="errorMsg"
-      class="absolute top-16 md:top-20 left-1/2 -translate-x-1/2 z-40 max-w-lg px-4 py-2 rounded-md text-xs text-rose-200 bg-rose-950/90 border border-rose-500/40 shadow-xl backdrop-blur-md flex items-center gap-3"
+      class="absolute top-14 left-1/2 -translate-x-1/2 z-40 max-w-lg px-4 py-2 rounded-md text-xs text-rose-200 bg-rose-950/95 border border-rose-500/40 shadow-xl backdrop-blur-md flex items-center gap-3"
     >
       <span>{{ errorMsg }}</span>
-      <button type="button" @click="errorMsg = ''" :aria-label="locale === 'zh' ? '关闭错误提示' : 'Dismiss error'" class="text-rose-500 hover:text-rose-300 shrink-0">
+      <button type="button" @click="errorMsg = ''" :aria-label="locale === 'zh' ? '关闭错误提示' : 'Dismiss error'" class="text-rose-400 hover:text-rose-200 shrink-0">
         <X class="w-3.5 h-3.5" />
       </button>
     </div>
 
-    <!-- Main Full-Bleed Canvas Stage -->
-    <div class="relative flex-1 flex flex-col overflow-hidden">
+    <!-- Main Grounded Canvas + Docked Right Inspector Stage -->
+    <div class="relative flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
       <!-- ==================== MOBILE VERTICAL FLOW (< md · Scheme A Dark Glow) ==================== -->
       <WorkflowMobileFlowView
         :orderedNodes="orderedNodes"
@@ -2247,7 +2312,7 @@ watch(
                     : edge.branch === 'false'
                       ? isRunning ? 'stroke-rose-400 edge-flowing' : 'stroke-rose-500/80'
                       : isRunning
-                        ? 'stroke-blue-500 edge-flowing'
+                        ? 'stroke-emerald-400 edge-flowing'
                         : 'stroke-slate-400/30'
                 "
                 marker-end="url(#wf-arrow)"
@@ -2288,7 +2353,7 @@ watch(
                   ? 'stroke-emerald-400'
                   : connectingBranch === 'false'
                     ? 'stroke-rose-400'
-                    : 'stroke-blue-400'
+                    : 'stroke-emerald-400'
               "
             />
           </svg>
@@ -2315,7 +2380,7 @@ watch(
               type="button"
               @pointerdown.stop
               @click="openInsertPicker(edge, edge.midX, edge.midY, $event)"
-              class="w-5 h-5 flex items-center justify-center rounded-full bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-blue-400 hover:border-blue-500 shadow-xs transition-all"
+              class="w-5 h-5 flex items-center justify-center rounded-full bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)] hover:text-emerald-400 hover:border-emerald-500 shadow-xs transition-all"
               :title="t('workflows.canvas.insertNode')"
             >
               <Plus class="w-3 h-3" />
@@ -2338,8 +2403,8 @@ watch(
             :class="[
               isRunning ? 'node-running-glow' : '',
               selectedNodeId === 'trigger'
-                ? 'border-blue-500 shadow-[0_0_0_1px_rgba(59,130,246,0.5),0_12px_32px_rgba(0,0,0,0.45)]'
-                : 'border-white/10 hover:border-white/25 shadow-[0_10px_28px_rgba(0,0,0,0.45)]',
+                ? 'border-emerald-400/80 shadow-[0_8px_24px_rgba(0,0,0,0.45)]'
+                : 'border-white/10 hover:border-white/22 shadow-[0_8px_24px_rgba(0,0,0,0.4)]',
             ]"
             :style="{
               left: `${triggerPos.x}px`,
@@ -2369,7 +2434,7 @@ watch(
             <button
               type="button"
               @pointerdown="startConnect('trigger', $event)"
-              class="absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-[#1E2233] border-2 border-blue-400 hover:scale-125 transition-transform cursor-crosshair"
+              class="absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-[#1E2233] border-2 border-emerald-400 hover:scale-125 transition-transform cursor-crosshair"
               title="拖拽连线"
             />
           </div>
@@ -2385,17 +2450,17 @@ watch(
             class="group absolute rounded-md bg-[#141722]/95 backdrop-blur-md border transition-shadow cursor-pointer flex flex-col justify-between p-2.5 z-20"
             :class="[
               activeStepId === node.id
-                ? 'node-running-glow border-blue-400 ring-2 ring-blue-500/50'
+                ? 'node-running-glow border-emerald-400 ring-1 ring-emerald-500/40'
                 : failedStepId === node.id
-                  ? 'border-rose-500 ring-2 ring-rose-500/45 shadow-[0_0_24px_rgba(244,63,94,0.28)]'
+                  ? 'border-rose-500 ring-1 ring-rose-500/40'
                   : isRunning && !activeStepId && node.enabled !== false
                     ? 'node-running-glow'
                     : '',
               selectedNodeId === node.id
-                ? 'border-blue-500 shadow-[0_0_0_1px_rgba(59,130,246,0.5),0_12px_32px_rgba(0,0,0,0.45)]'
+                ? 'border-emerald-400/80 shadow-[0_8px_24px_rgba(0,0,0,0.45)]'
                 : completedStepIds?.includes(node.id) && failedStepId !== node.id
-                  ? 'border-emerald-500/55 shadow-[0_10px_28px_rgba(0,0,0,0.45)]'
-                  : 'border-white/10 hover:border-white/25 shadow-[0_10px_28px_rgba(0,0,0,0.45)]',
+                  ? 'border-emerald-500/45 shadow-[0_8px_24px_rgba(0,0,0,0.4)]'
+                  : 'border-white/10 hover:border-white/22 shadow-[0_8px_24px_rgba(0,0,0,0.4)]',
               hoveredTargetId === node.id ? 'ring-2 ring-emerald-400' : '',
               !node.enabled ? 'opacity-45' : '',
             ]"
@@ -2432,7 +2497,7 @@ watch(
                     <span>{{ getMeta(node.type).badge }}</span>
                     <span
                       v-if="nodeTargetBadge(node)"
-                      class="text-blue-400 truncate max-w-[78px]"
+                      class="text-emerald-400 truncate max-w-[78px]"
                       :title="effectiveTargetByNodeId[node.id]"
                     >
                       {{ nodeTargetBadge(node) }}
@@ -2444,7 +2509,7 @@ watch(
               <div class="flex items-center gap-1 shrink-0">
                 <span
                   v-if="activeStepId === node.id"
-                  class="px-1.5 py-0.5 rounded text-[9px] font-mono bg-blue-500/20 text-blue-300 border border-blue-400/40 animate-pulse"
+                  class="px-1.5 py-0.5 rounded text-[9px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 animate-pulse"
                 >{{ locale === 'zh' ? '执行中' : 'RUN' }}</span>
                 <span
                   v-else-if="failedStepId === node.id"
@@ -2536,7 +2601,7 @@ watch(
               v-else
               type="button"
               @pointerdown="startConnect(node.id, $event)"
-              class="absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-[#1E2233] border-2 border-blue-400 hover:border-emerald-400 hover:bg-emerald-400 hover:scale-125 transition-all cursor-crosshair"
+              class="absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-[#1E2233] border-2 border-emerald-400/80 hover:border-emerald-400 hover:bg-emerald-400 hover:scale-125 transition-all cursor-crosshair"
               title="拖拽连线到下一步"
             />
           </div>
@@ -2548,7 +2613,7 @@ watch(
             type="button"
             @pointerdown.stop
             @click="openAppendPicker(leafId, $event)"
-            class="absolute -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center bg-[var(--tg-surface)] border border-dashed border-[var(--tg-border-strong)] text-[var(--tg-muted)] hover:text-blue-400 hover:border-solid hover:border-blue-400 shadow-xs transition-all z-20"
+            class="absolute -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center bg-[var(--tg-surface)] border border-dashed border-[var(--tg-border-strong)] text-[var(--tg-muted)] hover:text-emerald-400 hover:border-solid hover:border-emerald-400 shadow-xs transition-all z-20"
             :style="{
               left: `${getNodeBox(leafId).x + getNodeBox(leafId).w + 42}px`,
               top: `${getNodeBox(leafId).y + getNodeBox(leafId).h / 2}px`,
@@ -2594,15 +2659,18 @@ watch(
           <div
             v-if="pickerContext"
             @pointerdown.stop
-            class="absolute z-40 w-72 rounded-lg bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl py-1.5 overflow-hidden"
+            class="absolute z-40 w-72 rounded-md tg-glass py-1.5 overflow-hidden"
             :style="{ left: `${pickerContext.x}px`, top: `${pickerContext.y}px` }"
           >
             <div class="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--tg-muted)] border-b border-[var(--tg-border)]">
               {{ t('workflows.canvas.addNode') }}
             </div>
-            <div class="max-h-72 overflow-y-auto">
+            <div class="max-h-80 overflow-y-auto">
+              <div class="px-3 pt-1.5 pb-0.5 text-[10px] font-medium text-[var(--tg-muted)]">
+                {{ locale === 'zh' ? '常用步骤' : 'Common Steps' }}
+              </div>
               <button
-                v-for="item in nodePalette"
+                v-for="item in commonNodePalette"
                 :key="item.type"
                 type="button"
                 @click="selectNodeTypeFromPicker(item.type)"
@@ -2620,6 +2688,33 @@ watch(
                   </div>
                 </div>
               </button>
+
+              <details v-if="advancedNodePalette.length > 0" class="border-t border-[var(--tg-border)] mt-1">
+                <summary class="px-3 py-2 text-[11px] font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none">
+                  {{ locale === 'zh' ? `更多高级步骤 (${advancedNodePalette.length})` : `More Advanced Steps (${advancedNodePalette.length})` }}
+                </summary>
+                <div class="pb-1">
+                  <button
+                    v-for="item in advancedNodePalette"
+                    :key="item.type"
+                    type="button"
+                    @click="selectNodeTypeFromPicker(item.type)"
+                    class="w-full text-left px-3 py-2 flex items-start gap-2.5 hover:bg-[var(--tg-subtle)] transition-colors"
+                  >
+                    <div class="w-7 h-7 flex items-center justify-center shrink-0 mt-0.5" :class="item.iconClass">
+                      <component :is="item.icon" class="w-3.5 h-3.5" />
+                    </div>
+                    <div class="min-w-0">
+                      <div class="text-xs font-medium text-[var(--tg-text)]">
+                        {{ t(`workflows.step.${item.type}`) }}
+                      </div>
+                      <div class="text-[10px] text-[var(--tg-muted)] leading-snug mt-0.5">
+                        {{ locale === 'zh' ? item.hintZh : item.hintEn }}
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              </details>
             </div>
           </div>
         </div>
@@ -2641,16 +2736,16 @@ watch(
           @fit-view="fitView(); contextMenu = null"
         />
 
-        <!-- ==================== CLEAN BOTTOM-LEFT ZOOM CONTROLS (h-9 = 36px, rounded-lg) ==================== -->
+        <!-- ==================== CLEAN BOTTOM-LEFT ZOOM CONTROLS ==================== -->
         <div
           @pointerdown.stop
           class="absolute bottom-3.5 left-3.5 z-30 flex items-center pointer-events-none"
         >
-          <div class="pointer-events-auto h-9 p-1 flex items-center gap-0.5 tg-glass rounded-lg text-xs text-[var(--tg-text)]">
+          <div class="pointer-events-auto h-8.5 p-1 flex items-center gap-0.5 tg-glass rounded-md text-xs text-[var(--tg-text)]">
             <button
               type="button"
               @click="zoom = Math.max(0.5, Number((zoom - 0.1).toFixed(2)))"
-              class="tg-dock-btn w-7 h-7 rounded-md flex items-center justify-center"
+              class="tg-dock-btn w-6.5 h-6.5 rounded flex items-center justify-center"
               :aria-label="locale === 'zh' ? '缩小画布' : 'Zoom out'"
               :title="locale === 'zh' ? '缩小画布' : 'Zoom out'"
             >
@@ -2659,7 +2754,7 @@ watch(
             <button
               type="button"
               @click="fitView"
-              class="tg-dock-btn h-7 px-1.5 rounded-md font-mono text-[11px] min-w-[42px] inline-flex items-center justify-center"
+              class="tg-dock-btn h-6.5 px-1.5 rounded font-mono text-[11px] min-w-[40px] inline-flex items-center justify-center"
               :title="locale === 'zh' ? '点击重置缩放与居中' : 'Click to reset zoom & fit view'"
             >
               {{ Math.round(zoom * 100) }}%
@@ -2667,28 +2762,28 @@ watch(
             <button
               type="button"
               @click="zoom = Math.min(1.5, Number((zoom + 0.1).toFixed(2)))"
-              class="tg-dock-btn w-7 h-7 rounded-md flex items-center justify-center"
+              class="tg-dock-btn w-6.5 h-6.5 rounded flex items-center justify-center"
               :aria-label="locale === 'zh' ? '放大画布' : 'Zoom in'"
               :title="locale === 'zh' ? '放大画布' : 'Zoom in'"
             >
               <ZoomIn class="w-3.5 h-3.5" />
             </button>
-            <div class="w-px h-4 bg-white/[0.08] mx-0.5"></div>
+            <div class="w-px h-3.5 bg-white/[0.08] mx-0.5"></div>
             <button
               type="button"
               @click="autoLayout"
-              class="tg-dock-btn px-2 h-7 rounded-md text-xs inline-flex items-center gap-1 whitespace-nowrap"
+              class="tg-dock-btn px-2 h-6.5 rounded text-xs inline-flex items-center gap-1 whitespace-nowrap"
               :title="t('workflows.canvas.autoLayout')"
             >
               <LayoutGrid class="w-3.5 h-3.5" />
               <span class="hidden xl:inline">{{ locale === 'zh' ? '对齐' : 'Align' }}</span>
             </button>
             <div v-if="orderedNodes.length > 0" class="relative flex items-center">
-              <div class="w-px h-4 bg-white/[0.08] mx-0.5"></div>
+              <div class="w-px h-3.5 bg-white/[0.08] mx-0.5"></div>
               <button
                 type="button"
                 @click="showNodeNav = !showNodeNav"
-                class="px-2 h-7 rounded-md text-xs inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                class="px-2 h-6.5 rounded text-xs inline-flex items-center gap-1 whitespace-nowrap transition-colors"
                 :class="
                   showNodeNav
                     ? 'bg-white/[0.1] text-[var(--tg-text)]'
@@ -2696,12 +2791,12 @@ watch(
                 "
                 :title="locale === 'zh' ? '快速定位任意节点' : 'Quick jump to node'"
               >
-                <Compass class="w-3.5 h-3.5" :class="showNodeNav ? 'text-blue-400' : ''" />
+                <Compass class="w-3.5 h-3.5" :class="showNodeNav ? 'text-emerald-400' : ''" />
                 <span class="font-mono text-[11px]">{{ orderedNodes.length }}</span>
               </button>
               <div
                 v-if="showNodeNav"
-                class="absolute left-0 bottom-10 w-56 max-h-60 overflow-y-auto tg-glass rounded-lg p-1.5 shadow-2xl space-y-0.5 z-50"
+                class="absolute left-0 bottom-10 w-56 max-h-60 overflow-y-auto tg-glass rounded-md p-1.5 shadow-2xl space-y-0.5 z-50"
               >
                 <div class="px-2 py-1 text-[10px] font-medium text-[var(--tg-muted)] border-b border-[var(--tg-border)] mb-1">
                   {{ locale === 'zh' ? '点击跳转定位节点' : 'Jump to Node' }}
@@ -2710,7 +2805,7 @@ watch(
                   type="button"
                   @click="focusStepOnCanvas('trigger'); showNodeNav = false"
                   class="w-full px-2 py-1.5 rounded text-left text-[11px] flex items-center gap-2 hover:bg-white/[0.08] transition-colors"
-                  :class="selectedNodeId === 'trigger' ? 'bg-blue-500/15 text-blue-300' : 'text-[var(--tg-text)]'"
+                  :class="selectedNodeId === 'trigger' ? 'bg-emerald-500/15 text-emerald-300' : 'text-[var(--tg-text)]'"
                 >
                   <span class="font-mono text-[10px] text-amber-400">#00</span>
                   <span class="truncate">{{ name.trim() || (locale === 'zh' ? '触发起点' : 'Trigger') }}</span>
@@ -2721,7 +2816,7 @@ watch(
                   type="button"
                   @click="focusStepOnCanvas(node.id); showNodeNav = false"
                   class="w-full px-2 py-1.5 rounded text-left text-[11px] flex items-center justify-between gap-2 hover:bg-white/[0.08] transition-colors"
-                  :class="selectedNodeId === node.id ? 'bg-blue-500/15 text-blue-300' : 'text-[var(--tg-text)]'"
+                  :class="selectedNodeId === node.id ? 'bg-emerald-500/15 text-emerald-300' : 'text-[var(--tg-text)]'"
                 >
                   <span class="flex items-center gap-2 min-w-0">
                     <span class="font-mono text-[10px] text-[var(--tg-muted)]">#{{ String(nIdx + 1).padStart(2, '0') }}</span>
@@ -2735,7 +2830,7 @@ watch(
                   ></span>
                   <span
                     v-else-if="activeStepId === node.id"
-                    class="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse shrink-0"
+                    class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"
                   ></span>
                   <span
                     v-else-if="completedStepIds?.includes(node.id)"
@@ -2776,10 +2871,10 @@ watch(
         class="fixed inset-0 bg-slate-950/50 backdrop-blur-[2px] z-40 lg:hidden"
       ></div>
 
-      <!-- Compact Floating Right Inspector Card (lg+) / Bottom Sheet (< lg) -->
+      <!-- Docked Full-Height Right Inspector (lg+) / Bottom Sheet (< lg) -->
       <aside
         v-if="selectedNodeId"
-        class="fixed inset-x-0 bottom-0 z-50 max-h-[80vh] rounded-t-lg border-t shadow-2xl lg:absolute lg:inset-auto lg:top-14 lg:right-3.5 lg:bottom-auto lg:max-h-[calc(100vh-120px)] lg:z-30 lg:w-[256px] lg:rounded-lg tg-glass flex flex-col overflow-hidden"
+        class="fixed inset-x-0 bottom-0 z-50 max-h-[82vh] pb-safe rounded-t-lg border-t shadow-2xl tg-glass lg:static lg:inset-auto lg:max-h-none lg:h-full lg:w-[312px] lg:shrink-0 lg:rounded-none lg:pb-0 lg:border-t-0 lg:border-l lg:border-[var(--tg-border)] lg:bg-[#0d0f15] lg:shadow-none flex flex-col overflow-hidden"
       >
         <!-- Mobile Drag Handle Indicator -->
         <div class="flex justify-center pt-2 pb-0.5 lg:hidden bg-[var(--tg-surface)]">
@@ -2796,6 +2891,7 @@ watch(
           :weekdayOptions="weekdayOptions"
           :webhookTriggerUrl="webhookTriggerUrl"
           :rotatingWebhook="rotatingWebhook"
+          :autoProbeLoading="autoProbeLoading"
           :formatTargetChip="formatTargetChip"
           v-model:workflowName="name"
           v-model:monitorConfig="monitorConfig"
@@ -2823,6 +2919,7 @@ watch(
           @add-targets="addTargetBotsFromRaw()"
           @remove-target="removeTargetBot"
           @paste-targets="handleTargetInputPaste"
+          @auto-probe-bot="handleAutoProbeBot"
           @copy-webhook-url="handleCopyWebhookUrl"
           @rotate-webhook-secret="handleRotateWebhookSecret"
         />

@@ -14,20 +14,14 @@ import {
   CheckCheck,
   Upload,
   Search,
-  CheckSquare,
-  Tag,
-  Globe,
   AlertTriangle,
   SlidersHorizontal,
-  ShieldCheck,
 } from 'lucide-vue-next'
 import {
   listAccounts,
   deleteAccount,
   checkAccountsStatus,
   importAccountSessionString,
-  batchUpdateAccountTags,
-  batchUpdateAccountProxy,
   getAccountsDiagnostics,
   updateAccountVars,
   type AccountDiagnosticItem,
@@ -106,113 +100,7 @@ const checkingAccount = ref('')
 const batchChecking = ref(false)
 const searchQuery = ref('')
 const statusFilter = ref<'all' | 'active' | 'error'>('all')
-const tagFilter = ref<string>('')
 const diagnosticsMap = ref<Record<string, AccountDiagnosticItem>>({})
-
-// Multi-select batch management (Tags & Proxy)
-const batchSelectMode = ref(false)
-const selectedAccounts = ref<string[]>([])
-const showBatchTagModal = ref(false)
-const batchTagInput = ref('')
-const batchTagMode = ref<'add' | 'set' | 'remove'>('add')
-const batchTagLoading = ref(false)
-
-const showBatchProxyModal = ref(false)
-const batchProxyInput = ref('')
-const batchProxyLoading = ref(false)
-
-const toggleSelectAccount = (name: string) => {
-  if (selectedAccounts.value.includes(name)) {
-    selectedAccounts.value = selectedAccounts.value.filter((x) => x !== name)
-  } else {
-    selectedAccounts.value = [...selectedAccounts.value, name]
-  }
-}
-
-const toggleSelectAllAccounts = () => {
-  const vis = filteredAccounts.value.map((a) => a.name)
-  if (vis.length > 0 && vis.every((n) => selectedAccounts.value.includes(n))) {
-    selectedAccounts.value = selectedAccounts.value.filter((n) => !vis.includes(n))
-  } else {
-    selectedAccounts.value = Array.from(new Set([...selectedAccounts.value, ...vis]))
-  }
-}
-
-const handleApplyBatchTags = async () => {
-  const token = getAuthToken()
-  if (!token || !selectedAccounts.value.length || batchTagLoading.value) return
-  const tags = batchTagInput.value
-    .split(/[,，\s]+/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-  if (!tags.length && batchTagMode.value !== 'set') {
-    toast.error(locale.value === 'zh' ? '请至少输入一个标签名' : 'Enter at least one tag')
-    return
-  }
-  batchTagLoading.value = true
-  try {
-    const res = await batchUpdateAccountTags(token, {
-      account_names: selectedAccounts.value,
-      tags,
-      mode: batchTagMode.value,
-    })
-    toast.success(
-      locale.value === 'zh'
-        ? `已批量更新 ${res.updated} 个账号分组标签`
-        : `Updated tags on ${res.updated} account(s)`
-    )
-    showBatchTagModal.value = false
-    batchTagInput.value = ''
-    await loadAccounts()
-  } catch (e: any) {
-    toast.error(e.message || (locale.value === 'zh' ? '批量更新标签失败' : 'Failed to update tags'))
-  } finally {
-    batchTagLoading.value = false
-  }
-}
-
-const handleApplyBatchProxy = async (clearProxy = false) => {
-  const token = getAuthToken()
-  if (!token || !selectedAccounts.value.length || batchProxyLoading.value) return
-  const proxyVal = clearProxy ? null : batchProxyInput.value.trim() || null
-  if (!clearProxy && !proxyVal) {
-    toast.error(locale.value === 'zh' ? '请填写代理地址或点击清除代理' : 'Enter a proxy URL or clear it')
-    return
-  }
-  batchProxyLoading.value = true
-  try {
-    const res = await batchUpdateAccountProxy(token, {
-      account_names: selectedAccounts.value,
-      proxy: proxyVal,
-    })
-    toast.success(
-      locale.value === 'zh'
-        ? clearProxy
-          ? `已清除 ${res.updated} 个账号的独立代理`
-          : `已为 ${res.updated} 个账号批量设置代理`
-        : clearProxy
-          ? `Cleared proxy on ${res.updated} account(s)`
-          : `Updated proxy on ${res.updated} account(s)`
-    )
-    showBatchProxyModal.value = false
-    batchProxyInput.value = ''
-    await loadAccounts()
-  } catch (e: any) {
-    toast.error(e.message || (locale.value === 'zh' ? '批量设置代理失败' : 'Failed to update proxy'))
-  } finally {
-    batchProxyLoading.value = false
-  }
-}
-
-const availableTags = computed(() => {
-  const set = new Set<string>()
-  for (const acc of accounts.value) {
-    for (const tag of acc.tags || []) {
-      set.add(tag)
-    }
-  }
-  return Array.from(set).sort()
-})
 
 const errorAccountsCount = computed(() => accounts.value.filter((acc) => acc.status === 'error').length)
 
@@ -221,13 +109,11 @@ const filteredAccounts = computed(() => {
   return accounts.value.filter((acc) => {
     if (statusFilter.value === 'active' && acc.status !== 'active') return false
     if (statusFilter.value === 'error' && acc.status !== 'error') return false
-    if (tagFilter.value && !(acc.tags || []).includes(tagFilter.value)) return false
     if (!q) return true
     return (
       String(acc.name || '').toLowerCase().includes(q) ||
       String(acc.remark || '').toLowerCase().includes(q) ||
-      String(acc.raw?.proxy || '').toLowerCase().includes(q) ||
-      (acc.tags || []).some((tg: string) => tg.toLowerCase().includes(q))
+      String(acc.raw?.proxy || '').toLowerCase().includes(q)
     )
   })
 })
@@ -272,20 +158,30 @@ const loadAccounts = async () => {
     avatarAbortController = new AbortController()
     const signal = avatarAbortController.signal
     accounts.value = res.accounts.map((acc) => {
-      let uiStatus = 'active'
+      let uiStatus: 'active' | 'empty' | 'error' = 'active'
+      let statusLabel = locale.value === 'zh' ? '正常' : 'Active'
       let message = ''
 
       if (acc.needs_relogin || acc.status === 'invalid') {
         uiStatus = 'error'
-        message = t('accounts.loginExpired')
-      } else if (acc.status === 'error') {
+        statusLabel = t('accounts.loginExpired')
+        message = acc.status_message || t('accounts.loginExpired')
+      } else if (acc.status === 'error' || acc.status === 'not_found') {
         uiStatus = 'error'
-        message = acc.status_message || ''
+        statusLabel = locale.value === 'zh' ? '异常' : 'Error'
+        message = acc.status_message || (locale.value === 'zh' ? '连接或检测异常' : 'Check failed')
       } else if (acc.status === 'checking') {
-        uiStatus = 'empty'
-        message = t('accounts.checking')
+        if (acc.status_message) {
+          uiStatus = 'error'
+          statusLabel = locale.value === 'zh' ? '异常' : 'Error'
+          message = acc.status_message
+        } else {
+          uiStatus = 'empty'
+          statusLabel = t('accounts.checking')
+        }
       } else if (acc.status_message?.includes('流量') || acc.status_message?.includes('额度')) {
         uiStatus = 'empty'
+        statusLabel = acc.status_message
         message = acc.status_message
       }
 
@@ -295,6 +191,7 @@ const loadAccounts = async () => {
         remark: acc.remark,
         tags: Array.isArray(acc.tags) ? acc.tags : [],
         status: uiStatus,
+        statusLabel,
         message,
         avatarUrl: '',
         avatarLoaded: false,
@@ -384,12 +281,44 @@ const handleDelete = async (name: string) => {
   }
 }
 
+const applyCheckResultsToList = (results?: Array<{ account_name: string; ok: boolean; status?: string; message?: string; needs_relogin?: boolean }>) => {
+  if (!Array.isArray(results) || results.length === 0) return
+  const byName = new Map(results.map((r) => [r.account_name, r]))
+  for (const acc of accounts.value) {
+    const r = byName.get(acc.name)
+    if (!r) continue
+    if (r.ok) {
+      acc.status = 'active'
+      acc.statusLabel = locale.value === 'zh' ? '正常' : 'Active'
+      acc.message = ''
+      if (acc.raw) {
+        acc.raw.status = 'connected'
+        acc.raw.status_message = ''
+        acc.raw.needs_relogin = false
+      }
+    } else {
+      acc.status = 'error'
+      acc.statusLabel = r.needs_relogin || r.status === 'invalid'
+        ? t('accounts.loginExpired')
+        : (locale.value === 'zh' ? '异常' : 'Error')
+      acc.message = r.message || acc.statusLabel
+      if (acc.raw) {
+        acc.raw.status = r.status || 'error'
+        acc.raw.status_message = acc.message
+        acc.raw.needs_relogin = Boolean(r.needs_relogin)
+      }
+    }
+  }
+}
+
 const handleCheck = async (name: string) => {
   const token = getAuthToken()
   checkingAccount.value = name
   try {
     const res = await checkAccountsStatus(token, { account_names: [name] })
     await loadAccounts()
+    applyCheckResultsToList(res.results)
+    window.dispatchEvent(new CustomEvent('tg-accounts-updated'))
     const result = res.results?.[0]
     if (result) {
       if (result.ok) {
@@ -414,6 +343,8 @@ const handleBatchCheckAll = async () => {
       account_names: accounts.value.map((a) => a.name),
     })
     await loadAccounts()
+    applyCheckResultsToList(res.results)
+    window.dispatchEvent(new CustomEvent('tg-accounts-updated'))
     const total = res.results?.length || 0
     const okCount = (res.results || []).filter((r) => r.ok).length
     const failCount = total - okCount
@@ -506,47 +437,51 @@ const goTasks = (name: string) => {
 </script>
 
 <template>
-  <div class="relative max-w-6xl mx-auto">
-    <!-- Compact Action Bar (Title lives in Glass Overlay Header) -->
-    <div v-if="!pageLoading" class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3.5">
-      <div class="flex flex-wrap items-center gap-2 text-xs text-[var(--tg-muted)]">
-        <span class="font-medium text-[var(--tg-text)]">{{ locale === 'zh' ? `共 ${accounts.length} 个账号` : `${accounts.length} accounts` }}</span>
-        <span class="opacity-40">·</span>
-        <span class="inline-flex items-center gap-1 text-emerald-400">
-          <ShieldCheck class="w-3.5 h-3.5" />
-          <span>{{ locale === 'zh' ? '仅存本机' : 'Local-only' }}</span>
-        </span>
-        <button
-          v-if="errorAccountsCount > 0"
-          type="button"
-          @click="statusFilter = statusFilter === 'error' ? 'all' : 'error'"
-          class="inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] font-medium border transition-colors"
-          :class="
-            statusFilter === 'error'
-              ? 'bg-rose-500/20 text-rose-300 border-rose-500/45'
-              : 'bg-rose-500/10 text-rose-300 border-rose-500/30 hover:bg-rose-500/15'
-          "
-        >
-          <AlertTriangle class="w-3 h-3 shrink-0" />
-          <span>{{ locale === 'zh' ? `仅看异常 (${errorAccountsCount})` : `Errors (${errorAccountsCount})` }}</span>
-        </button>
+  <div class="relative w-full space-y-3.5">
+    <!-- Single Integrated Toolbar: Search + Filters (left) + Account Actions (right) -->
+    <div
+      v-if="!pageLoading"
+      class="rounded-md tg-panel px-3.5 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5"
+    >
+      <div class="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 min-w-0">
+        <div class="relative w-full sm:w-56 shrink-0">
+          <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            v-model="searchQuery"
+            :placeholder="locale === 'zh' ? '搜索账号名或备注...' : 'Search account or remark...'"
+            class="tg-input w-full h-8 pl-8 pr-2.5 rounded-md text-xs"
+          />
+        </div>
+        <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
+          <button
+            v-for="sf in [
+              { id: 'all', zh: '全部', en: 'All', count: accounts.length },
+              { id: 'active', zh: '正常', en: 'Active', count: accounts.length - errorAccountsCount },
+              { id: 'error', zh: '异常', en: 'Error', count: errorAccountsCount },
+            ]"
+            :key="sf.id"
+            type="button"
+            @click="statusFilter = sf.id as any"
+            class="relative h-8 px-2.5 text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            :class="
+              statusFilter === sf.id
+                ? sf.id === 'error'
+                  ? 'text-rose-300 font-medium'
+                  : 'text-[var(--tg-text)] font-medium'
+                : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+            "
+          >
+            <span>{{ locale === 'zh' ? sf.zh : sf.en }}<template v-if="sf.count > 0"> <span class="font-mono text-[11px] opacity-70">{{ sf.count }}</span></template></span>
+            <span
+              v-if="statusFilter === sf.id"
+              class="absolute bottom-0 inset-x-1.5 h-[2px]"
+              :class="sf.id === 'error' ? 'bg-rose-400' : 'bg-emerald-400'"
+            ></span>
+          </button>
+        </div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
-        <button
-          v-if="accounts.length > 0"
-          type="button"
-          @click="batchSelectMode = !batchSelectMode; if (!batchSelectMode) selectedAccounts = []"
-          class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-md text-xs border transition-colors"
-          :class="
-            batchSelectMode
-              ? 'border-blue-500/40 bg-blue-500/15 text-blue-300 font-medium'
-              : 'tg-btn-secondary'
-          "
-        >
-          <CheckSquare class="w-3.5 h-3.5" />
-          <span>{{ locale === 'zh' ? '批量' : 'Batch' }}</span>
-        </button>
+      <div class="flex items-center gap-2 w-full sm:w-auto shrink-0">
         <button
           v-if="accounts.length > 0"
           type="button"
@@ -554,14 +489,14 @@ const goTasks = (name: string) => {
           :disabled="batchChecking"
           class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-md text-xs tg-btn-secondary disabled:opacity-50"
         >
-          <CheckCheck class="w-3.5 h-3.5 text-blue-400" :class="{ 'animate-pulse': batchChecking }" />
+          <CheckCheck class="w-3.5 h-3.5 text-emerald-400" :class="{ 'animate-pulse': batchChecking }" />
           <span>{{ batchChecking ? (locale === 'zh' ? '检测中...' : 'Checking...') : (locale === 'zh' ? '检测状态' : 'Check All') }}</span>
         </button>
         <div ref="addMenuRef" class="relative flex-1 sm:flex-none">
           <button
             type="button"
             @click="showAddMenu = !showAddMenu"
-            class="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-md text-xs font-medium tg-accent-btn"
+            class="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 h-8 px-3.5 rounded-md text-xs font-medium tg-accent-btn"
           >
             <Plus class="w-3.5 h-3.5 transition-transform duration-150" :class="{ 'rotate-45': showAddMenu }" />
             <span>{{ locale === 'zh' ? '添加账号' : 'Add Account' }}</span>
@@ -569,15 +504,15 @@ const goTasks = (name: string) => {
           <transition enter-active-class="transition duration-150 ease-out" enter-from-class="opacity-0 scale-95" enter-to-class="opacity-100 scale-100" leave-active-class="transition duration-100 ease-in" leave-from-class="opacity-100 scale-100" leave-to-class="opacity-0 scale-95">
             <div v-if="showAddMenu" class="absolute right-0 mt-1.5 w-44 rounded-md tg-glass p-1 z-50 flex flex-col gap-0.5">
               <button type="button" @click="openAddModal('qr')" class="flex items-center gap-2 px-2.5 py-2 rounded text-xs font-medium text-[var(--tg-text)] hover:bg-white/[0.06] transition-colors text-left">
-                <QrCode class="w-3.5 h-3.5 text-blue-400" />
+                <QrCode class="w-3.5 h-3.5 text-emerald-400" />
                 <span>{{ t('accounts.qrLogin') }}</span>
               </button>
               <button type="button" @click="openAddModal('code')" class="flex items-center gap-2 px-2.5 py-2 rounded text-xs font-medium text-[var(--tg-text)] hover:bg-white/[0.06] transition-colors text-left">
-                <Phone class="w-3.5 h-3.5 text-blue-400" />
+                <Phone class="w-3.5 h-3.5 text-emerald-400" />
                 <span>{{ t('accounts.codeLogin') }}</span>
               </button>
               <button type="button" @click="showAddMenu = false; openImportSessionModal()" class="flex items-center gap-2 px-2.5 py-2 rounded text-xs font-medium text-[var(--tg-text)] hover:bg-white/[0.06] transition-colors text-left">
-                <Upload class="w-3.5 h-3.5 text-blue-400" />
+                <Upload class="w-3.5 h-3.5 text-emerald-400" />
                 <span>{{ locale === 'zh' ? 'Session 导入' : 'Import Session' }}</span>
               </button>
             </div>
@@ -586,145 +521,31 @@ const goTasks = (name: string) => {
       </div>
     </div>
 
-    <!-- Search & Filter Bar -->
-    <div v-if="!pageLoading && accounts.length > 0" class="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 mb-3.5">
-      <div class="relative w-full sm:w-56">
-        <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-        <input
-          v-model="searchQuery"
-          :placeholder="locale === 'zh' ? '搜索账号名或备注...' : 'Search account or remark...'"
-          class="w-full h-8 pl-8 pr-2.5 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
-        />
-      </div>
-      <div class="flex flex-wrap items-center gap-1">
-        <button
-          v-for="sf in [
-            { id: 'all', zh: '全部', en: 'All' },
-            { id: 'active', zh: '正常', en: 'Active' },
-            { id: 'error', zh: '异常', en: 'Error' },
-          ]"
-          :key="sf.id"
-          type="button"
-          @click="statusFilter = sf.id as any"
-          class="h-7 px-2.5 rounded-md text-xs border whitespace-nowrap shrink-0 transition-colors"
-          :class="
-            statusFilter === sf.id
-              ? 'bg-blue-500/15 text-blue-300 border-blue-500/35 font-medium'
-              : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:text-[var(--tg-text)]'
-          "
-        >
-          {{ locale === 'zh' ? sf.zh : sf.en }}<template v-if="sf.id === 'error' && errorAccountsCount > 0"> ({{ errorAccountsCount }})</template>
-        </button>
-      </div>
-      <div v-if="availableTags.length > 0" class="flex flex-wrap items-center gap-1">
-        <button
-          type="button"
-          @click="tagFilter = ''"
-          class="h-7 px-2 rounded-md text-[11px] border transition-colors"
-          :class="
-            tagFilter === ''
-              ? 'bg-blue-500/15 text-blue-300 border-blue-500/35 font-medium'
-              : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:text-[var(--tg-text)]'
-          "
-        >
-          {{ locale === 'zh' ? '全部分组' : 'All Tags' }}
-        </button>
-        <button
-          v-for="tg in availableTags"
-          :key="tg"
-          type="button"
-          @click="tagFilter = tagFilter === tg ? '' : tg"
-          class="h-7 px-2 rounded-md text-[11px] border transition-colors"
-          :class="
-            tagFilter === tg
-              ? 'bg-blue-500/15 text-blue-300 border-blue-500/35 font-medium'
-              : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:text-[var(--tg-text)]'
-          "
-        >
-          #{{ tg }}
-        </button>
-      </div>
-    </div>
-
-    <!-- Batch Management Strip -->
-    <div
-      v-if="batchSelectMode && accounts.length > 0"
-      class="mb-4 px-3.5 py-2.5 rounded-lg tg-panel flex flex-wrap items-center justify-between gap-2 text-xs"
-    >
-      <div class="flex items-center gap-3">
-        <button type="button" @click="toggleSelectAllAccounts" class="font-medium text-blue-400 hover:underline">
-          {{ locale === 'zh' ? `全选可见 (${selectedAccounts.length}/${filteredAccounts.length})` : `Select Visible (${selectedAccounts.length}/${filteredAccounts.length})` }}
-        </button>
-      </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          :disabled="!selectedAccounts.length"
-          @click="showBatchTagModal = true"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-500 disabled:opacity-45"
-        >
-          <Tag class="w-3.5 h-3.5 text-blue-400" />
-          <span>{{ locale === 'zh' ? '批量标签' : 'Batch Tags' }}</span>
-        </button>
-        <button
-          type="button"
-          :disabled="!selectedAccounts.length"
-          @click="showBatchProxyModal = true"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-500 disabled:opacity-45"
-        >
-          <Globe class="w-3.5 h-3.5 text-blue-400" />
-          <span>{{ locale === 'zh' ? '批量代理' : 'Batch Proxy' }}</span>
-        </button>
-      </div>
-    </div>
-
     <!-- Page Loading -->
     <div v-if="pageLoading" class="flex items-center justify-center py-20">
-      <svg class="animate-spin w-6 h-6 text-blue-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+      <svg class="animate-spin w-6 h-6 text-emerald-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
     </div>
 
     <!-- Empty State -->
-    <div v-else-if="accounts.length === 0" class="flex flex-col items-center justify-center py-14 sm:py-20 text-center">
-      <div class="w-12 h-12 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-center mb-3.5">
-        <svg class="w-6 h-6 text-[var(--tg-muted)]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-      </div>
-      <p class="text-sm text-[var(--tg-text)] font-medium mb-1">{{ t('accounts.empty') }}</p>
-      <p class="text-xs text-[var(--tg-muted)] max-w-xs">{{ t('accounts.emptyHint') }}</p>
+    <div v-else-if="accounts.length === 0" class="rounded-md tg-panel px-6 py-16 text-center text-xs text-[var(--tg-muted)]">
+      {{ t('accounts.empty') }}
     </div>
 
     <!-- Empty Search/Filter State -->
-    <div v-else-if="filteredAccounts.length === 0" class="flex flex-col items-center justify-center py-12 text-center space-y-2">
-      <p class="text-sm text-[var(--tg-text)] font-medium">{{ locale === 'zh' ? '没有匹配的账号' : 'No matching accounts' }}</p>
-      <button
-        type="button"
-        @click="searchQuery = ''; statusFilter = 'all'; tagFilter = ''"
-        class="px-3 py-1.5 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-blue-400 hover:border-blue-500 transition-colors"
-      >
-        {{ locale === 'zh' ? '清除筛选条件' : 'Reset filters' }}
-      </button>
+    <div v-else-if="filteredAccounts.length === 0" class="rounded-md tg-panel px-6 py-14 text-center text-xs text-[var(--tg-muted)]">
+      {{ locale === 'zh' ? '无匹配账号' : 'No matching accounts' }}
     </div>
 
-    <div v-else class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 pb-4">
+    <!-- Account Grid (aligned to 1360px container, crisp 6px cards) -->
+    <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 pb-4">
       <div
         v-for="acc in filteredAccounts" :key="acc.id"
-        @click="batchSelectMode ? toggleSelectAccount(acc.name) : undefined"
-        class="group relative flex flex-col p-3.5 sm:p-4 rounded-lg tg-panel hover:border-[var(--tg-border-strong)] transition-colors"
-        :class="[
-          batchSelectMode ? 'cursor-pointer' : '',
-          batchSelectMode && selectedAccounts.includes(acc.name) ? 'ring-1 ring-blue-500 border-blue-500/50' : '',
-        ]"
+        class="group relative flex flex-col p-4 rounded-md tg-panel hover:border-[var(--tg-border-strong)] transition-colors"
+        :class="acc.status === 'error' ? '!border-rose-500/35' : ''"
       >
         <div class="flex justify-between items-start gap-2 mb-3">
           <div class="flex items-center gap-2.5 min-w-0 flex-1">
-            <input
-              v-if="batchSelectMode"
-              type="checkbox"
-              :checked="selectedAccounts.includes(acc.name)"
-              @click.stop
-              @change="toggleSelectAccount(acc.name)"
-              class="w-3.5 h-3.5 accent-blue-500 shrink-0"
-            />
-            <div class="w-9 h-9 shrink-0 rounded-md bg-[var(--tg-subtle)] flex items-center justify-center text-xs text-blue-300 font-semibold font-mono border border-[var(--tg-border)] overflow-hidden">
+            <div class="w-9 h-9 shrink-0 rounded-md bg-white/[0.04] flex items-center justify-center text-xs text-emerald-300 font-semibold font-mono border border-white/[0.08] overflow-hidden">
               <img 
                 v-if="acc.avatarUrl" 
                 :src="acc.avatarUrl" 
@@ -742,26 +563,42 @@ const goTasks = (name: string) => {
           <!-- Status Indicator -->
           <div class="flex items-center gap-1.5 shrink-0">
             <span
-              class="text-[10px]"
+              class="px-1.5 py-0.5 rounded text-[10px] font-mono inline-flex items-center gap-1.5"
               :class="
                 acc.status === 'active'
-                  ? 'text-emerald-400'
+                  ? 'text-emerald-400 bg-emerald-500/10'
                   : acc.status === 'empty'
-                    ? 'text-amber-400/80'
-                    : 'text-rose-400'
+                    ? 'text-amber-300 bg-amber-500/10'
+                    : 'text-rose-300 bg-rose-500/15 border border-rose-500/25'
               "
             >
-              {{ acc.status === 'active' ? (locale === 'zh' ? '正常' : 'Active') : acc.message }}
+              <span
+                class="w-1.5 h-1.5 rounded-full shrink-0"
+                :class="{
+                  'bg-emerald-400': acc.status === 'active',
+                  'bg-amber-400': acc.status === 'empty',
+                  'bg-rose-400': acc.status === 'error'
+                }"
+              ></span>
+              <span>{{ acc.statusLabel || (acc.status === 'active' ? (locale === 'zh' ? '正常' : 'Active') : (locale === 'zh' ? '异常' : 'Error')) }}</span>
             </span>
-            <div 
-              class="w-1.5 h-1.5 rounded-full"
-              :class="{
-                'bg-emerald-500 ': acc.status === 'active',
-                'bg-amber-500/60': acc.status === 'empty',
-                'bg-rose-500': acc.status === 'error'
-              }"
-            ></div>
           </div>
+        </div>
+
+        <!-- Explicit Error Detail Banner (shown immediately when check fails or session expires) -->
+        <div
+          v-if="acc.status === 'error' && acc.message"
+          class="mb-3 px-2.5 py-1.5 rounded bg-rose-500/[0.08] border border-rose-500/20 flex items-center justify-between gap-2 text-[11px] text-rose-300"
+        >
+          <span class="truncate font-mono" :title="acc.message">{{ acc.message }}</span>
+          <button
+            v-if="acc.raw?.needs_relogin"
+            type="button"
+            @click="handleRelogin(acc.name)"
+            class="shrink-0 text-[10px] font-medium text-rose-200 underline hover:text-white cursor-pointer"
+          >
+            {{ locale === 'zh' ? '重登' : 'Relogin' }}
+          </button>
         </div>
 
         <!-- Account Diagnostics Metrics Strip -->
@@ -769,12 +606,12 @@ const goTasks = (name: string) => {
           v-if="diagnosticsMap[acc.name]"
           class="flex flex-wrap items-center gap-1.5 mb-3 text-[10px] font-mono"
         >
-          <span class="px-2 py-0.5 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)]">
+          <span class="px-1.5 py-0.5 rounded bg-white/[0.03] border border-white/[0.08] text-[var(--tg-muted)]">
             {{ locale === 'zh' ? `任务 ${diagnosticsMap[acc.name].bound_workflows}` : `Tasks ${diagnosticsMap[acc.name].bound_workflows}` }}
           </span>
           <span
             v-if="diagnosticsMap[acc.name].success_rate !== null"
-            class="px-2 py-0.5 rounded-md border"
+            class="px-1.5 py-0.5 rounded border"
             :class="
               (diagnosticsMap[acc.name].success_rate ?? 0) >= 80
                 ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
@@ -786,62 +623,47 @@ const goTasks = (name: string) => {
           <span
             v-if="diagnosticsMap[acc.name].has_proxy"
             :title="diagnosticsMap[acc.name].proxy_label"
-            class="px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-300 truncate max-w-[140px]"
+            class="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[var(--tg-text)]/80 truncate max-w-[140px]"
           >
             {{ diagnosticsMap[acc.name].proxy_label || 'Proxy' }}
           </span>
           <span
             v-if="diagnosticsMap[acc.name].warnings?.length"
             :title="diagnosticsMap[acc.name].warnings.join(' · ')"
-            class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/12 text-amber-300 font-sans"
+            class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/12 text-amber-300 font-sans"
           >
             <AlertTriangle class="w-2.5 h-2.5 shrink-0" />
             <span class="truncate max-w-[110px]">{{ diagnosticsMap[acc.name].warnings[0] }}</span>
           </span>
         </div>
 
-        <!-- Account Tags Strip -->
-        <div v-if="acc.tags && acc.tags.length > 0" class="flex flex-wrap gap-1 mb-3">
-          <button
-            v-for="tg in acc.tags"
-            :key="tg"
-            type="button"
-            @click.stop="tagFilter = tagFilter === tg ? '' : tg"
-            class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-blue-500/15 text-blue-300 hover:opacity-85 transition-opacity"
-          >
-            #{{ tg }}
-          </button>
-        </div>
-
-        <!-- Actions (2-row balanced layout: 4 primary + compact tools bar) -->
-        <div @click.stop class="mt-auto pt-3 border-t border-[var(--tg-border)] space-y-2">
+        <!-- Actions -->
+        <div class="mt-auto pt-3 border-t border-white/[0.06] space-y-2">
           <div class="grid grid-cols-3 gap-1.5">
-            <button @click="handleCheck(acc.name)" :disabled="checkingAccount === acc.name" class="flex items-center justify-center gap-1 py-1.5 px-1 whitespace-nowrap text-[var(--tg-text)] hover:text-blue-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-md transition-colors disabled:opacity-50" :title="t('accounts.checkStatus')">
-              <svg v-if="checkingAccount === acc.name" class="animate-spin w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
-              <Play v-else class="w-3.5 h-3.5 shrink-0" />
-              <span class="text-[11px] font-medium">{{ t('accounts.check') }}</span>
+            <button @click="handleCheck(acc.name)" :disabled="checkingAccount === acc.name" class="tg-btn-secondary flex items-center justify-center gap-1 h-7.5 px-1.5 rounded-md text-[11px] disabled:opacity-50" :title="t('accounts.checkStatus')">
+              <svg v-if="checkingAccount === acc.name" class="animate-spin w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+              <Play v-else class="w-3 h-3 shrink-0 text-emerald-400" />
+              <span>{{ t('accounts.check') }}</span>
             </button>
-            <button @click="goTasks(acc.name)" class="flex items-center justify-center gap-1 py-1.5 px-1 whitespace-nowrap text-[var(--tg-text)] hover:text-blue-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-md transition-colors" :title="t('accounts.viewTasks')">
-              <Zap class="w-3.5 h-3.5 shrink-0" />
-              <span class="text-[11px] font-medium">{{ t('accounts.tasks') }}</span>
+            <button @click="goTasks(acc.name)" class="tg-btn-secondary flex items-center justify-center gap-1 h-7.5 px-1.5 rounded-md text-[11px]" :title="t('accounts.viewTasks')">
+              <Zap class="w-3 h-3 shrink-0 text-[var(--tg-muted)]" />
+              <span>{{ t('accounts.tasks') }}</span>
             </button>
-            <button @click="goLogs(acc.name)" class="flex items-center justify-center gap-1 py-1.5 px-1 whitespace-nowrap text-[var(--tg-text)] hover:text-blue-400 bg-[var(--tg-subtle)]/65 hover:bg-[var(--tg-subtle)] rounded-md transition-colors" :title="t('accounts.viewLogs')">
-              <FileText class="w-3.5 h-3.5 shrink-0" />
-              <span class="text-[11px] font-medium">{{ t('accounts.logs') }}</span>
+            <button @click="goLogs(acc.name)" class="tg-btn-secondary flex items-center justify-center gap-1 h-7.5 px-1.5 rounded-md text-[11px]" :title="t('accounts.viewLogs')">
+              <FileText class="w-3 h-3 shrink-0 text-[var(--tg-muted)]" />
+              <span>{{ t('accounts.logs') }}</span>
             </button>
           </div>
-          <div class="flex items-center justify-between gap-1.5 pt-0.5">
-            <div class="flex items-center gap-1">
-              <button @click="openVarsModal(acc)" class="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-[var(--tg-muted)] hover:text-blue-400 hover:bg-[var(--tg-subtle)] rounded transition-colors" :title="locale === 'zh' ? '配置账号自定义变量 ({var.键名})' : 'Account Custom Variables'">
-                <SlidersHorizontal class="w-3 h-3" />
-                <span>{{ locale === 'zh' ? '变量' : 'Vars' }}{{ Object.keys(acc.raw?.vars || {}).length > 0 ? ` (${Object.keys(acc.raw?.vars || {}).length})` : '' }}</span>
-              </button>
-            </div>
+          <div class="flex items-center justify-between gap-1.5">
+            <button @click="openVarsModal(acc)" class="tg-dock-btn inline-flex items-center gap-1 h-7 px-2 text-[11px] rounded" :title="locale === 'zh' ? '配置账号自定义变量 ({var.键名})' : 'Account Custom Variables'">
+              <SlidersHorizontal class="w-3 h-3" />
+              <span>{{ locale === 'zh' ? '变量' : 'Vars' }}{{ Object.keys(acc.raw?.vars || {}).length > 0 ? ` (${Object.keys(acc.raw?.vars || {}).length})` : '' }}</span>
+            </button>
             <div class="flex items-center gap-0.5">
-              <button @click="openEdit(acc.raw)" class="p-1.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded transition-colors" :title="t('accounts.edit')" :aria-label="t('accounts.edit')">
+              <button @click="openEdit(acc.raw)" class="tg-dock-btn w-7 h-7 inline-flex items-center justify-center rounded" :title="t('accounts.edit')" :aria-label="t('accounts.edit')">
                 <Edit2 class="w-3.5 h-3.5" />
               </button>
-              <button @click="handleDelete(acc.name)" class="p-1.5 text-[var(--tg-muted)] hover:text-rose-400 hover:bg-rose-500/10 rounded transition-colors" :title="t('accounts.deleteBtn')" :aria-label="t('accounts.deleteBtn')">
+              <button @click="handleDelete(acc.name)" class="tg-dock-btn w-7 h-7 inline-flex items-center justify-center rounded hover:!text-rose-400 hover:!bg-rose-500/10" :title="t('accounts.deleteBtn')" :aria-label="t('accounts.deleteBtn')">
                 <Trash2 class="w-3.5 h-3.5" />
               </button>
             </div>
@@ -852,24 +674,14 @@ const goTasks = (name: string) => {
 
     <!-- Management Modals -->
     <AccountManageModals
-      :selectedCount="selectedAccounts.length"
       :importForm="importForm"
       :importLoading="importLoading"
-      :batchTagLoading="batchTagLoading"
-      :batchProxyLoading="batchProxyLoading"
       :varsTargetAccount="varsTargetAccount"
       :varsRows="varsRows"
       :varsSaving="varsSaving"
       v-model:showImportModal="showImportModal"
-      v-model:showBatchTagModal="showBatchTagModal"
-      v-model:batchTagMode="batchTagMode"
-      v-model:batchTagInput="batchTagInput"
-      v-model:showBatchProxyModal="showBatchProxyModal"
-      v-model:batchProxyInput="batchProxyInput"
       v-model:showVarsModal="showVarsModal"
       @import-session="handleImportSession"
-      @apply-batch-tags="handleApplyBatchTags"
-      @apply-batch-proxy="handleApplyBatchProxy"
       @add-var-row="addVarRow"
       @remove-var-row="removeVarRow"
       @save-account-vars="handleSaveAccountVars"

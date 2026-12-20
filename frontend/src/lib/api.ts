@@ -17,6 +17,7 @@ const CACHEABLE_READ_PATHS = new Set([
   "/config/runtime-status",
 ]);
 const SHORT_READ_TTL_MS = 3000;
+const SHORT_READ_MAX_ENTRIES = 64;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const LONG_TIMEOUT_MS = 120_000;
 
@@ -35,6 +36,9 @@ function resolveRequestTimeoutMs(path: string): number {
     "/config/import/",
     "/config/ai/test",
     "/config/proxy/test",
+    "/config/settings/test-captcha",
+    "/config/settings/test-push",
+    "/config/settings/detect-bot-chat-id",
   ];
   if (prefixes.some((p) => path.startsWith(p)) || path.includes("/nl-edit")) {
     return LONG_TIMEOUT_MS;
@@ -170,12 +174,18 @@ async function request<T>(
   }
   const existing = inFlightGetRequests.get(key);
   if (existing) {
-    return existing as Promise<T>;
+    return existing.then((data) => structuredClone(data)) as Promise<T>;
   }
   const requestCacheVersion = cacheVersion;
   const promise = executeRequest<T>(path, options, token)
     .then((data) => {
       if (CACHEABLE_READ_PATHS.has(path) && requestCacheVersion === cacheVersion) {
+        if (shortReadCache.size >= SHORT_READ_MAX_ENTRIES) {
+          const oldestKey = shortReadCache.keys().next().value;
+          if (oldestKey !== undefined) {
+            shortReadCache.delete(oldestKey);
+          }
+        }
         shortReadCache.set(key, { exp: Date.now() + SHORT_READ_TTL_MS, data });
       }
       return data;
@@ -184,7 +194,7 @@ async function request<T>(
       inFlightGetRequests.delete(key);
     });
   inFlightGetRequests.set(key, promise);
-  return promise;
+  return promise.then((data) => structuredClone(data)) as Promise<T>;
 }
 
 // ============ 认证 ============
@@ -650,6 +660,10 @@ export interface GlobalSettings {
   notify_cooldown_minutes?: number | null;
   notify_quiet_hours?: string | null;
   notify_title_prefix?: string | null;
+  captcha_provider?: string | null;
+  captcha_api_key?: string | null;
+  captcha_proxy?: string | null;
+  captcha_base_url?: string | null;
   control_bot_enabled?: boolean;
   daily_digest_enabled?: boolean;
   daily_digest_time?: string | null;
@@ -757,6 +771,55 @@ export const saveGlobalSettings = (token: string, settings: GlobalSettings) =>
     method: "POST",
     body: JSON.stringify(settings),
   }, token);
+
+export const detectTelegramBotChatId = (
+  token: string,
+  telegramBotToken?: string | null
+) =>
+  request<{
+    ok: boolean;
+    chat_id: string;
+    message_thread_id?: number | null;
+    chat_title: string;
+    chats?: Array<{
+      chat_id: string;
+      message_thread_id?: number | null;
+      chat_title: string;
+      chat_type?: string;
+    }>;
+    message: string;
+  }>(
+    "/config/settings/detect-bot-chat-id",
+    {
+      method: "POST",
+      body: JSON.stringify({ telegram_bot_token: telegramBotToken || null }),
+    },
+    token
+  );
+
+export const testCaptchaProvider = (
+  token: string,
+  payload?: {
+    captcha_provider?: string | null;
+    captcha_api_key?: string | null;
+    captcha_base_url?: string | null;
+  }
+) =>
+  request<{
+    ok: boolean;
+    provider?: string;
+    base_url?: string;
+    balance?: number | null;
+    unit?: string;
+    message: string;
+  }>(
+    "/config/settings/test-captcha",
+    {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
+    },
+    token
+  );
 
 export const testPushNotification = (
   token: string,
@@ -1146,6 +1209,7 @@ export const getAccountChats = (token: string, accountName: string, forceRefresh
 // ============ 工作流管理 ============
 
 export type WorkflowStepType =
+  | "smart_checkin"
   | "start_bot"
   | "auto_join_required"
   | "join_chat"
@@ -1193,6 +1257,11 @@ export interface WorkflowStep {
   on_error?: "stop" | "continue";
   x?: number;
   y?: number;
+  // smart_checkin
+  action_hint?: string;
+  auto_join?: boolean;
+  auto_verify?: boolean;
+  max_rounds?: number;
   // start_bot (legacy)
   bot_url?: string;
   wait_reply_seconds?: number;
@@ -1234,6 +1303,10 @@ export interface WorkflowStep {
   // open_webapp
   webapp_url?: string;
   fetch_page?: boolean;
+  captcha_auto_solve?: boolean;
+  confirm_button_text?: string;
+  post_click_text?: string;
+  post_click_selector?: string;
   wait_for_human_on_captcha?: boolean;
   human_wait_timeout?: number;
   resume_keywords?: string;
@@ -1549,6 +1622,10 @@ export interface WorkflowInspectTargetResult {
   username: string;
   messages: WorkflowInspectMessage[];
   buttons: string[];
+  webapp_buttons?: string[];
+  suggested_steps?: WorkflowStep[];
+  suggested_auto_start?: boolean;
+  suggested_summary?: string;
 }
 
 export const previewMonitorRule = (
@@ -1571,7 +1648,7 @@ export const previewMonitorRule = (
 
 export const inspectWorkflowTarget = (
   token: string,
-  payload: { account_name: string; target: string; limit?: number }
+  payload: { account_name: string; target: string; limit?: number; send_start?: boolean }
 ) =>
   request<WorkflowInspectTargetResult>(
     "/workflows/inspect-target",

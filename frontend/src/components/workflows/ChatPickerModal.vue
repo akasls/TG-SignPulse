@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { getAuthToken } from '../../lib/jwt'
 import { ref, computed, watch } from 'vue'
 import { Search, Bot, Users, Radio, User, Bookmark, Loader2, RefreshCw, Check } from 'lucide-vue-next'
@@ -165,7 +165,7 @@ const iconForType = (type: string) => {
           <input
             v-model="query"
             :placeholder="locale === 'zh' ? '搜索名称、@用户名或 ID...' : 'Search name, @username, ID...'"
-            class="w-full h-8 pl-8 pr-3 rounded-full text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+            class="w-full h-8 pl-8 pr-3 rounded-full text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
           />
         </div>
 
@@ -196,7 +196,7 @@ const iconForType = (type: string) => {
           class="px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors"
           :class="
             typeFilter === tab.id
-              ? 'bg-blue-600 text-blue-100 border-blue-600/40'
+              ? 'bg-emerald-600 text-blue-100 border-blue-600/40'
               : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:text-[var(--tg-text)]'
           "
         >
@@ -209,10 +209,10 @@ const iconForType = (type: string) => {
         v-if="allowMe"
         type="button"
         @click="handlePickValue('me')"
-        class="w-full px-3 py-2 rounded-md text-left flex items-center justify-between gap-2 border border-[var(--tg-border)] bg-[var(--tg-subtle)]/70 hover:border-blue-500 transition-colors"
+        class="w-full px-3 py-2 rounded-md text-left flex items-center justify-between gap-2 border border-[var(--tg-border)] bg-[var(--tg-subtle)]/70 hover:border-emerald-500/60 transition-colors"
       >
         <div class="flex items-center gap-2 text-xs text-[var(--tg-text)]">
-          <Bookmark class="w-3.5 h-3.5 text-blue-400" />
+          <Bookmark class="w-3.5 h-3.5 text-emerald-400" />
           <span class="font-medium">{{ locale === 'zh' ? '收藏夹 (Saved Messages)' : 'Saved Messages' }}</span>
         </div>
         <span class="text-[11px] font-mono text-[var(--tg-muted)]">me</span>
@@ -221,7 +221,7 @@ const iconForType = (type: string) => {
       <!-- Dialogs List -->
       <div class="rounded-lg border border-[var(--tg-border)] overflow-hidden max-h-72 overflow-y-auto divide-y divide-[var(--tg-border)]/60">
         <div v-if="loading" class="flex items-center justify-center py-10 text-xs text-[var(--tg-muted)] gap-2">
-          <Loader2 class="w-4 h-4 animate-spin text-blue-400" />
+          <Loader2 class="w-4 h-4 animate-spin text-emerald-400" />
           <span>{{ locale === 'zh' ? '正在按需读取会话列表...' : 'Loading dialogs...' }}</span>
         </div>
         <div v-else-if="errorMsg" class="p-4 text-xs text-rose-400 text-center">
@@ -236,7 +236,7 @@ const iconForType = (type: string) => {
           type="button"
           @click="handlePickValue(formatTargetValue(d))"
           class="w-full px-3 py-2 text-left flex items-center justify-between gap-2 hover:bg-[var(--tg-subtle)] transition-colors"
-          :class="pickedValues.includes(formatTargetValue(d)) ? 'bg-blue-500/15' : ''"
+          :class="pickedValues.includes(formatTargetValue(d)) ? 'bg-emerald-500/15' : ''"
         >
           <div class="flex items-center gap-2 min-w-0">
             <component :is="iconForType(d.type)" class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" />
@@ -247,7 +247,7 @@ const iconForType = (type: string) => {
               </div>
             </div>
           </div>
-          <Check v-if="multi && pickedValues.includes(formatTargetValue(d))" class="w-3.5 h-3.5 text-blue-400 shrink-0" />
+          <Check v-if="multi && pickedValues.includes(formatTargetValue(d))" class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
         </button>
       </div>
     </div>

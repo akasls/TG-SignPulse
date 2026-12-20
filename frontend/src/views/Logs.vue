@@ -1,8 +1,8 @@
 ﻿<script setup lang="ts">
 import { getAuthToken } from '../lib/jwt'
-import { ref, onMounted, watch, computed } from 'vue'
+import { ref, onMounted, onUnmounted, watch, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { RefreshCw, Trash2, ArrowUpRight, Download, Flame, Coins, TrendingUp, FileText, ShieldCheck, Copy, AlertTriangle } from 'lucide-vue-next'
+import { Trash2, ArrowUpRight, Download, Flame, Coins, FileText, ShieldCheck, Copy, AlertTriangle } from 'lucide-vue-next'
 import { redactDiagnosticText } from '../lib/redact'
 import {
   getTaskHistoryLogs,
@@ -281,8 +281,8 @@ const ledgerSummary = computed(() => {
   return { count: ledgerItems.value.length, totalSuccess, maxStreak, withValue }
 })
 
-const loadLogs = async () => {
-  pageLoading.value = true
+const loadLogs = async (silent = false) => {
+  if (!silent) pageLoading.value = true
   try {
     if (activeTab.value === 'tasks') {
       await loadTaskLogs()
@@ -292,7 +292,7 @@ const loadLogs = async () => {
       await loadLoginLogs()
     }
   } finally {
-    pageLoading.value = false
+    if (!silent) pageLoading.value = false
   }
 }
 
@@ -404,215 +404,290 @@ watch(
   }
 )
 
+let autoRefreshTimer: ReturnType<typeof setInterval> | null = null
+
+const handleVisibilityRefresh = () => {
+  if (document.visibilityState === 'visible') {
+    loadLogs(true)
+  }
+}
+
 onMounted(() => {
   applyRouteQuery()
   initialized = true
   loadAccounts()
   loadLogs()
+  document.addEventListener('visibilitychange', handleVisibilityRefresh)
+  autoRefreshTimer = setInterval(() => {
+    if (document.visibilityState === 'visible' && !selectedLog.value) {
+      loadLogs(true)
+    }
+  }, 15_000)
+})
+
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', handleVisibilityRefresh)
+  if (autoRefreshTimer) {
+    clearInterval(autoRefreshTimer)
+    autoRefreshTimer = null
+  }
 })
 </script>
 
 <template>
-  <div class="flex flex-col h-full">
-    <!-- Tabs + Actions -->
-    <div class="flex flex-wrap items-center justify-between gap-2.5 mb-4 pb-2.5 border-b border-[var(--tg-border)]">
-      <div class="inline-flex items-center max-w-full overflow-x-auto no-scrollbar p-1 rounded-lg bg-[var(--tg-subtle)] border border-[var(--tg-border)] gap-0.5">
-        <button
-          @click="activeTab = 'tasks'"
-          class="px-3 h-7 rounded-md text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-          :class="activeTab === 'tasks' ? 'bg-white/[0.1] text-[var(--tg-text)] shadow-xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-white/[0.04]'"
-        >
-          <FileText class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'tasks' ? 'text-blue-400' : ''" />
-          <span>{{ t('logs.taskLogs') }}</span>
-        </button>
-        <button
-          @click="activeTab = 'ledger'"
-          class="px-3 h-7 rounded-md text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-          :class="activeTab === 'ledger' ? 'bg-white/[0.1] text-[var(--tg-text)] shadow-xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-white/[0.04]'"
-        >
-          <Coins class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'ledger' ? 'text-amber-400' : ''" />
-          <span>{{ locale === 'zh' ? '积分与收益账本' : 'Points Ledger' }}</span>
-        </button>
-        <button
-          @click="activeTab = 'login'"
-          class="px-3 h-7 rounded-md text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-          :class="activeTab === 'login' ? 'bg-white/[0.1] text-[var(--tg-text)] shadow-xs' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-white/[0.04]'"
-        >
-          <ShieldCheck class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'login' ? 'text-emerald-400' : ''" />
-          <span>{{ t('logs.auditLogs') }}</span>
-        </button>
-      </div>
-      <div class="flex flex-wrap items-center gap-1.5">
-        <button
-          v-if="activeTab === 'tasks'"
-          type="button"
-          @click="filterStatus = filterStatus === 'error' ? '' : 'error'"
-          class="inline-flex items-center gap-1 px-2.5 h-8 rounded-md text-xs border whitespace-nowrap shrink-0 transition-colors"
-          :class="
-            filterStatus === 'error'
-              ? 'border-rose-500/45 bg-rose-500/20 text-rose-300 font-medium'
-              : failedTaskLogsCount > 0
-                ? 'border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/15'
-                : 'tg-btn-secondary !text-[var(--tg-muted)] hover:!text-[var(--tg-text)]'
-          "
-        >
-          <AlertTriangle class="w-3.5 h-3.5 shrink-0" />
-          <span>{{ locale === 'zh' ? '仅看失败' : 'Failed Only' }}<template v-if="failedTaskLogsCount > 0"> ({{ failedTaskLogsCount }})</template></span>
-        </button>
-        <button
-          v-if="activeTab === 'tasks'"
-          type="button"
-          @click="handleExportTaskLogsCsv"
-          :disabled="exportingCsv || logs.length === 0"
-          class="inline-flex items-center gap-1 px-3 h-8 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-45 disabled:cursor-not-allowed"
-        >
-          <Download class="w-3.5 h-3.5 shrink-0" />
-          <span>{{ locale === 'zh' ? '导出 CSV' : 'Export CSV' }}</span>
-        </button>
-        <button
-          v-if="activeTab === 'ledger'"
-          type="button"
-          @click="handleExportLedgerCsv"
-          :disabled="exportingCsv || ledgerItems.length === 0"
-          class="inline-flex items-center gap-1 px-3 h-8 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-45 disabled:cursor-not-allowed"
-        >
-          <Download class="w-3.5 h-3.5 shrink-0" />
-          <span>{{ locale === 'zh' ? '导出 CSV' : 'Export CSV' }}</span>
-        </button>
-        <button
-          type="button"
-          @click="loadLogs"
-          class="inline-flex items-center gap-1 px-3 h-8 rounded-md text-xs tg-btn-secondary"
-        >
-          <RefreshCw class="w-3.5 h-3.5 shrink-0" :class="{ 'animate-spin': pageLoading }" />
-          <span>{{ locale === 'zh' ? '刷新' : 'Refresh' }}</span>
-        </button>
-        <button
-          v-if="activeTab !== 'ledger'"
-          type="button"
-          @click="handleClearLogs"
-          :disabled="activeTab === 'tasks' ? logs.length === 0 : loginLogs.length === 0"
-          class="inline-flex items-center gap-1 px-3 h-8 rounded-md text-xs tg-btn-secondary !text-[var(--tg-muted)] hover:!border-rose-500/40 hover:!text-rose-400 disabled:opacity-40 disabled:cursor-not-allowed"
-        >
-          <Trash2 class="w-3.5 h-3.5 shrink-0" />
-          <span>{{ locale === 'zh' ? '清空日志' : 'Clear' }}</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- Filters -->
-    <div v-if="activeTab === 'tasks'" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 mb-4">
-      <input
-        v-model="filterTask"
-        type="text"
-        :placeholder="t('logs.taskName')"
-        class="rounded-md bg-[var(--tg-surface)] text-xs text-[var(--tg-text)] px-3 py-2 outline-none border border-[var(--tg-border)] focus:border-blue-500 transition-colors w-full placeholder:text-[var(--tg-muted)]"
-      >
-      <CustomSelect v-model="filterAccount" :options="accountOptions" />
-      <CustomSelect v-model="filterStatus" :options="statusOptions" />
-      <DatePicker v-model="filterDate" />
-    </div>
-
-    <!-- Ledger Filter Strip -->
-    <div v-if="activeTab === 'ledger'" class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
-      <div class="p-3 rounded-lg tg-panel">
-        <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '追踪账本项' : 'Tracked Items' }}</div>
-        <div class="text-lg font-semibold font-mono text-[var(--tg-text)] mt-0.5">{{ ledgerSummary.count }}</div>
-      </div>
-      <div class="p-3 rounded-lg tg-panel">
-        <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '累计成功打卡' : 'Success Runs' }}</div>
-        <div class="text-lg font-semibold font-mono text-emerald-400 mt-0.5">{{ ledgerSummary.totalSuccess }}</div>
-      </div>
-      <div class="p-3 rounded-lg tg-panel">
-        <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '最高连签天数' : 'Best Streak' }}</div>
-        <div class="text-lg font-semibold font-mono text-amber-400 mt-0.5 flex items-center gap-1">
-          <Flame class="w-4 h-4" />
-          <span>{{ ledgerSummary.maxStreak }} {{ locale === 'zh' ? '天' : 'd' }}</span>
-        </div>
-      </div>
-      <div class="flex items-center">
-        <CustomSelect v-model="filterAccount" :options="accountOptions" />
-      </div>
-    </div>
-
-    <!-- Logs List -->
-    <div class="rounded-lg tg-panel p-3 sm:p-5 flex-1 min-h-[500px] overflow-y-auto">
-      <!-- Page Loading -->
-      <div v-if="pageLoading" class="flex items-center justify-center py-20">
-        <svg class="animate-spin w-6 h-6 text-blue-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
-      </div>
-      <div v-else-if="activeTab === 'tasks'" class="font-mono text-xs space-y-0">
-        <!-- Empty state -->
-        <div v-if="logs.length === 0" class="flex flex-col items-center justify-center py-16 text-center font-sans">
-          <div class="w-11 h-11 rounded-lg bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-center mb-3 text-[var(--tg-muted)]">
-            <FileText class="w-5 h-5" />
-          </div>
-          <p class="text-sm text-[var(--tg-text)] font-medium">{{ t('logs.empty') }}</p>
-          <p class="text-xs text-[var(--tg-muted)] mt-1">{{ t('logs.emptyHint') }}</p>
-        </div>
-        <div class="overflow-x-auto">
-          <div v-for="log in logs" :key="log.id" 
-            @click="openLogDetail(log)"
-            class="group flex items-center gap-4 rounded-lg hover:bg-[var(--tg-subtle)] px-2.5 py-1.5 transition-colors cursor-pointer whitespace-nowrap min-w-max">
-            <span class="text-[var(--tg-muted)] shrink-0 w-[140px]">{{ log.time }}</span>
-            <span class="text-[var(--tg-text)]/80 shrink-0 w-24 truncate">{{ log.account }}</span>
-            <span class="text-[var(--tg-muted)] shrink-0 w-28 truncate">{{ log.task }}</span>
-            <div class="shrink-0 w-4 flex items-center justify-center">
-              <div v-if="log.status === 'success'" class="w-1.5 h-1.5 rounded-full bg-emerald-500"></div>
-              <div v-else-if="log.status === 'error'" class="w-1.5 h-1.5 rounded-full bg-rose-500"></div>
-            </div>
-            <span 
-              class="truncate max-w-[360px] flex-1"
-              :class="{
-                'text-[var(--tg-text)]': log.status === 'success',
-                'text-rose-400/90': log.status === 'error',
-              }"
-            >
-              {{ log.text }}
-            </span>
-            <button
-              type="button"
-              @click="handleDeleteTaskLog(log, $event)"
-              class="sm:opacity-0 sm:group-hover:opacity-100 p-1 text-[var(--tg-muted)] hover:text-rose-500 transition-opacity shrink-0"
-              :title="locale === 'zh' ? '删除该条记录' : 'Delete'"
-            >
-              <Trash2 class="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-        <div v-if="hasMoreTaskLogs" class="pt-3 flex justify-center font-sans">
+  <div class="w-full space-y-3.5">
+    <!-- Single Integrated Panel: Top Tabs + Actions inside the Logs component -->
+    <div class="rounded-md tg-panel overflow-hidden">
+      <div class="px-3.5 py-2 border-b border-[var(--tg-border)] bg-white/[0.015] flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+        <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
           <button
             type="button"
-            :disabled="loadingMoreTasks"
-            @click="loadTaskLogs(true)"
-            class="px-3.5 py-1.5 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-blue-500 disabled:opacity-50 transition-colors"
+            @click="activeTab = 'tasks'"
+            class="relative h-8 px-2.5 text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            :class="activeTab === 'tasks' ? 'text-[var(--tg-text)] font-medium' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
           >
-            {{ loadingMoreTasks ? (locale === 'zh' ? '加载中...' : 'Loading...') : (locale === 'zh' ? '加载更多' : 'Load More') }}
+            <FileText class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'tasks' ? 'text-emerald-400' : ''" />
+            <span>{{ t('logs.taskLogs') }}</span>
+            <span v-if="logs.length > 0" class="font-mono text-[11px] opacity-65">{{ logs.length }}</span>
+            <span v-if="activeTab === 'tasks'" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-emerald-400"></span>
+          </button>
+          <button
+            type="button"
+            @click="activeTab = 'ledger'"
+            class="relative h-8 px-2.5 text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            :class="activeTab === 'ledger' ? 'text-[var(--tg-text)] font-medium' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
+          >
+            <Coins class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'ledger' ? 'text-amber-400' : ''" />
+            <span>{{ locale === 'zh' ? '积分账本' : 'Ledger' }}</span>
+            <span v-if="ledgerItems.length > 0" class="font-mono text-[11px] opacity-65">{{ ledgerItems.length }}</span>
+            <span v-if="activeTab === 'ledger'" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-emerald-400"></span>
+          </button>
+          <button
+            type="button"
+            @click="activeTab = 'login'"
+            class="relative h-8 px-2.5 text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            :class="activeTab === 'login' ? 'text-[var(--tg-text)] font-medium' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
+          >
+            <ShieldCheck class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'login' ? 'text-emerald-400' : ''" />
+            <span>{{ t('logs.auditLogs') }}</span>
+            <span v-if="loginLogs.length > 0" class="font-mono text-[11px] opacity-65">{{ loginLogs.length }}</span>
+            <span v-if="activeTab === 'login'" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-emerald-400"></span>
+          </button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+          <button
+            v-if="activeTab === 'tasks'"
+            type="button"
+            @click="filterStatus = filterStatus === 'error' ? '' : 'error'"
+            class="inline-flex items-center gap-1 px-2.5 h-8 rounded-md text-xs border whitespace-nowrap shrink-0 transition-colors"
+            :class="
+              filterStatus === 'error'
+                ? 'border-rose-500/45 bg-rose-500/20 text-rose-300 font-medium'
+                : failedTaskLogsCount > 0
+                  ? 'border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/15'
+                  : 'tg-btn-secondary !text-[var(--tg-muted)] hover:!text-[var(--tg-text)]'
+            "
+          >
+            <AlertTriangle class="w-3.5 h-3.5 shrink-0" />
+            <span>{{ locale === 'zh' ? '仅看失败' : 'Failed' }}<template v-if="failedTaskLogsCount > 0"> ({{ failedTaskLogsCount }})</template></span>
+          </button>
+          <button
+            v-if="activeTab === 'tasks'"
+            type="button"
+            @click="handleExportTaskLogsCsv"
+            :disabled="exportingCsv || logs.length === 0"
+            class="inline-flex items-center gap-1 px-3 h-8 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-45 disabled:cursor-not-allowed"
+          >
+            <Download class="w-3.5 h-3.5 shrink-0" />
+            <span>{{ locale === 'zh' ? '导出 CSV' : 'Export' }}</span>
+          </button>
+          <button
+            v-if="activeTab === 'ledger'"
+            type="button"
+            @click="handleExportLedgerCsv"
+            :disabled="exportingCsv || ledgerItems.length === 0"
+            class="inline-flex items-center gap-1 px-3 h-8 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-45 disabled:cursor-not-allowed"
+          >
+            <Download class="w-3.5 h-3.5 shrink-0" />
+            <span>{{ locale === 'zh' ? '导出 CSV' : 'Export' }}</span>
+          </button>
+          <button
+            v-if="activeTab !== 'ledger'"
+            type="button"
+            @click="handleClearLogs"
+            :disabled="activeTab === 'tasks' ? logs.length === 0 : loginLogs.length === 0"
+            class="inline-flex items-center gap-1 px-2.5 h-8 rounded-md text-xs tg-btn-secondary !text-[var(--tg-muted)] hover:!border-rose-500/40 hover:!text-rose-400 disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <Trash2 class="w-3.5 h-3.5 shrink-0" />
+            <span class="hidden sm:inline">{{ locale === 'zh' ? '清空' : 'Clear' }}</span>
           </button>
         </div>
       </div>
-      
-      <div v-else-if="activeTab === 'ledger'" class="space-y-2.5">
-        <div v-if="ledgerItems.length === 0" class="flex flex-col items-center justify-center py-16 text-center space-y-2">
-          <div class="w-11 h-11 rounded-lg bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-center text-[var(--tg-muted)]">
-            <TrendingUp class="w-5 h-5" />
+
+      <!-- Integrated Filter Row for Task Logs -->
+      <div v-if="activeTab === 'tasks'" class="px-3.5 py-2.5 border-b border-[var(--tg-border)] grid grid-cols-2 lg:grid-cols-4 gap-2">
+        <input
+          v-model="filterTask"
+          type="text"
+          :placeholder="t('logs.taskName')"
+          class="col-span-2 lg:col-span-1 tg-input h-8.5 rounded-md px-3 text-xs w-full placeholder:text-[var(--tg-muted)]"
+        >
+        <CustomSelect v-model="filterAccount" size="sm" :options="accountOptions" />
+        <CustomSelect v-model="filterStatus" size="sm" :options="statusOptions" />
+        <div class="col-span-2 lg:col-span-1">
+          <DatePicker v-model="filterDate" />
+        </div>
+      </div>
+
+      <!-- Integrated Summary Row for Points Ledger -->
+      <div v-if="activeTab === 'ledger'" class="px-3.5 py-3 border-b border-[var(--tg-border)] grid grid-cols-2 lg:grid-cols-4 gap-2.5 items-center">
+        <div class="px-3 py-2 rounded-md bg-white/[0.025] border border-white/[0.06]">
+          <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '追踪账本项' : 'Tracked' }}</div>
+          <div class="text-base font-semibold font-mono text-[var(--tg-text)]">{{ ledgerSummary.count }}</div>
+        </div>
+        <div class="px-3 py-2 rounded-md bg-white/[0.025] border border-white/[0.06]">
+          <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '累计成功打卡' : 'Success' }}</div>
+          <div class="text-base font-semibold font-mono text-emerald-400">{{ ledgerSummary.totalSuccess }}</div>
+        </div>
+        <div class="px-3 py-2 rounded-md bg-white/[0.025] border border-white/[0.06]">
+          <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '最高连签天数' : 'Best Streak' }}</div>
+          <div class="text-base font-semibold font-mono text-amber-400 flex items-center gap-1">
+            <Flame class="w-3.5 h-3.5" />
+            <span>{{ ledgerSummary.maxStreak }} {{ locale === 'zh' ? '天' : 'd' }}</span>
           </div>
+        </div>
+        <div>
+          <CustomSelect v-model="filterAccount" size="sm" :options="accountOptions" />
+        </div>
+      </div>
+
+      <!-- Page Loading -->
+      <div v-if="pageLoading" class="flex items-center justify-center py-20">
+        <svg class="animate-spin w-6 h-6 text-emerald-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+      </div>
+
+      <!-- TAB 1: TASK EXECUTION LOGS (Desktop structured table + Mobile stacked cards, zero horizontal scroll) -->
+      <div v-else-if="activeTab === 'tasks'">
+        <div v-if="logs.length === 0" class="px-6 py-16 text-center">
+          <p class="text-sm text-[var(--tg-text)] font-medium">{{ t('logs.empty') }}</p>
+        </div>
+
+        <template v-else>
+          <!-- Desktop Table Header (md+) -->
+          <div class="hidden md:grid md:grid-cols-12 gap-3 px-4 py-2.5 border-b border-[var(--tg-border)] bg-white/[0.02] text-[11px] font-medium text-[var(--tg-muted)]">
+            <div class="col-span-2">{{ locale === 'zh' ? '时间' : 'Time' }}</div>
+            <div class="col-span-2">{{ locale === 'zh' ? '账号' : 'Account' }}</div>
+            <div class="col-span-2">{{ locale === 'zh' ? '工作流' : 'Workflow' }}</div>
+            <div class="col-span-5">{{ locale === 'zh' ? '执行结果' : 'Result' }}</div>
+            <div class="col-span-1 text-right">{{ locale === 'zh' ? '操作' : 'Act' }}</div>
+          </div>
+
+          <div class="divide-y divide-white/[0.06]">
+            <div
+              v-for="log in logs"
+              :key="log.id"
+              @click="openLogDetail(log)"
+              class="group px-3.5 sm:px-4 py-2.5 hover:bg-white/[0.025] transition-colors cursor-pointer"
+            >
+              <!-- Desktop Row (md+) -->
+              <div class="hidden md:grid md:grid-cols-12 gap-3 items-center text-xs">
+                <div class="col-span-2 font-mono text-[11px] text-[var(--tg-muted)] truncate">{{ log.time }}</div>
+                <div class="col-span-2 font-mono text-[var(--tg-text)]/85 truncate">{{ log.account }}</div>
+                <div class="col-span-2 text-[var(--tg-text)] font-medium truncate">{{ log.task }}</div>
+                <div class="col-span-5 flex items-center gap-2 min-w-0">
+                  <span
+                    class="w-1.5 h-1.5 rounded-full shrink-0"
+                    :class="log.status === 'success' ? 'bg-emerald-400' : 'bg-rose-400'"
+                  ></span>
+                  <span
+                    class="truncate font-mono text-[11px]"
+                    :class="log.status === 'error' ? 'text-rose-400/90' : 'text-[var(--tg-text)]/85'"
+                  >
+                    {{ log.text }}
+                  </span>
+                </div>
+                <div class="col-span-1 flex justify-end">
+                  <button
+                    type="button"
+                    @click="handleDeleteTaskLog(log, $event)"
+                    class="opacity-0 group-hover:opacity-100 p-1 rounded text-[var(--tg-muted)] hover:text-rose-400 hover:bg-rose-500/10 transition-all"
+                    :title="locale === 'zh' ? '删除该条记录' : 'Delete'"
+                  >
+                    <Trash2 class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <!-- Mobile Card Row (< md, zero horizontal scroll) -->
+              <div class="md:hidden space-y-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span
+                      class="w-1.5 h-1.5 rounded-full shrink-0"
+                      :class="log.status === 'success' ? 'bg-emerald-400' : 'bg-rose-400'"
+                    ></span>
+                    <span class="text-xs font-medium text-[var(--tg-text)] truncate">{{ log.task }}</span>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <span class="text-[10px] font-mono text-[var(--tg-muted)]">{{ log.time }}</span>
+                    <button
+                      type="button"
+                      @click="handleDeleteTaskLog(log, $event)"
+                      class="p-1 rounded text-[var(--tg-muted)] hover:text-rose-400"
+                      :title="locale === 'zh' ? '删除该条记录' : 'Delete'"
+                    >
+                      <Trash2 class="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div class="flex items-start justify-between gap-2 pl-3.5">
+                  <p
+                    class="text-[11px] font-mono leading-relaxed break-all line-clamp-2 flex-1"
+                    :class="log.status === 'error' ? 'text-rose-400/90' : 'text-[var(--tg-muted)]'"
+                  >
+                    {{ log.text }}
+                  </p>
+                  <span class="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.07] text-[10px] font-mono text-[var(--tg-muted)] shrink-0">
+                    {{ log.account }}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="hasMoreTaskLogs" class="p-3 border-t border-[var(--tg-border)] flex justify-center">
+            <button
+              type="button"
+              :disabled="loadingMoreTasks"
+              @click="loadTaskLogs(true)"
+              class="h-8 px-4 rounded-md text-xs tg-btn-secondary disabled:opacity-50"
+            >
+              {{ loadingMoreTasks ? (locale === 'zh' ? '加载中...' : 'Loading...') : (locale === 'zh' ? '加载更多' : 'Load More') }}
+            </button>
+          </div>
+        </template>
+      </div>
+
+      <!-- TAB 2: POINTS LEDGER -->
+      <div v-else-if="activeTab === 'ledger'" class="p-3.5 sm:p-4">
+        <div v-if="ledgerItems.length === 0" class="py-14 text-center">
           <p class="text-sm font-medium text-[var(--tg-text)]">
-            {{ locale === 'zh' ? '暂无账本记录' : 'No ledger entries yet' }}
+            {{ locale === 'zh' ? '暂无账本记录' : 'No ledger entries' }}
           </p>
         </div>
 
-        <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
           <div
             v-for="item in ledgerItems"
             :key="`${item.account_name}_${item.workflow_id}`"
-            class="p-4 rounded-lg bg-[var(--tg-subtle)]/70 border border-[var(--tg-border)] flex flex-col justify-between gap-3"
+            class="p-4 rounded-md bg-white/[0.025] border border-[var(--tg-border)] flex flex-col justify-between gap-3"
           >
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
                   <span class="text-xs font-semibold text-[var(--tg-text)] truncate">{{ item.workflow_name }}</span>
-                  <span class="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)] shrink-0">
+                  <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-white/[0.04] border border-white/[0.08] text-[var(--tg-muted)] shrink-0">
                     {{ item.account_name }}
                   </span>
                 </div>
@@ -622,14 +697,14 @@ onMounted(() => {
               </div>
               <span
                 v-if="item.streak_days > 0"
-                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono bg-amber-500/12 text-amber-300 shrink-0"
+                class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-mono bg-amber-500/12 text-amber-300 shrink-0"
               >
                 <Flame class="w-3 h-3" />
                 {{ item.streak_days }}{{ locale === 'zh' ? '天' : 'd' }}
               </span>
             </div>
 
-            <div class="flex items-end justify-between gap-3 pt-1 border-t border-[var(--tg-border)]/70">
+            <div class="flex items-end justify-between gap-3 pt-2 border-t border-white/[0.06]">
               <div class="flex items-baseline gap-2 min-w-0">
                 <span class="text-lg font-semibold font-mono text-[var(--tg-text)] truncate">
                   {{ item.latest_raw || (locale === 'zh' ? '已打卡' : 'Checked-in') }}
@@ -649,7 +724,7 @@ onMounted(() => {
                   v-for="(pt, pIdx) in item.recent_points"
                   :key="pIdx"
                   :title="`${pt.date}: ${pt.raw}`"
-                  class="w-2 rounded-t bg-blue-500/80"
+                  class="w-2 rounded-t bg-emerald-500/75"
                   :style="{
                     height: `${Math.max(20, Math.round(((pt.num ?? 1) / Math.max(...item.recent_points.map(p => Math.abs(p.num ?? 1)), 1)) * 100))}%`
                   }"
@@ -660,61 +735,90 @@ onMounted(() => {
         </div>
       </div>
 
-      <div v-else class="font-mono text-xs space-y-1.5">
-        <div v-if="loginLogs.length === 0" class="flex flex-col items-center justify-center py-16 text-center font-sans">
-          <div class="w-11 h-11 rounded-lg bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-center mb-3 text-[var(--tg-muted)]">
-            <ShieldCheck class="w-5 h-5" />
-          </div>
+      <!-- TAB 3: LOGIN AUDIT LOGS (Desktop table + Mobile stacked cards) -->
+      <div v-else>
+        <div v-if="loginLogs.length === 0" class="px-6 py-16 text-center">
           <p class="text-sm text-[var(--tg-text)] font-medium">{{ locale === 'zh' ? '暂无登录审计记录' : 'No login audit logs yet' }}</p>
         </div>
-        <div v-else class="overflow-x-auto">
-          <div v-for="log in loginLogs" :key="log.id" class="group flex items-start gap-4 rounded-lg hover:bg-[var(--tg-subtle)] px-2.5 py-1.5 transition-colors whitespace-nowrap min-w-max">
-            <span class="text-[var(--tg-muted)] shrink-0">{{ log.time }}</span>
-            <span class="text-[var(--tg-text)]/80 shrink-0 w-24 truncate">{{ log.username }}</span>
-            <span class="text-[var(--tg-muted)] shrink-0 w-32 truncate">{{ log.ip }}</span>
-            
-            <div class="shrink-0 w-4 flex items-center justify-center mt-0.5">
-              <div v-if="log.status === 'success'" class="w-1.5 h-1.5 rounded-full bg-emerald-500"></div>
-              <div v-else class="w-1.5 h-1.5 rounded-full bg-rose-500"></div>
-            </div>
-
-            <span 
-              class="truncate max-w-[360px] flex-1"
-              :class="{
-                'text-[var(--tg-text)]': log.status === 'success',
-                'text-rose-400/90': log.status === 'error'
-              }"
+        <template v-else>
+          <div class="hidden md:grid md:grid-cols-12 gap-3 px-4 py-2.5 border-b border-[var(--tg-border)] bg-white/[0.02] text-[11px] font-medium text-[var(--tg-muted)]">
+            <div class="col-span-3">{{ locale === 'zh' ? '时间' : 'Time' }}</div>
+            <div class="col-span-2">{{ locale === 'zh' ? '用户' : 'User' }}</div>
+            <div class="col-span-2">IP</div>
+            <div class="col-span-4">{{ locale === 'zh' ? '结果' : 'Detail' }}</div>
+            <div class="col-span-1 text-right">{{ locale === 'zh' ? '操作' : 'Act' }}</div>
+          </div>
+          <div class="divide-y divide-white/[0.06]">
+            <div
+              v-for="log in loginLogs"
+              :key="log.id"
+              class="group px-3.5 sm:px-4 py-2.5 hover:bg-white/[0.025] transition-colors"
             >
-              {{ log.text }}
-            </span>
+              <!-- Desktop Row -->
+              <div class="hidden md:grid md:grid-cols-12 gap-3 items-center text-xs">
+                <div class="col-span-3 font-mono text-[11px] text-[var(--tg-muted)] truncate">{{ log.time }}</div>
+                <div class="col-span-2 font-mono text-[var(--tg-text)]/85 truncate">{{ log.username }}</div>
+                <div class="col-span-2 font-mono text-[11px] text-[var(--tg-muted)] truncate">{{ log.ip }}</div>
+                <div class="col-span-4 flex items-center gap-2 min-w-0">
+                  <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="log.status === 'success' ? 'bg-emerald-400' : 'bg-rose-400'"></span>
+                  <span class="truncate text-xs" :class="log.status === 'error' ? 'text-rose-400/90' : 'text-[var(--tg-text)]/85'">{{ log.text }}</span>
+                </div>
+                <div class="col-span-1 flex justify-end">
+                  <button
+                    type="button"
+                    @click="handleDeleteLoginLog(log.id)"
+                    class="opacity-0 group-hover:opacity-100 p-1 rounded text-[var(--tg-muted)] hover:text-rose-400 hover:bg-rose-500/10 transition-all"
+                    :title="locale === 'zh' ? '删除该条记录' : 'Delete'"
+                  >
+                    <Trash2 class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <!-- Mobile Card Row -->
+              <div class="md:hidden space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="log.status === 'success' ? 'bg-emerald-400' : 'bg-rose-400'"></span>
+                    <span class="text-xs font-medium font-mono text-[var(--tg-text)] truncate">{{ log.username }}</span>
+                    <span class="text-[10px] font-mono text-[var(--tg-muted)] truncate">{{ log.ip }}</span>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <span class="text-[10px] font-mono text-[var(--tg-muted)]">{{ log.time }}</span>
+                    <button
+                      type="button"
+                      @click="handleDeleteLoginLog(log.id)"
+                      class="p-1 rounded text-[var(--tg-muted)] hover:text-rose-400"
+                    >
+                      <Trash2 class="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div class="pl-3.5 text-xs" :class="log.status === 'error' ? 'text-rose-400/90' : 'text-[var(--tg-muted)]'">
+                  {{ log.text }}
+                </div>
+              </div>
+            </div>
+          </div>
+          <div v-if="hasMoreLoginLogs" class="p-3 border-t border-[var(--tg-border)] flex justify-center">
             <button
               type="button"
-              @click="handleDeleteLoginLog(log.id)"
-              class="sm:opacity-0 sm:group-hover:opacity-100 p-1 text-[var(--tg-muted)] hover:text-rose-500 transition-opacity shrink-0"
-              :title="locale === 'zh' ? '删除该条记录' : 'Delete'"
+              :disabled="loadingMoreLogins"
+              @click="loadLoginLogs(true)"
+              class="h-8 px-4 rounded-md text-xs tg-btn-secondary disabled:opacity-50"
             >
-              <Trash2 class="w-3.5 h-3.5" />
+              {{ loadingMoreLogins ? (locale === 'zh' ? '加载中...' : 'Loading...') : (locale === 'zh' ? '加载更多' : 'Load More') }}
             </button>
           </div>
-        </div>
-        <div v-if="hasMoreLoginLogs" class="pt-3 flex justify-center font-sans">
-          <button
-            type="button"
-            :disabled="loadingMoreLogins"
-            @click="loadLoginLogs(true)"
-            class="px-3.5 py-1.5 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-blue-500 disabled:opacity-50 transition-colors"
-          >
-            {{ loadingMoreLogins ? (locale === 'zh' ? '加载中...' : 'Loading...') : (locale === 'zh' ? '加载更多' : 'Load More') }}
-          </button>
-        </div>
+        </template>
       </div>
     </div>
 
     <!-- Log Detail Modal -->
     <Modal :isOpen="!!selectedLog" @close="selectedLog = null; logDetail = null" :title="t('logs.detailTitle')">
       <div v-if="selectedLog" class="space-y-3 text-sm">
-        <div class="flex items-center justify-between gap-3">
-          <div class="flex items-center gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5">
             <div class="w-2 h-2 rounded-full" :class="selectedLog.status === 'success' ? 'bg-emerald-500' : 'bg-rose-500'"></div>
             <span class="font-medium text-[var(--tg-text)]">{{ selectedLog.status === 'success' ? t('logs.execSuccess') : t('logs.execFailed') }}</span>
           </div>
@@ -722,7 +826,7 @@ onMounted(() => {
             <button
               type="button"
               @click="copyDiagnosticSummary"
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-blue-500 transition-colors"
+              class="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-xs tg-btn-secondary"
               :title="locale === 'zh' ? '自动脱敏后复制排错摘要' : 'Copy redacted diagnostic summary'"
             >
               <Copy class="w-3 h-3" />
@@ -732,24 +836,24 @@ onMounted(() => {
               v-if="selectedLog.status === 'error'"
               type="button"
               @click="goToTaskPage"
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-blue-500"
+              class="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-xs tg-btn-secondary"
             >
               <span>{{ locale === 'zh' ? '去任务页排查' : 'Open Tasks' }}</span>
               <ArrowUpRight class="w-3 h-3" />
             </button>
           </div>
         </div>
-        <div class="grid grid-cols-2 gap-3 text-xs">
-          <div><span class="text-[var(--tg-muted)]">{{ t('logs.time') }} </span><span class="text-[var(--tg-text)]">{{ selectedLog.time }}</span></div>
-          <div><span class="text-[var(--tg-muted)]">{{ t('logs.account') }} </span><span class="text-[var(--tg-text)]">{{ selectedLog.account }}</span></div>
-          <div class="col-span-2"><span class="text-[var(--tg-muted)]">{{ t('logs.task') }} </span><span class="text-[var(--tg-text)]">{{ selectedLog.task }}</span></div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+          <div><span class="text-[var(--tg-muted)]">{{ t('logs.time') }} </span><span class="font-mono text-[var(--tg-text)]">{{ selectedLog.time }}</span></div>
+          <div><span class="text-[var(--tg-muted)]">{{ t('logs.account') }} </span><span class="font-mono text-[var(--tg-text)]">{{ selectedLog.account }}</span></div>
+          <div class="sm:col-span-2"><span class="text-[var(--tg-muted)]">{{ t('logs.task') }} </span><span class="text-[var(--tg-text)]">{{ selectedLog.task }}</span></div>
         </div>
 
         <!-- Detailed log content -->
         <div class="pt-2 border-t border-[var(--tg-border)]">
           <!-- Loading state -->
           <div v-if="detailLoading" class="flex items-center gap-2 text-xs text-[var(--tg-muted)] py-4 justify-center">
-            <svg class="animate-spin w-4 h-4" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+            <svg class="animate-spin w-4 h-4 text-emerald-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
             {{ t('common.loading') }}
           </div>
 
@@ -762,7 +866,7 @@ onMounted(() => {
           <!-- Flow logs (detailed execution log) -->
           <div v-if="logDetail?.flow_logs && logDetail.flow_logs.length > 0" class="mb-3">
             <div class="text-xs text-[var(--tg-muted)] mb-1 font-semibold">{{ t('taskLogs.logDetail') }}</div>
-            <div class="p-3 rounded-md bg-[#0e1621] text-slate-200 border border-[#243447] text-xs font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto">
+            <div class="p-3 rounded-md bg-[#0a0c11] text-slate-200 border border-white/[0.08] text-xs font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto">
               <div v-for="(line, i) in logDetail.flow_logs" :key="i">{{ line }}</div>
               <div v-if="logDetail.flow_truncated" class="text-slate-400 italic mt-1">{{ t('taskLogs.truncated') }}</div>
             </div>

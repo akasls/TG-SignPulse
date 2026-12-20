@@ -8,10 +8,11 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from backend.core.config import get_settings
 from backend.utils.names import validate_storage_name
@@ -40,10 +41,35 @@ class ConfigService:
         self.workdir = settings.resolve_workdir()
         self.signs_dir = self.workdir / "signs"
         self.monitors_dir = self.workdir / "monitors"
+        self._cache_lock = threading.RLock()
+        self._global_settings_cache: Optional[Tuple[Tuple[Any, ...], Dict[str, Any]]] = None
+        self._ai_config_cache: Optional[Tuple[Tuple[Any, ...], Optional[Dict[str, Any]]]] = None
+        self._telegram_config_cache: Optional[Tuple[Tuple[Any, ...], Dict[str, Any]]] = None
 
         # 确保目录存在
         self.signs_dir.mkdir(parents=True, exist_ok=True)
         self.monitors_dir.mkdir(parents=True, exist_ok=True)
+
+    @staticmethod
+    def _file_cache_sig(path: Path) -> Tuple[str, int, int]:
+        try:
+            st = path.stat()
+            return (str(path), int(st.st_mtime_ns), int(st.st_size))
+        except OSError:
+            return (str(path), -1, -1)
+
+    @staticmethod
+    def _copy_settings_dict(data: Dict[str, Any]) -> Dict[str, Any]:
+        copied = dict(data)
+        if isinstance(copied.get("notify_channels"), list):
+            copied["notify_channels"] = list(copied["notify_channels"])
+        return copied
+
+    def _invalidate_config_caches(self) -> None:
+        with self._cache_lock:
+            self._global_settings_cache = None
+            self._ai_config_cache = None
+            self._telegram_config_cache = None
 
     def list_sign_tasks(self) -> List[str]:
         """获取所有签到任务名称列表"""
@@ -395,6 +421,8 @@ class ConfigService:
                 "notify_bark_url",
                 "notify_webhook_url",
                 "global_proxy",
+                "captcha_api_key",
+                "captcha_proxy",
             ):
                 if secret_key in global_cfg:
                     global_cfg[secret_key] = ""
@@ -586,6 +614,8 @@ class ConfigService:
                         "notify_bark_url",
                         "notify_webhook_url",
                         "global_proxy",
+                        "captcha_api_key",
+                        "captcha_proxy",
                     ):
                         if not str(merged_global.get(secret_key) or "").strip() and str(
                             existing_global.get(secret_key) or ""
@@ -655,8 +685,15 @@ class ConfigService:
             配置字典，如果不存在则返回 None
         """
         config_file = self._get_ai_config_file()
+        sig = self._file_cache_sig(config_file)
+        with self._cache_lock:
+            if self._ai_config_cache is not None and self._ai_config_cache[0] == sig:
+                cached = self._ai_config_cache[1]
+                return dict(cached) if isinstance(cached, dict) else None
 
         if not config_file.exists():
+            with self._cache_lock:
+                self._ai_config_cache = (sig, None)
             return None
 
         try:
@@ -678,6 +715,9 @@ class ConfigService:
                         chmod_private(config_file)
                     except OSError:
                         pass
+            final_sig = self._file_cache_sig(config_file)
+            with self._cache_lock:
+                self._ai_config_cache = (final_sig, dict(data))
             return data
         except (json.JSONDecodeError, OSError):
             return None
@@ -721,6 +761,8 @@ class ConfigService:
         try:
             atomic_write_json(config_file, config, indent=2)
             chmod_private(config_file)
+            with self._cache_lock:
+                self._ai_config_cache = None
             return True
         except OSError:
             return False
@@ -735,10 +777,14 @@ class ConfigService:
         config_file = self._get_ai_config_file()
 
         if not config_file.exists():
+            with self._cache_lock:
+                self._ai_config_cache = None
             return True
 
         try:
             config_file.unlink()
+            with self._cache_lock:
+                self._ai_config_cache = None
             return True
         except OSError:
             return False
@@ -750,6 +796,8 @@ class ConfigService:
         Returns:
             测试结果
         """
+        from backend.core.logging_utils import redact_sensitive_text
+
         config = self.get_ai_config()
 
         if not config:
@@ -772,7 +820,12 @@ class ConfigService:
         try:
             from openai import AsyncOpenAI
 
-            client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+            client = AsyncOpenAI(
+                api_key=api_key,
+                base_url=base_url,
+                timeout=15.0,
+                max_retries=0,
+            )
 
             # 发送一个简单的测试请求
             response = await client.chat.completions.create(
@@ -792,7 +845,10 @@ class ConfigService:
                 "message": "未安装 openai 库，请运行: pip install openai",
             }
         except Exception as e:
-            return {"success": False, "message": f"连接失败: {str(e)}"}
+            return {
+                "success": False,
+                "message": f"连接失败: {redact_sensitive_text(str(e))}",
+            }
         finally:
             if client is not None:
                 try:
@@ -816,10 +872,19 @@ class ConfigService:
         config_file = self._get_global_settings_file()
 
         override_data_dir = load_data_dir_override()
+        override_str = str(override_data_dir) if override_data_dir else None
+        cache_sig = (*self._file_cache_sig(config_file), override_str)
+        with self._cache_lock:
+            if (
+                self._global_settings_cache is not None
+                and self._global_settings_cache[0] == cache_sig
+            ):
+                return self._copy_settings_dict(self._global_settings_cache[1])
+
         default_settings = {
             "sign_interval": None,  # None 表示使用随机 1-120 秒
             "log_retention_days": 7,
-            "data_dir": str(override_data_dir) if override_data_dir else None,
+            "data_dir": override_str,
             "global_proxy": None,
             "tg_global_concurrency": 1,
             "web_chat_dialog_limit": 25,
@@ -831,6 +896,10 @@ class ConfigService:
             "telegram_bot_token": None,
             "telegram_bot_chat_id": None,
             "telegram_bot_message_thread_id": None,
+            "captcha_provider": "",
+            "captcha_api_key": None,
+            "captcha_proxy": None,
+            "captcha_base_url": None,
             "notify_channel": "telegram",
             "notify_channels": [],
             "notify_bark_url": None,
@@ -847,6 +916,8 @@ class ConfigService:
         }
 
         if not config_file.exists():
+            with self._cache_lock:
+                self._global_settings_cache = (cache_sig, self._copy_settings_dict(default_settings))
             return default_settings
 
         try:
@@ -860,6 +931,8 @@ class ConfigService:
                     "notify_bark_url",
                     "notify_webhook_url",
                     "global_proxy",
+                    "captcha_api_key",
+                    "captcha_proxy",
                 )
                 needs_migration = False
                 for field in secret_fields:
@@ -884,6 +957,9 @@ class ConfigService:
                 for key, value in default_settings.items():
                     if key not in settings:
                         settings[key] = value
+                final_sig = (*self._file_cache_sig(config_file), override_str)
+                with self._cache_lock:
+                    self._global_settings_cache = (final_sig, self._copy_settings_dict(settings))
                 return settings
         except (json.JSONDecodeError, OSError):
             return default_settings
@@ -922,6 +998,8 @@ class ConfigService:
             "notify_bark_url",
             "notify_webhook_url",
             "global_proxy",
+            "captcha_api_key",
+            "captcha_proxy",
         ):
             val = to_persist.get(field)
             if isinstance(val, str) and val.strip():
@@ -930,6 +1008,8 @@ class ConfigService:
         try:
             atomic_write_json(config_file, to_persist, indent=2)
             chmod_private(config_file)
+            with self._cache_lock:
+                self._global_settings_cache = None
         except OSError:
             return False
 
@@ -971,6 +1051,13 @@ class ConfigService:
             配置字典，包含 api_id, api_hash, is_custom (是否为自定义配置)
         """
         config_file = self._get_telegram_config_file()
+        sig = self._file_cache_sig(config_file)
+        with self._cache_lock:
+            if (
+                self._telegram_config_cache is not None
+                and self._telegram_config_cache[0] == sig
+            ):
+                return dict(self._telegram_config_cache[1])
 
         # 默认配置
         default_config = {
@@ -980,6 +1067,8 @@ class ConfigService:
         }
 
         if not config_file.exists():
+            with self._cache_lock:
+                self._telegram_config_cache = (sig, dict(default_config))
             return default_config
 
         try:
@@ -1002,6 +1091,9 @@ class ConfigService:
                 # 如果有自定义配置，标记为自定义
                 if config.get("api_id") and config.get("api_hash"):
                     config["is_custom"] = True
+                    final_sig = self._file_cache_sig(config_file)
+                    with self._cache_lock:
+                        self._telegram_config_cache = (final_sig, dict(config))
                     return config
                 else:
                     return default_config
@@ -1029,6 +1121,8 @@ class ConfigService:
         try:
             atomic_write_json(config_file, config, indent=2)
             chmod_private(config_file)
+            with self._cache_lock:
+                self._telegram_config_cache = None
             return True
         except OSError:
             return False
@@ -1043,10 +1137,14 @@ class ConfigService:
         config_file = self._get_telegram_config_file()
 
         if not config_file.exists():
+            with self._cache_lock:
+                self._telegram_config_cache = None
             return True
 
         try:
             config_file.unlink()
+            with self._cache_lock:
+                self._telegram_config_cache = None
             return True
         except OSError:
             return False

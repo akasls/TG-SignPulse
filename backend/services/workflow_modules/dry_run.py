@@ -156,7 +156,64 @@ def run_workflow_dry_run(
 
         eff_target = str(step.get("target") or "").strip() or current_target
 
-        if st_type == "switch_target":
+        if st_type == "smart_checkin":
+            hint = str(step.get("action_hint") or "").strip()
+            succ_kws = _split_kw(step.get("success_keywords")) or [
+                "签到成功", "已签到", "打卡成功", "领取成功", "获得", "积分", "金币", "成功",
+            ]
+            fail_kws = _split_kw(step.get("failure_keywords")) or [
+                "黑名单", "已封禁", "签到失败", "验证失败", "维护中",
+            ]
+            ex_re = str(step.get("extract_regex") or "").strip() or (
+                r"(\d+(?:\.\d+)?)\s*(?:积分|金币|分|GB|MB|天|元)"
+            )
+            save_var = sanitize_var_name(step.get("save_as"), default="")
+            sample_lower = sample_text.lower()
+            fail_hit = next((k for k in fail_kws if k.lower() in sample_lower), None)
+            succ_hit = next((k for k in succ_kws if k.lower() in sample_lower), None)
+            ex_val = ""
+            if sample_text and ex_re:
+                try:
+                    m = re.search(ex_re, sample_text)
+                    if m:
+                        ex_val = (m.group(1) if m.groups() else m.group(0)).strip()
+                        if ex_val:
+                            extracted_vals.append(ex_val)
+                            sim_vars["extracted"] = ", ".join(extracted_vals)
+                            if save_var:
+                                sim_vars[save_var] = ex_val
+                except re.error:
+                    pass
+            caps = []
+            if step.get("auto_join", True):
+                caps.append("自动加群")
+            if step.get("auto_verify", True):
+                caps.append("自动过小程序/算术/AI验证")
+            action_desc = f"优先「{hint}」" if hint else "自动识别签到按钮或 /checkin"
+            if fail_hit:
+                overall_ok = False
+                halted = True
+                trace.append({
+                    "index": idx, "id": step_id, "type": st_type, "status": "error",
+                    "target": eff_target,
+                    "summary": f"智能签到命中失败词「{fail_hit}」",
+                    "detail": f"{action_desc} · {' + '.join(caps)}",
+                    "rendered_preview": sample_text[:120],
+                })
+            else:
+                detail_parts = [action_desc] + caps
+                if succ_hit:
+                    detail_parts.append(f"命中「{succ_hit}」")
+                if ex_val:
+                    detail_parts.append(f"提取={ex_val}" + (f" -> {{{save_var}}}" if save_var else ""))
+                trace.append({
+                    "index": idx, "id": step_id, "type": st_type, "status": "pass",
+                    "target": eff_target,
+                    "summary": f"智能签到闭环（{eff_target or '当前目标'}）",
+                    "detail": " · ".join(detail_parts),
+                    "rendered_preview": ex_val,
+                })
+        elif st_type == "switch_target":
             nxt = str(step.get("target") or "").strip()
             if not nxt:
                 overall_ok = False
@@ -323,12 +380,36 @@ def run_workflow_dry_run(
                 sim_vars[f"{save_prefix}_url"] = mock_url
                 sim_vars[f"{save_prefix}_init_data"] = mock_init_data
                 sim_vars["webapp.status"] = "200"
+                if step.get("captcha_auto_solve"):
+                    mock_cookies = "cf_clearance=mock_cf_clearance"
+                    mock_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36"
+                    mock_token = "0.mock_turnstile_token"
+                    mock_page_text = "签到成功！今日获得 +10 积分"
+                    sim_vars["webapp.cookies"] = mock_cookies
+                    sim_vars["webapp.cf_clearance"] = "mock_cf_clearance"
+                    sim_vars["webapp.user_agent"] = mock_ua
+                    sim_vars["webapp.turnstile_token"] = mock_token
+                    sim_vars["webapp.captcha_token"] = mock_token
+                    sim_vars["webapp.page_text"] = mock_page_text
+                    sim_vars[f"{save_prefix}_cookies"] = mock_cookies
+                    sim_vars[f"{save_prefix}_cf_clearance"] = "mock_cf_clearance"
+                    sim_vars[f"{save_prefix}_user_agent"] = mock_ua
+                    sim_vars[f"{save_prefix}_turnstile_token"] = mock_token
+                    sim_vars[f"{save_prefix}_captcha_token"] = mock_token
+                    sim_vars[f"{save_prefix}_page_text"] = mock_page_text
             else:
                 overall_ok = False
+            post_click_note = ""
+            if str(step.get("post_click_text") or step.get("post_click_selector") or "").strip():
+                post_click_note = f"页内点击「{step.get('post_click_text') or step.get('post_click_selector')}」 · "
+            confirm_btn = str(step.get("confirm_button_text") or "").strip()
+            confirm_note = f"验证后点击「{confirm_btn}」 · " if confirm_btn else ""
+            opt_note = "未出现则跳过 · " if step.get("optional") else ""
+            auto_note = f"自动过人机验证 · {post_click_note}{confirm_note}{opt_note}" if step.get("captcha_auto_solve") else f"{confirm_note}{opt_note}"
             hitl_note = (
-                f"遇人机验证暂停等待最多 {int(step.get('human_wait_timeout', 180) or 180)}s"
+                f"失败时推送提醒并等待最多 {int(step.get('human_wait_timeout', 180) or 180)}s"
                 if step.get("wait_for_human_on_captcha", True)
-                else "不等待人工接管"
+                else "失败不等待人工接管"
             )
             trace.append({
                 "index": idx,
@@ -337,11 +418,12 @@ def run_workflow_dry_run(
                 "status": "pass" if safe else "error",
                 "target": raw_url or eff_target,
                 "summary": (
-                    f"模拟打开小程序（{btn_lbl or raw_url or '自动匹配按钮'}）→ 写入 {{{save_prefix}_init_data}}"
+                    f"模拟小程序验证（{btn_lbl or raw_url or '自动匹配按钮'}）"
+                    f"{f' → 点「{confirm_btn}」' if confirm_btn else ''}"
                     if safe
                     else f"小程序直连 URL 校验不通过：{raw_url}"
                 ),
-                "detail": f"{hitl_note} · 变量 {{webapp.init_data}} 已可供下游 HTTP 节点使用",
+                "detail": f"{auto_note}{hitl_note}",
                 "rendered_preview": mock_init_data if safe else "",
             })
         elif st_type == "http_request":

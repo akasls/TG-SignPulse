@@ -325,16 +325,14 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="rounded-lg tg-panel p-4 sm:p-5 space-y-5">
-    <div class="p-2.5 sm:p-3 rounded-md bg-emerald-500/8 border border-emerald-500/20 flex items-start sm:items-center gap-2 text-[11px] sm:text-xs text-emerald-300">
-      <ShieldCheck class="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
-      <span>{{ locale === 'zh' ? '安全保护：导出的配置 JSON 已自动脱敏，不包含账号 Session 凭据、API 密钥或代理密码。' : 'Security: Exported config JSON is scrubbed and never includes account sessions, API keys, or proxy passwords.' }}</span>
-    </div>
-
+  <section class="rounded-md tg-panel p-4 sm:p-5 space-y-5">
     <div class="border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-2.5">
-      <div class="min-w-0">
+      <div class="flex items-center gap-2 min-w-0">
         <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.dataManagement') }}</h2>
-        <p class="text-[11px] text-[var(--tg-muted)] mt-0.5">{{ t('settings.dataManagementDesc') }}</p>
+        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+          <ShieldCheck class="w-3 h-3 shrink-0" />
+          <span>{{ locale === 'zh' ? '安全保护 · 已脱敏' : 'Scrubbed' }}</span>
+        </span>
       </div>
       <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
         <button
@@ -365,15 +363,10 @@ onMounted(() => {
     <div class="space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2">
-          <History class="w-4 h-4 text-blue-400" />
-          <div>
-            <h3 class="text-xs font-semibold text-[var(--tg-text)]">
-              {{ locale === 'zh' ? '配置快照与一键回滚（最多保留 10 份）' : 'Configuration Snapshots & Rollback (Last 10)' }}
-            </h3>
-            <p class="text-[11px] text-[var(--tg-muted)]">
-              {{ locale === 'zh' ? '批量修改任务前留存一份快照，出问题可秒级恢复全部工作流与设置。' : 'Save a point-in-time snapshot before bulk edits for instant rollback.' }}
-            </p>
-          </div>
+          <History class="w-4 h-4 text-emerald-400" />
+          <h3 class="text-xs font-semibold text-[var(--tg-text)]">
+            {{ locale === 'zh' ? '配置快照（保留 10 份）' : 'Config Snapshots (Last 10)' }}
+          </h3>
         </div>
         <div class="flex items-center gap-2 w-full sm:w-auto">
           <input
@@ -382,7 +375,7 @@ onMounted(() => {
             maxlength="80"
             :placeholder="locale === 'zh' ? '快照备注（可选，如：批量修改前）' : 'Optional note (e.g. before edits)'"
             @keydown.enter.prevent="handleCreateSnapshot"
-            class="flex-1 sm:w-64 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-1.5 text-xs outline-none focus:border-blue-500"
+            class="flex-1 sm:w-64 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-1.5 text-xs outline-none focus:border-emerald-500/60"
           />
           <button
             type="button"
@@ -404,7 +397,7 @@ onMounted(() => {
         v-else-if="snapshots.length === 0"
         class="rounded-md border border-dashed border-[var(--tg-border)] bg-[var(--tg-subtle)]/60 px-4 py-5 text-center text-xs text-[var(--tg-muted)]"
       >
-        {{ locale === 'zh' ? '暂无本地配置快照，点击右上角「创建快照」即可备份当前全部工作流与系统设置。' : 'No snapshots yet. Click "Create Snapshot" to save a recovery point.' }}
+        {{ locale === 'zh' ? '暂无配置快照' : 'No snapshots' }}
       </div>
 
       <div v-else class="divide-y divide-[var(--tg-border)] rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)]/40 overflow-hidden">
@@ -435,7 +428,7 @@ onMounted(() => {
               type="button"
               @click="handleRestoreSnapshot(snap)"
               :disabled="snapshotRestoringId === snap.id"
-              class="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-[11px] font-medium bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-500 hover:text-blue-400 transition-colors disabled:opacity-50"
+              class="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-[11px] font-medium bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-emerald-500/60 hover:text-emerald-300 transition-colors disabled:opacity-50"
             >
               <RotateCcw class="w-3 h-3" />
               <span>{{ snapshotRestoringId === snap.id ? (locale === 'zh' ? '回滚中...' : 'Restoring...') : (locale === 'zh' ? '一键回滚' : 'Restore') }}</span>
@@ -457,7 +450,7 @@ onMounted(() => {
     <div class="pt-5 border-t border-[var(--tg-border)] space-y-2.5">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2">
-          <Database class="w-4 h-4 text-blue-400" />
+          <Database class="w-4 h-4 text-emerald-400" />
           <div>
             <h3 class="text-xs font-semibold text-[var(--tg-text)]">
               {{ locale === 'zh' ? 'SQLite 数据库自动热备（保留最近 7 份）' : 'SQLite Rolling Backups (Last 7)' }}
@@ -504,7 +497,7 @@ onMounted(() => {
               type="button"
               @click="handleRestoreSqliteBackup(item)"
               :disabled="sqliteRestoringFile === item.filename"
-              class="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-[11px] font-medium bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-500 hover:text-blue-400 transition-colors disabled:opacity-50"
+              class="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-[11px] font-medium bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-emerald-500/60 hover:text-emerald-300 transition-colors disabled:opacity-50"
             >
               <RotateCcw class="w-3 h-3" />
               <span>{{ sqliteRestoringFile === item.filename ? (locale === 'zh' ? '恢复中...' : 'Restoring...') : (locale === 'zh' ? '恢复' : 'Restore') }}</span>
@@ -530,7 +523,7 @@ onMounted(() => {
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2">
-          <HardDrive class="w-4 h-4 text-blue-400" />
+          <HardDrive class="w-4 h-4 text-emerald-400" />
           <div>
             <h3 class="text-xs font-semibold text-[var(--tg-text)]">
               {{ locale === 'zh' ? 'VPS 存储空间占用与一键瘦身' : 'VPS Storage Footprint & Cleanup' }}

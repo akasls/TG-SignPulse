@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, onMounted, onUnmounted } from 'vue'
 import { Keyboard, Command, Workflow, X } from 'lucide-vue-next'
 import { useI18n } from '../composables/useI18n'
@@ -82,7 +82,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
           <!-- Header -->
           <div class="px-5 py-3.5 border-b border-[var(--tg-border)] flex items-center justify-between gap-3">
             <div class="flex items-center gap-2.5 min-w-0">
-              <div class="w-8 h-8 rounded-md bg-blue-500/15 text-[#7dd3fc] flex items-center justify-center shrink-0">
+              <div class="w-8 h-8 rounded-md bg-emerald-500/15 text-[#7dd3fc] flex items-center justify-center shrink-0">
                 <Keyboard class="w-4 h-4" />
               </div>
               <div class="min-w-0">
@@ -112,7 +112,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
               class="rounded-lg bg-[var(--tg-subtle)]/75 border border-[var(--tg-border)] p-4 space-y-2.5"
             >
               <div class="flex items-center gap-2 text-xs font-semibold text-[var(--tg-text)]">
-                <component :is="group.icon" class="w-3.5 h-3.5 text-blue-400" />
+                <component :is="group.icon" class="w-3.5 h-3.5 text-emerald-400" />
                 <span>{{ group.title }}</span>
               </div>
               <div class="divide-y divide-[var(--tg-border)]/60">

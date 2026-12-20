@@ -67,10 +67,10 @@ const downloadJson = () => {
       @click.self="emit('close')"
       class="fixed inset-0 z-[70] bg-slate-950/65 backdrop-blur-[2px] flex items-center justify-center p-4"
     >
-      <div class="w-full max-w-2xl tg-glass rounded-xl overflow-hidden shadow-2xl border border-[var(--tg-border)] flex flex-col max-h-[82vh]">
+      <div class="w-full max-w-2xl tg-glass rounded-md overflow-hidden shadow-2xl border border-[var(--tg-border)] flex flex-col max-h-[82vh]">
         <div class="px-4 h-11 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-white/[0.02]">
           <div class="flex items-center gap-2 text-xs font-semibold text-[var(--tg-text)] min-w-0">
-            <Code2 class="w-4 h-4 text-blue-400 shrink-0" />
+            <Code2 class="w-4 h-4 text-emerald-400 shrink-0" />
             <span class="truncate">
               {{ locale === 'zh' ? '工作流 JSON 源码（已自动脱敏）' : 'Workflow JSON (Redacted)' }}
             </span>
@@ -87,7 +87,7 @@ const downloadJson = () => {
             <button
               type="button"
               @click="downloadJson"
-              class="h-7 px-2.5 rounded-md text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-blue-500/50 inline-flex items-center gap-1 transition-colors"
+              class="h-7 px-2.5 rounded-md text-[11px] border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] hover:border-emerald-500/60/50 inline-flex items-center gap-1 transition-colors"
             >
               <Download class="w-3 h-3" />
               <span>{{ locale === 'zh' ? '下载' : 'Download' }}</span>

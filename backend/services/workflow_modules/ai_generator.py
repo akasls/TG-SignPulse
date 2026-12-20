@@ -73,6 +73,7 @@ class WorkflowAIGeneratorMixin:
                 "  },\n"
                 '  "steps": [\n'
                 "    // 支持的 step.type:\n"
+                '    // 0. smart_checkin（推荐用于绝大多数机器人签到！一步全自动处理 /start、加群、小程序/算术/AI验证、点签到按钮、验结果与提积分）: {"type":"smart_checkin","action_hint":"","auto_join":true,"auto_verify":true}\n'
                 '    // 1. click_button: {"type":"click_button","button_text":"签到","optional":false,"wait_timeout":15}\n'
                 '    // 2. send_message: {"type":"send_message","text":"/checkin","wait_reply_seconds":2}\n'
                 '    // 3. switch_target: {"type":"switch_target","target":"@bot2","auto_start":false,"wait_reply_seconds":2}\n'
@@ -84,7 +85,7 @@ class WorkflowAIGeneratorMixin:
                 '    // 9. push_notify: {"type":"push_notify","channel":"default","title":"监控命中","body":"{chat_title}: {text}","include_url":true}\n'
                 '    // 10. reply_message: {"type":"reply_message","text":"{group1}","quote_trigger":true}\n'
                 '    // 11. ai_reply: {"type":"ai_reply","prompt":"总结重点","action":"push","target_chat":"me"}\n'
-                '    // 12. open_webapp: {"type":"open_webapp","button_text":"签到","save_as":"webapp","fetch_page":true,"wait_for_human_on_captcha":true,"human_wait_timeout":180}\n'
+                '    // 12. open_webapp: {"type":"open_webapp","button_text":"立即验证, 安全验证","captcha_auto_solve":true,"confirm_button_text":"已验证，继续, 已验证","optional":true,"wait_for_human_on_captcha":true,"human_wait_timeout":180}\n'
                 '    // 13. http_request: {"type":"http_request","method":"POST","url":"https://api.example.com/sign","headers":"Authorization: {webapp.init_data}"}\n'
                 "  ],\n"
                 '  "summary": "用一句大白话向用户总结生成的执行流程"\n'
@@ -398,7 +399,7 @@ class WorkflowAIGeneratorMixin:
                 }
             )
 
-        # Detect open_webapp (Mini App check-in / verification)
+        # Detect open_webapp (Mini App verification / check-in)
         if any(w in lower for w in ("小程序", "mini app", "miniapp", "webapp", "web app")):
             steps.append(
                 {
@@ -407,6 +408,9 @@ class WorkflowAIGeneratorMixin:
                     "webapp_url": "",
                     "save_as": "webapp",
                     "fetch_page": True,
+                    "captcha_auto_solve": True,
+                    "confirm_button_text": "",
+                    "optional": True,
                     "wait_for_human_on_captcha": True,
                     "human_wait_timeout": 180,
                 }

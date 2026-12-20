@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { getAuthToken } from '../../lib/jwt'
 import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
@@ -375,10 +375,10 @@ const jumpToRoute = (path?: string) => {
   >
     <template #header-extra>
       <div class="flex items-center gap-2">
-        <span v-if="isRunning" class="flex items-center gap-1.5 text-xs text-blue-400">
+        <span v-if="isRunning" class="flex items-center gap-1.5 text-xs text-emerald-400">
           <span class="relative flex h-2 w-2">
-            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-600 opacity-75"></span>
-            <span class="relative inline-flex rounded-full h-2 w-2 bg-blue-600"></span>
+            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-600 opacity-75"></span>
+            <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-600"></span>
           </span>
           {{ t('workflows.running') }} ({{ successCount + failedCount }}/{{ totalAccounts }})
         </span>
@@ -417,7 +417,7 @@ const jumpToRoute = (path?: string) => {
             :class="{
               'bg-emerald-500/10 text-emerald-300 border-emerald-500/25': item.status === 'success',
               'bg-rose-500/10 text-rose-300 border-rose-500/25': item.status === 'failed',
-              'bg-blue-500/15 text-[#7dd3fc] border-blue-500/35': item.status === 'running',
+              'bg-emerald-500/15 text-[#7dd3fc] border-emerald-500/35': item.status === 'running',
               'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)]': item.status === 'pending' || item.status === 'cancelled',
             }"
             :title="item.error || ''"
@@ -448,7 +448,7 @@ const jumpToRoute = (path?: string) => {
           v-if="liveDiagnosis.route"
           type="button"
           @click="jumpToRoute(liveDiagnosis.route)"
-          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-blue-500 shrink-0"
+          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-emerald-500/60 shrink-0"
         >
           <span>{{ liveDiagnosis.routeLabel }}</span>
           <ArrowUpRight class="w-3 h-3" />
@@ -514,7 +514,7 @@ const jumpToRoute = (path?: string) => {
               <button
                 type="button"
                 @click="copyRunDiagnostic(item)"
-                class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-blue-400 hover:bg-white/[0.06] transition-colors"
+                class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-emerald-400 hover:bg-white/[0.06] transition-colors"
                 :title="locale === 'zh' ? '复制脱敏排错摘要' : 'Copy redacted diagnostic'"
               >
                 <Copy class="w-3 h-3" />
@@ -561,7 +561,7 @@ const jumpToRoute = (path?: string) => {
               v-if="diagnosis.route"
               type="button"
               @click="jumpToRoute(diagnosis.route)"
-              class="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg text-[11px] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-500 shrink-0"
+              class="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg text-[11px] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-emerald-500/60 shrink-0"
             >
               <span>{{ diagnosis.routeLabel }}</span>
               <ArrowUpRight class="w-3 h-3" />

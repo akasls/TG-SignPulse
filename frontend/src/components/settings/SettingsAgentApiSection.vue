@@ -1,7 +1,7 @@
 ﻿<script setup lang="ts">
 import { getAuthToken } from '../../lib/jwt'
 import { ref, computed, onMounted } from 'vue'
-import { Bot, Copy, KeyRound, Plus, ShieldCheck, Trash2 } from 'lucide-vue-next'
+import { Bot, Copy, KeyRound, Plus, Trash2 } from 'lucide-vue-next'
 import CustomSelect from '../CustomSelect.vue'
 import {
   listAgentTokens,
@@ -168,33 +168,22 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="rounded-lg tg-panel p-4 sm:p-5 space-y-4">
-    <div class="border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-start justify-between gap-2.5">
-      <div class="flex items-start gap-2 min-w-0">
-        <Bot class="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
-        <div class="min-w-0">
-          <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">
-            {{ locale === 'zh' ? 'AI 智能体 API / MCP 接入' : 'AI Agent API & MCP Access' }}
-          </h2>
-          <p class="text-[11px] text-[var(--tg-muted)] mt-0.5">
-            {{ locale === 'zh' ? '供 Claude / Cursor / Antigravity / Dify / n8n 等智能体安全查询运行状态与控制任务' : 'Connect Claude, Cursor, Antigravity, Dify, or custom agents via MCP & REST API' }}
-          </p>
-        </div>
+  <section class="rounded-md tg-panel p-4 sm:p-5 space-y-4">
+    <div class="border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-2.5">
+      <div class="flex items-center gap-2 min-w-0">
+        <Bot class="w-4 h-4 text-emerald-400 shrink-0" />
+        <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">
+          {{ locale === 'zh' ? 'AI 智能体 API / MCP 接入' : 'Agent API / MCP' }}
+        </h2>
       </div>
       <button
         type="button"
         @click="copyText(mcpConfigJson, locale === 'zh' ? '已复制 MCP 客户端配置 JSON' : 'MCP config copied')"
-        class="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-[11px] font-medium bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-blue-500/60 hover:text-blue-300 transition-colors shrink-0"
+        class="inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded-md text-[11px] tg-btn-secondary shrink-0"
       >
         <Copy class="w-3 h-3" />
         <span>{{ locale === 'zh' ? '复制 MCP 配置' : 'Copy MCP Config' }}</span>
       </button>
-    </div>
-
-    <!-- Security Boundary Note -->
-    <div class="p-2.5 rounded-md bg-emerald-500/8 border border-emerald-500/20 flex items-start sm:items-center gap-2 text-[11px] text-emerald-300">
-      <ShieldCheck class="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
-      <span>{{ locale === 'zh' ? '权限隔离：API 密钥仅存 SHA-256 哈希，且永远无法导出 Telegram Session、修改管理密码或签发新密钥。' : 'Isolated: Keys are SHA-256 hashed and can never export Telegram sessions or alter admin credentials.' }}</span>
     </div>
 
     <!-- Endpoints Grid -->
@@ -246,10 +235,10 @@ onMounted(() => {
     <!-- Newly Created One-Time Token Box -->
     <div
       v-if="newlyCreatedToken"
-      class="p-3 rounded-md bg-blue-500/10 border border-blue-500/35 space-y-2"
+      class="p-3 rounded-md bg-emerald-500/10 border border-emerald-500/35 space-y-2"
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-1.5 text-xs font-medium text-blue-300">
+        <div class="flex items-center gap-1.5 text-xs font-medium text-emerald-300">
           <KeyRound class="w-3.5 h-3.5 shrink-0" />
           <span>{{ locale === 'zh' ? '新密钥仅展示这一次，请立即复制保存' : 'Copy your new API key now — shown only once' }}</span>
         </div>
@@ -277,7 +266,7 @@ onMounted(() => {
           <button
             type="button"
             @click="copyText(mcpConfigJson, locale === 'zh' ? '已复制含密钥的 MCP JSON 配置' : 'MCP JSON copied')"
-            class="flex-1 sm:flex-none h-8 px-3 rounded-md text-xs border border-blue-500/40 bg-blue-500/15 text-blue-200 hover:bg-blue-500/25 inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
+            class="flex-1 sm:flex-none h-8 px-3 rounded-md text-xs tg-btn-soft inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
           >
             <span>{{ locale === 'zh' ? '复制 MCP JSON' : 'Copy MCP JSON' }}</span>
           </button>
@@ -295,7 +284,7 @@ onMounted(() => {
           maxlength="64"
           @keydown.enter.prevent="handleCreate"
           :placeholder="locale === 'zh' ? '如：Cursor / Claude / 巡检助手' : 'e.g. Cursor / Claude'"
-          class="w-full h-9 px-3 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+          class="w-full h-9 px-3 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
         />
       </div>
       <div class="md:col-span-3 space-y-1">
@@ -344,7 +333,7 @@ onMounted(() => {
       v-else-if="tokens.length === 0"
       class="rounded-md border border-dashed border-[var(--tg-border)] bg-[var(--tg-subtle)]/50 px-3 py-4 text-center text-xs text-[var(--tg-muted)]"
     >
-      {{ locale === 'zh' ? '尚未创建 AI 智能体密钥，点击上方「生成」即可一键接入 MCP / REST API。' : 'No API keys yet. Create one above to connect AI agents via MCP or REST API.' }}
+      {{ locale === 'zh' ? '暂无 API 密钥' : 'No API keys' }}
     </div>
     <div v-else class="divide-y divide-[var(--tg-border)] rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)]/40 overflow-hidden">
       <div

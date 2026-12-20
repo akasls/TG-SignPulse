@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { getAuthToken } from '../../lib/jwt'
 import { ref } from 'vue'
 import { Loader2, Sparkles } from 'lucide-vue-next'
@@ -80,7 +80,7 @@ const handleGenerate = async () => {
             ? '说说你想自动做什么，如：每天 8 点给 @SignBot 发 /checkin...'
             : 'Describe what to automate, e.g. Daily 08:00 send /checkin to @SignBot...'
         "
-        class="w-full p-3 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-blue-500 resize-none leading-relaxed"
+        class="w-full p-3 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60 resize-none leading-relaxed"
       ></textarea>
 
       <div class="flex flex-wrap gap-1.5">
@@ -89,7 +89,7 @@ const handleGenerate = async () => {
           :key="idx"
           type="button"
           @click="promptText = locale === 'zh' ? ex.zh : ex.en"
-          class="px-2.5 py-1 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] hover:bg-blue-500/10 border border-[var(--tg-border)] hover:border-blue-500/35 transition-colors text-left"
+          class="px-2.5 py-1 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] hover:bg-emerald-500/10 border border-[var(--tg-border)] hover:border-emerald-500/60/35 transition-colors text-left"
         >
           {{ locale === 'zh' ? ex.zh : ex.en }}
         </button>

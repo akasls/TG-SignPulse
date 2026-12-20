@@ -16,16 +16,16 @@ import {
   RotateCcw,
   Download,
   Upload,
-  Users,
-  Settings,
   ShieldCheck,
   Play,
   SlidersHorizontal,
   X,
-  List,
   Star,
   Crosshair,
   AlertTriangle,
+  ArrowLeft,
+  Pencil,
+  Sparkles,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -95,9 +95,28 @@ const { ask } = useConfirm()
 
 const workflows = ref<WorkflowItem[]>([])
 const searchQuery = ref('')
+const accountFilter = ref('')
 const taskStatusFilter = ref<'all' | 'enabled' | 'paused' | 'failed'>('all')
 const batchBusy = ref(false)
 const switcherOpen = ref(false)
+
+const syncAccountFilterFromRoute = () => {
+  const qAcc = typeof route.query.account === 'string' ? route.query.account.trim() : ''
+  accountFilter.value = qAcc
+  if (qAcc) {
+    viewMode.value = 'overview'
+  }
+}
+
+const clearAccountFilter = () => {
+  accountFilter.value = ''
+  if (route.query.account !== undefined) {
+    router.replace({ path: '/tasks', query: { ...route.query, account: undefined } })
+  }
+}
+
+// View Mode: Default to 'overview' (Workflow List), switch to 'editor' when editing or creating
+const viewMode = ref<'overview' | 'editor'>('overview')
 
 // Active Canvas Workflow
 const selectedId = ref<string | null>(null)
@@ -132,6 +151,13 @@ watch(
       }
       router.replace({ path: '/tasks', query: { ...route.query, wf: undefined } })
     }
+  }
+)
+
+watch(
+  () => route.query.account,
+  () => {
+    syncAccountFilterFromRoute()
   }
 )
 
@@ -221,13 +247,23 @@ const failedWorkflowsCount = computed(() =>
   ).length
 )
 
+const enabledWorkflowsCount = computed(() =>
+  workflows.value.filter((wf) => wf.enabled !== false).length
+)
+
 const hasAnyEnabledWorkflow = computed(() =>
   workflows.value.some((wf) => wf.trigger_mode !== 'manual' && wf.enabled !== false)
 )
 
 const filteredWorkflows = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
+  const accNeedle = accountFilter.value.trim()
   const list = workflows.value.filter((wf) => {
+    if (accNeedle) {
+      const bound = Array.isArray(wf.account_names) ? wf.account_names : []
+      const matchesAcc = bound.length === 0 || bound.includes('*') || bound.includes(accNeedle)
+      if (!matchesAcc) return false
+    }
     if (taskStatusFilter.value === 'enabled' && wf.enabled === false) return false
     if (taskStatusFilter.value === 'paused' && wf.enabled !== false) return false
     if (
@@ -249,6 +285,9 @@ const filteredWorkflows = computed(() => {
     return (b.updated_at || '').localeCompare(a.updated_at || '')
   })
 })
+
+const isWorkflowRunning = (wf: WorkflowItem): boolean =>
+  Boolean(wf.is_running || wf.last_run?.state === 'running' || (isDebugging.value && selectedId.value === wf.id))
 
 const drawerAccountOptions = computed<string[]>(() => {
   const set = new Set<string>()
@@ -328,7 +367,7 @@ const isRanToday = (wf: WorkflowItem): boolean => {
 }
 
 const getRowDotClass = (wf: WorkflowItem) => {
-  if (wf.is_running || wf.last_run?.state === 'running') return 'bg-blue-400 animate-pulse'
+  if (wf.is_running || wf.last_run?.state === 'running') return 'bg-emerald-400 animate-pulse'
   if (wf.enabled === false && wf.trigger_mode !== 'manual') return 'bg-slate-500'
   if (wf.last_run?.success) return 'bg-emerald-400'
   if (wf.last_run && wf.last_run.state !== 'cancelled') return 'bg-rose-400'
@@ -393,6 +432,18 @@ const loadWorkflowDrawerLogs = async (wfId: string) => {
   } catch {}
 }
 
+const notifyOverviewRunDone = (wfId: string, state?: string, success?: boolean | null) => {
+  if (viewMode.value !== 'overview') return
+  const wfName = workflows.value.find((w) => w.id === wfId)?.name || wfId
+  if (state === 'cancelled') {
+    toast.info(locale.value === 'zh' ? `已停止「${wfName}」` : `Stopped "${wfName}"`)
+  } else if (success) {
+    toast.success(locale.value === 'zh' ? `「${wfName}」执行成功` : `"${wfName}" succeeded`)
+  } else {
+    toast.error(locale.value === 'zh' ? `「${wfName}」执行异常，请在日志页查看详情` : `"${wfName}" failed`)
+  }
+}
+
 const startHttpFallbackPolling = (wfId: string) => {
   if (pollTimer) return
   pollTimer = setInterval(async () => {
@@ -411,6 +462,7 @@ const startHttpFallbackPolling = (wfId: string) => {
         stopPolling()
         isDebugging.value = false
         await loadAll(false)
+        notifyOverviewRunDone(wfId, st.state, st.success)
         window.dispatchEvent(new CustomEvent('tg-accounts-updated'))
       }
     } catch {
@@ -492,6 +544,7 @@ const startLivePolling = (wfId: string) => {
             stopPolling()
             isDebugging.value = false
             await loadAll(false)
+            notifyOverviewRunDone(wfId, msg.state, msg.success)
             window.dispatchEvent(new CustomEvent('tg-accounts-updated'))
           }
         } catch {}
@@ -518,12 +571,21 @@ const startLivePolling = (wfId: string) => {
   startHttpFallbackPolling(wfId)
 }
 
-const selectWorkflow = async (wf: WorkflowItem, skipDirtyGuard = false) => {
-  if (!isCreatingNew.value && selectedId.value === wf.id) {
+const backToOverview = async (skipDirtyGuard = false) => {
+  if (viewMode.value === 'editor' && !skipDirtyGuard && !(await confirmDiscardIfDirty())) {
+    return
+  }
+  canvasDirty.value = false
+  switcherOpen.value = false
+  viewMode.value = 'overview'
+}
+
+const selectWorkflow = async (wf: WorkflowItem, skipDirtyGuard = false, enterEditor = true) => {
+  if (viewMode.value === 'editor' && !isCreatingNew.value && selectedId.value === wf.id) {
     switcherOpen.value = false
     return
   }
-  if (!skipDirtyGuard && !(await confirmDiscardIfDirty())) {
+  if (viewMode.value === 'editor' && !skipDirtyGuard && !(await confirmDiscardIfDirty())) {
     return
   }
   stopPolling()
@@ -536,11 +598,14 @@ const selectWorkflow = async (wf: WorkflowItem, skipDirtyGuard = false) => {
   liveLogs.value = []
   liveStatus.value = null
   isDebugging.value = Boolean(wf.is_running)
+  if (enterEditor) {
+    viewMode.value = 'editor'
+  }
   loadWorkflowDrawerLogs(wf.id)
 }
 
 const startNewCanvasTask = async (openAi = false, skipDirtyGuard = false) => {
-  if (!skipDirtyGuard && !(await confirmDiscardIfDirty())) {
+  if (viewMode.value === 'editor' && !skipDirtyGuard && !(await confirmDiscardIfDirty())) {
     return
   }
   stopPolling()
@@ -556,6 +621,7 @@ const startNewCanvasTask = async (openAi = false, skipDirtyGuard = false) => {
   liveStatus.value = null
   isDebugging.value = false
   logDrawerOpen.value = false
+  viewMode.value = 'editor'
 }
 
 const handleCanvasSaved = async (saved: WorkflowItem, runDebugAfter: boolean, testAccounts?: string[]) => {
@@ -742,25 +808,45 @@ const handleTogglePinned = async (wf: WorkflowItem) => {
 
 const handleQuickRun = async (wf: WorkflowItem) => {
   if (wf.trigger_mode === 'monitor') {
-    await selectWorkflow(wf)
     toast.info(locale.value === 'zh' ? '监控规则会自动监听消息，无需手动运行' : 'Monitor rules listen automatically')
     return
   }
   const token = getAuthToken()
   if (!token) return
-  await selectWorkflow(wf)
+  await selectWorkflow(wf, false, viewMode.value === 'editor')
   if (selectedId.value !== wf.id) return
   drawerMode.value = 'logs'
-  logDrawerOpen.value = true
+  if (viewMode.value === 'editor') {
+    logDrawerOpen.value = true
+  }
   isDebugging.value = true
-  liveLogs.value = [`[${new Date().toTimeString().slice(0, 8)}] 快速启动运行：${wf.name}...`]
+  liveLogs.value = [`[${new Date().toTimeString().slice(0, 8)}] 启动运行：${wf.name}...`]
   try {
     await startWorkflowRun(token, wf.id)
+    if (viewMode.value === 'overview') {
+      toast.success(locale.value === 'zh' ? `已触发运行「${wf.name}」` : `Started "${wf.name}"`)
+    }
     startLivePolling(wf.id)
   } catch (e: any) {
     isDebugging.value = false
     liveLogs.value.push(`[ERROR] ${e?.message || '触发失败'}`)
     toast.error(e?.message || (locale.value === 'zh' ? '触发运行失败' : 'Run failed'))
+  }
+}
+
+const handleQuickStop = async (wf: WorkflowItem) => {
+  const token = getAuthToken()
+  if (!token) return
+  try {
+    await stopWorkflowRun(token, wf.id)
+    if (selectedId.value === wf.id) {
+      stopPolling()
+      isDebugging.value = false
+    }
+    toast.info(locale.value === 'zh' ? `已请求停止「${wf.name}」` : `Stopping "${wf.name}"`)
+    await loadAll(false)
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '停止失败' : 'Stop failed'))
   }
 }
 
@@ -791,8 +877,11 @@ const handleDelete = async (wf: WorkflowItem) => {
     toast.success(locale.value === 'zh' ? `已删除「${wf.name}」` : `Deleted "${wf.name}"`)
     if (selectedId.value === wf.id) {
       selectedId.value = null
+      if (viewMode.value === 'editor') {
+        viewMode.value = 'overview'
+      }
     }
-    await loadAll(true)
+    await loadAll(false)
   } catch (e: any) {
     toast.error(e?.message || 'Delete failed')
   }
@@ -987,29 +1076,40 @@ const openFullLogsModal = () => {
   showLogsModal.value = true
 }
 
-const loadAll = async (autoSelectFirst = true) => {
+const loadAll = async (autoSelectFirst = false) => {
   const token = getAuthToken()
   if (!token) return
   const wfRes = await listWorkflows(token).catch(() => [])
   workflows.value = Array.isArray(wfRes) ? wfRes : []
+  if (logDrawerOpen.value) {
+    loadRecentLogs()
+  }
 
   const qWf = typeof route.query.wf === 'string' ? route.query.wf : ''
   if (qWf && workflows.value.some((w) => w.id === qWf)) {
     const target = workflows.value.find((w) => w.id === qWf)!
-    selectWorkflow(target)
+    selectWorkflow(target, true, true)
     router.replace({ path: '/tasks', query: { ...route.query, wf: undefined } })
     return
   }
 
-  if (autoSelectFirst && !isCreatingNew.value && !draftOverride.value) {
+  if (autoSelectFirst && viewMode.value === 'editor' && !isCreatingNew.value && !draftOverride.value) {
     if (selectedId.value && workflows.value.some((w) => w.id === selectedId.value)) {
       loadWorkflowDrawerLogs(selectedId.value)
     } else if (workflows.value.length > 0) {
-      selectWorkflow(workflows.value[0], true)
+      selectWorkflow(workflows.value[0], true, true)
     } else {
       isCreatingNew.value = true
       selectedId.value = null
     }
+  }
+}
+
+const handleShowListEvent = () => {
+  if (viewMode.value === 'editor') {
+    backToOverview()
+  } else {
+    loadAll(false)
   }
 }
 
@@ -1021,9 +1121,25 @@ const handleTasksKeydown = (e: KeyboardEvent) => {
   }
 }
 
+let overviewRefreshTimer: ReturnType<typeof setInterval> | null = null
+
+const handleOverviewVisibility = () => {
+  if (document.visibilityState === 'visible' && viewMode.value === 'overview' && !props.activeOverlay) {
+    loadAll(false)
+  }
+}
+
 onMounted(async () => {
+  syncAccountFilterFromRoute()
   window.addEventListener('keydown', handleTasksKeydown)
-  await loadAll(true)
+  window.addEventListener('tg-tasks-show-list', handleShowListEvent)
+  document.addEventListener('visibilitychange', handleOverviewVisibility)
+  await loadAll(false)
+  overviewRefreshTimer = setInterval(() => {
+    if (document.visibilityState === 'visible' && viewMode.value === 'overview' && !props.activeOverlay && !isDebugging.value) {
+      loadAll(false)
+    }
+  }, 30_000)
   if (route.query.action === 'ai') {
     startNewCanvasTask(true, true)
     router.replace({ path: '/tasks', query: { ...route.query, action: undefined } })
@@ -1038,14 +1154,393 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleTasksKeydown)
+  window.removeEventListener('tg-tasks-show-list', handleShowListEvent)
+  document.removeEventListener('visibilitychange', handleOverviewVisibility)
+  if (overviewRefreshTimer) {
+    clearInterval(overviewRefreshTimer)
+    overviewRefreshTimer = null
+  }
   stopPolling()
 })
 </script>
 
 <template>
-  <div class="relative h-full w-full overflow-hidden" @click="switcherOpen = false">
-    <!-- ==================== SCHEME A: 100% FULL-BLEED DARK GLOW CANVAS ==================== -->
+  <div class="relative flex-1 min-h-0 h-full w-full overflow-hidden flex flex-col" @click="switcherOpen = false">
+    <!-- Hidden Import File Input (shared across Overview & Editor) -->
+    <input
+      ref="importFileInputRef"
+      type="file"
+      accept=".json,application/json"
+      class="hidden"
+      @change="handleImportWorkflowFile"
+    />
+
+    <!-- ==================== MODE 1 (DEFAULT): UNIFIED WORKFLOW LIST ==================== -->
+    <div
+      v-if="viewMode === 'overview'"
+      class="flex-1 min-h-0 overflow-y-auto pt-4 sm:pt-5 pb-20 md:pb-8"
+    >
+      <div class="tg-container">
+        <!-- Unified Full-Width Workflow List Panel (Single integrated toolbar: filters left, actions right) -->
+        <section class="rounded-md tg-panel overflow-hidden">
+          <div class="px-3.5 py-2.5 border-b border-[var(--tg-border)] bg-white/[0.015] flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            <!-- Left: Search + Status Filter Tabs -->
+            <div class="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 min-w-0">
+              <div class="relative w-full sm:w-56 shrink-0">
+                <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  v-model="searchQuery"
+                  :placeholder="locale === 'zh' ? '搜索名称或 @bot...' : 'Search name or @bot...'"
+                  class="tg-input w-full h-8 pl-8 pr-2.5 rounded-md text-xs"
+                />
+              </div>
+              <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                <button
+                  v-for="tab in [
+                    { id: 'all', zh: '全部', en: 'All', count: workflows.length },
+                    { id: 'enabled', zh: '启用', en: 'On', count: enabledWorkflowsCount },
+                    { id: 'paused', zh: '暂停', en: 'Off', count: workflows.length - enabledWorkflowsCount },
+                    { id: 'failed', zh: '异常', en: 'Err', count: failedWorkflowsCount },
+                  ]"
+                  :key="`ov_${tab.id}`"
+                  type="button"
+                  @click="taskStatusFilter = tab.id as any"
+                  class="relative h-8 px-2.5 text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                  :class="
+                    taskStatusFilter === tab.id
+                      ? tab.id === 'failed'
+                        ? 'text-rose-300 font-medium'
+                        : 'text-[var(--tg-text)] font-medium'
+                      : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+                  "
+                >
+                  <span>{{ locale === 'zh' ? tab.zh : tab.en }}<template v-if="tab.count > 0"> <span class="font-mono text-[11px] opacity-70">{{ tab.count }}</span></template></span>
+                  <span
+                    v-if="taskStatusFilter === tab.id"
+                    class="absolute bottom-0 inset-x-1.5 h-[2px]"
+                    :class="tab.id === 'failed' ? 'bg-rose-400' : 'bg-emerald-400'"
+                  ></span>
+                </button>
+                <button
+                  v-if="accountFilter"
+                  type="button"
+                  @click="clearAccountFilter"
+                  class="ml-1 inline-flex items-center gap-1 h-6.5 px-2 rounded text-[11px] font-mono bg-emerald-500/12 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/20 shrink-0 cursor-pointer"
+                  :title="locale === 'zh' ? '清除账号筛选' : 'Clear account filter'"
+                >
+                  <span>@{{ accountFilter }}</span>
+                  <X class="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+
+            <!-- Right: All Workflow Actions inside Panel Top-Right -->
+            <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+              <template v-if="workflows.length > 0">
+                <button
+                  type="button"
+                  :disabled="batchBusy"
+                  @click="handleBatchToggleAll(!hasAnyEnabledWorkflow)"
+                  class="tg-dock-btn h-8 px-2 rounded-md text-xs inline-flex items-center gap-1 disabled:opacity-40"
+                  :title="hasAnyEnabledWorkflow ? (locale === 'zh' ? '全部暂停' : 'Pause All') : (locale === 'zh' ? '全部启用' : 'Resume All')"
+                >
+                  <Power class="w-3.5 h-3.5" />
+                  <span class="hidden xl:inline">{{ hasAnyEnabledWorkflow ? (locale === 'zh' ? '全停' : 'Pause') : (locale === 'zh' ? '全启' : 'Resume') }}</span>
+                </button>
+                <button
+                  type="button"
+                  :disabled="batchBusy"
+                  @click="handleExportAllWorkflows"
+                  class="tg-dock-btn h-8 px-2 rounded-md text-xs inline-flex items-center gap-1 disabled:opacity-40"
+                  :title="locale === 'zh' ? '导出全部 JSON' : 'Export All'"
+                >
+                  <Download class="w-3.5 h-3.5" />
+                  <span class="hidden xl:inline">{{ locale === 'zh' ? '导出' : 'Export' }}</span>
+                </button>
+                <button
+                  v-if="workflows.length >= 2"
+                  type="button"
+                  :disabled="staggering"
+                  @click="handleStaggerSchedules"
+                  class="tg-dock-btn h-8 px-2 rounded-md text-xs inline-flex items-center gap-1 disabled:opacity-40"
+                  :title="locale === 'zh' ? '错开同分钟定时任务' : 'Stagger schedules'"
+                >
+                  <SlidersHorizontal class="w-3.5 h-3.5" />
+                  <span class="hidden xl:inline">{{ staggering ? '...' : (locale === 'zh' ? '错峰' : 'Stagger') }}</span>
+                </button>
+                <span class="hidden sm:inline-block w-px h-4 bg-white/[0.08] mx-0.5"></span>
+              </template>
+              <button
+                type="button"
+                @click="triggerImportWorkflowFile"
+                class="tg-btn-secondary h-8 px-2.5 rounded-md text-xs inline-flex items-center justify-center gap-1.5"
+                :title="locale === 'zh' ? '导入 JSON' : 'Import JSON'"
+              >
+                <Upload class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
+                <span class="hidden sm:inline">{{ locale === 'zh' ? '导入' : 'Import' }}</span>
+              </button>
+              <button
+                type="button"
+                @click="startNewCanvasTask(true)"
+                class="flex-1 sm:flex-none tg-btn-secondary h-8 px-2.5 sm:px-3 rounded-md text-xs inline-flex items-center justify-center gap-1.5"
+              >
+                <Sparkles class="w-3.5 h-3.5 text-emerald-400" />
+                <span>{{ locale === 'zh' ? 'AI 生成' : 'AI Draft' }}</span>
+              </button>
+              <button
+                type="button"
+                @click="startNewCanvasTask(false)"
+                class="flex-1 sm:flex-none tg-accent-btn h-8 px-3 sm:px-3.5 rounded-md text-xs inline-flex items-center justify-center gap-1.5"
+              >
+                <Plus class="w-3.5 h-3.5" />
+                <span>{{ locale === 'zh' ? '新建工作流' : 'New Workflow' }}</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Empty State (Minimal, zero duplicate action buttons) -->
+          <div
+            v-if="filteredWorkflows.length === 0"
+            class="px-6 py-16 text-center text-xs text-[var(--tg-muted)]"
+          >
+            {{ workflows.length === 0 ? (locale === 'zh' ? '任务为空' : 'No workflows') : (locale === 'zh' ? '无匹配结果' : 'No matches') }}
+          </div>
+
+          <!-- Desktop Table Header (md+) + Adaptive Rows -->
+          <template v-else>
+            <div class="hidden md:grid md:grid-cols-12 gap-3 px-4 py-2.5 border-b border-[var(--tg-border)] bg-white/[0.015] text-[11px] font-medium text-[var(--tg-muted)]">
+              <div class="col-span-4">{{ locale === 'zh' ? '名称' : 'Name' }}</div>
+              <div class="col-span-3">{{ locale === 'zh' ? '目标' : 'Target' }}</div>
+              <div class="col-span-2">{{ locale === 'zh' ? '计划' : 'Schedule' }}</div>
+              <div class="col-span-3 text-right">{{ locale === 'zh' ? '操作' : 'Actions' }}</div>
+            </div>
+
+            <div class="divide-y divide-white/[0.06]">
+              <div
+                v-for="wf in filteredWorkflows"
+                :key="`card_${wf.id}`"
+                @click="selectWorkflow(wf, false, true)"
+                class="group px-3.5 sm:px-4 py-3 hover:bg-white/[0.025] transition-colors cursor-pointer"
+                :class="wf.enabled === false && wf.trigger_mode !== 'manual' ? 'opacity-65' : ''"
+              >
+                <!-- Desktop Row (md+) -->
+                <div class="hidden md:grid md:grid-cols-12 gap-3 items-center">
+                  <div class="col-span-4 flex items-center gap-2 min-w-0">
+                    <span class="w-2 h-2 rounded-full shrink-0" :class="getRowDotClass(wf)"></span>
+                    <Star v-if="wf.pinned" class="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" />
+                    <span class="text-[13px] font-medium text-[var(--tg-text)] truncate group-hover:text-emerald-300 transition-colors">
+                      {{ wf.name }}
+                    </span>
+                    <span class="text-[11px] font-mono text-[var(--tg-muted)] shrink-0">
+                      {{ (wf.steps || []).length }}{{ locale === 'zh' ? '步' : 's' }}
+                    </span>
+                  </div>
+
+                  <div class="col-span-3 flex items-center gap-2 min-w-0 text-xs text-[var(--tg-muted)]">
+                    <span class="font-mono truncate">{{ getPrimaryTargetLabel(wf) }}</span>
+                    <span
+                      v-if="isWorkflowRunning(wf)"
+                      class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 animate-pulse shrink-0"
+                    >
+                      {{ locale === 'zh' ? '运行中' : 'Running' }}<template v-if="selectedId === wf.id && runProgress.total > 0"> {{ runProgress.done }}/{{ runProgress.total }}</template>
+                    </span>
+                    <span
+                      v-else-if="isRanToday(wf)"
+                      class="px-1.5 py-0.5 rounded text-[10px] font-mono shrink-0"
+                      :class="wf.last_run?.success ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/12 text-rose-400'"
+                    >
+                      {{ wf.last_run?.success ? (locale === 'zh' ? '成功' : 'OK') : (locale === 'zh' ? '异常' : 'Err') }}{{ formatDuration(wf.last_run?.duration_ms) ? ` · ${formatDuration(wf.last_run?.duration_ms)}` : '' }}
+                    </span>
+                  </div>
+
+                  <div class="col-span-2 min-w-0">
+                    <span
+                      class="inline-block max-w-full truncate px-1.5 py-0.5 rounded text-[11px] font-mono border"
+                      :class="
+                        wf.enabled === false && wf.trigger_mode !== 'manual'
+                          ? 'bg-white/[0.03] text-[var(--tg-muted)] border-white/[0.07]'
+                          : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20'
+                      "
+                    >
+                      {{ formatListTime(wf) }}<template v-if="wf.enabled !== false && wf.next_run_at"> · {{ formatRelativeCountdown(wf.next_run_at, locale) }}</template>
+                    </span>
+                  </div>
+
+                  <div class="col-span-3 flex items-center justify-end gap-1 shrink-0" @click.stop>
+                    <button
+                      v-if="wf.trigger_mode !== 'monitor' && isWorkflowRunning(wf)"
+                      type="button"
+                      @click="handleQuickStop(wf)"
+                      class="h-7 px-2.5 rounded-md text-xs font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 inline-flex items-center gap-1 transition-colors"
+                    >
+                      <Square class="w-2.5 h-2.5 fill-current" />
+                      <span>{{ locale === 'zh' ? '停止' : 'Stop' }}</span>
+                    </button>
+                    <button
+                      v-else-if="wf.trigger_mode !== 'monitor'"
+                      type="button"
+                      @click="handleQuickRun(wf)"
+                      class="tg-btn-soft h-7 px-2.5 rounded-md text-xs inline-flex items-center gap-1"
+                    >
+                      <Play class="w-3 h-3 fill-current" />
+                      <span>{{ locale === 'zh' ? '运行' : 'Run' }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      @click="selectWorkflow(wf, false, true)"
+                      class="tg-btn-secondary h-7 px-2.5 rounded-md text-xs inline-flex items-center gap-1"
+                    >
+                      <Pencil class="w-3 h-3" />
+                      <span>{{ locale === 'zh' ? '编辑' : 'Edit' }}</span>
+                    </button>
+                    <button
+                      v-if="wf.trigger_mode !== 'manual'"
+                      type="button"
+                      @click="handleToggleEnabled(wf)"
+                      class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center"
+                      :class="wf.enabled !== false ? 'text-emerald-400' : 'text-[var(--tg-muted)]'"
+                      :title="wf.enabled !== false ? (locale === 'zh' ? '暂停' : 'Pause') : (locale === 'zh' ? '启用' : 'Enable')"
+                    >
+                      <Power class="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      @click="handleTogglePinned(wf)"
+                      class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center"
+                      :class="wf.pinned ? 'text-amber-400' : 'text-[var(--tg-muted)]'"
+                      :title="wf.pinned ? (locale === 'zh' ? '取消置顶' : 'Unpin') : (locale === 'zh' ? '置顶' : 'Pin')"
+                    >
+                      <Star class="w-3.5 h-3.5" :class="wf.pinned ? 'fill-amber-400' : ''" />
+                    </button>
+                    <button
+                      type="button"
+                      @click="handleDuplicate(wf)"
+                      class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center"
+                      :title="locale === 'zh' ? '复制' : 'Duplicate'"
+                    >
+                      <Copy class="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      @click="handleDelete(wf)"
+                      class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center hover:!text-rose-400 hover:!bg-rose-500/12"
+                      :title="locale === 'zh' ? '删除' : 'Delete'"
+                    >
+                      <Trash2 class="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Mobile Row (< md) -->
+                <div class="md:hidden space-y-2.5">
+                  <div class="space-y-1">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span class="w-2 h-2 rounded-full shrink-0" :class="getRowDotClass(wf)"></span>
+                      <Star v-if="wf.pinned" class="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" />
+                      <span class="text-[13px] font-medium text-[var(--tg-text)] truncate">{{ wf.name }}</span>
+                      <span
+                        class="ml-auto px-1.5 py-0.5 rounded text-[10px] font-mono border shrink-0"
+                        :class="
+                          wf.enabled === false && wf.trigger_mode !== 'manual'
+                            ? 'bg-white/[0.03] text-[var(--tg-muted)] border-white/[0.07]'
+                            : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20'
+                        "
+                      >
+                        {{ formatListTime(wf) }}
+                      </span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 pl-4 text-xs text-[var(--tg-muted)]">
+                      <span class="font-mono truncate max-w-[200px]">{{ getPrimaryTargetLabel(wf) }}</span>
+                      <span class="text-[11px] font-mono opacity-75">{{ (wf.steps || []).length }}{{ locale === 'zh' ? '步' : 's' }}</span>
+                      <span
+                        v-if="isWorkflowRunning(wf)"
+                        class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 animate-pulse"
+                      >
+                        {{ locale === 'zh' ? '运行中' : 'Running' }}
+                      </span>
+                      <span
+                        v-else-if="isRanToday(wf)"
+                        class="px-1.5 py-0.5 rounded text-[10px] font-mono"
+                        :class="wf.last_run?.success ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/12 text-rose-400'"
+                      >
+                        {{ wf.last_run?.success ? (locale === 'zh' ? '成功' : 'OK') : (locale === 'zh' ? '异常' : 'Err') }}
+                      </span>
+                    </div>
+                  </div>
+                  <div class="flex items-center justify-between gap-1.5 pl-4 pt-2 border-t border-white/[0.05]" @click.stop>
+                    <div class="flex items-center gap-1.5">
+                      <button
+                        v-if="wf.trigger_mode !== 'monitor' && isWorkflowRunning(wf)"
+                        type="button"
+                        @click="handleQuickStop(wf)"
+                        class="h-7 px-2.5 rounded-md text-xs font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 inline-flex items-center gap-1 transition-colors"
+                      >
+                        <Square class="w-2.5 h-2.5 fill-current" />
+                        <span>{{ locale === 'zh' ? '停止' : 'Stop' }}</span>
+                      </button>
+                      <button
+                        v-else-if="wf.trigger_mode !== 'monitor'"
+                        type="button"
+                        @click="handleQuickRun(wf)"
+                        class="tg-btn-soft h-7 px-2.5 rounded-md text-xs inline-flex items-center gap-1"
+                      >
+                        <Play class="w-3 h-3 fill-current" />
+                        <span>{{ locale === 'zh' ? '运行' : 'Run' }}</span>
+                      </button>
+                      <button
+                        type="button"
+                        @click="selectWorkflow(wf, false, true)"
+                        class="tg-btn-secondary h-7 px-2.5 rounded-md text-xs inline-flex items-center gap-1"
+                      >
+                        <Pencil class="w-3 h-3" />
+                        <span>{{ locale === 'zh' ? '编辑' : 'Edit' }}</span>
+                      </button>
+                    </div>
+                    <div class="flex items-center gap-0.5">
+                      <button
+                        v-if="wf.trigger_mode !== 'manual'"
+                        type="button"
+                        @click="handleToggleEnabled(wf)"
+                        class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center"
+                        :class="wf.enabled !== false ? 'text-emerald-400' : 'text-[var(--tg-muted)]'"
+                      >
+                        <Power class="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        @click="handleTogglePinned(wf)"
+                        class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center"
+                        :class="wf.pinned ? 'text-amber-400' : 'text-[var(--tg-muted)]'"
+                      >
+                        <Star class="w-3.5 h-3.5" :class="wf.pinned ? 'fill-amber-400' : ''" />
+                      </button>
+                      <button
+                        type="button"
+                        @click="handleDuplicate(wf)"
+                        class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center"
+                      >
+                        <Copy class="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        @click="handleDelete(wf)"
+                        class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center hover:!text-rose-400"
+                      >
+                        <Trash2 class="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </template>
+        </section>
+      </div>
+    </div>
+
+    <!-- ==================== MODE 2: VISUAL WORKFLOW CANVAS EDITOR ==================== -->
     <WorkflowCanvasEditor
+      v-else
       :key="editorKey"
       :workflow="activeEditorWorkflow"
       :initialCategory="creatingCategory"
@@ -1062,26 +1557,39 @@ onUnmounted(() => {
       @dirty-change="canvasDirty = $event"
       @stop-debug="handleStopDebug"
     >
-      <!-- Top-Left Slot: Clear "任务列表" Trigger + Floating Workflow Switcher Popover -->
+      <!-- Editor Top-Left Slot: Back to List + Task Switcher Dropdown -->
       <template #switcher>
-        <div class="relative flex items-center shrink-0" @click.stop>
+        <div class="relative flex items-center gap-1.5 min-w-0 shrink-0" @click.stop>
+          <button
+            type="button"
+            @click="backToOverview()"
+            class="tg-dock-btn inline-flex items-center gap-1 h-7.5 px-2 rounded-lg text-xs font-medium"
+            :title="locale === 'zh' ? '返回工作流列表' : 'Back to list'"
+          >
+            <ArrowLeft class="w-3.5 h-3.5 shrink-0" />
+            <span class="hidden sm:inline">{{ locale === 'zh' ? '列表' : 'List' }}</span>
+          </button>
+
+          <span class="w-px h-4 bg-white/[0.08] shrink-0"></span>
+
           <button
             type="button"
             @click="switcherOpen = !switcherOpen"
-            class="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md transition-colors whitespace-nowrap shrink-0"
+            class="inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg transition-colors whitespace-nowrap min-w-0 max-w-[200px] sm:max-w-[260px]"
             :class="
               switcherOpen
                 ? 'bg-white/[0.1] text-[var(--tg-text)]'
-                : 'text-[var(--tg-text)]/90 hover:text-[var(--tg-text)] hover:bg-white/[0.07]'
+                : 'text-[var(--tg-text)]/90 hover:text-[var(--tg-text)] hover:bg-white/[0.075]'
             "
-            :title="locale === 'zh' ? '打开任务列表（切换 / 新建 / 导入）' : 'Open task list'"
+            :title="locale === 'zh' ? '切换或新建工作流' : 'Switch or create workflow'"
           >
-            <List class="w-3.5 h-3.5 shrink-0" :class="switcherOpen ? 'text-blue-400' : 'text-[var(--tg-muted)]'" />
-            <span class="text-xs font-medium">{{ locale === 'zh' ? '任务列表' : 'Tasks' }}</span>
             <span
-              v-if="workflows.length > 0"
-              class="text-[11px] font-mono text-[var(--tg-muted)]"
-            >({{ workflows.length }})</span>
+              class="w-1.5 h-1.5 rounded-full shrink-0"
+              :class="selectedWorkflow ? getRowDotClass(selectedWorkflow) : 'bg-emerald-400'"
+            ></span>
+            <span class="text-xs font-medium truncate">
+              {{ selectedWorkflow?.name || (locale === 'zh' ? '新建工作流' : 'New Workflow') }}
+            </span>
             <ChevronDown class="w-3.5 h-3.5 text-[var(--tg-muted)] transition-transform shrink-0" :class="{ 'rotate-180': switcherOpen }" />
           </button>
 
@@ -1094,35 +1602,28 @@ onUnmounted(() => {
             leave-from-class="opacity-100 translate-y-0 scale-100"
             leave-to-class="opacity-0 translate-y-1 scale-95"
           >
-            <div
-              v-if="switcherOpen"
-              class="absolute left-0 top-11 w-[300px] max-w-[88vw] tg-glass rounded-lg p-2 z-50 flex flex-col gap-2"
-            >
+              <div
+                v-if="switcherOpen"
+                class="absolute left-0 top-10 w-[300px] max-w-[88vw] tg-glass rounded-md p-2 z-50 flex flex-col gap-2"
+              >
               <div class="flex items-center gap-1.5">
                 <div class="relative flex-1 min-w-0">
                   <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     v-model="searchQuery"
                     :placeholder="locale === 'zh' ? '搜工作流...' : 'Search...'"
-                    class="w-full h-8 pl-7 pr-2.5 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] focus:border-blue-500 text-[var(--tg-text)] outline-none"
+                    class="tg-input w-full h-8 pl-7 pr-2.5 rounded-md text-xs"
                   />
                 </div>
                 <button
                   type="button"
                   @click="triggerImportWorkflowFile"
-                  class="h-8 w-8 rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-blue-500/50 inline-flex items-center justify-center shrink-0 transition-colors"
+                  class="h-8 w-8 rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-emerald-500/50 inline-flex items-center justify-center shrink-0 transition-colors"
                   :title="locale === 'zh' ? '导入工作流 JSON' : 'Import workflow JSON'"
                   :aria-label="locale === 'zh' ? '导入工作流 JSON' : 'Import workflow JSON'"
                 >
                   <Upload class="w-3.5 h-3.5" />
                 </button>
-                <input
-                  ref="importFileInputRef"
-                  type="file"
-                  accept=".json,application/json"
-                  class="hidden"
-                  @change="handleImportWorkflowFile"
-                />
                 <button
                   type="button"
                   @click="startNewCanvasTask(false)"
@@ -1149,7 +1650,7 @@ onUnmounted(() => {
                     taskStatusFilter === tab.id
                       ? tab.id === 'failed'
                         ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                        : 'bg-blue-500/15 text-blue-300 border-blue-500/35'
+                        : 'bg-emerald-500/14 text-emerald-300 border-emerald-500/35'
                       : 'bg-[var(--tg-subtle)]/70 text-[var(--tg-muted)] border-transparent hover:text-[var(--tg-text)]'
                   "
                 >
@@ -1169,7 +1670,7 @@ onUnmounted(() => {
                   class="group px-2.5 py-2 rounded-md border cursor-pointer transition-all"
                   :class="
                     !isCreatingNew && selectedId === wf.id
-                      ? 'bg-blue-500/15 border-blue-500/35'
+                      ? 'bg-emerald-500/14 border-emerald-500/35'
                       : 'border-transparent hover:bg-white/[0.06]'
                   "
                 >
@@ -1201,7 +1702,7 @@ onUnmounted(() => {
                         v-if="wf.trigger_mode !== 'monitor'"
                         type="button"
                         @click="handleQuickRun(wf)"
-                        class="p-1 rounded-md hover:bg-blue-500/15 hover:text-blue-400 text-[var(--tg-muted)]"
+                        class="p-1 rounded hover:bg-emerald-500/15 hover:text-emerald-400 text-[var(--tg-muted)]"
                         :title="locale === 'zh' ? '立即运行' : 'Run now'"
                       >
                         <Play class="w-3 h-3" />
@@ -1227,7 +1728,7 @@ onUnmounted(() => {
                       <button
                         type="button"
                         @click="handleExportWorkflow(wf)"
-                        class="p-1 rounded-md hover:bg-white/10 hover:text-blue-400"
+                        class="p-1 rounded hover:bg-white/10 hover:text-emerald-400"
                         :title="locale === 'zh' ? '导出脱敏 JSON' : 'Export JSON'"
                       >
                         <Download class="w-3 h-3" />
@@ -1273,7 +1774,7 @@ onUnmounted(() => {
                     type="button"
                     :disabled="batchBusy"
                     @click="handleExportAllWorkflows"
-                    class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-blue-400 hover:bg-white/[0.06] disabled:opacity-50 transition-colors"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-emerald-400 hover:bg-white/[0.06] disabled:opacity-50 transition-colors"
                     :title="locale === 'zh' ? '导出全部工作流 JSON（已脱敏）' : 'Export all workflows JSON'"
                   >
                     <Download class="w-2.5 h-2.5" />
@@ -1284,7 +1785,7 @@ onUnmounted(() => {
                     type="button"
                     :disabled="staggering"
                     @click="handleStaggerSchedules"
-                    class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-blue-400 hover:bg-white/[0.06] disabled:opacity-50 transition-colors"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-emerald-400 hover:bg-white/[0.06] disabled:opacity-50 transition-colors"
                     :title="locale === 'zh' ? '自动将同分钟定时任务错开 5 分钟' : 'Stagger overlapping schedules by 5m'"
                   >
                     <SlidersHorizontal class="w-2.5 h-2.5" />
@@ -1309,11 +1810,11 @@ onUnmounted(() => {
         >
           <div
             v-if="logDrawerOpen"
-            class="pointer-events-auto w-[360px] max-w-[90vw] tg-glass rounded-lg overflow-hidden"
+            class="pointer-events-auto w-[368px] max-w-[90vw] tg-glass rounded-md overflow-hidden"
           >
             <div class="px-3 h-9 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-white/[0.02]">
               <div class="flex items-center gap-1.5 text-xs font-medium text-[var(--tg-text)] min-w-0">
-                <Terminal class="w-3.5 h-3.5 shrink-0" :class="isDebugging ? 'text-blue-400 animate-pulse' : 'text-[var(--tg-muted)]'" />
+                <Terminal class="w-3.5 h-3.5 shrink-0" :class="isDebugging ? 'text-emerald-400 animate-pulse' : 'text-[var(--tg-muted)]'" />
                 <span class="truncate">{{ selectedWorkflow?.name || (locale === 'zh' ? '历史日志' : 'History Logs') }}</span>
               </div>
               <div class="flex items-center gap-1 shrink-0">
@@ -1324,8 +1825,8 @@ onUnmounted(() => {
                   class="h-6 px-2 rounded text-[11px] leading-none inline-flex items-center justify-center gap-1 transition-colors"
                   :class="
                     drawerMode === 'check'
-                      ? 'bg-blue-500/15 text-blue-300'
-                      : 'text-[var(--tg-muted)] hover:text-blue-400 hover:bg-[var(--tg-subtle)]'
+                      ? 'bg-emerald-500/15 text-emerald-300'
+                      : 'text-[var(--tg-muted)] hover:text-emerald-400 hover:bg-[var(--tg-subtle)]'
                   "
                   :title="locale === 'zh' ? '配置预检、失败诊断与模拟演练' : 'Health check, diagnosis & dry-run'"
                 >
@@ -1373,7 +1874,7 @@ onUnmounted(() => {
                 <button
                   type="button"
                   @click="openFullLogsModal"
-                  class="h-6 px-2 rounded text-[11px] leading-none text-[var(--tg-muted)] hover:text-blue-400 hover:bg-[var(--tg-subtle)] inline-flex items-center justify-center gap-1 transition-colors"
+                  class="h-6 px-2 rounded text-[11px] leading-none text-[var(--tg-muted)] hover:text-emerald-400 hover:bg-[var(--tg-subtle)] inline-flex items-center justify-center gap-1 transition-colors"
                   :title="locale === 'zh' ? '查看全部历史日志' : 'View all history logs'"
                 >
                   <Maximize2 class="w-3 h-3 shrink-0" />
@@ -1416,15 +1917,15 @@ onUnmounted(() => {
             </div>
             <div
               v-if="isDebugging && runProgress.total > 0"
-              class="px-3 py-1.5 border-b border-[var(--tg-border)] bg-blue-500/[0.04]"
+              class="px-3 py-1.5 border-b border-[var(--tg-border)] bg-emerald-500/[0.05]"
             >
               <div class="flex items-center justify-between text-[10px] font-mono text-[var(--tg-muted)] mb-1">
                 <span>{{ locale === 'zh' ? `执行进度 ${runProgress.done}/${runProgress.total} 账号` : `Progress ${runProgress.done}/${runProgress.total}` }}</span>
-                <span class="text-blue-300">{{ runProgress.percent }}%</span>
+                <span class="text-emerald-300">{{ runProgress.percent }}%</span>
               </div>
               <div class="h-1 w-full rounded-full bg-white/[0.08] overflow-hidden">
                 <div
-                  class="h-full rounded-full bg-blue-500 transition-all duration-300"
+                  class="h-full rounded-full bg-emerald-500 transition-all duration-300"
                   :style="{ width: `${Math.max(6, runProgress.percent)}%` }"
                 ></div>
               </div>
@@ -1449,7 +1950,7 @@ onUnmounted(() => {
               <select
                 v-if="drawerAccountOptions.length > 1"
                 v-model="logAccountFilter"
-                class="h-5 max-w-[140px] px-1.5 rounded bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[10px] text-[var(--tg-text)] outline-none focus:border-blue-500"
+                class="h-5 max-w-[140px] px-1.5 rounded bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[10px] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
               >
                 <option value="">{{ locale === 'zh' ? '全部账号' : 'All Accounts' }}</option>
                 <option v-for="acc in drawerAccountOptions" :key="`df_${acc}`" :value="acc">{{ acc }}</option>
@@ -1465,7 +1966,7 @@ onUnmounted(() => {
                     type="button"
                     :disabled="runningDryRun"
                     @click="handleDryRun"
-                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[10px] text-[var(--tg-text)] hover:border-blue-500/50 hover:text-blue-300 disabled:opacity-50 transition-colors"
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[10px] text-[var(--tg-text)] hover:border-emerald-500/50 hover:text-emerald-300 disabled:opacity-50 transition-colors"
                   >
                     <Play class="w-2.5 h-2.5" />
                     <span>{{ runningDryRun ? (locale === 'zh' ? '演练中...' : 'Running...') : (locale === 'zh' ? '模拟演练' : 'Dry Run') }}</span>
@@ -1506,7 +2007,7 @@ onUnmounted(() => {
                           type="button"
                           :disabled="applyingPatchId === finding.patch_id"
                           @click="handleApplyAutoFix(finding.patch_id)"
-                          class="px-1.5 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-[10px] text-white shrink-0 disabled:opacity-50"
+                          class="px-1.5 py-0.5 rounded tg-accent-btn text-[10px] shrink-0 disabled:opacity-50"
                         >
                           {{ finding.patch_label || (locale === 'zh' ? '一键修复' : 'Auto-fix') }}
                         </button>
@@ -1516,7 +2017,7 @@ onUnmounted(() => {
                   </div>
 
                   <div v-if="dryRunResult" class="space-y-1 pt-1 border-t border-[var(--tg-border)]">
-                    <div class="text-[10px] font-medium text-blue-300">
+                    <div class="text-[10px] font-medium text-emerald-300">
                       {{ locale === 'zh' ? '模拟演练轨迹（不发送真实消息）' : 'Dry-Run Trace (No Messages Sent)' }}
                     </div>
                     <div
@@ -1589,111 +2090,49 @@ onUnmounted(() => {
         </Transition>
       </template>
 
-      <!-- Bottom-Right Slot: Unified Utility Dock (账号 · 设置 | 日志, h-9 = 36px rounded-lg matching all corners) -->
+      <!-- Bottom-Right Slot: Compact Execution Log & Check Toggle -->
       <template #log-toggle>
-        <div class="h-9 p-1 rounded-lg tg-glass flex items-center gap-0.5">
-          <button
-            type="button"
-            @click="emit('open-overlay', 'accounts')"
-            class="relative h-7 px-2.5 rounded-md text-xs font-medium leading-none inline-flex items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap"
-            :class="
-              props.activeOverlay === 'accounts'
-                ? 'bg-white/[0.1] text-[var(--tg-text)]'
-                : 'text-[var(--tg-text)]/85 hover:text-[var(--tg-text)] hover:bg-white/[0.07]'
-            "
-            :title="locale === 'zh' ? 'Telegram 账号管理' : 'Telegram Accounts'"
-          >
-            <Users class="w-3.5 h-3.5 shrink-0" :class="props.activeOverlay === 'accounts' ? 'text-blue-400' : 'text-[var(--tg-muted)]'" />
-            <span>{{ locale === 'zh' ? '账号' : 'Accounts' }}</span>
-            <span
-              v-if="props.expiredAccountsCount > 0"
-              class="min-w-[14px] h-[14px] px-1 rounded-full text-[9px] font-mono font-bold bg-rose-500 text-white inline-flex items-center justify-center"
-            >
-              {{ props.expiredAccountsCount > 9 ? '9+' : props.expiredAccountsCount }}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            @click="emit('open-overlay', 'settings')"
-            class="h-7 px-2.5 rounded-md text-xs font-medium leading-none inline-flex items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap"
-            :class="
-              props.activeOverlay === 'settings'
-                ? 'bg-white/[0.1] text-[var(--tg-text)]'
-                : 'text-[var(--tg-text)]/85 hover:text-[var(--tg-text)] hover:bg-white/[0.07]'
-            "
-            :title="locale === 'zh' ? '系统设置' : 'Settings'"
-          >
-            <Settings class="w-3.5 h-3.5 shrink-0" :class="props.activeOverlay === 'settings' ? 'text-blue-400' : 'text-[var(--tg-muted)]'" />
-            <span>{{ locale === 'zh' ? '设置' : 'Settings' }}</span>
-          </button>
-
-          <div class="w-px h-4 bg-white/[0.08] mx-0.5 shrink-0"></div>
-
-          <button
-            type="button"
-            @click="toggleLogDrawer"
-            class="h-7 px-2.5 rounded-md text-xs font-medium leading-none inline-flex items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap"
-            :class="
-              logDrawerOpen
-                ? 'bg-white/[0.1] text-[var(--tg-text)]'
-                : 'text-[var(--tg-text)]/85 hover:text-[var(--tg-text)] hover:bg-white/[0.07]'
-            "
-            :title="locale === 'zh' ? '查看历史日志与预检' : 'History Logs & Check'"
-          >
-            <Terminal class="w-3.5 h-3.5 shrink-0" :class="isDebugging ? 'text-blue-400 animate-pulse' : logDrawerOpen ? 'text-blue-400' : 'text-[var(--tg-muted)]'" />
-            <span>{{ locale === 'zh' ? '日志' : 'Logs' }}</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          @click="toggleLogDrawer"
+          class="h-8.5 px-3 rounded-md tg-glass text-xs font-medium leading-none inline-flex items-center gap-2 transition-colors shrink-0 whitespace-nowrap"
+          :class="
+            logDrawerOpen
+              ? 'border-emerald-400/40 text-[var(--tg-text)]'
+              : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+          "
+          :title="locale === 'zh' ? '查看实时日志与配置预检' : 'Execution Logs & Check'"
+        >
+          <Terminal class="w-3.5 h-3.5 shrink-0" :class="isDebugging ? 'text-emerald-400 animate-pulse' : logDrawerOpen ? 'text-emerald-400' : ''" />
+          <span>{{ locale === 'zh' ? '执行日志' : 'Logs' }}</span>
+          <span
+            class="w-1.5 h-1.5 rounded-full shrink-0"
+            :class="isDebugging ? 'bg-emerald-400 animate-pulse' : liveStatus?.failed_step_id ? 'bg-rose-400' : 'bg-emerald-400/80'"
+          ></span>
+        </button>
       </template>
     </WorkflowCanvasEditor>
 
-    <!-- Mobile Bottom-Right Unified Utility Dock (< md · mirrors Desktop: 账号 · 设置 | 日志) -->
-    <div class="md:hidden fixed bottom-3 right-2 sm:right-3 z-30 h-9 p-1 rounded-lg tg-glass flex items-center gap-0.5">
-      <button
-        type="button"
-        @click="emit('open-overlay', 'accounts')"
-        class="relative h-7 px-2 rounded-md text-xs font-medium leading-none inline-flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
-        :class="props.activeOverlay === 'accounts' ? 'bg-white/[0.1] text-[var(--tg-text)]' : 'text-[var(--tg-text)]/85 hover:bg-white/[0.07]'"
-      >
-        <Users class="w-3.5 h-3.5 shrink-0" :class="props.activeOverlay === 'accounts' ? 'text-blue-400' : 'text-[var(--tg-muted)]'" />
-        <span>{{ locale === 'zh' ? '账号' : 'Accounts' }}</span>
-        <span
-          v-if="props.expiredAccountsCount > 0"
-          class="min-w-[14px] h-[14px] px-1 rounded-full text-[9px] font-mono font-bold bg-rose-500 text-white inline-flex items-center justify-center"
-        >
-          {{ props.expiredAccountsCount > 9 ? '9+' : props.expiredAccountsCount }}
-        </span>
-      </button>
-      <button
-        type="button"
-        @click="emit('open-overlay', 'settings')"
-        class="h-7 px-2 rounded-md text-xs font-medium leading-none inline-flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
-        :class="props.activeOverlay === 'settings' ? 'bg-white/[0.1] text-[var(--tg-text)]' : 'text-[var(--tg-text)]/85 hover:bg-white/[0.07]'"
-      >
-        <Settings class="w-3.5 h-3.5 shrink-0" :class="props.activeOverlay === 'settings' ? 'text-blue-400' : 'text-[var(--tg-muted)]'" />
-        <span>{{ locale === 'zh' ? '设置' : 'Settings' }}</span>
-      </button>
-      <div class="w-px h-4 bg-white/[0.08] mx-0.5 shrink-0"></div>
-      <button
-        type="button"
-        @click="toggleLogDrawer"
-        class="h-7 px-2 rounded-md text-xs font-medium leading-none inline-flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
-        :class="logDrawerOpen ? 'bg-white/[0.1] text-[var(--tg-text)]' : 'text-[var(--tg-text)]/85 hover:bg-white/[0.07]'"
-      >
-        <Terminal class="w-3.5 h-3.5 shrink-0" :class="isDebugging ? 'text-blue-400 animate-pulse' : logDrawerOpen ? 'text-blue-400' : 'text-[var(--tg-muted)]'" />
-        <span>{{ locale === 'zh' ? '日志' : 'Logs' }}</span>
-      </button>
-    </div>
+    <!-- Mobile Compact Editor Log Button (< md, floats cleanly above mobile bottom bar) -->
+    <button
+      v-if="viewMode === 'editor'"
+      type="button"
+      @click="toggleLogDrawer"
+      class="md:hidden fixed bottom-16 right-3 z-30 h-8.5 px-3 rounded-md tg-glass text-xs font-medium inline-flex items-center gap-1.5"
+      :class="logDrawerOpen ? 'border-emerald-400/40 text-[var(--tg-text)]' : 'text-[var(--tg-muted)]'"
+    >
+      <Terminal class="w-3.5 h-3.5 shrink-0" :class="isDebugging ? 'text-emerald-400 animate-pulse' : logDrawerOpen ? 'text-emerald-400' : ''" />
+      <span>{{ locale === 'zh' ? '日志' : 'Logs' }}</span>
+    </button>
 
-    <!-- Mobile Floating Log Drawer (< md, sits cleanly above the bottom-right dock) -->
+    <!-- Mobile Floating Log Drawer (< md, sits cleanly above the mobile bottom bar) -->
     <div
-      v-if="logDrawerOpen"
-      class="md:hidden fixed inset-x-3 bottom-14 z-40 tg-glass rounded-lg overflow-hidden"
+      v-if="viewMode === 'editor' && logDrawerOpen"
+      class="md:hidden fixed inset-x-3 bottom-28 z-40 tg-glass rounded-md overflow-hidden"
     >
       <div class="px-3 h-9 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-white/[0.02]">
         <div class="flex items-center gap-1.5 text-xs font-medium text-[var(--tg-text)] min-w-0">
-          <Terminal class="w-3.5 h-3.5 shrink-0" :class="isDebugging ? 'text-blue-400 animate-pulse' : 'text-[var(--tg-muted)]'" />
+          <Terminal class="w-3.5 h-3.5 shrink-0" :class="isDebugging ? 'text-emerald-400 animate-pulse' : 'text-[var(--tg-muted)]'" />
           <span class="truncate">{{ selectedWorkflow?.name || (locale === 'zh' ? '历史日志' : 'History Logs') }}</span>
         </div>
         <div class="flex items-center gap-1 shrink-0">
@@ -1702,7 +2141,7 @@ onUnmounted(() => {
             type="button"
             @click="drawerMode === 'check' ? (drawerMode = 'logs') : runWorkflowCheck()"
             class="h-6 px-2 rounded text-[11px] leading-none inline-flex items-center justify-center gap-1 transition-colors"
-            :class="drawerMode === 'check' ? 'bg-blue-500/15 text-blue-300' : 'text-[var(--tg-muted)] hover:text-blue-400'"
+            :class="drawerMode === 'check' ? 'bg-emerald-500/15 text-emerald-300' : 'text-[var(--tg-muted)] hover:text-emerald-400'"
           >
             <ShieldCheck class="w-3 h-3 shrink-0" />
             <span>{{ drawerMode === 'check' ? (locale === 'zh' ? '日志' : 'Logs') : (locale === 'zh' ? '预检' : 'Check') }}</span>
@@ -1745,7 +2184,7 @@ onUnmounted(() => {
           <button
             type="button"
             @click="openFullLogsModal"
-            class="h-6 px-2 rounded text-[11px] leading-none text-blue-400 hover:bg-[var(--tg-subtle)] inline-flex items-center justify-center"
+            class="h-6 px-2 rounded text-[11px] leading-none text-emerald-400 hover:bg-[var(--tg-subtle)] inline-flex items-center justify-center"
           >
             {{ locale === 'zh' ? '全部' : 'All' }}
           </button>
@@ -1777,15 +2216,15 @@ onUnmounted(() => {
       </div>
       <div
         v-if="isDebugging && runProgress.total > 0"
-        class="px-3 py-1.5 border-b border-[var(--tg-border)] bg-blue-500/[0.04]"
+        class="px-3 py-1.5 border-b border-[var(--tg-border)] bg-emerald-500/[0.05]"
       >
         <div class="flex items-center justify-between text-[10px] font-mono text-[var(--tg-muted)] mb-1">
           <span>{{ locale === 'zh' ? `进度 ${runProgress.done}/${runProgress.total}` : `${runProgress.done}/${runProgress.total}` }}</span>
-          <span class="text-blue-300">{{ runProgress.percent }}%</span>
+          <span class="text-emerald-300">{{ runProgress.percent }}%</span>
         </div>
         <div class="h-1 w-full rounded-full bg-white/[0.08] overflow-hidden">
           <div
-            class="h-full rounded-full bg-blue-500 transition-all duration-300"
+            class="h-full rounded-full bg-emerald-500 transition-all duration-300"
             :style="{ width: `${Math.max(6, runProgress.percent)}%` }"
           ></div>
         </div>
@@ -1810,7 +2249,7 @@ onUnmounted(() => {
         <select
           v-if="drawerAccountOptions.length > 1"
           v-model="logAccountFilter"
-          class="h-5 max-w-[140px] px-1.5 rounded bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[10px] text-[var(--tg-text)] outline-none focus:border-blue-500"
+          class="h-5 max-w-[140px] px-1.5 rounded bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[10px] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
         >
           <option value="">{{ locale === 'zh' ? '全部账号' : 'All Accounts' }}</option>
           <option v-for="acc in drawerAccountOptions" :key="`mdf_${acc}`" :value="acc">{{ acc }}</option>
@@ -1852,7 +2291,7 @@ onUnmounted(() => {
                     type="button"
                     :disabled="applyingPatchId === finding.patch_id"
                     @click="handleApplyAutoFix(finding.patch_id)"
-                    class="px-1.5 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-[10px] text-white shrink-0 disabled:opacity-50"
+                    class="px-1.5 py-0.5 rounded tg-accent-btn text-[10px] shrink-0 disabled:opacity-50"
                   >
                     {{ finding.patch_label || (locale === 'zh' ? '一键修复' : 'Auto-fix') }}
                   </button>

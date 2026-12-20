@@ -97,6 +97,7 @@ from tg_signer.utils import atomic_write_json
 logger = logging.getLogger("backend.workflows")
 
 SUPPORTED_STEP_TYPES = {
+    "smart_checkin",
     "start_bot",
     "auto_join_required",
     "join_chat",
@@ -369,6 +370,9 @@ def match_monitor_message(
 _ANTI_BOT_CAPTCHA_MARKERS = (
     "cf-turnstile",
     "challenges.cloudflare.com/turnstile",
+    "challenges.cloudflare.com",
+    "cdn-cgi/challenge-platform",
+    "cf-chl",
     "hcaptcha.com/1/api.js",
     "recaptcha/api.js",
     "g-recaptcha",
@@ -457,7 +461,35 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
         except (TypeError, ValueError):
             pass
 
-    if step_type == "start_bot":
+    if step_type == "smart_checkin":
+        target = str(step.get("target") or "").strip()
+        if target:
+            parse_bot_url(target)
+        extract_regex = str(step.get("extract_regex") or "").strip()
+        if extract_regex:
+            try:
+                validate_safe_regex(extract_regex)
+            except ValueError as exc:
+                raise ValueError(f"「智能签到」提取正则无效: {exc}") from exc
+        try:
+            max_rounds = max(2, min(int(step.get("max_rounds", 5) or 5), 8))
+        except (TypeError, ValueError):
+            max_rounds = 5
+        base.update(
+            {
+                "target": target,
+                "action_hint": str(step.get("action_hint") or "").strip(),
+                "auto_join": bool(step.get("auto_join", True)),
+                "auto_verify": bool(step.get("auto_verify", True)),
+                "success_keywords": str(step.get("success_keywords") or "").strip(),
+                "failure_keywords": str(step.get("failure_keywords") or "").strip(),
+                "extract_regex": extract_regex,
+                "save_as": sanitize_var_name(step.get("save_as"), default=""),
+                "max_rounds": max_rounds,
+                "wait_timeout": max(2.0, min(float(step.get("wait_timeout", 8) or 8), 30.0)),
+            }
+        )
+    elif step_type == "start_bot":
         bot_url = str(step.get("bot_url") or "").strip()
         if enabled and not bot_url:
             raise ValueError("「启动机器人」节点需要填写机器人链接或用户名")
@@ -655,6 +687,11 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
                 "target": target,
                 "save_as": sanitize_var_name(step.get("save_as"), default="webapp"),
                 "fetch_page": bool(step.get("fetch_page", True)),
+                "captcha_auto_solve": bool(step.get("captcha_auto_solve", False)),
+                "confirm_button_text": str(step.get("confirm_button_text") or "").strip()[:160],
+                "optional": bool(step.get("optional", False)),
+                "post_click_text": str(step.get("post_click_text") or "").strip()[:120],
+                "post_click_selector": str(step.get("post_click_selector") or "").strip()[:200],
                 "wait_for_human_on_captcha": bool(step.get("wait_for_human_on_captcha", True)),
                 "human_wait_timeout": human_wait_timeout,
                 "resume_keywords": str(
@@ -2105,8 +2142,13 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         account_name: str,
         target: str,
         limit: int = 3,
+        send_start: bool = False,
     ) -> Dict[str, Any]:
-        """On-demand single RPC to inspect a target bot/chat's recent messages & interactive buttons."""
+        """On-demand single RPC to inspect a target bot/chat's recent messages & interactive buttons.
+
+        When ``send_start=True``, sends ``/start`` first, waits briefly for the bot reply,
+        and generates ready-to-run ``suggested_steps`` based on observed buttons/Mini Apps/join prompts.
+        """
         safe_account = validate_storage_name(account_name, field_name="account_name")
         clean_target = str(target or "").strip()
         if not clean_target:
@@ -2131,11 +2173,24 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                         or getattr(chat, "username", None)
                         or parsed.display
                     )
+                    if send_start:
+                        await self._send_start_command(
+                            client,
+                            chat_id,
+                            parsed.username,
+                            parsed.start_param,
+                            lambda _msg: None,
+                        )
+                        await asyncio.sleep(2.5)
                     recent = await self._fetch_recent_messages(client, chat_id, limit=safe_limit + 4)
 
         items: List[Dict[str, Any]] = []
         all_buttons: List[str] = []
         seen_btns: set[str] = set()
+        webapp_buttons: List[str] = []
+        seen_wa_btns: set[str] = set()
+        join_targets_found: List[str] = []
+        has_verify_cue = False
         for msg in recent:
             if getattr(getattr(msg, "from_user", None), "is_self", False):
                 continue
@@ -2159,6 +2214,17 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                             if label not in seen_btns:
                                 seen_btns.add(label)
                                 all_buttons.append(label)
+            for wa_label, _wa_url in extract_webapp_buttons_from_message(msg):
+                clean_wa = str(wa_label or "").strip()
+                if clean_wa and clean_wa not in seen_wa_btns:
+                    seen_wa_btns.add(clean_wa)
+                    webapp_buttons.append(clean_wa)
+            for jt in extract_join_targets_from_message(msg):
+                jt_key = getattr(jt, "dedupe_key", str(jt))
+                if jt_key and jt_key not in join_targets_found:
+                    join_targets_found.append(jt_key)
+            if text and is_verification_message(text):
+                has_verify_cue = True
             if text or msg_buttons:
                 dt = getattr(msg, "date", None)
                 items.append(
@@ -2172,6 +2238,173 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             if len(items) >= safe_limit:
                 break
 
+        suggested_steps: List[Dict[str, Any]] = []
+        summary_parts: List[str] = []
+        wa_lower = {b.lower() for b in webapp_buttons}
+        confirm_hints = ("已验证", "我已验证", "验证完成", "verified", "继续", "主菜单", "返回")
+        checkin_hints = (
+            "签到",
+            "打卡",
+            "每日",
+            "领取",
+            "福利",
+            "领积分",
+            "check-in",
+            "checkin",
+            "sign in",
+            "sign",
+            "claim",
+            "daily",
+        )
+        matched_checkin_btn = ""
+        for btn in all_buttons:
+            bl = btn.lower()
+            if bl in wa_lower:
+                continue
+            if any(h in bl for h in confirm_hints):
+                continue
+            if any(h in bl for h in checkin_hints):
+                matched_checkin_btn = btn
+                break
+
+        step_idx = 1
+
+        def _next_id() -> str:
+            nonlocal step_idx
+            sid = f"probe_{step_idx}"
+            step_idx += 1
+            return sid
+
+        if webapp_buttons:
+            suggested_steps.append(
+                {
+                    "id": _next_id(),
+                    "type": "open_webapp",
+                    "enabled": True,
+                    "button_text": "",
+                    "webapp_url": "",
+                    "target": "",
+                    "save_as": "webapp",
+                    "fetch_page": True,
+                    "captcha_auto_solve": True,
+                    "confirm_button_text": "",
+                    "optional": True,
+                    "wait_for_human_on_captcha": True,
+                    "human_wait_timeout": 180,
+                    "resume_keywords": "验证成功, 验证通过, 已验证, 签到成功, 通过",
+                    "wait_timeout": 12,
+                }
+            )
+            summary_parts.append(f"小程序验证按钮「{webapp_buttons[0]}」")
+
+        if join_targets_found:
+            suggested_steps.append(
+                {
+                    "id": _next_id(),
+                    "type": "auto_join_required",
+                    "enabled": True,
+                    "target": "",
+                    "verify_button_text": "",
+                    "resend_start_after_join": True,
+                    "auto_verify_group": True,
+                    "verify_timeout": 12,
+                    "use_ai_verify": True,
+                    "join_interval": "1-3",
+                    "wait_timeout": 10,
+                    "max_joins": 10,
+                    "ignore_errors": True,
+                }
+            )
+            summary_parts.append(f"要求加入 {len(join_targets_found)} 个频道/群组")
+
+        if matched_checkin_btn:
+            suggested_steps.append(
+                {
+                    "id": _next_id(),
+                    "type": "click_button",
+                    "enabled": True,
+                    "button_text": matched_checkin_btn,
+                    "target": "",
+                    "wait_timeout": 15,
+                    "optional": False,
+                }
+            )
+            summary_parts.append(f"签到按钮「{matched_checkin_btn}」")
+        elif webapp_buttons:
+            suggested_steps.append(
+                {
+                    "id": _next_id(),
+                    "type": "click_button",
+                    "enabled": True,
+                    "button_text": "签到",
+                    "target": "",
+                    "wait_timeout": 12,
+                    "optional": True,
+                }
+            )
+        elif not all_buttons:
+            suggested_steps.append(
+                {
+                    "id": _next_id(),
+                    "type": "send_message",
+                    "enabled": True,
+                    "text": "/checkin",
+                    "target": "",
+                    "wait_reply_seconds": 3,
+                }
+            )
+            summary_parts.append("未见按钮，默认发送 /checkin")
+        else:
+            first_non_wa = next((b for b in all_buttons if b.lower() not in wa_lower), all_buttons[0])
+            suggested_steps.append(
+                {
+                    "id": _next_id(),
+                    "type": "click_button",
+                    "enabled": True,
+                    "button_text": first_non_wa,
+                    "target": "",
+                    "wait_timeout": 15,
+                    "optional": False,
+                }
+            )
+            summary_parts.append(f"菜单按钮「{first_non_wa}」")
+
+        if has_verify_cue and not webapp_buttons:
+            suggested_steps.append(
+                {
+                    "id": _next_id(),
+                    "type": "verify_group",
+                    "enabled": True,
+                    "target": "",
+                    "verify_keywords": "",
+                    "wait_timeout": 12,
+                    "use_ai": True,
+                    "ai_prompt": "",
+                    "optional": True,
+                }
+            )
+            summary_parts.append("检测到人机验证提示")
+
+        suggested_steps.append(
+            {
+                "id": _next_id(),
+                "type": "check_result",
+                "enabled": True,
+                "target": "",
+                "success_keywords": "签到成功, 成功, 已签到, 获得, 积分, 验证成功",
+                "failure_keywords": "失败, 错误, 上限, 验证失败",
+                "extract_regex": r"(\d+(?:\.\d+)?)\s*(?:积分|金币|分|GB|MB|天)",
+                "wait_timeout": 8,
+            }
+        )
+
+        suggested_auto_start = bool(webapp_buttons or join_targets_found or matched_checkin_btn or all_buttons)
+        suggested_summary = (
+            "已识别：" + " + ".join(summary_parts) + f"，自动生成 {len(suggested_steps)} 个步骤"
+            if summary_parts
+            else f"已根据最新消息生成 {len(suggested_steps)} 个基础步骤"
+        )
+
         trim_memory()
         return {
             "chat_id": chat_id,
@@ -2179,6 +2412,10 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "username": getattr(chat, "username", None) or parsed.username or "",
             "messages": items,
             "buttons": all_buttons,
+            "webapp_buttons": webapp_buttons,
+            "suggested_steps": suggested_steps,
+            "suggested_auto_start": suggested_auto_start,
+            "suggested_summary": suggested_summary,
         }
 
     def migrate_legacy_sign_task(self, task: Dict[str, Any]) -> Dict[str, Any]:

@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from backend.core.auth import get_current_user
+from backend.core.logging_utils import redact_sensitive_text
 from backend.core.rate_limit import compose_rate_limit_key, get_rate_limiter
 from backend.models.user import User
 from backend.services.telegram import get_telegram_service
@@ -304,7 +305,7 @@ async def start_account_login(
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"发送验证码失败: {str(e)}",
+            detail=f"发送验证码失败: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -355,7 +356,7 @@ async def verify_account_login(
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"登录验证失败: {str(e)}",
+            detail=f"登录验证失败: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -410,7 +411,7 @@ async def start_qr_login(
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"开始扫码登录失败: {str(e)}",
+            detail=f"开始扫码登录失败: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -436,7 +437,7 @@ async def get_qr_login_status(
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"获取扫码状态失败: {str(e)}",
+            detail=f"获取扫码状态失败: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -478,7 +479,7 @@ async def submit_qr_login_password(
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"提交 2FA 密码失败: {str(e)}",
+            detail=f"提交 2FA 密码失败: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -572,7 +573,7 @@ async def check_accounts_status(
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"账号状态检测失败: {str(e)}",
+            detail=f"账号状态检测失败: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -644,7 +645,7 @@ def import_account_session(
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"导入账号失败: {str(e)}",
+            detail=f"导入账号失败: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -733,11 +734,13 @@ async def get_account_avatar(
     cache_file = avatar_cache_dir / f"{account_name}.jpg"
     no_avatar_marker = avatar_cache_dir / f"{account_name}.no_avatar"
 
+    avatar_headers = {"Cache-Control": "private, max-age=3600"}
+
     # 如果已标记为无头像（7天内），直接返回 204（避免前端控制台报 404 红字）
     if no_avatar_marker.exists():
         age = time.time() - no_avatar_marker.stat().st_mtime
         if age < 604800:
-            return Response(status_code=status.HTTP_204_NO_CONTENT)
+            return Response(status_code=status.HTTP_204_NO_CONTENT, headers=avatar_headers)
         else:
             no_avatar_marker.unlink(missing_ok=True)
 
@@ -745,7 +748,7 @@ async def get_account_avatar(
     if cache_file.exists():
         age = time.time() - cache_file.stat().st_mtime
         if age < 604800:
-            return FileResponse(cache_file, media_type="image/jpeg")
+            return FileResponse(cache_file, media_type="image/jpeg", headers=avatar_headers)
 
     # 尝试下载头像
     try:
@@ -753,15 +756,19 @@ async def get_account_avatar(
         if avatar_bytes:
             cache_file.write_bytes(avatar_bytes)
             no_avatar_marker.unlink(missing_ok=True)
-            return Response(content=avatar_bytes, media_type="image/jpeg")
+            return Response(
+                content=avatar_bytes,
+                media_type="image/jpeg",
+                headers=avatar_headers,
+            )
         else:
             no_avatar_marker.write_text("")
     except Exception:
         if cache_file.exists():
-            return FileResponse(cache_file, media_type="image/jpeg")
+            return FileResponse(cache_file, media_type="image/jpeg", headers=avatar_headers)
         no_avatar_marker.write_text("")
 
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return Response(status_code=status.HTTP_204_NO_CONTENT, headers=avatar_headers)
 
 
 @router.patch("/{account_name}", response_model=AccountUpdateResponse)
@@ -857,7 +864,7 @@ async def update_account(
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"更新账号信息失败: {str(e)}",
+            detail=f"更新账号信息失败: {redact_sensitive_text(str(e))}",
         )
 
 class AccountLogItem(BaseModel):
@@ -1168,6 +1175,22 @@ def get_account_logs(
         limit = 200
 
     history = get_sign_task_service().get_account_history_logs(account_name)
+    try:
+        from backend.services.workflows import get_workflow_service
+
+        wf_history = get_workflow_service().get_unified_history_logs(
+            account_name=account_name,
+            limit=limit,
+            include_flow_logs=False,
+        )
+        if wf_history:
+            history = sorted(
+                [*history, *wf_history],
+                key=lambda item: str(item.get("time") or ""),
+                reverse=True,
+            )
+    except Exception:
+        pass
 
     logs = []
     for i, item in enumerate(history[:limit]):
@@ -1242,6 +1265,22 @@ def export_account_logs(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
     history = get_sign_task_service().get_account_history_logs(account_name)
+    try:
+        from backend.services.workflows import get_workflow_service
+
+        wf_history = get_workflow_service().get_unified_history_logs(
+            account_name=account_name,
+            limit=500,
+            include_flow_logs=False,
+        )
+        if wf_history:
+            history = sorted(
+                [*history, *wf_history],
+                key=lambda item: str(item.get("time") or ""),
+                reverse=True,
+            )
+    except Exception:
+        pass
 
     content = f"Account Logs for: {account_name}\n"
     content += "=" * 40 + "\n\n"

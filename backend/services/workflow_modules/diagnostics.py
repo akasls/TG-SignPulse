@@ -259,6 +259,7 @@ def validate_workflow_health_data(
         })
     needs_ai = False
     needs_push = False
+    needs_captcha_browser = False
     enabled_step_ids = {str(s.get("id") or "") for s in steps}
     for idx, s in enumerate(steps, start=1):
         st = s.get("type")
@@ -268,6 +269,16 @@ def validate_workflow_health_data(
             needs_ai = True
         elif st == "push_notify":
             needs_push = True
+        elif st == "smart_checkin":
+            if str(s.get("extract_regex") or "").strip():
+                try:
+                    validate_safe_regex(str(s["extract_regex"]))
+                except ValueError as exc:
+                    checks.append({
+                        "level": "error",
+                        "title": f"第 {idx} 步智能签到提取正则无效或存在风险",
+                        "detail": str(exc),
+                    })
         elif st == "check_result" and str(s.get("extract_regex") or "").strip():
             try:
                 validate_safe_regex(str(s["extract_regex"]))
@@ -312,6 +323,8 @@ def validate_workflow_health_data(
                     "title": f"第 {idx} 步小程序链接不安全",
                     "detail": "小程序直连 URL 必须为合法 http(s) 地址，且禁止访问内网或云元数据地址。",
                 })
+            if s.get("captcha_auto_solve"):
+                needs_captcha_browser = True
             if s.get("wait_for_human_on_captcha", True):
                 needs_push = True
         elif st == "http_request":
@@ -351,6 +364,34 @@ def validate_workflow_health_data(
                 })
         except Exception:
             pass
+
+    if needs_captcha_browser:
+        try:
+            import importlib.util
+
+            if importlib.util.find_spec("playwright") is None:
+                checks.append({
+                    "level": "warning",
+                    "title": "未安装 Playwright（将退化为纯 API 模式）",
+                    "detail": "未安装 Playwright 时仅支持静态 sitekey / CF 5 秒盾纯 API 求解；若小程序为 JS 动态渲染或需要页内点击按钮，请在当前环境安装 playwright（Docker 构建可加 --build-arg INSTALL_BROWSER=true，无需额外容器）。",
+                })
+        except Exception:
+            pass
+        if global_settings_getter is not None:
+            try:
+                from backend.services.captcha_solver import normalize_provider
+
+                gs = global_settings_getter() or {}
+                prov = normalize_provider(gs.get("captcha_provider"))
+                api_key = str(gs.get("captcha_api_key") or "").strip()
+                if prov and not api_key:
+                    checks.append({
+                        "level": "warning",
+                        "title": "打码平台缺少 API Key",
+                        "detail": f"系统设置已选择打码平台「{prov}」，但未填写 API Key / Token，运行时将仅尝试无头浏览器自动通过。",
+                    })
+            except Exception:
+                pass
 
     has_error = any(c["level"] == "error" for c in checks)
     return {

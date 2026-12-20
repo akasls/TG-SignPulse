@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.core.auth import get_current_user
+from backend.core.logging_utils import redact_sensitive_text
 from backend.models.user import User
 from backend.services.web_chat import get_web_chat_service
 
@@ -24,7 +25,10 @@ class DisconnectRequest(BaseModel):
 def _raise_http(exc: Exception) -> None:
     if isinstance(exc, ValueError):
         raise HTTPException(status_code=400, detail=str(exc))
-    raise HTTPException(status_code=500, detail=str(exc) or type(exc).__name__)
+    raise HTTPException(
+        status_code=500,
+        detail=redact_sensitive_text(str(exc) or type(exc).__name__),
+    )
 
 
 def _webchat_disabled() -> None:

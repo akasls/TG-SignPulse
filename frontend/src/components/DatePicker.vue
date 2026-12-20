@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-vue-next'
 import { useI18n } from '../composables/useI18n'
@@ -117,7 +117,7 @@ const displayValue = computed(() => {
   <div class="relative" ref="pickerRef">
     <div class="relative flex items-center">
       <button type="button" @click="toggle"
-        class="w-full flex items-center justify-between h-9 sm:h-10 pl-3 rounded-md text-sm border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-400 transition-colors"
+        class="w-full flex items-center justify-between h-9 sm:h-10 pl-3 rounded-md text-sm border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-400 transition-colors"
         :class="modelValue ? 'pr-12' : 'pr-3'">
         <span class="truncate" :class="!modelValue ? 'text-[var(--tg-muted)]' : ''">{{ displayValue || placeholder || (locale === 'zh' ? '选择日期' : 'Select date') }}</span>
         <ChevronDown class="w-4 h-4 text-[var(--tg-muted)] transition-transform shrink-0" :class="isOpen ? 'rotate-180' : ''" />
@@ -161,8 +161,8 @@ const displayValue = computed(() => {
           class="h-8 w-8 mx-auto flex items-center justify-center text-xs rounded-full transition-colors"
           :class="[
             !item.day ? 'invisible' : '',
-            item.isSelected ? 'bg-blue-600 text-white font-semibold' : '',
-            item.isToday && !item.isSelected ? 'border border-blue-600/60 text-blue-400 font-medium' : '',
+            item.isSelected ? 'bg-emerald-600 text-white font-semibold' : '',
+            item.isToday && !item.isSelected ? 'border border-blue-600/60 text-emerald-400 font-medium' : '',
             !item.isSelected && !item.isToday && item.day ? 'text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]' : ''
           ]"
         >

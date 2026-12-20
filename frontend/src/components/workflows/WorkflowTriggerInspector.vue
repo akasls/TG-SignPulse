@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
-import { ListChecks, X } from 'lucide-vue-next'
+import { ListChecks, Sparkles, X } from 'lucide-vue-next'
 import CustomSelect from '../CustomSelect.vue'
 import MultiSelect from '../MultiSelect.vue'
 import { useI18n } from '../../composables/useI18n'
@@ -16,6 +16,7 @@ defineProps<{
   weekdayOptions: Array<{ id: number; zh: string; en: string }>
   webhookTriggerUrl: string
   rotatingWebhook: boolean
+  autoProbeLoading?: boolean
   formatTargetChip: (raw: string) => string
 }>()
 
@@ -27,6 +28,7 @@ const emit = defineEmits<{
   (e: 'add-targets'): void
   (e: 'remove-target', index: number): void
   (e: 'paste-targets', ev: ClipboardEvent): void
+  (e: 'auto-probe-bot'): void
   (e: 'copy-webhook-url'): void
   (e: 'rotate-webhook-secret'): void
 }>()
@@ -53,9 +55,9 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
 </script>
 
 <template>
-  <div class="flex items-center justify-between px-3 h-10 border-b border-[var(--tg-border)] bg-[var(--tg-subtle)]/60 shrink-0">
-    <div class="flex items-center gap-1.5 min-w-0">
-      <component :is="triggerIcon" class="w-3.5 h-3.5 text-blue-400 shrink-0" />
+  <div class="flex items-center justify-between px-3.5 h-10 border-b border-[var(--tg-border)] bg-white/[0.02] shrink-0">
+    <div class="flex items-center gap-2 min-w-0">
+      <component :is="triggerIcon" class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
       <span class="text-xs font-semibold text-[var(--tg-text)] truncate">{{ t('workflows.trigger.title') }}</span>
     </div>
     <button
@@ -68,15 +70,15 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
     </button>
   </div>
 
-  <div class="p-3 pb-3.5 space-y-3 overflow-y-auto flex-1 text-left">
+  <div class="p-3.5 pb-4 space-y-3.5 overflow-y-auto flex-1 text-left">
     <!-- 0. Workflow Name (Set in the First Trigger Node) -->
-    <div class="space-y-1">
+    <div class="space-y-1.5">
       <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '任务名称' : 'Task Name' }}</label>
       <input
         v-model="workflowName"
         @keydown.enter.prevent="($event.target as HTMLInputElement)?.blur()"
         :placeholder="t('workflows.namePlaceholder')"
-        class="w-full h-8 px-2 text-xs font-medium rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+        class="tg-input w-full h-8 px-2.5 text-xs font-medium rounded-md"
       />
     </div>
 
@@ -106,7 +108,7 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
             <button
               type="button"
               @click="emit('open-chat-picker', 'listen_chats', { multi: true, title: locale === 'zh' ? '选择监听目标' : 'Pick Chats' })"
-              class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-blue-400 border border-[var(--tg-border)] hover:border-blue-500 bg-[var(--tg-surface)] transition-colors"
+              class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-emerald-400 border border-[var(--tg-border)] hover:border-emerald-500/60 bg-[var(--tg-surface)] transition-colors"
             >
               <ListChecks class="w-3 h-3" />
               <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
@@ -116,7 +118,7 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
             v-model="monitorConfig.listen_chats"
             rows="2"
             :placeholder="locale === 'zh' ? '@群名或ID，留空监听全部' : '@chat or ID, blank = all'"
-            class="w-full p-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+            class="w-full p-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
           ></textarea>
         </div>
 
@@ -126,7 +128,7 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
             v-model="monitorConfig.keywords"
             rows="2"
             :placeholder="locale === 'zh' ? '逗号分隔，如：抽奖, 红包' : 'Comma separated keywords'"
-            class="w-full p-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+            class="w-full p-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
           ></textarea>
         </div>
       </div>
@@ -140,7 +142,7 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
           <input
             v-model="rangeStart"
             type="time"
-            class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+            class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
           />
         </div>
         <div class="space-y-1">
@@ -148,7 +150,7 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
           <input
             v-model="rangeEnd"
             type="time"
-            class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+            class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
           />
         </div>
       </div>
@@ -158,7 +160,7 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
         <input
           v-model="scheduleTime"
           type="time"
-          class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+          class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
         />
       </div>
 
@@ -170,7 +172,7 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
             type="number"
             min="5"
             max="1440"
-            class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+            class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
           />
         </div>
         <div class="space-y-1">
@@ -178,7 +180,7 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
           <input
             v-model="scheduleQuietHours"
             placeholder="00:00-07:00"
-            class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+            class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
           />
         </div>
       </div>
@@ -198,12 +200,8 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
             :key="wd.id"
             type="button"
             @click="emit('toggle-schedule-day', wd.id)"
-            class="h-6 text-[10px] rounded border transition-colors"
-            :class="
-              scheduleDays.includes(wd.id)
-                ? 'bg-blue-600 text-white border-blue-500 font-medium'
-                : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:border-blue-500/50'
-            "
+            class="h-7 text-[10px] rounded font-medium"
+            :class="scheduleDays.includes(wd.id) ? 'tg-chip-active' : 'tg-chip'"
           >
             {{ locale === 'zh' ? wd.zh : wd.en }}
           </button>
@@ -219,21 +217,21 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
           <button
             type="button"
             @click="emit('open-chat-picker', 'targetBots', { multi: true, allowMe: true, title: locale === 'zh' ? '选择目标会话' : 'Pick Target' })"
-            class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-blue-400 border border-[var(--tg-border)] hover:border-blue-500 bg-[var(--tg-surface)] shrink-0 transition-colors"
+            class="tg-btn-secondary inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] shrink-0"
           >
-            <ListChecks class="w-3 h-3" />
+            <ListChecks class="w-3 h-3 text-[var(--tg-muted)]" />
             <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
           </button>
         </div>
 
-        <div v-if="targetBots.length > 0" class="flex flex-wrap gap-1">
+        <div v-if="targetBots.length > 0" class="flex flex-wrap gap-1.5">
           <span
             v-for="(tb, tbIdx) in targetBots"
             :key="`tb_${tbIdx}_${tb}`"
-            class="inline-flex items-center gap-1 max-w-full px-2 py-0.5 rounded text-[11px] font-mono bg-[var(--tg-subtle)] text-[var(--tg-text)] border border-[var(--tg-border)]"
+            class="inline-flex items-center gap-1 max-w-full px-2 py-0.5 rounded text-[11px] font-mono bg-white/[0.045] text-[var(--tg-text)] border border-white/[0.09]"
             :title="tb"
           >
-            <span class="truncate max-w-[160px]">{{ formatTargetChip(tb) }}</span>
+            <span class="truncate max-w-[180px]">{{ formatTargetChip(tb) }}</span>
             <button
               type="button"
               @click="emit('remove-target', tbIdx)"
@@ -251,17 +249,34 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
             @keydown.enter.prevent="emit('add-targets')"
             @paste="emit('paste-targets', $event)"
             :placeholder="locale === 'zh' ? '输入 @bot 或群 ID' : '@bot or Chat ID'"
-            class="flex-1 min-w-0 h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+            class="tg-input flex-1 min-w-0 h-8 px-2.5 text-xs font-mono rounded-md"
           />
           <button
             type="button"
             @click="emit('add-targets')"
             :disabled="!targetBotInput.trim()"
-            class="h-8 px-2.5 rounded-md text-xs font-medium border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-blue-500 shrink-0 disabled:opacity-40 transition-colors"
+            class="tg-btn-secondary h-8 px-3 rounded-md text-xs shrink-0 disabled:opacity-40"
           >
             {{ locale === 'zh' ? '添加' : 'Add' }}
           </button>
         </div>
+
+        <button
+          v-if="targetBots.length > 0 || targetBotInput.trim()"
+          type="button"
+          @click="emit('auto-probe-bot')"
+          :disabled="autoProbeLoading"
+          class="tg-btn-soft w-full h-8 px-2.5 rounded-md text-[11px] inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+        >
+          <Sparkles class="w-3.5 h-3.5 shrink-0" />
+          <span>
+            {{
+              autoProbeLoading
+                ? (locale === 'zh' ? '正在发送 /start 并探测机器人菜单...' : 'Probing bot menu...')
+                : (locale === 'zh' ? '一键探测并自动生成步骤' : 'Auto-Probe & Build Steps')
+            }}
+          </span>
+        </button>
       </div>
     </template>
 
@@ -276,19 +291,21 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
       />
     </div>
 
-    <!-- More Settings (Expanded by Default, Without Auto /start) -->
-    <details open class="pt-2 border-t border-[var(--tg-border)]">
+    <!-- Enable Toggle (Top-Level, Clean) -->
+    <label
+      v-if="triggerMode !== 'manual'"
+      class="flex items-center justify-between gap-2 pt-2 border-t border-[var(--tg-border)] text-xs text-[var(--tg-text)] cursor-pointer select-none"
+    >
+      <span>{{ triggerMode === 'monitor' ? (locale === 'zh' ? '启用实时监控' : 'Enable monitor') : t('workflows.trigger.enabled') }}</span>
+      <input type="checkbox" v-model="scheduleEnabled" class="accent-emerald-500 w-3.5 h-3.5" />
+    </label>
+
+    <!-- Advanced Settings (Collapsed by Default) -->
+    <details class="pt-2 border-t border-[var(--tg-border)]">
       <summary class="text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none">
-        {{ locale === 'zh' ? '更多设置' : 'More Settings' }}
+        {{ locale === 'zh' ? '高级选项（补跑、熔断、Webhook 等）' : 'Advanced (Retry, Webhook, etc.)' }}
       </summary>
       <div class="mt-2.5 space-y-2.5">
-        <label
-          v-if="triggerMode !== 'manual'"
-          class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none"
-        >
-          <input type="checkbox" v-model="scheduleEnabled" class="accent-blue-500" />
-          <span>{{ triggerMode === 'monitor' ? (locale === 'zh' ? '启用实时监控' : 'Enable monitor') : t('workflows.trigger.enabled') }}</span>
-        </label>
 
         <!-- Daily Multi-Slots -->
         <div v-if="triggerMode === 'daily'" class="space-y-1">
@@ -296,7 +313,7 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
           <input
             v-model="dailyTimesText"
             placeholder="08:00, 12:30, 21:00"
-            class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+            class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
           />
         </div>
 
@@ -307,7 +324,7 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
             <input
               v-model="monitorConfig.exclude_keywords"
               placeholder="广告, 已结束"
-              class="w-full h-8 px-2 text-xs rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+              class="w-full h-8 px-2 text-xs rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
             />
           </div>
           <div class="grid grid-cols-2 gap-2">
@@ -326,16 +343,16 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
               min="0"
               max="3600"
               :placeholder="locale === 'zh' ? '冷却(秒)' : 'Cooldown(s)'"
-              class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+              class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
             />
           </div>
           <div class="flex flex-wrap gap-x-3 gap-y-1.5 text-[11px] text-[var(--tg-text)]">
             <label class="flex items-center gap-1 cursor-pointer">
-              <input type="checkbox" v-model="monitorConfig.ignore_self" class="accent-blue-500" />
+              <input type="checkbox" v-model="monitorConfig.ignore_self" class="accent-emerald-500" />
               <span>{{ locale === 'zh' ? '忽略自己' : 'Ignore self' }}</span>
             </label>
             <label class="flex items-center gap-1 cursor-pointer">
-              <input type="checkbox" v-model="monitorConfig.ignore_bots" class="accent-blue-500" />
+              <input type="checkbox" v-model="monitorConfig.ignore_bots" class="accent-emerald-500" />
               <span>{{ locale === 'zh' ? '忽略机器人' : 'Ignore bots' }}</span>
             </label>
           </div>
@@ -346,10 +363,10 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
           <input
             v-model="targetInterval"
             :placeholder="locale === 'zh' ? '多目标间隔(秒) 如 2-5' : 'Target delay (s)'"
-            class="w-full h-8 px-2 rounded-md text-xs font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+            class="w-full h-8 px-2 rounded-md text-xs font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
           />
           <label class="flex items-center gap-1.5 text-[11px] text-[var(--tg-text)] cursor-pointer">
-            <input type="checkbox" v-model="continueOnTargetError" class="accent-blue-500" />
+            <input type="checkbox" v-model="continueOnTargetError" class="accent-emerald-500" />
             <span>{{ locale === 'zh' ? '单目标失败继续下一个' : 'Continue on error' }}</span>
           </label>
         </div>
@@ -381,21 +398,21 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
           <input
             v-model="accountInterval"
             :placeholder="t('workflows.accountIntervalPlaceholder')"
-            class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500"
+            class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
           />
         </div>
 
         <!-- Inbound Signed Webhook Trigger -->
         <div class="pt-1.5 border-t border-[var(--tg-border)] space-y-1.5">
           <label class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer select-none">
-            <input type="checkbox" v-model="webhookEnabled" class="accent-blue-500" />
+            <input type="checkbox" v-model="webhookEnabled" class="accent-emerald-500" />
             <span>{{ locale === 'zh' ? 'Webhook 外部触发' : 'Inbound Webhook' }}</span>
           </label>
           <div v-if="webhookEnabled && webhookTriggerUrl" class="flex items-center gap-1">
             <button
               type="button"
               @click="emit('copy-webhook-url')"
-              class="flex-1 h-7 rounded text-[11px] border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-blue-500 transition-colors"
+              class="flex-1 h-7 rounded text-[11px] border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-text)] hover:border-emerald-500/60 transition-colors"
             >
               {{ locale === 'zh' ? '复制地址' : 'Copy URL' }}
             </button>

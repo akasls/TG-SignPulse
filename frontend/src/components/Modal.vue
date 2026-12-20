@@ -47,7 +47,7 @@ onUnmounted(() => {
         <!-- Modal Panel -->
         <div
           :class="[
-            'relative w-full max-h-[90dvh] rounded-t-xl sm:rounded-lg bg-[var(--tg-surface)] border-t sm:border border-[var(--tg-border)] shadow-2xl overflow-hidden flex flex-col',
+            'relative w-full max-h-[90dvh] rounded-t-lg sm:rounded-md bg-[var(--tg-surface)] border-t sm:border border-[var(--tg-border)] shadow-2xl overflow-hidden flex flex-col',
             maxWidthClass || 'max-w-md',
           ]"
         >

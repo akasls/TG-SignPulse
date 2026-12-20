@@ -67,14 +67,11 @@ const openGithub = () => {
 </script>
 
 <template>
-  <div class="min-h-screen canvas-grid flex flex-col items-center justify-center p-4">
-    <div class="w-full max-w-sm px-7 py-8 rounded-lg tg-glass">
-      <div class="mb-7 text-center">
-        <BrandLogo size="lg" class="mx-auto mb-3.5" />
-        <h1 class="text-lg font-semibold text-[var(--tg-text)] tracking-tight">TG-SignPulse</h1>
-        <p class="text-xs text-[var(--tg-muted)] mt-1">
-          {{ locale === 'zh' ? 'Telegram 自动化任务编排控制台' : 'Telegram Automation Workflow Studio' }}
-        </p>
+  <div class="min-h-screen tg-starry-bg flex flex-col items-center justify-center p-4">
+    <div class="w-full max-w-sm px-6 py-7 rounded-md tg-glass">
+      <div class="mb-6 text-center">
+        <BrandLogo size="lg" class="mx-auto mb-3" />
+        <h1 class="text-base font-semibold text-[var(--tg-text)] tracking-tight">TG-SignPulse</h1>
       </div>
 
       <form @submit.prevent="handleLogin" class="space-y-3.5">
@@ -86,7 +83,7 @@ const openGithub = () => {
             required
             autocomplete="username"
             :placeholder="t('login.usernamePlaceholder')"
-            class="w-full h-10 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-sm text-[var(--tg-text)] px-3.5 outline-none focus:border-[var(--tg-accent)] transition-colors"
+            class="tg-input w-full h-9.5 rounded-md text-sm px-3"
           />
         </div>
         <div>
@@ -98,12 +95,12 @@ const openGithub = () => {
               required
               autocomplete="current-password"
               :placeholder="t('login.passwordPlaceholder')"
-              class="w-full h-10 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-sm text-[var(--tg-text)] pl-3.5 pr-10 outline-none focus:border-[var(--tg-accent)] transition-colors"
+              class="tg-input w-full h-9.5 rounded-md text-sm pl-3 pr-10"
             />
             <button
               type="button"
               @click="showPassword = !showPassword"
-              class="tg-dock-btn absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md inline-flex items-center justify-center"
+              class="tg-dock-btn absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded inline-flex items-center justify-center"
               :title="showPassword ? (locale === 'zh' ? '隐藏密码' : 'Hide password') : (locale === 'zh' ? '显示密码' : 'Show password')"
               :aria-label="showPassword ? (locale === 'zh' ? '隐藏密码' : 'Hide password') : (locale === 'zh' ? '显示密码' : 'Show password')"
             >
@@ -122,7 +119,7 @@ const openGithub = () => {
             autocomplete="one-time-code"
             maxlength="12"
             :placeholder="locale === 'zh' ? '6 位动态码或一次性恢复码 (XXXX-XXXX)' : '6-digit code or recovery code (XXXX-XXXX)'"
-            class="w-full h-10 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-sm text-[var(--tg-text)] px-3.5 outline-none focus:border-[var(--tg-accent)] transition-colors tracking-wider text-left font-mono"
+            class="tg-input w-full h-9.5 rounded-md text-sm px-3 tracking-wider text-left font-mono"
           />
         </div>
         <div v-else class="flex justify-end">

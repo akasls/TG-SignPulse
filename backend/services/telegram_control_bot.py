@@ -5,14 +5,17 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any, Dict, Optional
+from urllib.parse import urlparse
 
 import httpx
 
+from backend.core.logging_utils import redact_sensitive_text
 from backend.services.push_notifications import (
     answer_telegram_callback_query,
     clear_telegram_message_reply_markup,
     send_telegram_bot_message,
 )
+from backend.utils.url_safety import is_safe_proxy_host_async
 from tg_signer.async_utils import create_logged_task
 
 logger = logging.getLogger("backend.control_bot")
@@ -23,7 +26,7 @@ class TelegramControlBotService:
 
     def __init__(self) -> None:
         self._task: Optional[asyncio.Task] = None
-        self._signature: Optional[tuple[str, str]] = None
+        self._signature: Optional[tuple[str, str, str]] = None
         self._offset: int = 0
         self._lock = asyncio.Lock()
 
@@ -183,7 +186,7 @@ class TelegramControlBotService:
                     await svc.start_workflow_run(wf_id)
                     return f"已启动任务「{wf_name}」({wf_id})"
                 except Exception as exc:
-                    return f"启动失败：{exc}"
+                    return f"启动失败：{redact_sensitive_text(str(exc))}"
 
             next_enabled = cmd == "/resume"
             svc.update_workflow(wf_id, enabled=next_enabled)
@@ -259,10 +262,19 @@ class TelegramControlBotService:
             )
         return True
 
-    async def _poll_loop(self, bot_token: str, allowed_chat_id: str) -> None:
+    async def _poll_loop(
+        self, bot_token: str, allowed_chat_id: str, proxy_url: Optional[str] = None
+    ) -> None:
         url = f"https://api.telegram.org/bot{bot_token}/getUpdates"
         allowed_updates = '["message","callback_query"]'
-        async with httpx.AsyncClient(timeout=httpx.Timeout(35.0, connect=10.0)) as client:
+        client_kwargs: Dict[str, Any] = {
+            "timeout": httpx.Timeout(35.0, connect=10.0),
+            "follow_redirects": False,
+        }
+        if proxy_url:
+            client_kwargs["proxy"] = proxy_url
+        consecutive_errors = 0
+        async with httpx.AsyncClient(**client_kwargs) as client:
             # On cold start, drain stale queued updates so hours-old /run commands are never replayed
             if self._offset == 0:
                 try:
@@ -288,6 +300,7 @@ class TelegramControlBotService:
                         },
                     )
                     if resp.status_code == 200:
+                        consecutive_errors = 0
                         data = resp.json()
                         if data.get("ok") and isinstance(data.get("result"), list):
                             for upd in data["result"]:
@@ -301,15 +314,20 @@ class TelegramControlBotService:
                                         allowed_chat_id=allowed_chat_id,
                                     )
                                 except Exception as exc:
-                                    logger.warning("ControlBot command error: %s", exc)
+                                    logger.warning(
+                                        "ControlBot command error: %s",
+                                        redact_sensitive_text(str(exc)),
+                                    )
                     else:
+                        consecutive_errors += 1
                         logger.warning("ControlBot getUpdates returned HTTP %d", resp.status_code)
-                        await asyncio.sleep(5)
+                        await asyncio.sleep(min(30.0, 5.0 * (2 ** min(consecutive_errors - 1, 3))))
                 except asyncio.CancelledError:
                     break
                 except Exception as exc:
-                    logger.debug("ControlBot poll error: %s", exc)
-                    await asyncio.sleep(5)
+                    consecutive_errors += 1
+                    logger.debug("ControlBot poll error: %s", redact_sensitive_text(str(exc)))
+                    await asyncio.sleep(min(30.0, 5.0 * (2 ** min(consecutive_errors - 1, 3))))
 
     async def _stop_unlocked(self) -> None:
         self._signature = None
@@ -329,13 +347,28 @@ class TelegramControlBotService:
         enabled = bool(settings.get("control_bot_enabled", False))
         token = str(settings.get("telegram_bot_token") or "").strip()
         chat_id = str(settings.get("telegram_bot_chat_id") or "").strip()
+        raw_proxy = str(settings.get("global_proxy") or "").strip()
+        proxy_url: Optional[str] = None
+        if raw_proxy:
+            try:
+                parsed = urlparse(raw_proxy)
+                scheme = (parsed.scheme or "").lower()
+                host = (parsed.hostname or "").strip()
+                port = parsed.port or (1080 if scheme.startswith("socks") else 8080)
+                if scheme in ("http", "https", "socks5", "socks5h", "socks4") and host:
+                    if await is_safe_proxy_host_async(host, int(port)):
+                        proxy_url = raw_proxy.replace("socks5h://", "socks5://")
+                    else:
+                        logger.warning("ControlBot ignored unsafe global_proxy host")
+            except Exception:
+                proxy_url = None
 
         async with self._lock:
             if not enabled or not token or not chat_id:
                 await self._stop_unlocked()
                 return
 
-            sig = (token, chat_id)
+            sig = (token, chat_id, proxy_url or "")
             if self._signature == sig and self.is_running():
                 return
 
@@ -345,7 +378,7 @@ class TelegramControlBotService:
                 self._offset = 0
             self._signature = sig
             self._task = create_logged_task(
-                self._poll_loop(token, chat_id),
+                self._poll_loop(token, chat_id, proxy_url=proxy_url),
                 logger=logger,
                 description="telegram control bot poll loop",
             )

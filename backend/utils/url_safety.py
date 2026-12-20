@@ -228,6 +228,7 @@ async def safe_fetch_bounded(
     block_private: Optional[bool] = None,
     response_headers_out: Optional[Dict[str, str]] = None,
     set_cookies_out: Optional[List[str]] = None,
+    proxy: Optional[str] = None,
 ) -> Tuple[int, str, str]:
     """Perform an SSRF-safe, redirect-validated, byte-capped streaming HTTP request."""
     import httpx
@@ -243,7 +244,23 @@ async def safe_fetch_bounded(
     cap = max(1024, int(max_bytes))
     hops = max(0, int(max_redirects))
 
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as http_client:
+    client_kwargs: Dict[str, Any] = {"timeout": timeout, "follow_redirects": False}
+    clean_proxy = str(proxy or "").strip()
+    if clean_proxy:
+        parsed_proxy = urlparse(clean_proxy if "://" in clean_proxy else f"http://{clean_proxy}")
+        proxy_host = (parsed_proxy.hostname or "").strip()
+        proxy_port = parsed_proxy.port or (
+            1080 if (parsed_proxy.scheme or "").lower().startswith("socks") else 8080
+        )
+        if not proxy_host or not await is_safe_proxy_host_async(proxy_host, proxy_port):
+            raise ValueError(f"Unsafe proxy target blocked: {proxy_host}")
+        if clean_proxy.lower().startswith("socks5h://"):
+            clean_proxy = "socks5://" + clean_proxy[len("socks5h://") :]
+        elif "://" not in clean_proxy:
+            clean_proxy = f"http://{clean_proxy}"
+        client_kwargs["proxy"] = clean_proxy
+
+    async with httpx.AsyncClient(**client_kwargs) as http_client:
         for hop in range(hops + 1):
             req_kwargs: Dict[str, Any] = {"headers": req_headers}
             if cur_method not in ("GET", "HEAD"):

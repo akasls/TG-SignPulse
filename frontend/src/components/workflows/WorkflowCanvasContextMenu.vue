@@ -79,7 +79,7 @@ const emit = defineEmits<{
         class="w-full px-2.5 py-1.5 rounded text-left text-[var(--tg-text)] hover:bg-white/[0.08] flex items-center justify-between gap-2"
       >
         <span class="inline-flex items-center gap-1.5">
-          <ClipboardPaste class="w-3.5 h-3.5 text-blue-400" />
+          <ClipboardPaste class="w-3.5 h-3.5 text-emerald-400" />
           {{ locale === 'zh' ? '粘贴节点' : 'Paste Node' }}
         </span>
         <span class="text-[10px] font-mono text-[var(--tg-muted)]">Ctrl+V</span>

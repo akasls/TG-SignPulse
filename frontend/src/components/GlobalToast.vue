@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { CheckCircle2, AlertCircle, Info, X } from 'lucide-vue-next'
 import { useToast } from '../composables/useToast'
 
@@ -29,7 +29,7 @@ const { toasts, dismiss } = useToast()
         >
           <CheckCircle2 v-if="toast.type === 'success'" class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
           <AlertCircle v-else-if="toast.type === 'error'" class="w-3.5 h-3.5 text-rose-400 shrink-0" />
-          <Info v-else class="w-3.5 h-3.5 text-blue-400 shrink-0" />
+          <Info v-else class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
           <span class="leading-snug">{{ toast.message }}</span>
           <X class="w-3 h-3 opacity-50 hover:opacity-100 shrink-0 ml-1" />
         </div>

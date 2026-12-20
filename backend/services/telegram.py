@@ -623,11 +623,19 @@ class TelegramService:
                 no_updates=no_updates,
             )
         except Exception as e:
+            err_msg = str(e) or "client init failed"
+            set_account_status(
+                account_name,
+                status="error",
+                message=err_msg,
+                code="CLIENT_INIT_FAILED",
+                needs_relogin=False,
+            )
             return {
                 "account_name": account_name,
                 "ok": False,
                 "status": "error",
-                "message": str(e) or "client init failed",
+                "message": err_msg,
                 "code": "CLIENT_INIT_FAILED",
                 "checked_at": checked_at,
                 "needs_relogin": False,
@@ -657,21 +665,37 @@ class TelegramService:
                 "user_id": getattr(me, "id", None),
             }
         except asyncio.TimeoutError:
+            err_msg = "连接超时，请检查网络或代理"
+            set_account_status(
+                account_name,
+                status="error",
+                message=err_msg,
+                code="TIMEOUT",
+                needs_relogin=False,
+            )
             return {
                 "account_name": account_name,
                 "ok": False,
-                "status": "checking",
-                "message": "Request timed out",
+                "status": "error",
+                "message": err_msg,
                 "code": "TIMEOUT",
                 "checked_at": checked_at,
                 "needs_relogin": False,
             }
         except ConnectionError as e:
+            err_msg = str(e) or "网络连接失败"
+            set_account_status(
+                account_name,
+                status="error",
+                message=err_msg,
+                code="CONNECTION_ERROR",
+                needs_relogin=False,
+            )
             return {
                 "account_name": account_name,
                 "ok": False,
-                "status": "checking",
-                "message": str(e),
+                "status": "error",
+                "message": err_msg,
                 "code": "CONNECTION_ERROR",
                 "checked_at": checked_at,
                 "needs_relogin": False,
@@ -685,33 +709,36 @@ class TelegramService:
                 or "PERMISSION DENIED" in err_upper
                 or "ATTEMPT TO WRITE A READONLY DATABASE" in err_upper
             ):
+                set_account_status(
+                    account_name,
+                    status="error",
+                    message=err_text,
+                    code="STORAGE_PERMISSION_DENIED",
+                    needs_relogin=False,
+                )
                 return {
                     "account_name": account_name,
                     "ok": False,
-                    "status": "checking",
+                    "status": "error",
                     "message": err_text,
                     "code": "STORAGE_PERMISSION_DENIED",
                     "checked_at": checked_at,
                     "needs_relogin": False,
                 }
-            if "SESSION" in err_upper and "INVALID" in err_upper:
-                set_account_status(
-                    account_name,
-                    status="invalid",
-                    message=err_text,
-                    code="ACCOUNT_SESSION_INVALID",
-                    needs_relogin=True,
+            if (
+                ("SESSION" in err_upper and any(k in err_upper for k in ("INVALID", "REVOKED", "EXPIRED")))
+                or any(
+                    k in err_upper
+                    for k in (
+                        "UNAUTHORIZED",
+                        "AUTH_KEY_UNREGISTERED",
+                        "AUTH_KEY_INVALID",
+                        "AUTH_KEY_DUPLICATED",
+                        "AUTH_KEY_PERM_EMPTY",
+                        "USER_DEACTIVATED",
+                    )
                 )
-                return {
-                    "account_name": account_name,
-                    "ok": False,
-                    "status": "invalid",
-                    "message": err_text,
-                    "code": "ACCOUNT_SESSION_INVALID",
-                    "checked_at": checked_at,
-                    "needs_relogin": True,
-                }
-            if "UNAUTHORIZED" in err_upper or "AUTH_KEY_UNREGISTERED" in err_upper:
+            ):
                 set_account_status(
                     account_name,
                     status="invalid",
@@ -729,10 +756,17 @@ class TelegramService:
                     "needs_relogin": True,
                 }
             if "FLOOD_WAIT" in err_upper or "TRANSPORT FLOOD" in err_lower:
+                set_account_status(
+                    account_name,
+                    status="error",
+                    message=err_text,
+                    code="FLOOD_WAIT",
+                    needs_relogin=False,
+                )
                 return {
                     "account_name": account_name,
                     "ok": False,
-                    "status": "checking",
+                    "status": "error",
                     "message": err_text,
                     "code": "FLOOD_WAIT",
                     "checked_at": checked_at,
@@ -744,10 +778,17 @@ class TelegramService:
                 or "REQUEST TIMED OUT" in err_upper
                 or "REQUEST TIME OUT" in err_upper
             ):
+                set_account_status(
+                    account_name,
+                    status="error",
+                    message=err_text,
+                    code="TIMEOUT",
+                    needs_relogin=False,
+                )
                 return {
                     "account_name": account_name,
                     "ok": False,
-                    "status": "checking",
+                    "status": "error",
                     "message": err_text,
                     "code": "TIMEOUT",
                     "checked_at": checked_at,
@@ -759,15 +800,29 @@ class TelegramService:
                 or "CONNECTION RESET" in err_upper
                 or "BROKEN PIPE" in err_upper
             ):
+                set_account_status(
+                    account_name,
+                    status="error",
+                    message=err_text,
+                    code="CONNECTION_ERROR",
+                    needs_relogin=False,
+                )
                 return {
                     "account_name": account_name,
                     "ok": False,
-                    "status": "checking",
+                    "status": "error",
                     "message": err_text,
                     "code": "CONNECTION_ERROR",
                     "checked_at": checked_at,
                     "needs_relogin": False,
                 }
+            set_account_status(
+                account_name,
+                status="error",
+                message=err_text,
+                code=type(e).__name__.upper(),
+                needs_relogin=False,
+            )
             return {
                 "account_name": account_name,
                 "ok": False,

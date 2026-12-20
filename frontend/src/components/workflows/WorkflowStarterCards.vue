@@ -38,7 +38,7 @@ const emit = defineEmits<{
         :key="sc.id"
         type="button"
         @click="emit('apply', sc)"
-        class="text-left p-2 rounded-md border border-[var(--tg-border)] bg-white/[0.03] hover:bg-blue-500/10 hover:border-blue-500/40 transition-colors space-y-0.5"
+        class="text-left p-2 rounded-md border border-[var(--tg-border)] bg-white/[0.03] hover:bg-emerald-500/10 hover:border-emerald-500/60/40 transition-colors space-y-0.5"
       >
         <div class="text-[11px] font-medium text-[var(--tg-text)] truncate">
           {{ locale === 'zh' ? sc.titleZh : sc.titleEn }}

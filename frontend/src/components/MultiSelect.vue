@@ -93,9 +93,9 @@ const selectedItems = computed(() => {
       type="button"
       @click="toggle"
       :disabled="disabled"
-      class="w-full flex items-center justify-between h-9 px-3 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
+      class="w-full flex items-center justify-between h-9 px-3 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-400/60 disabled:opacity-50 disabled:cursor-not-allowed"
     >
-      <span class="truncate" :class="allMode ? 'text-blue-400 font-medium' : ''">
+      <span class="truncate" :class="allMode ? 'text-emerald-400 font-medium' : ''">
         {{ selectedLabel }}
       </span>
       <ChevronDown
@@ -109,7 +109,7 @@ const selectedItems = computed(() => {
       <span
         v-for="item in selectedItems"
         :key="item.value"
-        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-mono bg-blue-500/15 text-blue-300 border border-blue-500/30"
+        class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono bg-emerald-500/12 text-emerald-300 border border-emerald-500/25"
       >
         <span class="truncate max-w-[120px]">{{ item.label }}</span>
         <button
@@ -132,12 +132,12 @@ const selectedItems = computed(() => {
         type="button"
         @click.stop="toggleAllMode"
         class="w-full text-left px-3 py-2 text-xs hover:bg-[var(--tg-subtle)] flex items-center justify-between border-b border-[var(--tg-border)] mb-1"
-        :class="allMode ? 'text-blue-300 bg-blue-500/15' : 'text-[var(--tg-text)]'"
+        :class="allMode ? 'text-emerald-300 bg-emerald-500/15' : 'text-[var(--tg-text)]'"
       >
         <span class="truncate font-medium">{{ t('multiSelect.allAccounts') }}</span>
         <span
           class="w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors"
-          :class="allMode ? 'bg-blue-600 border-blue-500 text-white' : 'border-[var(--tg-border)]'"
+          :class="allMode ? 'bg-emerald-600 border-emerald-500 text-white' : 'border-[var(--tg-border)]'"
         >
           <Check v-if="allMode" class="w-3 h-3" />
         </span>
@@ -152,7 +152,7 @@ const selectedItems = computed(() => {
         class="w-full text-left px-3 py-2 text-xs hover:bg-[var(--tg-subtle)] flex items-center justify-between gap-2 transition-colors"
         :class="
           !allMode && modelValue.includes(opt.value)
-            ? 'text-blue-300 bg-blue-500/12'
+            ? 'text-emerald-300 bg-emerald-500/12'
             : 'text-[var(--tg-text)]'
         "
       >
@@ -161,7 +161,7 @@ const selectedItems = computed(() => {
           class="w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors"
           :class="
             !allMode && modelValue.includes(opt.value)
-              ? 'bg-blue-600 border-blue-500 text-white'
+              ? 'bg-emerald-600 border-emerald-500 text-white'
               : 'border-[var(--tg-border)]'
           "
         >

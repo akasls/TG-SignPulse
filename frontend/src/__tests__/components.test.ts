@@ -118,8 +118,11 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
     expect(idxStart).toBeGreaterThan(-1)
     expect(idxRepeat).toBeGreaterThan(idxStart)
     expect(idxTarget).toBeGreaterThan(idxRepeat)
-    // More settings expanded by default
-    expect(html).toMatch(/<details[^>]*open/)
+    // Enable toggle is top-level; low-frequency advanced options stay collapsed by default
+    expect(html).toContain('开启定时自动运行')
+    expect(html).toContain('一键探测并自动生成步骤')
+    expect(html).toContain('<details')
+    expect(html).not.toMatch(/<details[^>]*open/)
   })
 
   it('renders WorkflowStepInspector for condition branching and click_button steps', async () => {
@@ -219,8 +222,9 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
       })
     )
     expect(webappHtml).toContain('匹配小程序按钮文字')
+    expect(webappHtml).toContain('验证通过后点击机器人确认按钮')
     expect(webappHtml).toContain('{webapp.init_data}')
-    expect(webappHtml).toContain('遇 CF 人机验证时推送提醒并等待人工接管')
+    expect(webappHtml).toContain('自动验证失败时推送提醒并等待人工接管')
   })
 
   it('redacts sensitive tokens and proxy credentials from diagnostic summaries', () => {
@@ -341,6 +345,9 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
     )
     expect(populatedHtml).not.toContain('3 秒套用常用模板')
     expect(populatedHtml).toContain('/checkin')
+    // Ensure mobile zoom bar sits above mobile h-14 bottom nav bar and bottom scroll clears it
+    expect(populatedHtml).toContain('bottom-16 left-3')
+    expect(populatedHtml).toContain('pb-32')
   })
 
   it('renders extracted WorkflowStarterCards and WorkflowCanvasContextMenu cleanly', async () => {

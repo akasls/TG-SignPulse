@@ -10,12 +10,31 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from backend.core.auth import get_current_user
+from backend.core.logging_utils import redact_sensitive_text
 from backend.models.user import User
 from backend.services.config import get_config_service
 from backend.utils.storage import is_writable_dir
 
 router = APIRouter()
 _PROCESS_START_MONOTONIC = time.monotonic()
+_DETECT_CHAT_ID_MAX_BYTES = 256 * 1024
+
+
+def _hit_probe_rate_limit(
+    http_request: Optional[Request], scope: str, detail: str
+) -> None:
+    if http_request is None:
+        return
+    from backend.core.rate_limit import compose_rate_limit_key, get_rate_limiter
+
+    get_rate_limiter().hit(
+        scope=scope,
+        key=compose_rate_limit_key(http_request),
+        max_attempts=15,
+        window_seconds=60,
+        block_seconds=120,
+        detail=detail,
+    )
 
 
 def _clear_sign_task_cache() -> None:
@@ -345,17 +364,25 @@ def save_ai_config(
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to save AI config: {str(e)}",
+            detail=f"Failed to save AI config: {redact_sensitive_text(str(e))}",
         )
 
 
 @router.post("/ai/test", response_model=AITestResponse)
-async def test_ai_connection(current_user: User = Depends(get_current_user)):
+async def test_ai_connection(
+    current_user: User = Depends(get_current_user),
+    http_request: Request = None,  # type: ignore[assignment]
+):
+    del current_user
+    _hit_probe_rate_limit(http_request, "config.ai_test", "AI 连接测试过于频繁，请稍后再试")
     try:
         result = await get_config_service().test_ai_connection()
         return AITestResponse(**result)
     except Exception as e:
-        return AITestResponse(success=False, message=f"AI test failed: {str(e)}")
+        return AITestResponse(
+            success=False,
+            message=f"AI test failed: {redact_sensitive_text(str(e))}",
+        )
 
 
 @router.delete("/ai", response_model=AIConfigSaveResponse)
@@ -393,6 +420,10 @@ class GlobalSettingsRequest(BaseModel):
     notify_cooldown_minutes: Optional[int] = Field(default=None, ge=0, le=1440)
     notify_quiet_hours: Optional[str] = None
     notify_title_prefix: Optional[str] = None
+    captcha_provider: Optional[str] = None
+    captcha_api_key: Optional[str] = None
+    captcha_proxy: Optional[str] = None
+    captcha_base_url: Optional[str] = None
     control_bot_enabled: Optional[bool] = None
     daily_digest_enabled: bool = False
     daily_digest_time: Optional[str] = None
@@ -423,6 +454,10 @@ class GlobalSettingsResponse(BaseModel):
     notify_cooldown_minutes: int = 0
     notify_quiet_hours: str = ""
     notify_title_prefix: str = ""
+    captcha_provider: Optional[str] = None
+    captcha_api_key: Optional[str] = None
+    captcha_proxy: Optional[str] = None
+    captcha_base_url: Optional[str] = None
     control_bot_enabled: bool = False
     daily_digest_enabled: bool = False
     daily_digest_time: str = "22:00"
@@ -493,6 +528,34 @@ class RuntimeReleaseResponse(BaseModel):
     status: RuntimeStatusResponse
 
 
+class DetectBotChatIdRequest(BaseModel):
+    telegram_bot_token: Optional[str] = None
+
+
+class DetectBotChatIdResponse(BaseModel):
+    ok: bool
+    chat_id: str = ""
+    message_thread_id: Optional[int] = None
+    chat_title: str = ""
+    chats: list[dict[str, Any]] = Field(default_factory=list)
+    message: str
+
+
+class TestCaptchaRequest(BaseModel):
+    captcha_provider: Optional[str] = None
+    captcha_api_key: Optional[str] = None
+    captcha_base_url: Optional[str] = None
+
+
+class TestCaptchaResponse(BaseModel):
+    ok: bool
+    provider: str = ""
+    base_url: str = ""
+    balance: Optional[float] = None
+    unit: str = ""
+    message: str
+
+
 class TestPushRequest(BaseModel):
     notify_channel: Optional[str] = None
     telegram_bot_token: Optional[str] = None
@@ -511,7 +574,7 @@ def get_global_settings(current_user: User = Depends(get_current_user)):
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to read global settings: {str(e)}",
+            detail=f"Failed to read global settings: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -540,6 +603,10 @@ async def save_global_settings(
             "telegram_bot_message_thread_id",
             "notify_bark_url",
             "notify_webhook_url",
+            "captcha_provider",
+            "captcha_api_key",
+            "captcha_proxy",
+            "captcha_base_url",
             "control_bot_enabled",
             "daily_digest_enabled",
             "daily_digest_time",
@@ -581,6 +648,49 @@ async def save_global_settings(
             settings["notify_quiet_hours"] = normalize_quiet_hours(request.notify_quiet_hours)
         if "notify_title_prefix" in fields_set:
             settings["notify_title_prefix"] = str(request.notify_title_prefix or "").strip()[:40]
+        if "captcha_provider" in fields_set:
+            from backend.services.captcha_solver import (
+                SUPPORTED_PROVIDERS,
+                normalize_provider,
+            )
+
+            raw_provider = str(request.captcha_provider or "").strip().lower()
+            if raw_provider and not normalize_provider(raw_provider):
+                raise ValueError(
+                    f"不支持的打码平台，仅支持 {' / '.join(SUPPORTED_PROVIDERS)}"
+                )
+            settings["captcha_provider"] = normalize_provider(raw_provider)
+        if "captcha_api_key" in fields_set:
+            settings["captcha_api_key"] = str(request.captcha_api_key or "").strip() or None
+        if "captcha_proxy" in fields_set:
+            settings["captcha_proxy"] = str(request.captcha_proxy or "").strip() or None
+        if "notify_bark_url" in fields_set:
+            bark_url = str(request.notify_bark_url or "").strip()
+            if bark_url:
+                from backend.utils.url_safety import is_safe_outbound_url_async
+
+                if not await is_safe_outbound_url_async(bark_url):
+                    raise ValueError("Bark 推送地址不安全或格式无效")
+            settings["notify_bark_url"] = bark_url or None
+        if "notify_webhook_url" in fields_set:
+            webhook_url = str(request.notify_webhook_url or "").strip()
+            if webhook_url:
+                from backend.utils.url_safety import is_safe_outbound_url_async
+
+                if not await is_safe_outbound_url_async(webhook_url):
+                    raise ValueError("Webhook 推送地址不安全或格式无效")
+            settings["notify_webhook_url"] = webhook_url or None
+        if "captcha_base_url" in fields_set:
+            from backend.services.captcha_solver import (
+                CaptchaSolveError,
+                normalize_base_url_async,
+            )
+
+            raw_base = str(request.captcha_base_url or "").strip()
+            try:
+                settings["captcha_base_url"] = await normalize_base_url_async(raw_base) or None
+            except CaptchaSolveError as exc:
+                raise ValueError(str(exc)) from exc
         if "web_chat_dialog_limit" in fields_set and request.web_chat_dialog_limit is not None:
             settings["web_chat_dialog_limit"] = max(5, min(int(request.web_chat_dialog_limit), 80))
         if "web_chat_message_limit" in fields_set and request.web_chat_message_limit is not None:
@@ -593,6 +703,7 @@ async def save_global_settings(
             "control_bot_enabled",
             "telegram_bot_token",
             "telegram_bot_chat_id",
+            "global_proxy",
         }:
             try:
                 from backend.services.telegram_control_bot import get_control_bot_service
@@ -618,7 +729,198 @@ async def save_global_settings(
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to save global settings: {str(e)}",
+            detail=f"Failed to save global settings: {redact_sensitive_text(str(e))}",
+        )
+
+
+@router.post("/settings/detect-bot-chat-id", response_model=DetectBotChatIdResponse)
+async def detect_telegram_bot_chat_id(
+    request: Optional[DetectBotChatIdRequest] = None,
+    current_user: User = Depends(get_current_user),
+    http_request: Request = None,  # type: ignore[assignment]
+):
+    """Auto-detect Telegram Bot Chat ID via Bot API getUpdates so users don't need @userinfobot."""
+    del current_user
+    import httpx
+    from urllib.parse import urlparse
+    from backend.utils.url_safety import is_safe_proxy_host_async
+
+    _hit_probe_rate_limit(
+        http_request,
+        "config.detect_bot_chat_id",
+        "自动获取 Chat ID 过于频繁，请稍后再试",
+    )
+
+    saved = dict(get_config_service().get_global_settings())
+    token = str(
+        (request.telegram_bot_token if request and request.telegram_bot_token else None)
+        or saved.get("telegram_bot_token")
+        or ""
+    ).strip()
+    if not token:
+        return DetectBotChatIdResponse(
+            ok=False,
+            message="请先填入 Bot Token（向 @BotFather 申请）",
+        )
+
+    raw_proxy = str(saved.get("global_proxy") or "").strip()
+    proxy_url: Optional[str] = None
+    if raw_proxy:
+        parsed_proxy = urlparse(raw_proxy)
+        proxy_scheme = (parsed_proxy.scheme or "").lower()
+        proxy_host = (parsed_proxy.hostname or "").strip()
+        proxy_port = parsed_proxy.port or (1080 if proxy_scheme.startswith("socks") else 8080)
+        if proxy_scheme not in ("http", "https", "socks5", "socks5h", "socks4") or not proxy_host:
+            return DetectBotChatIdResponse(ok=False, message="全局代理地址格式无效")
+        if not await is_safe_proxy_host_async(proxy_host, int(proxy_port)):
+            return DetectBotChatIdResponse(
+                ok=False,
+                message="全局代理地址指向受限目标（元数据/链路本地地址），已拦截连接",
+            )
+        proxy_url = raw_proxy.replace("socks5h://", "socks5://")
+
+    url = f"https://api.telegram.org/bot{token}/getUpdates"
+    try:
+        client_kwargs: dict[str, Any] = {
+            "timeout": 15.0,
+            "follow_redirects": False,
+        }
+        if proxy_url:
+            client_kwargs["proxy"] = proxy_url
+        async with httpx.AsyncClient(**client_kwargs) as client:
+            if hasattr(client, "stream"):
+                async with client.stream("GET", url, params={"limit": 25}) as resp:
+                    chunks: list[bytes] = []
+                    total = 0
+                    async for chunk in resp.aiter_bytes():
+                        if not chunk:
+                            continue
+                        total += len(chunk)
+                        if total > _DETECT_CHAT_ID_MAX_BYTES:
+                            raise ValueError("Telegram Bot API 响应过大")
+                        chunks.append(chunk)
+                    data = json.loads(b"".join(chunks).decode("utf-8", errors="replace"))
+            else:
+                resp = await client.get(url, params={"limit": 25})
+                data = resp.json()
+    except Exception as exc:
+        return DetectBotChatIdResponse(
+            ok=False,
+            message=f"请求 Telegram Bot API 失败：{redact_sensitive_text(str(exc))}",
+        )
+
+    if not isinstance(data, dict) or not data.get("ok"):
+        desc = redact_sensitive_text(str((data or {}).get("description") or "Token 无效或网络不可达"))
+        return DetectBotChatIdResponse(ok=False, message=f"获取失败：{desc}")
+
+    updates = data.get("result") or []
+    chats: list[dict[str, Any]] = []
+    seen_keys: set[tuple[str, Optional[int]]] = set()
+    for upd in reversed(updates):
+        if not isinstance(upd, dict):
+            continue
+        msg = (
+            upd.get("message")
+            or upd.get("edited_message")
+            or upd.get("channel_post")
+            or (upd.get("callback_query") or {}).get("message")
+            or upd.get("my_chat_member")
+        )
+        if not isinstance(msg, dict):
+            continue
+        chat = msg.get("chat")
+        if not isinstance(chat, dict) or chat.get("id") is None:
+            continue
+        cid = str(chat["id"])
+        thread_raw = msg.get("message_thread_id")
+        thread_id = int(thread_raw) if isinstance(thread_raw, int) and thread_raw > 0 else None
+        key = (cid, thread_id)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        title = str(
+            chat.get("title")
+            or " ".join(p for p in [chat.get("first_name"), chat.get("last_name")] if p)
+            or (f"@{chat.get('username')}" if chat.get("username") else "")
+            or cid
+        ).strip()
+        chats.append(
+            {
+                "chat_id": cid,
+                "message_thread_id": thread_id,
+                "chat_title": title,
+                "chat_type": str(chat.get("type") or ""),
+            }
+        )
+
+    if not chats:
+        return DetectBotChatIdResponse(
+            ok=False,
+            message="未发现最近对话：请先在 Telegram 里给你的机器人发一条 /start 或任意消息，然后再点「自动获取」",
+        )
+
+    latest = chats[0]
+    title_suffix = f"（{latest['chat_title']}）" if latest.get("chat_title") else ""
+    thread_suffix = f" · 话题 {latest['message_thread_id']}" if latest.get("message_thread_id") else ""
+    return DetectBotChatIdResponse(
+        ok=True,
+        chat_id=latest["chat_id"],
+        message_thread_id=latest["message_thread_id"],
+        chat_title=latest["chat_title"],
+        chats=chats[:10],
+        message=f"已自动获取 Chat ID: {latest['chat_id']}{title_suffix}{thread_suffix}",
+    )
+
+
+@router.post("/settings/test-captcha", response_model=TestCaptchaResponse)
+async def test_captcha_provider(
+    request: Optional[TestCaptchaRequest] = None,
+    current_user: User = Depends(get_current_user),
+    http_request: Request = None,  # type: ignore[assignment]
+):
+    del current_user
+    _hit_probe_rate_limit(
+        http_request,
+        "config.test_captcha",
+        "打码平台测试过于频繁，请稍后再试",
+    )
+    try:
+        from backend.services.captcha_solver import (
+            CaptchaSolveError,
+            check_balance,
+            resolve_captcha_config,
+        )
+
+        merged = dict(get_config_service().get_global_settings())
+        if request is not None:
+            if request.captcha_provider is not None:
+                merged["captcha_provider"] = request.captcha_provider
+            if request.captcha_api_key is not None and request.captcha_api_key.strip():
+                merged["captcha_api_key"] = request.captcha_api_key
+            if request.captcha_base_url is not None:
+                merged["captcha_base_url"] = request.captcha_base_url
+        cfg = resolve_captcha_config(merged)
+        res = await check_balance(
+            cfg.get("provider", ""),
+            cfg.get("api_key", ""),
+            base_url=cfg.get("base_url", ""),
+        )
+        return TestCaptchaResponse(
+            ok=True,
+            provider=str(res.get("provider") or ""),
+            base_url=str(res.get("base_url") or ""),
+            balance=res.get("balance"),
+            unit=str(res.get("unit") or ""),
+            message=str(res.get("message") or "连接成功"),
+        )
+    except CaptchaSolveError as e:
+        return TestCaptchaResponse(ok=False, message=str(e))
+    except Exception as e:
+        from backend.core.logging_utils import redact_sensitive_text
+
+        return TestCaptchaResponse(
+            ok=False,
+            message=f"打码平台连接失败: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -626,8 +928,14 @@ async def save_global_settings(
 async def test_push_notification(
     request: Optional[TestPushRequest] = None,
     current_user: User = Depends(get_current_user),
+    http_request: Request = None,  # type: ignore[assignment]
 ):
     del current_user
+    _hit_probe_rate_limit(
+        http_request,
+        "config.test_push",
+        "推送测试过于频繁，请稍后再试",
+    )
     try:
         from backend.services.push_notifications import send_test_notification
 
