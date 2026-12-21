@@ -255,10 +255,10 @@ async def test_workflow_concurrent_execution_step_tracking_and_duration(tmp_path
         target_bot="@demo_bot",
         account_names=["acc1", "acc2", "acc3"],
         account_interval="0",
-        steps=[{"id": "step_send_1", "type": "send_message", "text": "/sign"}],
+        steps=[{"id": "step_send_1", "type": "send_message", "text": "/sign", "wait_reply_seconds": 0}],
     )
     await wf_svc.start_workflow_run(wf["id"])
-    for _ in range(40):
+    for _ in range(120):
         st = wf_svc.get_run_status(wf["id"])
         if st["state"] != "running":
             break

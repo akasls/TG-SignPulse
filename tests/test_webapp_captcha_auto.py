@@ -1,3 +1,4 @@
+import importlib.util
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
@@ -6,6 +7,12 @@ import pytest
 
 from backend.services import captcha_solver as cs
 from backend.services.workflows import WorkflowService
+
+_HAS_PLAYWRIGHT = importlib.util.find_spec("playwright") is not None
+_REQUIRES_PLAYWRIGHT = pytest.mark.skipif(
+    not _HAS_PLAYWRIGHT,
+    reason="playwright optional dependency not installed",
+)
 
 
 class _MiniAppClient:
@@ -320,6 +327,7 @@ window.onImplicit = function (token) {
         pass
 
 
+@_REQUIRES_PLAYWRIGHT
 @pytest.mark.asyncio
 async def test_auto_pass_webapp_browser_auto_and_solver_injection(monkeypatch):
     from backend.services.workflow_modules import webapp_browser
@@ -768,6 +776,7 @@ class _FakeChallengeHandler(BaseHTTPRequestHandler):
         pass
 
 
+@_REQUIRES_PLAYWRIGHT
 @pytest.mark.asyncio
 async def test_auto_pass_webapp_browser_challenge_cookie_with_captcharun(monkeypatch):
     from backend.services.workflow_modules import webapp_browser
@@ -863,6 +872,7 @@ setTimeout(function () {
         pass
 
 
+@_REQUIRES_PLAYWRIGHT
 @pytest.mark.asyncio
 async def test_spa_turnstile_delayed_mount_execute_hook_and_no_initdata_leak(monkeypatch):
     from backend.services.workflow_modules import webapp_browser
@@ -1262,6 +1272,7 @@ window.onHcDone = function (tok) {
         pass
 
 
+@_REQUIRES_PLAYWRIGHT
 @pytest.mark.asyncio
 async def test_webapp_browser_recaptcha_hcaptcha_post_click_and_page_text(monkeypatch):
     from backend.services.workflow_modules import webapp_browser
@@ -1452,6 +1463,7 @@ setTimeout(function () {
         pass
 
 
+@_REQUIRES_PLAYWRIGHT
 @pytest.mark.asyncio
 async def test_security_verify_gate_flow_confirm_button_and_optional_skip(monkeypatch):
     from backend.services.workflow_modules import templates as tpl_mod

@@ -2577,11 +2577,16 @@ async def test_accounts_batch_proxy_and_diagnostics_matrix(tmp_path, monkeypatch
         steps=[{"type": "click_button", "button_text": "签到"}],
     )
 
+    from datetime import datetime, timedelta
+
+    recent_day_1 = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%dT08:00:00")
+    recent_day_2 = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%dT08:00:00")
+
     class _FakeSignLogs:
         def get_filtered_history_logs(self, **_kw):
             return [
-                {"account_name": "diag_a", "success": True, "time": "2026-12-13T08:00:00"},
-                {"account_name": "diag_a", "success": True, "time": "2026-12-12T08:00:00"},
+                {"account_name": "diag_a", "success": True, "time": recent_day_1},
+                {"account_name": "diag_a", "success": True, "time": recent_day_2},
             ]
 
     monkeypatch.setattr(st_mod, "get_sign_task_service", lambda: _FakeSignLogs())
