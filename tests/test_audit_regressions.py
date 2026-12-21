@@ -895,3 +895,121 @@ async def test_http_request_header_cookie_extraction_and_template_encoding_filte
         log_fn=logs.append,
     )
     assert ctx["trigger_vars"]["session_id"] == "s_12345"
+
+
+@pytest.mark.asyncio
+async def test_client_aenter_cancellation_rolls_back_refs():
+    import asyncio
+
+    from tg_signer import core as core_mod
+
+    class _CancelThenSucceedClient:
+        def __init__(self, key: str):
+            self.key = key
+            self.name = "cancel_test_acc"
+            self.is_connected = False
+            self.is_initialized = False
+            self.connect_calls = 0
+            self.disconnected = False
+
+        async def connect(self):
+            self.connect_calls += 1
+            if self.connect_calls == 1:
+                raise asyncio.CancelledError()
+            self.is_connected = True
+            return True
+
+        async def get_me(self):
+            return SimpleNamespace(id=12345, username="tester")
+
+        async def invoke(self, _req):
+            return None
+
+        async def initialize(self):
+            self.is_initialized = True
+
+        async def disconnect(self):
+            self.is_connected = False
+            self.disconnected = True
+
+        async def terminate(self):
+            self.is_initialized = False
+
+    test_key = "test_cancel_rollback_key"
+    core_mod._CLIENT_REFS.pop(test_key, None)
+    core_mod._CLIENT_INSTANCES.pop(test_key, None)
+    client = _CancelThenSucceedClient(test_key)
+    core_mod._CLIENT_INSTANCES[test_key] = client
+
+    with pytest.raises(asyncio.CancelledError):
+        await core_mod.Client.__aenter__(client)
+
+    assert core_mod._CLIENT_REFS.get(test_key, 0) == 0
+    assert test_key not in core_mod._CLIENT_INSTANCES
+
+    # Subsequent entry must actually connect & initialize instead of returning an unstarted client
+    res = await core_mod.Client.__aenter__(client)
+    assert res is client
+    assert client.is_connected is True
+    assert client.is_initialized is True
+    core_mod._CLIENT_REFS.pop(test_key, None)
+    core_mod._CLIENT_INSTANCES.pop(test_key, None)
+
+
+@pytest.mark.asyncio
+async def test_httpx_openai_client_fallback_when_sdk_missing(monkeypatch):
+    import builtins
+    import httpx
+    from tg_signer import ai_tools
+
+    real_import = builtins.__import__
+
+    def _block_openai(name, *args, **kwargs):
+        if name == "openai" or name.startswith("openai."):
+            raise ImportError("mocked missing openai sdk")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _block_openai)
+
+    class _FakeResp:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return {"choices": [{"message": {"content": "test ok"}}]}
+
+    captured = {}
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, json=None, headers=None):
+            captured["url"] = url
+            captured["json"] = json
+            captured["headers"] = headers
+            return _FakeResp()
+
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
+
+    client = ai_tools.get_openai_client(
+        api_key="sk-test-fake",
+        base_url="https://example-ai.local/v1",
+        timeout=10.0,
+    )
+    assert client is not None
+    resp = await client.chat.completions.create(
+        model="demo-model",
+        messages=[{"role": "user", "content": "hi"}],
+        max_tokens=16,
+    )
+    assert resp.choices[0].message.content == "test ok"
+    assert captured["url"] == "https://example-ai.local/v1/chat/completions"
+    assert captured["headers"]["Authorization"] == "Bearer sk-test-fake"
+    await client.close()

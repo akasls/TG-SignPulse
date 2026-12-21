@@ -818,31 +818,28 @@ class ConfigService:
 
         client = None
         try:
-            from openai import AsyncOpenAI
+            from tg_signer.ai_tools import get_openai_client
 
-            client = AsyncOpenAI(
+            client = get_openai_client(
                 api_key=api_key,
                 base_url=base_url,
                 timeout=15.0,
                 max_retries=0,
             )
+            if client is None:
+                return {"success": False, "message": "无法初始化 AI 客户端，请检查 API Key 与地址"}
 
             # 发送一个简单的测试请求
             response = await client.chat.completions.create(
                 model=model,
                 messages=[{"role": "user", "content": "Say 'test ok' in 2 words"}],
-                max_tokens=10,
+                max_tokens=16,
             )
 
             return {
                 "success": True,
                 "message": f"连接成功！模型响应: {response.choices[0].message.content}",
                 "model_used": model,
-            }
-        except ImportError:
-            return {
-                "success": False,
-                "message": "未安装 openai 库，请运行: pip install openai",
             }
         except Exception as e:
             return {

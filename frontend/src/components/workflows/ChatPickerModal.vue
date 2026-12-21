@@ -66,7 +66,7 @@ const filteredDialogs = computed(() => {
   const q = query.value.trim().toLowerCase()
   return dialogs.value.filter((d) => {
     if (typeFilter.value === 'bot' && d.type !== 'bot') return false
-    if (typeFilter.value === 'group' && d.type !== 'group' && d.type !== 'supergroup') return false
+    if (typeFilter.value === 'group' && d.type !== 'group' && d.type !== 'supergroup' && d.type !== 'forum') return false
     if (typeFilter.value === 'channel' && d.type !== 'channel') return false
     if (typeFilter.value === 'private' && d.type !== 'private') return false
     if (!q) return true
@@ -331,14 +331,14 @@ const confirmMulti = () => {
 const iconForType = (type: string) => {
   if (type === 'bot') return Bot
   if (type === 'channel') return Radio
-  if (type === 'group' || type === 'supergroup') return Users
+  if (type === 'group' || type === 'supergroup' || type === 'forum') return Users
   return User
 }
 
 const avatarBgForType = (type: string) => {
   if (type === 'bot') return 'bg-emerald-500/12 text-emerald-400 border-emerald-500/25'
   if (type === 'channel') return 'bg-sky-500/12 text-sky-400 border-sky-500/25'
-  if (type === 'group' || type === 'supergroup') return 'bg-amber-500/12 text-amber-400 border-amber-500/25'
+  if (type === 'group' || type === 'supergroup' || type === 'forum') return 'bg-amber-500/12 text-amber-400 border-amber-500/25'
   return 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)]'
 }
 </script>

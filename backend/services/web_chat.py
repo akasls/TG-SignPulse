@@ -607,7 +607,7 @@ class WebChatService:
             if not callable(download_fn):
                 return None
             try:
-                async with asyncio.timeout(8.0):
+                async with asyncio.timeout(20.0):
                     buf = await download_fn(clean_file_id, in_memory=True)
             except Exception as exc:
                 logger.debug("Avatar download skipped for %s: %s", safe_account, exc)

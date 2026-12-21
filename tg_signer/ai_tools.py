@@ -125,17 +125,127 @@ class OpenAIConfigManager:
         return self.load_config()
 
 
+class _HttpxChatCompletions:
+    def __init__(self, api_key: str, base_url: Optional[str], timeout: float = 45.0):
+        self._api_key = str(api_key or "").strip()
+        raw_base = str(base_url or "https://api.openai.com/v1").strip().rstrip("/")
+        if not raw_base:
+            raw_base = "https://api.openai.com/v1"
+        self._endpoint = (
+            raw_base
+            if raw_base.endswith("/chat/completions")
+            else f"{raw_base}/chat/completions"
+        )
+        self._timeout = float(timeout or 45.0)
+
+    async def create(
+        self,
+        *,
+        model: str,
+        messages: list,
+        max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
+        response_format: Optional[dict] = None,
+        stream: bool = False,
+        **extra,
+    ):
+        from types import SimpleNamespace
+        import httpx
+
+        payload: dict = {
+            "model": model,
+            "messages": messages,
+            "stream": bool(stream),
+        }
+        if max_tokens is not None:
+            payload["max_tokens"] = int(max_tokens)
+        if temperature is not None:
+            payload["temperature"] = float(temperature)
+        if response_format is not None:
+            payload["response_format"] = response_format
+        for k, v in extra.items():
+            if v is not None:
+                payload[k] = v
+
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        async with httpx.AsyncClient(timeout=self._timeout) as http_client:
+            resp = await http_client.post(self._endpoint, json=payload, headers=headers)
+            if resp.status_code >= 400:
+                detail = resp.text[:300]
+                try:
+                    err_json = resp.json()
+                    if isinstance(err_json, dict):
+                        err_obj = err_json.get("error")
+                        if isinstance(err_obj, dict) and err_obj.get("message"):
+                            detail = str(err_obj["message"])
+                        elif err_json.get("detail"):
+                            detail = str(err_json["detail"])
+                except Exception:
+                    pass
+                raise RuntimeError(f"HTTP {resp.status_code}: {detail}")
+            data = resp.json()
+
+        choices_raw = data.get("choices") if isinstance(data, dict) else None
+        if not isinstance(choices_raw, list) or not choices_raw:
+            raise RuntimeError(f"AI 返回格式异常: {str(data)[:200]}")
+        choices = []
+        for ch in choices_raw:
+            msg = (ch or {}).get("message") or {}
+            content = msg.get("content")
+            if isinstance(content, list):
+                content = "".join(
+                    str(part.get("text") or "")
+                    for part in content
+                    if isinstance(part, dict)
+                )
+            choices.append(
+                SimpleNamespace(
+                    message=SimpleNamespace(content=str(content or "")),
+                )
+            )
+        return SimpleNamespace(choices=choices)
+
+
+class _HttpxOpenAIClient:
+    """Zero-dependency OpenAI-compatible client fallback powered by httpx."""
+
+    def __init__(self, api_key: str, base_url: Optional[str] = None, timeout: float = 45.0):
+        from types import SimpleNamespace
+
+        self.chat = SimpleNamespace(
+            completions=_HttpxChatCompletions(
+                api_key=api_key,
+                base_url=base_url,
+                timeout=timeout,
+            )
+        )
+
+    async def close(self) -> None:
+        return None
+
+
 def get_openai_client(
     api_key: str = None,
     base_url: str = None,
     **kwargs,
 ) -> Optional["AsyncOpenAI"]:
-    from openai import AsyncOpenAI, OpenAIError
-
-    try:
-        return AsyncOpenAI(api_key=api_key, base_url=base_url, **kwargs)
-    except OpenAIError:
+    clean_key = str(api_key or "").strip()
+    if not clean_key:
         return None
+    try:
+        from openai import AsyncOpenAI, OpenAIError
+
+        try:
+            return AsyncOpenAI(api_key=clean_key, base_url=base_url, **kwargs)
+        except OpenAIError:
+            return None
+    except ImportError:
+        timeout = float(kwargs.get("timeout", 45.0) or 45.0)
+        return _HttpxOpenAIClient(api_key=clean_key, base_url=base_url, timeout=timeout)  # type: ignore[return-value]
 
 
 class AITools:

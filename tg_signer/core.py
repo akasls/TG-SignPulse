@@ -384,7 +384,12 @@ class Client(BaseClient):
             _CLIENT_ASYNC_LOCKS[self.key] = lock
         async with lock:
             _CLIENT_REFS[self.key] += 1
-            if _CLIENT_REFS[self.key] == 1:
+            needs_start = (
+                _CLIENT_REFS[self.key] == 1
+                or not getattr(self, "is_connected", False)
+                or not getattr(self, "is_initialized", False)
+            )
+            if needs_start:
                 # Retry loop for database locks
                 max_retries = 5
                 for attempt in range(max_retries):
@@ -423,9 +428,9 @@ class Client(BaseClient):
                         # Success! Break loop
                         break
 
-                    except Exception as e:
-                        # If this is a database lock and we have retries left, wait and retry
-                        is_locked = "database is locked" in str(e).lower()
+                    except BaseException as e:
+                        # If this is a database lock (non-cancellation) and we have retries left, wait and retry
+                        is_locked = isinstance(e, Exception) and "database is locked" in str(e).lower()
                         if is_locked and attempt < max_retries - 1:
                             # Cleanup before retry
                             try:
@@ -439,15 +444,18 @@ class Client(BaseClient):
                             await asyncio.sleep(wait_time)
                             continue
 
-                        # If execution reaches here, it's a fatal error or retries exhausted
-                        # Rollback the ref count
-                        _CLIENT_REFS[self.key] -= 1
+                        # Fatal error, timeout, or CancelledError: ALWAYS roll back ref count so
+                        # we never poison _CLIENT_REFS / _CLIENT_INSTANCES with an unstarted client.
+                        _CLIENT_REFS[self.key] = max(0, _CLIENT_REFS.get(self.key, 1) - 1)
                         if _CLIENT_REFS[self.key] <= 0:
                             _CLIENT_REFS.pop(self.key, None)
                             _CLIENT_INSTANCES.pop(self.key, None)
                             try:
-                                await self.stop()
-                            except Exception:
+                                if getattr(self, "is_initialized", False) and hasattr(self, "terminate"):
+                                    await self.terminate()
+                                if getattr(self, "is_connected", False) and hasattr(self, "disconnect"):
+                                    await self.disconnect()
+                            except BaseException:
                                 pass
                         raise e
             return self
@@ -598,7 +606,9 @@ def get_client(
         requested_no_updates = kwargs.get("no_updates")
         existing_no_updates = getattr(existing, "_tg_signpulse_no_updates", None)
         refs = _CLIENT_REFS.get(key, 0)
-        if (
+        if refs <= 0 and not getattr(existing, "is_connected", False):
+            _CLIENT_INSTANCES.pop(key, None)
+        elif (
             requested_no_updates is not None
             and existing_no_updates is not None
             and requested_no_updates != existing_no_updates
