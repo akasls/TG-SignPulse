@@ -10,7 +10,7 @@ import re
 import time
 import uuid
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from backend.services.workflow_modules.resilience import (
     compute_retry_backoff_seconds,
