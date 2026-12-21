@@ -2904,7 +2904,18 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                         continue
                     ts = str(acc_res.get("finished_at") or acc_res.get("started_at") or fallback_time)
                     if normalized_date and not ts.startswith(normalized_date):
-                        continue
+                        matched_app_tz = False
+                        try:
+                            from zoneinfo import ZoneInfo
+
+                            parsed_ts = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                            if parsed_ts.tzinfo is not None:
+                                app_tz = ZoneInfo(get_settings().timezone)
+                                matched_app_tz = parsed_ts.astimezone(app_tz).strftime("%Y-%m-%d") == normalized_date
+                        except Exception:
+                            matched_app_tz = False
+                        if not matched_app_tz:
+                            continue
                     acc_status = str(acc_res.get("status") or "")
                     success = acc_status == "success"
                     extracted = str(acc_res.get("extracted") or "").strip()

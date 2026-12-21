@@ -932,7 +932,7 @@ async def test_runtime_proxy_digest_health_and_workflow_log_delete(tmp_path, mon
         trigger_mode="daily",
         steps=[{"type": "send_message", "text": "/sign"}],
     )
-    today_iso = datetime.now().strftime("%Y-%m-%dT08:05:00+00:00")
+    today_iso = datetime.now(timezone.utc).isoformat()
     wf_service._save_history_entry(
         wf_obj["id"],
         {
