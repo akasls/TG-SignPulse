@@ -7,19 +7,13 @@ import {
   Users,
   Settings,
   ScrollText,
-  AlertTriangle,
   Sun,
   Moon,
   User,
 } from 'lucide-vue-next'
 import { useI18n } from '../composables/useI18n'
 import { useTheme } from '../composables/useTheme'
-import { useToast } from '../composables/useToast'
-import {
-  getRuntimeStatus,
-  resumeWorkflowHumanVerification,
-  type WaitingHumanWorkflow,
-} from '../lib/api'
+import { getRuntimeStatus } from '../lib/api'
 import BrandLogo from '../components/BrandLogo.vue'
 import Tasks from './Tasks.vue'
 import AsyncChunkFallback from '../components/AsyncChunkFallback.vue'
@@ -52,15 +46,12 @@ const route = useRoute()
 const router = useRouter()
 const { locale } = useI18n()
 const { isDark, toggleTheme } = useTheme()
-const toast = useToast()
 
 const GITHUB_REPO_URL = 'https://github.com/akasls/TG-SignPulse'
 
 const showCommandPalette = ref(false)
 const showShortcutsModal = ref(false)
 const expiredAccountsCount = ref(0)
-const waitingHumanList = ref<WaitingHumanWorkflow[]>([])
-const resumingHumanId = ref<string | null>(null)
 let runtimePollTimer: ReturnType<typeof setTimeout> | null = null
 
 type MainSection = 'tasks' | 'accounts' | 'logs' | 'settings' | 'profile'
@@ -112,38 +103,8 @@ const refreshRuntimeCounts = async (force = false) => {
     const rt = await getRuntimeStatus(token).catch(() => null)
     if (rt) {
       expiredAccountsCount.value = Number(rt.expired_accounts_count || 0)
-      waitingHumanList.value = Array.isArray(rt.waiting_human_workflows)
-        ? rt.waiting_human_workflows
-        : []
     }
   } catch {}
-}
-
-const handleGlobalResumeHuman = async (item: WaitingHumanWorkflow) => {
-  const token = getAuthToken()
-  if (!token || !item.workflow_id || resumingHumanId.value) return
-  resumingHumanId.value = item.workflow_id
-  try {
-    const res = await resumeWorkflowHumanVerification(token, item.workflow_id)
-    waitingHumanList.value = waitingHumanList.value.filter(
-      (w) => w.workflow_id !== item.workflow_id
-    )
-    toast.success(
-      res.resumed
-        ? (locale.value === 'zh' ? `已放行「${item.workflow_name || item.workflow_id}」继续执行` : 'Resumed workflow')
-        : (locale.value === 'zh' ? '该任务当前已恢复或结束' : 'Already resumed or finished')
-    )
-  } catch (e: any) {
-    toast.error(e?.message || (locale.value === 'zh' ? '放行失败' : 'Resume failed'))
-  } finally {
-    resumingHumanId.value = null
-    refreshRuntimeCounts(true)
-  }
-}
-
-const focusWaitingWorkflow = (workflowId: string) => {
-  if (!workflowId) return
-  router.push({ name: 'tasks', query: { wf: workflowId } })
 }
 
 const navigateToSection = (section: MainSection) => {
@@ -191,7 +152,7 @@ const scheduleNextRuntimePoll = () => {
     clearTimeout(runtimePollTimer)
     runtimePollTimer = null
   }
-  const delayMs = waitingHumanList.value.length > 0 ? 10_000 : 25_000
+  const delayMs = 25_000
   runtimePollTimer = setTimeout(async () => {
     if (unmounted) return
     if (document.visibilityState === 'visible') {
@@ -323,36 +284,6 @@ onUnmounted(() => {
         </div>
       </div>
     </header>
-
-    <!-- ==================== GLOBAL HUMAN VERIFICATION ALERT BAR ==================== -->
-    <div
-      v-if="waitingHumanList.length > 0"
-      class="shrink-0 py-2 border-b border-amber-500/30 bg-amber-500/[0.08] z-20"
-    >
-      <div class="tg-container flex flex-wrap items-center justify-between gap-2 text-xs">
-        <button
-          type="button"
-          @click="focusWaitingWorkflow(waitingHumanList[0].workflow_id)"
-          class="min-w-0 flex-1 flex items-center gap-2 text-left hover:opacity-90"
-        >
-          <AlertTriangle class="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          <span class="font-medium text-amber-200 truncate">
-            {{ locale === 'zh' ? '等待人工验证' : 'Waiting Human' }} · {{ waitingHumanList[0].workflow_name || waitingHumanList[0].workflow_id }}
-          </span>
-          <span class="text-[11px] text-amber-200/70 truncate hidden sm:inline">
-            {{ waitingHumanList[0].account_name || '' }} {{ waitingHumanList[0].target_label ? `· ${waitingHumanList[0].target_label}` : '' }}
-          </span>
-        </button>
-        <button
-          type="button"
-          :disabled="resumingHumanId === waitingHumanList[0].workflow_id"
-          @click="handleGlobalResumeHuman(waitingHumanList[0])"
-          class="h-7 px-3 rounded-md text-[11px] tg-accent-btn shrink-0 disabled:opacity-50"
-        >
-          {{ resumingHumanId === waitingHumanList[0].workflow_id ? '...' : (locale === 'zh' ? '已完成，继续' : 'Resume') }}
-        </button>
-      </div>
-    </div>
 
     <!-- ==================== MAIN UNIFIED WORKSPACE ==================== -->
     <main class="relative flex-1 min-h-0 min-w-0 overflow-hidden flex flex-col">

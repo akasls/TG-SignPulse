@@ -229,94 +229,99 @@ _CAPTCHA_HOOK_JS = r"""
     return params;
   };
 
-  const wrapMethod = (obj, name, captureFn) => {
-    let orig = (typeof obj[name] === 'function') ? obj[name] : null;
-    const wrapped = function () {
-      const container = arguments[0];
-      const opts = arguments[1];
-      try { captureFn(container, opts); } catch (e) {}
-      if (orig) { return orig.apply(this, arguments); }
-      return undefined;
-    };
+  const proxyCache = typeof WeakMap === 'function' ? new WeakMap() : null;
+
+  const makeCaptchaProxy = (target, kind) => {
+    if (!target || (typeof target !== 'object' && typeof target !== 'function')) { return target; }
+    if (proxyCache && proxyCache.has(target)) { return proxyCache.get(target); }
+    const injKey = kind === 'recaptcha' ? '__tgRecaptchaInjectedToken' : (kind === 'hcaptcha' ? '__tgHcaptchaInjectedToken' : '__tgCfInjectedToken');
+    const tokKey = kind === 'recaptcha' ? '__tgRecaptchaToken' : (kind === 'hcaptcha' ? '__tgHcaptchaToken' : '__tgCfToken');
+    const captureFn = kind === 'turnstile'
+      ? captureTurnstileParams
+      : (c, o) => captureGenericWidget(kind, c, o);
     try {
-      Object.defineProperty(obj, name, {
-        configurable: true,
-        enumerable: true,
-        get() { return wrapped; },
-        set(fn) { orig = (typeof fn === 'function') ? fn : null; }
+      const proxied = new Proxy({}, {
+        get(_empty, prop) {
+          if (prop === 'render' || (kind === 'turnstile' && prop === 'execute')) {
+            const orig = Reflect.get(target, prop, target);
+            return function () {
+              try { captureFn(arguments[0], arguments[1]); } catch (e) {}
+              if (typeof orig === 'function') { return orig.apply(target, arguments); }
+              return undefined;
+            };
+          }
+          if (prop === 'getResponse') {
+            const orig = Reflect.get(target, prop, target);
+            return function () {
+              if (window[injKey]) { return window[injKey]; }
+              if (typeof orig === 'function') { return orig.apply(target, arguments); }
+              return window[tokKey] || '';
+            };
+          }
+          const val = Reflect.get(target, prop, target);
+          return typeof val === 'function' ? val.bind(target) : val;
+        },
+        set(_empty, prop, val) {
+          try { target[prop] = val; } catch (e) {}
+          return true;
+        },
+        has(_empty, prop) {
+          return prop in target;
+        },
+        ownKeys() {
+          return Reflect.ownKeys(target);
+        },
+        getOwnPropertyDescriptor(_empty, prop) {
+          const d = Object.getOwnPropertyDescriptor(target, prop);
+          return d ? Object.assign({}, d, { configurable: true }) : undefined;
+        }
       });
-    } catch (e) {}
+      if (proxyCache) {
+        proxyCache.set(target, proxied);
+        proxyCache.set(proxied, proxied);
+      }
+      return proxied;
+    } catch (e) {
+      return target;
+    }
   };
 
-  const hookTurnstile = (ts) => {
-    if (!ts || typeof ts !== 'object' || ts.__tgHooked) { return ts; }
-    try {
-      wrapMethod(ts, 'render', captureTurnstileParams);
-      wrapMethod(ts, 'execute', captureTurnstileParams);
-      let origGet = (typeof ts.getResponse === 'function') ? ts.getResponse : null;
-      try {
-        Object.defineProperty(ts, 'getResponse', {
-          configurable: true,
-          get() {
-            return function () {
-              if (window.__tgCfInjectedToken) { return window.__tgCfInjectedToken; }
-              if (origGet) { return origGet.apply(this, arguments); }
-              return window.__tgCfToken || '';
-            };
-          },
-          set(fn) { origGet = (typeof fn === 'function') ? fn : null; }
-        });
-      } catch (e) {}
-      ts.__tgHooked = true;
-    } catch (e) {}
-    return ts;
+  const hookTurnstile = (ts) => makeCaptchaProxy(ts, 'turnstile');
+  const hookRecaptcha = (gr) => makeCaptchaProxy(gr, 'recaptcha');
+  const hookHcaptcha = (hc) => makeCaptchaProxy(hc, 'hcaptcha');
+
+  const hookByProp = (prop, val) => {
+    if (prop === 'turnstile') { return hookTurnstile(val); }
+    if (prop === 'grecaptcha') { return hookRecaptcha(val); }
+    if (prop === 'hcaptcha') { return hookHcaptcha(val); }
+    return val;
   };
 
-  const hookRecaptcha = (gr) => {
-    if (!gr || typeof gr !== 'object' || gr.__tgHooked) { return gr; }
-    try {
-      wrapMethod(gr, 'render', (c, o) => captureGenericWidget('recaptcha', c, o));
-      let origGet = (typeof gr.getResponse === 'function') ? gr.getResponse : null;
-      try {
-        Object.defineProperty(gr, 'getResponse', {
-          configurable: true,
-          get() {
-            return function () {
-              if (window.__tgRecaptchaInjectedToken) { return window.__tgRecaptchaInjectedToken; }
-              if (origGet) { return origGet.apply(this, arguments); }
-              return window.__tgRecaptchaToken || '';
-            };
-          },
-          set(fn) { origGet = (typeof fn === 'function') ? fn : null; }
-        });
-      } catch (e) {}
-      gr.__tgHooked = true;
-    } catch (e) {}
-    return gr;
-  };
-
-  const hookHcaptcha = (hc) => {
-    if (!hc || typeof hc !== 'object' || hc.__tgHooked) { return hc; }
-    try {
-      wrapMethod(hc, 'render', (c, o) => captureGenericWidget('hcaptcha', c, o));
-      let origGet = (typeof hc.getResponse === 'function') ? hc.getResponse : null;
-      try {
-        Object.defineProperty(hc, 'getResponse', {
-          configurable: true,
-          get() {
-            return function () {
-              if (window.__tgHcaptchaInjectedToken) { return window.__tgHcaptchaInjectedToken; }
-              if (origGet) { return origGet.apply(this, arguments); }
-              return window.__tgHcaptchaToken || '';
-            };
-          },
-          set(fn) { origGet = (typeof fn === 'function') ? fn : null; }
-        });
-      } catch (e) {}
-      hc.__tgHooked = true;
-    } catch (e) {}
-    return hc;
-  };
+  // Intercept Object.defineProperty(window, 'turnstile'|'grecaptcha'|'hcaptcha', ...)
+  // so scripts that redefine window.turnstile via defineProperty cannot bypass our Proxy hook.
+  try {
+    const origDefineProperty = Object.defineProperty;
+    Object.defineProperty = function (obj, prop, descriptor) {
+      if (
+        obj === window &&
+        (prop === 'turnstile' || prop === 'grecaptcha' || prop === 'hcaptcha') &&
+        descriptor &&
+        typeof descriptor === 'object'
+      ) {
+        const nextDesc = Object.assign({}, descriptor);
+        if ('value' in nextDesc && nextDesc.value) {
+          nextDesc.value = hookByProp(prop, nextDesc.value);
+        } else if (typeof nextDesc.get === 'function') {
+          const origGet = nextDesc.get;
+          nextDesc.get = function () {
+            return hookByProp(prop, origGet.apply(this, arguments));
+          };
+        }
+        return origDefineProperty.call(this, obj, prop, nextDesc);
+      }
+      return origDefineProperty.call(this, obj, prop, descriptor);
+    };
+  } catch (e) {}
 
   try {
     let curTs;
@@ -346,6 +351,34 @@ _CAPTCHA_HOOK_JS = r"""
   } catch (e) {}
 })();
 """
+
+_INSTALL_TURNSTILE_STUB_JS = r"""
+() => {
+  if (window.turnstile) { return false; }
+  window.__tgCfStubInstalled = true;
+  window.turnstile = {
+    render: function () { return 'tg-stub-widget'; },
+    execute: function () { return undefined; },
+    reset: function () { return undefined; },
+    remove: function () { return undefined; },
+    getResponse: function () {
+      return window.__tgCfInjectedToken || window.__tgCfToken || '';
+    },
+    isExpired: function () { return false; },
+    ready: function (cb) {
+      if (typeof cb === 'function') {
+        try { cb(); } catch (e) {}
+      }
+    }
+  };
+  return true;
+}
+"""
+
+_BLOCKED_TELEMETRY_RE = re.compile(
+    r"(?:cloudflareinsights\.com|google-analytics\.com|googletagmanager\.com)",
+    flags=re.I,
+)
 
 _STATE_JS = r"""
 () => {
@@ -692,9 +725,48 @@ def _extract_static_captcha_from_html(html: str) -> Dict[str, Any]:
     if m_hc:
         return {"kind": "hcaptcha", "sitekey": m_hc.group(1), "challenge_page": False}
 
+    # Inline JS literal fallback for Turnstile sitekey (e.g. sitekey: "0x4AAAAAAA...")
+    m_js_cf = re.search(
+        r"""(?:sitekey|site_key|siteKey|turnstileKey|turnstile_key|turnstileSiteKey|turnstile_site_key|cfSiteKey|cf_sitekey|cf_site_key)\s*["']?\s*[:=]\s*["'](0x[0-9A-Za-z_-]{10,})["']""",
+        text,
+        flags=re.I,
+    )
+    if m_js_cf:
+        return {"kind": "turnstile", "sitekey": m_js_cf.group(1), "challenge_page": challenge_page}
+
+    # Generic Cloudflare Turnstile sitekey literal fallback (0x4AAAAAAA...) when Turnstile markers exist
+    if "turnstile" in lower or "challenges.cloudflare.com" in lower or text.lstrip().startswith("{"):
+        m_any_cf = re.search(r"""["'](0x4[0-9A-Za-z_-]{16,40})["']""", text)
+        if m_any_cf:
+            return {"kind": "turnstile", "sitekey": m_any_cf.group(1), "challenge_page": challenge_page}
+
     if challenge_page:
         return {"kind": "turnstile", "sitekey": "", "challenge_page": True}
     return {"kind": "", "sitekey": "", "challenge_page": False}
+
+
+def _extract_sitekey_from_frames(page: Any) -> Dict[str, str]:
+    """Scan Playwright page.frames (including closed Shadow DOM iframes) for CAPTCHA sitekeys."""
+    for frame in getattr(page, "frames", []) or []:
+        try:
+            f_url = str(getattr(frame, "url", "") or "")
+        except Exception:
+            continue
+        if not f_url:
+            continue
+        if "challenges.cloudflare.com" in f_url:
+            m_cf = re.search(r"/(0x[0-9A-Za-z_-]{10,})(?:/|$|\?)", f_url)
+            if m_cf:
+                return {"kind": "turnstile", "sitekey": m_cf.group(1)}
+        if "recaptcha/api2/anchor" in f_url or "recaptcha/enterprise/anchor" in f_url:
+            m_rc = re.search(r"[?&]k=([^&#]+)", f_url)
+            if m_rc:
+                return {"kind": "recaptcha", "sitekey": m_rc.group(1)}
+        if "hcaptcha.com" in f_url:
+            m_hc = re.search(r"sitekey=([^&#]+)", f_url)
+            if m_hc:
+                return {"kind": "hcaptcha", "sitekey": m_hc.group(1)}
+    return {"kind": "", "sitekey": ""}
 
 
 async def _solve_without_browser(
@@ -724,7 +796,7 @@ async def _solve_without_browser(
     if not provider or not api_key:
         result["reason"] = (
             "未配置打码平台或缺少 API Key；"
-            "请在「系统设置 → 小程序人机验证」配置打码平台，或在节点中开启人工接管兜底"
+            "请在「系统设置 → 小程序人机验证」配置打码平台"
         )
         return result
 
@@ -833,8 +905,7 @@ async def _solve_without_browser(
             return result
 
         result["reason"] = (
-            "小程序静态页面中未解析到可纯 API 求解的验证码参数（可能是 JS 动态渲染页面）；"
-            "请在节点配置中开启人工接管兜底"
+            "小程序静态页面中未解析到可纯 API 求解的验证码参数（可能是 JS 动态渲染页面）"
         )
     except CaptchaSolveError as exc:
         result["reason"] = f"纯 API 模式打码失败: {exc}"
@@ -926,6 +997,10 @@ def _log_failure_diagnostics(
     *,
     state: Dict[str, Any],
     fallback_url: str,
+    frames: Optional[list[str]] = None,
+    dom_hints: Optional[str] = None,
+    page_errors: Optional[list[str]] = None,
+    cf_failed_errors: Optional[list[str]] = None,
 ) -> None:
     raw_url = str(state.get("url") or fallback_url).split("#", 1)[0]
     title = str(state.get("title") or "").strip()[:80] or "(空)"
@@ -938,9 +1013,22 @@ def _log_failure_diagnostics(
             break
     masked_key = f"{key[:10]}...{key[-4:]}" if len(key) > 16 else (key or "(无)")
     excerpt = str(state.get("bodyText") or "").strip()[:140] or "(无文本)"
-    log_fn(
-        f"排障诊断: url={raw_url} | title={title} | type={kind} | sitekey={masked_key} | 页面摘要={excerpt}"
+    flags = (
+        f"hasTurnstile={bool(state.get('hasTurnstile'))} "
+        f"hasWidget={bool(state.get('hasWidget'))} "
+        f"hasCb={bool(state.get('hasCallback'))}"
     )
+    log_fn(
+        f"排障诊断: url={raw_url} | title={title} | type={kind} | sitekey={masked_key} | {flags} | 页面摘要={excerpt}"
+    )
+    if frames:
+        log_fn(f"排障诊断(frames): {' ; '.join(frames[:4])}")
+    if dom_hints:
+        log_fn(f"排障诊断(DOM): {dom_hints[:320]}")
+    if page_errors:
+        log_fn(f"排障诊断(JS异常): {' ; '.join(page_errors[:3])}")
+    if cf_failed_errors:
+        log_fn(f"排障诊断(请求失败): {' ; '.join(cf_failed_errors[:3])}")
 
 
 async def auto_pass_webapp_captcha(
@@ -1050,10 +1138,86 @@ async def auto_pass_webapp_captcha(
                         locale="zh-CN",
                         timezone_id="Asia/Shanghai",
                         user_agent=ua,
-                        extra_http_headers={"Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"},
                     )
                     await context.add_init_script(_CAPTCHA_HOOK_JS)
                     page = await context.new_page()
+
+                    net_discovered: Dict[str, str] = {"kind": "", "sitekey": ""}
+                    cf_failed_errors: list[str] = []
+                    page_errors: list[str] = []
+                    turnstile_script_failed = False
+                    page_host = (urlparse(url).hostname or "").lower()
+                    page_root = ".".join(page_host.split(".")[-2:]) if "." in page_host else page_host
+
+                    def _on_request_failed(req: Any) -> None:
+                        nonlocal turnstile_script_failed
+                        try:
+                            r_url = str(getattr(req, "url", "") or "")
+                            failure = getattr(req, "failure", None)
+                            if "challenges.cloudflare.com/turnstile/" in r_url.lower():
+                                turnstile_script_failed = True
+                            if len(cf_failed_errors) < 5:
+                                cf_failed_errors.append(f"{r_url.split('#', 1)[0][:72]} ({failure or 'failed'})")
+                        except Exception:
+                            pass
+
+                    def _on_page_error(err: Any) -> None:
+                        try:
+                            if len(page_errors) < 5:
+                                page_errors.append(str(err)[:140])
+                        except Exception:
+                            pass
+
+                    async def _inspect_json_response(resp: Any) -> None:
+                        nonlocal turnstile_script_failed
+                        try:
+                            r_url = str(getattr(resp, "url", "") or "")
+                            status = int(getattr(resp, "status", 0) or 0)
+                            if "challenges.cloudflare.com/turnstile/" in r_url.lower() and status >= 400:
+                                turnstile_script_failed = True
+                                return
+                        except Exception:
+                            pass
+                        if net_discovered.get("sitekey"):
+                            return
+                        try:
+                            r_url = str(getattr(resp, "url", "") or "")
+                            if "challenges.cloudflare.com" in r_url:
+                                m_u = re.search(r"/(0x[0-9A-Za-z_-]{10,})(?:/|$|\?)", r_url)
+                                if m_u:
+                                    net_discovered["kind"] = "turnstile"
+                                    net_discovered["sitekey"] = m_u.group(1)
+                                    return
+                            ctype = str((getattr(resp, "headers", None) or {}).get("content-type") or "").lower()
+                            r_host = (urlparse(r_url).hostname or "").lower()
+                            same_site = bool(page_root and (r_host == page_root or r_host.endswith(f".{page_root}")))
+                            if "json" not in ctype and not (same_site and ("javascript" in ctype or "html" in ctype)):
+                                return
+                            body_txt = await resp.text()
+                            if not body_txt or len(body_txt) > 131072:
+                                return
+                            found = _extract_static_captcha_from_html(body_txt)
+                            if found.get("sitekey"):
+                                net_discovered["kind"] = str(found.get("kind") or "turnstile")
+                                net_discovered["sitekey"] = str(found["sitekey"])
+                        except Exception:
+                            pass
+
+                    try:
+                        await page.route(
+                            _BLOCKED_TELEMETRY_RE,
+                            lambda route: asyncio.create_task(route.abort()),
+                        )
+                    except Exception:
+                        pass
+
+                    try:
+                        page.on("requestfailed", _on_request_failed)
+                        page.on("pageerror", _on_page_error)
+                        page.on("response", lambda resp: asyncio.create_task(_inspect_json_response(resp)))
+                    except Exception:
+                        pass
+
                     try:
                         await page.goto(url, wait_until="domcontentloaded", timeout=30000)
                     except Exception as exc:
@@ -1065,8 +1229,12 @@ async def auto_pass_webapp_captcha(
                     last_solved_sig: Optional[tuple] = None
                     solve_count = 0
                     clicked_once = False
+                    reloaded_once = False
+                    html_fallback_checked = False
                     pending_token = ""
                     pending_kind = "turnstile"
+                    pending_action = ""
+                    stub_installed_at = 0.0
                     last_page_url = url
                     state: Dict[str, Any] = {}
                     passed = False
@@ -1086,6 +1254,8 @@ async def auto_pass_webapp_captcha(
                         if cur_url != last_page_url:
                             last_page_url = cur_url
                             pending_token = ""
+                            pending_action = ""
+                            stub_installed_at = 0.0
 
                         # Select params according to detected captcha kind
                         if captcha_kind == "recaptcha":
@@ -1106,24 +1276,59 @@ async def auto_pass_webapp_captcha(
                             if script_ready or (time.monotonic() - page_started >= 3.0):
                                 params = dom_params
 
-                        if pending_token and state.get("hasCallback"):
+                        if (
+                            provider
+                            and captcha_kind == "turnstile"
+                            and cf_markers
+                            and not challenge_page
+                            and not bool(state.get("hasTurnstile"))
+                            and not bool(state.get("hasCallback"))
+                            and stub_installed_at == 0.0
+                            and (
+                                turnstile_script_failed
+                                or bool(pending_token)
+                                or (time.monotonic() - page_started) >= 4.0
+                            )
+                        ):
                             try:
-                                inject = await page.evaluate(
-                                    _INJECT_TOKEN_JS,
-                                    {"token": pending_token, "kind": pending_kind},
-                                )
-                                inject = inject if isinstance(inject, dict) else {}
-                                if inject.get("delivered"):
+                                installed = await page.evaluate(_INSTALL_TURNSTILE_STUB_JS)
+                                if installed:
+                                    stub_installed_at = time.monotonic()
                                     log_fn(
-                                        "页面回调已就绪，打码 token 已回填到页面"
-                                        f"（callback={bool(inject.get('called'))}, "
-                                        f"inputs={inject.get('inputs', 0)}）"
+                                        "Cloudflare 验证组件未及时就绪，已注入回调代理以捕获参数并回填 token..."
                                     )
-                                    pending_token = ""
-                                    await asyncio.sleep(0.8)
+                                    await asyncio.sleep(0.45)
                                     continue
                             except Exception:
                                 pass
+
+                        if pending_token and state.get("hasCallback"):
+                            cur_action = str(explicit_params.get("action") or "").strip()
+                            if cur_action and cur_action != pending_action and solve_count < 3:
+                                log_fn(
+                                    f"捕获到页面 Turnstile action={cur_action}，将使用完整参数重新求解..."
+                                )
+                                pending_token = ""
+                                pending_action = ""
+                            else:
+                                try:
+                                    inject = await page.evaluate(
+                                        _INJECT_TOKEN_JS,
+                                        {"token": pending_token, "kind": pending_kind},
+                                    )
+                                    inject = inject if isinstance(inject, dict) else {}
+                                    if inject.get("delivered"):
+                                        log_fn(
+                                            "页面回调已就绪，打码 token 已回填到页面"
+                                            f"（callback={bool(inject.get('called'))}, "
+                                            f"inputs={inject.get('inputs', 0)}）"
+                                        )
+                                        pending_token = ""
+                                        pending_action = ""
+                                        await asyncio.sleep(0.8)
+                                        continue
+                                except Exception:
+                                    pass
 
                         if not cf_markers and not challenge_page:
                             if solve_count == 0 and (time.monotonic() - page_started) < 2.5:
@@ -1145,8 +1350,9 @@ async def auto_pass_webapp_captcha(
                         if token and not challenge_page:
                             # Wait for the Mini App's verification callback XHR/fetch (and optional
                             # Telegram.WebApp.close()) to finish so the bot server records the pass.
+                            baseline_done = int(state.get("netCompleted") or 0)
                             settle_start = time.monotonic()
-                            settle_deadline = min(deadline, settle_start + 4.5)
+                            settle_deadline = min(deadline, settle_start + 5.5)
                             closed_by_webapp = False
                             while time.monotonic() < settle_deadline:
                                 try:
@@ -1160,9 +1366,12 @@ async def auto_pass_webapp_captcha(
                                         closed_by_webapp = True
                                         break
                                     elapsed_s = time.monotonic() - settle_start
+                                    cur_pending = int(s_now.get("pending") or 0)
+                                    cur_done = int(s_now.get("done") or 0)
                                     if (
-                                        int(s_now.get("pending") or 0) == 0
-                                        and (int(s_now.get("done") or 0) > 0 or elapsed_s >= 1.2)
+                                        cur_pending == 0
+                                        and elapsed_s >= 0.4
+                                        and (cur_done > baseline_done or elapsed_s >= 2.0)
                                     ):
                                         break
                                 await asyncio.sleep(0.25)
@@ -1170,6 +1379,35 @@ async def auto_pass_webapp_captcha(
                                 await page.wait_for_load_state("networkidle", timeout=2000)
                             except Exception:
                                 pass
+                            post_body = ""
+                            try:
+                                post_body = str(
+                                    await page.evaluate(
+                                        "() => (document.body && document.body.innerText) ? String(document.body.innerText).replace(/\\s+/g, ' ').trim().slice(0, 600) : ''"
+                                    )
+                                    or ""
+                                )
+                            except Exception:
+                                post_body = ""
+                            post_low = post_body.lower()
+                            if not closed_by_webapp and any(
+                                cue in post_low
+                                for cue in (
+                                    "验证没有通过",
+                                    "验证未通过",
+                                    "the check did not pass",
+                                    "验证暂不可用",
+                                    "the check is unavailable",
+                                )
+                            ):
+                                result["reason"] = f"小程序提交打码 token 后服务端返回未通过: {post_body[:120]}"
+                                break
+                            if not closed_by_webapp and any(
+                                cue in post_body
+                                for cue in ("输入图中的", "换一张", "个字符")
+                            ):
+                                result["reason"] = "页面为复合图形字符验证，Turnstile 回填后仍需图形字符输入，无法自动通过"
+                                break
                             if closed_by_webapp:
                                 log_fn("小程序已完成安全验证并主动请求关闭 ✓")
                             passed = True
@@ -1188,6 +1426,75 @@ async def auto_pass_webapp_captcha(
                             break
 
                         sitekey = str(params.get("sitekey") or "").strip()
+                        waiting_for_explicit_render = (
+                            bool(provider)
+                            and captcha_kind == "turnstile"
+                            and not challenge_page
+                            and not str(explicit_params.get("sitekey") or "").strip()
+                            and (
+                                (not script_ready and (time.monotonic() - page_started) < 4.5)
+                                or (stub_installed_at > 0.0 and (time.monotonic() - stub_installed_at) < 1.2)
+                            )
+                        )
+                        allow_fallback_sitekey = (
+                            not waiting_for_explicit_render
+                            and (script_ready or (time.monotonic() - page_started >= 3.0))
+                        )
+                        if not sitekey and allow_fallback_sitekey:
+                            frame_found = _extract_sitekey_from_frames(page)
+                            if frame_found.get("sitekey"):
+                                sitekey = frame_found["sitekey"]
+                                if frame_found.get("kind"):
+                                    captcha_kind = frame_found["kind"]
+                        if not sitekey and allow_fallback_sitekey and net_discovered.get("sitekey"):
+                            sitekey = str(net_discovered["sitekey"]).strip()
+                            if net_discovered.get("kind"):
+                                captcha_kind = str(net_discovered["kind"])
+                        if not sitekey and not html_fallback_checked and (time.monotonic() - page_started >= 4.0):
+                            html_fallback_checked = True
+                            try:
+                                static_found = _extract_static_captcha_from_html(await page.content())
+                                if static_found.get("sitekey"):
+                                    sitekey = str(static_found["sitekey"]).strip()
+                                    if static_found.get("kind"):
+                                        captcha_kind = str(static_found["kind"])
+                            except Exception:
+                                pass
+
+                        # Fast recovery / fast-fail when Turnstile widget failed to load or page has a custom image captcha
+                        body_txt = str(state.get("bodyText") or "")
+                        elapsed_page = time.monotonic() - page_started
+                        has_custom_graphic_captcha = any(
+                            g_cue in body_txt
+                            for g_cue in ("输入图中的", "个字符", "换一张")
+                        )
+                        if has_custom_graphic_captcha and not challenge_page:
+                            result["reason"] = "页面包含自定义图形字符验证码（复合验证），不支持打码平台自动求解"
+                            break
+                        if not sitekey and not challenge_page and solve_count == 0:
+                            cf_load_failed = any(
+                                err_cue in body_txt
+                                for err_cue in (
+                                    "验证组件加载失败",
+                                    "cloudflare 验证组件加载失败",
+                                    "turnstile failed",
+                                    "请刷新重试",
+                                )
+                            )
+                            if cf_load_failed and not reloaded_once and elapsed_page >= 6.0:
+                                reloaded_once = True
+                                html_fallback_checked = False
+                                log_fn("检测到 Cloudflare 验证组件加载失败，自动刷新页面重试一次...")
+                                try:
+                                    await page.reload(wait_until="domcontentloaded", timeout=20000)
+                                    await asyncio.sleep(1.5)
+                                    continue
+                                except Exception:
+                                    pass
+                            if elapsed_page >= 22.0 and cf_load_failed:
+                                result["reason"] = "Cloudflare 验证组件加载失败（未获取到 sitekey）"
+                                break
+
                         action = str(params.get("action") or "").strip()
                         cdata = str(params.get("cdata") or "").strip()
                         pagedata = str(params.get("pagedata") or "").strip()
@@ -1206,7 +1513,7 @@ async def auto_pass_webapp_captcha(
                             and not sitekey
                             and (time.monotonic() - page_started >= 3.0)
                         )
-                        sig = (page_url, captcha_kind, sitekey, challenge_page)
+                        sig = (page_url, captcha_kind, sitekey, action, cdata, challenge_page)
                         if (
                             (sitekey or ready_without_sitekey)
                             and provider
@@ -1325,6 +1632,7 @@ async def auto_pass_webapp_captcha(
                                         inject = inject if isinstance(inject, dict) else {}
                                         if inject.get("delivered"):
                                             pending_token = ""
+                                            pending_action = ""
                                             log_fn(
                                                 "打码 token 已回填到页面"
                                                 f"（type={captcha_kind}, inputs={inject.get('inputs', 0)}, "
@@ -1334,6 +1642,7 @@ async def auto_pass_webapp_captcha(
                                             continue
                                         pending_token = solved_token
                                         pending_kind = captcha_kind
+                                        pending_action = action
                                         log_fn(
                                             "已取得打码 token，但页面验证回调尚未就绪，"
                                             "等待页面加载完成后自动回填..."
@@ -1367,24 +1676,67 @@ async def auto_pass_webapp_captcha(
                         )
 
                     if not passed:
-                        title = str(state.get("title") or "")
-                        if bool(state.get("challengePage")):
-                            result["reason"] = (
-                                f"CF 托管挑战未通过（{title or 'Just a moment'}）；"
-                                "可配置支持托管挑战的打码平台（CapSolver / CapMonster / Captcha.run / YesCaptcha）+ 代理，或退回人工接管"
-                            )
-                        elif state.get("hasWidget") or state.get("cfMarkers"):
-                            kind_name = str(state.get("captchaKind") or "Turnstile")
-                            if provider:
-                                result["reason"] = f"{kind_name} 未通过（打码平台未能完成验证）"
-                            else:
+                        if not result.get("reason"):
+                            title = str(state.get("title") or "")
+                            if bool(state.get("challengePage")):
                                 result["reason"] = (
-                                    f"{kind_name} 需要交互验证，未配置打码平台；"
-                                    "可在设置中配置打码平台（CapSolver / 2Captcha / CapMonster / Captcha.run / YesCaptcha）或退回人工接管"
+                                    f"CF 托管挑战未通过（{title or 'Just a moment'}）；"
+                                    "请检查打码平台（CapSolver / CapMonster / Captcha.run / YesCaptcha）与代理配置"
                                 )
-                        else:
-                            result["reason"] = "等待人机验证超时"
-                        _log_failure_diagnostics(log_fn, state=state, fallback_url=url)
+                            elif state.get("hasWidget") or state.get("cfMarkers"):
+                                kind_name = str(state.get("captchaKind") or "Turnstile")
+                                if provider:
+                                    result["reason"] = f"{kind_name} 未通过（打码平台未能完成验证）"
+                                else:
+                                    result["reason"] = (
+                                        f"{kind_name} 需要人机验证，未配置打码平台；"
+                                        "请在设置中配置打码平台（CapSolver / 2Captcha / CapMonster / Captcha.run / YesCaptcha）"
+                                    )
+                            else:
+                                result["reason"] = "等待人机验证超时"
+                        diag_frames: list[str] = []
+                        try:
+                            for fr in getattr(page, "frames", []) or []:
+                                fu = str(getattr(fr, "url", "") or "").split("#", 1)[0]
+                                if fu and fu != (url.split("#", 1)[0]):
+                                    diag_frames.append(fu[:110])
+                        except Exception:
+                            pass
+                        dom_hints = ""
+                        try:
+                            dom_hints = str(
+                                await page.evaluate(
+                                    """() => {
+                                      const parts = [];
+                                      document.querySelectorAll('script[src]').forEach((s) => {
+                                        const src = s.getAttribute('src') || '';
+                                        if (/turnstile|captcha|cloudflare|altcha|geetest|telegram/i.test(src)) {
+                                          parts.push('script:' + src.slice(0, 75));
+                                        }
+                                      });
+                                      document.querySelectorAll('[data-sitekey],[class*="turnstile"],[class*="captcha"],[id*="turnstile"],[id*="captcha"],altcha-widget,iframe').forEach((el) => {
+                                        const attrs = Array.from(el.attributes || [])
+                                          .filter((a) => /^(id|class|src|data-|challengeurl)/i.test(a.name))
+                                          .map((a) => a.name + '=' + String(a.value || '').slice(0, 40))
+                                          .join(' ');
+                                        parts.push('<' + el.tagName.toLowerCase() + ' ' + attrs + '>');
+                                      });
+                                      return parts.slice(0, 6).join(' | ');
+                                    }"""
+                                )
+                                or ""
+                            )
+                        except Exception:
+                            dom_hints = ""
+                        _log_failure_diagnostics(
+                            log_fn,
+                            state=state,
+                            fallback_url=url,
+                            frames=diag_frames,
+                            dom_hints=dom_hints,
+                            page_errors=page_errors,
+                            cf_failed_errors=cf_failed_errors,
+                        )
 
                     try:
                         cookies = await context.cookies()

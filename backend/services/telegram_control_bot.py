@@ -45,10 +45,9 @@ class TelegramControlBotService:
             return (
                 "TG-SignPulse 远程微控命令：\n"
                 "/status - 查看 VPS 内存、运行时间与异常摘要\n"
-                "/brief - 获取今日巡检简报（成功率/失败/待验证/队列）\n"
+                "/brief - 获取今日巡检简报（成功率/失败/队列）\n"
                 "/tasks - 列出自动化工作流及状态\n"
                 "/run <任务名或ID> - 立即运行指定工作流\n"
-                "/ok [任务名或ID] - 放行正在等待人工验证的任务继续执行\n"
                 "/pause <任务名或ID> - 暂停指定工作流\n"
                 "/resume <任务名或ID> - 恢复启用指定工作流\n"
                 "/ram - 立即释放空闲会话与内存"
@@ -56,15 +55,9 @@ class TelegramControlBotService:
 
         if cmd == "/status":
             from backend.api.routes.config import _collect_runtime_status
-            from backend.services.workflows import get_workflow_service
 
             st = _collect_runtime_status()
-            waiting = get_workflow_service().list_waiting_human_workflows()
             up_m = max(1, st.uptime_seconds // 60)
-            extra = ""
-            if waiting:
-                names = ", ".join(str(w.get("workflow_name") or w.get("workflow_id")) for w in waiting[:5])
-                extra = f"\n• 等待人工验证 ({len(waiting)}): {names}（完成后回复 /ok 续跑）"
             return (
                 f"TG-SignPulse 运行状态\n"
                 f"• 进程内存: {st.rss_mb} MB\n"
@@ -72,7 +65,6 @@ class TelegramControlBotService:
                 f"• 已运行: {up_m} 分钟\n"
                 f"• 定时排程: {st.scheduled_jobs} · 实时监控: {st.active_monitor_workflows}\n"
                 f"• 异常任务: {st.failed_workflows_count} · 失效账号: {st.expired_accounts_count}"
-                f"{extra}"
             )
 
         if cmd == "/brief":
@@ -80,55 +72,18 @@ class TelegramControlBotService:
 
             b = op_get_daily_briefing()
             today = b.get("today") or {}
-            waiting = b.get("waiting_human_workflows") or []
             expired = b.get("expired_accounts") or []
             failed = b.get("failed_workflows") or []
             lines = [
                 f"TG-SignPulse 今日巡检简报 ({b.get('date')})",
                 f"• 今日执行: {today.get('total_runs', 0)} 次 · 成功率 {today.get('success_rate_pct', 100)}%",
-                f"• 失败任务: {len(failed)} · 失效账号: {len(expired)} · 等待人工验证: {len(waiting)}",
+                f"• 失败任务: {len(failed)} · 失效账号: {len(expired)}",
             ]
-            if waiting:
-                lines.append("• 待人工验证: " + ", ".join(str(w.get("workflow_name")) for w in waiting[:5]) + "（回复 /ok 续跑）")
             if failed:
                 lines.append("• 异常任务: " + ", ".join(str(w.get("name")) for w in failed[:5]))
             if expired:
                 lines.append("• 需重登账号: " + ", ".join(expired[:5]))
             return "\n".join(lines)
-
-        if cmd in ("/ok", "/continue"):
-            from backend.services.workflows import get_workflow_service
-
-            svc = get_workflow_service()
-            waiting = svc.list_waiting_human_workflows()
-            if not arg:
-                if not waiting:
-                    return "当前没有正在等待人工验证的任务。"
-                resumed_names: list[str] = []
-                for item in waiting:
-                    r = svc.resume_human_verification(str(item["workflow_id"]))
-                    if r.get("resumed"):
-                        resumed_names.append(str(item.get("workflow_name") or item["workflow_id"]))
-                if not resumed_names:
-                    return "未找到可恢复的人工验证会话。"
-                return f"已放行并继续执行：{'、'.join(resumed_names)} ✅"
-
-            needle = arg.lower()
-            target = next(
-                (
-                    item
-                    for item in waiting
-                    if str(item.get("workflow_id") or "").lower() == needle
-                    or needle in str(item.get("workflow_name") or "").lower()
-                ),
-                None,
-            )
-            if not target:
-                return f"未找到正在等待人工验证的任务：{arg}"
-            r = svc.resume_human_verification(str(target["workflow_id"]))
-            if r.get("resumed"):
-                return f"已放行任务「{target.get('workflow_name')}」继续执行后续步骤 ✅"
-            return f"任务「{target.get('workflow_name')}」当前未处于等待人工验证状态。"
 
         if cmd == "/tasks":
             from backend.services.workflows import get_workflow_service
@@ -202,45 +157,6 @@ class TelegramControlBotService:
 
     async def process_update(self, update: Dict[str, Any], *, bot_token: str, allowed_chat_id: str) -> bool:
         """Process a single Telegram getUpdates payload; strictly rejects non-whitelisted chat_ids."""
-        cb = update.get("callback_query")
-        if isinstance(cb, dict):
-            cb_id = str(cb.get("id") or "").strip()
-            cb_msg = cb.get("message") or {}
-            cb_chat = cb_msg.get("chat") or {}
-            cb_chat_id = str(cb_chat.get("id") or "").strip()
-            if not cb_chat_id or cb_chat_id != str(allowed_chat_id).strip():
-                logger.debug("ControlBot ignored callback_query from unauthorized chat_id=%s", cb_chat_id)
-                return False
-            data = str(cb.get("data") or "").strip()
-            if not data.startswith("ok:"):
-                await answer_telegram_callback_query(
-                    bot_token=bot_token, callback_query_id=cb_id, text="不支持的操作"
-                )
-                return False
-            wf_arg = data[3:].strip()
-            cmd_text = "/ok" if (not wf_arg or wf_arg == "all") else f"/ok {wf_arg}"
-            reply = await self.handle_command(cmd_text)
-            await answer_telegram_callback_query(
-                bot_token=bot_token,
-                callback_query_id=cb_id,
-                text=reply or "已处理",
-            )
-            msg_id = cb_msg.get("message_id")
-            if msg_id:
-                await clear_telegram_message_reply_markup(
-                    bot_token=bot_token,
-                    chat_id=cb_chat_id,
-                    message_id=int(msg_id),
-                )
-            if reply:
-                await send_telegram_bot_message(
-                    bot_token=bot_token,
-                    chat_id=cb_chat_id,
-                    text=reply,
-                    message_thread_id=cb_msg.get("message_thread_id"),
-                )
-            return True
-
         msg = update.get("message") or update.get("edited_message")
         if not isinstance(msg, dict):
             return False

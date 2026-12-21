@@ -1064,10 +1064,6 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
           <input type="checkbox" v-model="selectedNode.optional" class="mt-0.5 accent-emerald-500" />
           <span class="leading-snug">{{ locale === 'zh' ? '未弹出验证小程序时自动跳过（适合每日仅验证一次的机器人）' : 'Skip if no verification Mini App button appears' }}</span>
         </label>
-        <label class="flex items-center gap-2 text-xs text-[var(--tg-muted)] cursor-pointer select-none">
-          <input type="checkbox" v-model="selectedNode.wait_for_human_on_captcha" class="accent-emerald-500" />
-          <span>{{ locale === 'zh' ? '自动验证失败时推送提醒并等待人工接管' : 'Alert & pause for human completion if auto-solve fails' }}</span>
-        </label>
 
         <details
           :open="Boolean(selectedNode.button_text || selectedNode.confirm_button_text || selectedNode.webapp_url || selectedNode.post_click_text || selectedNode.post_click_selector)"
@@ -1096,28 +1092,6 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
                 :placeholder="locale === 'zh' ? '留空自动识别，如：已验证，继续' : 'Blank = auto, e.g. Verified, Continue'"
                 class="w-full h-8 px-2 text-xs rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
               />
-            </div>
-            <div v-if="selectedNode.wait_for_human_on_captcha" class="grid grid-cols-1 gap-2">
-              <div class="space-y-1">
-                <label class="text-[11px] font-medium text-[var(--tg-muted)]">
-                  {{ locale === 'zh' ? '人工接管自动续跑关键词' : 'Auto-Resume Keywords' }}
-                </label>
-                <input
-                  v-model="selectedNode.resume_keywords"
-                  placeholder="验证成功, 验证通过, 已验证, 签到成功"
-                  class="w-full h-8 px-2 text-xs rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
-                />
-              </div>
-              <div class="space-y-1">
-                <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '人工等待上限(秒)' : 'Human Wait (s)' }}</label>
-                <input
-                  v-model.number="selectedNode.human_wait_timeout"
-                  type="number"
-                  min="15"
-                  max="600"
-                  class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
-                />
-              </div>
             </div>
             <div class="space-y-1">
               <label class="text-[11px] font-medium text-[var(--tg-muted)]">

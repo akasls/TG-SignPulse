@@ -523,25 +523,13 @@ async def test_executor_floodwait_smart_backoff_and_long_skip(tmp_path, monkeypa
 
 
 @pytest.mark.asyncio
-async def test_open_webapp_init_data_extraction_and_hitl_captcha_resume(tmp_path, monkeypatch):
-    """open_webapp extracts tgWebAppData for non-CAPTCHA Mini Apps and uses HITL pause+resume on Turnstile."""
-    import asyncio
+async def test_open_webapp_init_data_extraction_and_captcha_fail_fast(tmp_path, monkeypatch):
+    """open_webapp extracts tgWebAppData for non-CAPTCHA Mini Apps and fails fast on unconfigured Turnstile."""
     from backend.core.config import get_settings
     from backend.services.workflows import WorkflowService
 
     monkeypatch.setenv("APP_DATA_DIR", str(tmp_path))
     get_settings.cache_clear()
-
-    notified: list[dict] = []
-
-    async def _fake_human_notify(settings, **kwargs):
-        notified.append(kwargs)
-        return True
-
-    monkeypatch.setattr(
-        "backend.services.push_notifications.send_human_verification_notification",
-        _fake_human_notify,
-    )
 
     class _MiniAppClient:
         def __init__(self, body_html: str):
@@ -590,18 +578,15 @@ async def test_open_webapp_init_data_extraction_and_hitl_captcha_resume(tmp_path
     assert ok1 is True, err1
     assert comp1 == 1
     assert any("myweb_init_data" in line for line in logs1)
-    assert len(notified) == 0
 
-    # Case 2: Turnstile CAPTCHA detected -> alerts user, exposes waiting_human, resumes cleanly when user clicks Resume
+    # Case 2: Turnstile CAPTCHA detected without captcha_auto_solve -> fails fast (no human wait pause)
     svc2 = WorkflowService(
         client_factory=lambda _acc: _MiniAppClient(
             '<html><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script></html>'
         )
     )
-    svc2._human_poll_interval = 0.05
-    monkeypatch.setattr(svc2, "_resolve_execution_accounts", lambda w, ov=None: ["acc_cf"])
     wf2 = svc2.create_workflow(
-        name="CF MiniApp HITL",
+        name="CF MiniApp FailFast",
         account_names=["acc_cf"],
         target_bot="@cf_bot",
         trigger_mode="manual",
@@ -610,44 +595,25 @@ async def test_open_webapp_init_data_extraction_and_hitl_captcha_resume(tmp_path
                 "id": "w_cf",
                 "type": "open_webapp",
                 "webapp_url": "https://cf.example.com/verify",
-                "wait_for_human_on_captcha": True,
-                "human_wait_timeout": 15,
+                "captcha_auto_solve": False,
                 "enabled": True,
             }
         ],
     )
-    await svc2.start_workflow_run(wf2["id"], account_names=["acc_cf"])
-
-    # Wait until workflow enters waiting_human state
-    for _ in range(40):
-        st = svc2.get_run_status(wf2["id"])
-        if st.get("waiting_human"):
-            break
-        await asyncio.sleep(0.05)
-
-    st_wait = svc2.get_run_status(wf2["id"])
-    assert st_wait["waiting_human"] is not None
-    assert st_wait["waiting_human"]["account_name"] == "acc_cf"
-    assert len(notified) == 1
-
-    # Operator clicks "已完成验证，继续执行"
-    res_resume = svc2.resume_human_verification(wf2["id"])
-    assert res_resume["ok"] is True and res_resume["resumed"] is True
-
-    task2 = svc2._active_tasks.get(wf2["id"])
-    if task2 is not None:
-        await asyncio.wait_for(task2, timeout=3.0)
-
-    st_done = svc2.get_run_status(wf2["id"])
-    assert st_done["state"] == "finished"
-    assert st_done["success"] is True
-    assert st_done["waiting_human"] is None
+    logs2: list[str] = []
+    ok2, err2, _, _ = await svc2._execute_for_account(
+        account_name="acc_cf",
+        workflow=wf2,
+        steps=wf2["steps"],
+        log_fn=logs2.append,
+    )
+    assert ok2 is False
+    assert "验证未通过" in err2
 
 
 @pytest.mark.asyncio
-async def test_open_webapp_dry_run_diagnostics_ai_and_control_bot_ok(tmp_path, monkeypatch):
-    """open_webapp integrates across dry-run, diagnostics, AI generator, and Telegram control bot /ok & /brief."""
-    import asyncio
+async def test_open_webapp_dry_run_diagnostics_ai_and_control_bot_brief(tmp_path, monkeypatch):
+    """open_webapp integrates across dry-run, diagnostics, AI generator, and Telegram control bot /brief."""
     from backend.core.config import get_settings
     from backend.services.telegram_control_bot import TelegramControlBotService
     from backend.services.workflows import WorkflowService
@@ -677,7 +643,7 @@ async def test_open_webapp_dry_run_diagnostics_ai_and_control_bot_ok(tmp_path, m
                 "type": "open_webapp",
                 "webapp_url": "https://mini.example.com/app",
                 "save_as": "webapp",
-                "wait_for_human_on_captcha": True,
+                "captcha_auto_solve": True,
                 "enabled": True,
             },
             {
@@ -695,47 +661,34 @@ async def test_open_webapp_dry_run_diagnostics_ai_and_control_bot_ok(tmp_path, m
     assert "mock_sig" in dr["final_vars"].get("webapp.init_data", "")
     assert "mock_sig" in dr["steps"][1]["rendered_preview"]
 
-    # 3. Diagnostics warns when HITL wait is enabled without push notification channels
+    # 3. Diagnostics warns when captcha_auto_solve is enabled without a configured solver
     monkeypatch.setattr(
         "backend.services.config.get_config_service",
         lambda: type("Cfg", (), {"get_global_settings": lambda self: {}})(),
     )
     health = svc.validate_workflow_health(wf["id"])
     assert health is not None
-    assert any("未配置通知推送渠道" in c["title"] for c in health["checks"])
+    assert any("未配置小程序打码平台" in c["title"] for c in health["checks"])
 
-    # 4. Control Bot /ok resumes paused waiting_human workflow & /brief summarizes status
-    ev = asyncio.Event()
-    svc._human_resume_events[wf["id"]] = ev
-    svc._active_runs[wf["id"]] = {
-        "workflow_id": wf["id"],
-        "workflow_name": wf["name"],
-        "state": "running",
-        "waiting_human": {"account_name": "acc1", "target_label": "@mini_bot"},
-    }
+    # 4. Control Bot /brief summarizes status cleanly without human-wait noise
     bot = TelegramControlBotService()
     brief_reply = await bot.handle_command("/brief")
-    assert "等待人工验证: 1" in brief_reply and "MiniApp Chain" in brief_reply
-
-    ok_reply = await bot.handle_command("/ok")
-    assert "已放行并继续执行" in ok_reply and ev.is_set() is True
+    assert "今日巡检简报" in brief_reply
+    assert "人工验证" not in brief_reply
 
 
 @pytest.mark.asyncio
-async def test_push_retry_inline_buttons_callback_query_and_runtime_waiting_human(tmp_path, monkeypatch):
-    """Push transient retry, Telegram inline button + callback_query resume, and runtime waiting_human list."""
-    import asyncio
+async def test_push_retry_and_runtime_status(tmp_path, monkeypatch):
+    """Push transient HTTP 503 retries cleanly and HTTP 401 fails immediately without retry."""
     from backend.api.routes.config import _collect_runtime_status
     from backend.core.config import get_settings
     from backend.services import push_notifications as pn
-    from backend.services.telegram_control_bot import TelegramControlBotService
     from backend.services.workflows import WorkflowService
 
     monkeypatch.setenv("APP_DATA_DIR", str(tmp_path))
     get_settings.cache_clear()
     monkeypatch.setattr(pn, "_PUSH_RETRY_DELAYS", (0.0, 0.0))
 
-    # 1. Transient HTTP 503 retries and succeeds; HTTP 401 fails immediately without retry
     class _FakeResp:
         def __init__(self, status_code: int, text: str = ""):
             self.status_code = status_code
@@ -763,74 +716,11 @@ async def test_push_retry_inline_buttons_callback_query_and_runtime_waiting_huma
         await pn.send_telegram_bot_message(bot_token=token, chat_id="999", text="bad")
     assert len(fail_client.calls) == 1
 
-    # 2. Human verification notification embeds safe URL button + ok:<wf_id> inline callback button
-    ok_client = _FakeHttp([200, 200, 200, 200])
-    monkeypatch.setattr(pn, "_get_http_client", lambda: ok_client)
-    sent = await pn.send_human_verification_notification(
-        {
-            "telegram_bot_notify_enabled": True,
-            "notify_channel": "telegram",
-            "telegram_bot_token": token,
-            "telegram_bot_chat_id": "999",
-        },
-        workflow_name="MiniApp Sign",
-        account_name="acc1",
-        target_label="@mini_bot",
-        workflow_id="wf_demo_1",
-        webapp_url="https://mini.example.com/verify",
-    )
-    assert sent is True
-    payload = ok_client.calls[0][1]
-    kb = payload["reply_markup"]["inline_keyboard"]
-    assert kb[0][0]["url"] == "https://mini.example.com/verify"
-    assert kb[1][0]["callback_data"] == "ok:wf_demo_1"
-
-    # 3. RuntimeStatus exposes waiting_human_workflows & ControlBot callback_query resumes with whitelist check
     svc = WorkflowService()
     monkeypatch.setattr("backend.services.workflows._workflow_service", svc)
     monkeypatch.setattr("backend.services.workflows.get_workflow_service", lambda: svc)
-
-    ev = asyncio.Event()
-    svc._human_resume_events["wf_demo_1"] = ev
-    svc._active_runs["wf_demo_1"] = {
-        "workflow_id": "wf_demo_1",
-        "workflow_name": "MiniApp Sign",
-        "state": "running",
-        "waiting_human": {"account_name": "acc1", "target_label": "@mini_bot"},
-    }
     rt = _collect_runtime_status()
-    assert len(rt.waiting_human_workflows) == 1
-    assert rt.waiting_human_workflows[0]["workflow_id"] == "wf_demo_1"
-
-    bot = TelegramControlBotService()
-    unauth = await bot.process_update(
-        {
-            "callback_query": {
-                "id": "cb_bad",
-                "data": "ok:wf_demo_1",
-                "message": {"message_id": 10, "chat": {"id": 888}},
-            }
-        },
-        bot_token=token,
-        allowed_chat_id="999",
-    )
-    assert unauth is False and ev.is_set() is False
-
-    authed = await bot.process_update(
-        {
-            "callback_query": {
-                "id": "cb_ok",
-                "data": "ok:wf_demo_1",
-                "message": {"message_id": 10, "chat": {"id": 999}},
-            }
-        },
-        bot_token=token,
-        allowed_chat_id="999",
-    )
-    assert authed is True and ev.is_set() is True
-    called_urls = [u for u, _ in ok_client.calls]
-    assert any("answerCallbackQuery" in u for u in called_urls)
-    assert any("editMessageReplyMarkup" in u for u in called_urls)
+    assert not hasattr(rt, "waiting_human_workflows")
 
 
 @pytest.mark.asyncio
@@ -1013,3 +903,695 @@ async def test_httpx_openai_client_fallback_when_sdk_missing(monkeypatch):
     assert captured["url"] == "https://example-ai.local/v1/chat/completions"
     assert captured["headers"]["Authorization"] == "Bearer sk-test-fake"
     await client.close()
+
+
+def test_verification_message_cues_and_nav_button_exclusion():
+    from backend.utils.telegram_links import (
+        find_direct_verify_button,
+        is_verification_message,
+    )
+
+    # 1. Image-only OCR prompt with '请输入图中数字' (no inline keyboard) must be detected
+    img_ocr_msg = SimpleNamespace(
+        id=101,
+        from_user=SimpleNamespace(is_self=False),
+        text=None,
+        caption="请输入图中数字完成校验",
+        photo=SimpleNamespace(file_id="f_ocr"),
+        reply_markup=None,
+    )
+    assert is_verification_message(img_ocr_msg) is True
+
+    # 2. Mini App human-verification message with only one callback button ('⬅️ 首页') must NOT click '⬅️ 首页'
+    home_btn = SimpleNamespace(text="⬅️ 首页", callback_data="home", url=None, web_app=None)
+    webapp_btn = SimpleNamespace(
+        text="✅ 打开验证页",
+        callback_data=None,
+        url=None,
+        web_app=SimpleNamespace(url="https://example.org/verify"),
+    )
+    gate_msg = SimpleNamespace(
+        id=102,
+        from_user=SimpleNamespace(is_self=False),
+        text="🛡 人机验证\n点下面的按钮打开验证页，完成真人校验即可。",
+        caption=None,
+        photo=None,
+        reply_markup=SimpleNamespace(inline_keyboard=[[webapp_btn], [home_btn]]),
+    )
+    assert is_verification_message(gate_msg) is True
+    assert find_direct_verify_button(gate_msg) is None
+
+
+@pytest.mark.asyncio
+async def test_verify_group_ai_math_and_image_paths(tmp_path, monkeypatch):
+    import io
+    from backend.core.config import get_settings
+    from backend.services.workflows import WorkflowService
+
+    monkeypatch.setenv("APP_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+
+    svc = WorkflowService()
+    ai_calls: list[tuple[str, str]] = []
+
+    class _MockAI:
+        async def calculate_problem(self, query: str, system_prompt=None):
+            ai_calls.append(("calc", query))
+            return "20"
+
+        async def choose_options_by_image(self, img_bytes, query, options, system_prompt=None):
+            ai_calls.append(("choose_img", f"{len(img_bytes)}:{len(options)}"))
+            return [2]
+
+        async def extract_text_by_image(self, img_bytes, query="", system_prompt=None):
+            ai_calls.append(("ocr_img", str(len(img_bytes))))
+            return "8472"
+
+    monkeypatch.setattr(svc, "_get_ai_tools", lambda: _MockAI())
+
+    clicked: list[str] = []
+    sent_texts: list[str] = []
+
+    class _MockTG:
+        async def request_callback_answer(self, chat_id, message_id, callback_data):
+            clicked.append(str(callback_data))
+            return SimpleNamespace(message="ok")
+
+        async def send_message(self, chat_id, text, reply_to_message_id=None):
+            sent_texts.append(str(text))
+            return SimpleNamespace(id=999)
+
+        async def download_media(self, file_id, in_memory=True):
+            return io.BytesIO(b"\xff\xd8\xff\xd9")
+
+    client = _MockTG()
+    logs: list[str] = []
+
+    # 1. Chinese word-math with inline buttons -> passes options to AI and clicks '20'
+    msg_math = SimpleNamespace(
+        id=201,
+        from_user=SimpleNamespace(is_self=False),
+        text="安全校验：请问 十二 加 八 等于多少？",
+        caption=None,
+        photo=None,
+        reply_markup=SimpleNamespace(
+            inline_keyboard=[
+                [
+                    SimpleNamespace(text="18", callback_data="ans_18", url=None, web_app=None),
+                    SimpleNamespace(text="20", callback_data="ans_20", url=None, web_app=None),
+                    SimpleNamespace(text="22", callback_data="ans_22", url=None, web_app=None),
+                ]
+            ]
+        ),
+    )
+    ok_math = await svc._solve_verification_message(
+        client,
+        10001,
+        msg_math,
+        extra_keywords=[],
+        use_ai=True,
+        ai_prompt="",
+        allow_pm_redirect=False,
+        log_fn=logs.append,
+        ctx={},
+    )
+    assert ok_math is True
+    assert "ans_20" in clicked
+    assert any("可选按钮" in q for kind, q in ai_calls if kind == "calc")
+
+    # 2. Image + inline options -> AI vision chooses button #2
+    msg_img_opts = SimpleNamespace(
+        id=202,
+        from_user=SimpleNamespace(is_self=False),
+        text=None,
+        caption="请识别图中算式并点击正确选项",
+        photo=SimpleNamespace(file_id="f_img_opts"),
+        reply_markup=SimpleNamespace(
+            inline_keyboard=[
+                [
+                    SimpleNamespace(text="38", callback_data="img_38", url=None, web_app=None),
+                    SimpleNamespace(text="42", callback_data="img_42", url=None, web_app=None),
+                ]
+            ]
+        ),
+    )
+    ok_img_opts = await svc._solve_verification_message(
+        client,
+        10001,
+        msg_img_opts,
+        extra_keywords=[],
+        use_ai=True,
+        ai_prompt="",
+        allow_pm_redirect=False,
+        log_fn=logs.append,
+        ctx={},
+    )
+    assert ok_img_opts is True
+    assert "img_42" in clicked
+
+    # 3. Image + no buttons -> AI vision OCR replies with extracted text
+    msg_img_ocr = SimpleNamespace(
+        id=203,
+        from_user=SimpleNamespace(is_self=False),
+        text=None,
+        caption="请输入图中验证码数字",
+        photo=SimpleNamespace(file_id="f_img_ocr"),
+        reply_markup=None,
+    )
+    ok_img_ocr = await svc._solve_verification_message(
+        client,
+        10001,
+        msg_img_ocr,
+        extra_keywords=[],
+        use_ai=True,
+        ai_prompt="",
+        allow_pm_redirect=False,
+        log_fn=logs.append,
+        ctx={},
+    )
+    assert ok_img_ocr is True
+    assert "8472" in sent_texts
+
+
+@pytest.mark.asyncio
+async def test_live_e2e_fixes_stale_reply_ai_prompt_and_push_fallback(tmp_path, monkeypatch):
+    """Regressions found during live E2E: send_message stale reply, ai_reply me-hijack, push_notify default fallback."""
+    from backend.core.config import get_settings
+    from backend.services.workflows import WorkflowService
+
+    monkeypatch.setenv("APP_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+
+    ai_prompts: list[tuple[str, str]] = []
+
+    class _CaptureAI:
+        async def get_reply(self, sys_prompt: str, user_msg: str):
+            ai_prompts.append((sys_prompt, user_msg))
+            return "巡检正常: akasls/TG-SignPulse"
+
+    sent_log: list[tuple[object, str]] = []
+
+    class _MockTG:
+        async def send_message(self, chat_id, text, reply_to_message_id=None):
+            sent_log.append((chat_id, str(text)))
+            return SimpleNamespace(id=500)
+
+        async def get_chat_history(self, chat_id, limit=5):
+            # Only an OLD message (id=400 < sent_id=500) exists right after send_message
+            yield SimpleNamespace(
+                id=400,
+                from_user=SimpleNamespace(is_self=False),
+                text="昨日旧消息 当前积分: 100",
+                caption=None,
+                reply_markup=None,
+            )
+
+    svc = WorkflowService(ai_tools_factory=lambda: _CaptureAI())
+    client = _MockTG()
+    logs: list[str] = []
+
+    # 1. send_message must NOT pollute trigger_vars with stale message id <= sent.id
+    ctx: dict = {"current_chat_id": 12345, "trigger_vars": {}}
+    await svc._execute_step(
+        client,
+        {"id": "s1", "type": "send_message", "text": "/checkin", "wait_reply_seconds": 0.01},
+        ctx,
+        logs.append,
+    )
+    assert ctx["trigger_vars"].get("last_reply") is None
+    assert ctx["trigger_vars"].get("text") is None
+
+    # 2. ai_reply with interpolated {repo_name} on target='me' must NOT hijack with Saved Messages history
+    ctx_ai: dict = {
+        "current_chat_id": "me",
+        "trigger_vars": {"repo_name": "akasls/TG-SignPulse"},
+    }
+    await svc._execute_step(
+        client,
+        {
+            "id": "s2",
+            "type": "ai_reply",
+            "prompt": "仓库 {repo_name} 巡检正常，请播报。",
+            "action": "reply",
+            "quote_trigger": False,
+        },
+        ctx_ai,
+        logs.append,
+    )
+    assert len(ai_prompts) == 1
+    assert "akasls/TG-SignPulse" in ai_prompts[0][1]
+    assert "昨日旧消息" not in ai_prompts[0][1]
+
+    # 3. push_notify (channel='default') falls back to 'me' when no external push channel is configured
+    ctx_push: dict = {"current_chat_id": 12345, "trigger_vars": {"last_reply": "签到成功 +15"}}
+    await svc._execute_step(
+        client,
+        {"id": "s3", "type": "push_notify", "channel": "default", "title": "签到通知", "body": "{last_reply}"},
+        ctx_push,
+        logs.append,
+    )
+    assert any(cid == "me" and "签到通知" in txt and "签到成功 +15" in txt for cid, txt in sent_log)
+
+
+@pytest.mark.asyncio
+async def test_smart_checkin_does_not_false_pass_on_verify_gate_and_extends_timeout(tmp_path, monkeypatch):
+    """smart_checkin must NOT match '奖励' inside a Mini App verification gate, and must allocate >180s hard timeout."""
+    from backend.core.config import get_settings
+    from backend.services.workflow_modules.executor import _resolve_step_hard_timeout
+    from backend.services.workflows import WorkflowService
+
+    monkeypatch.setenv("APP_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+
+    # 1. Hard timeout for smart_checkin with auto_verify allocates sufficient captcha budget
+    assert _resolve_step_hard_timeout({"type": "smart_checkin", "auto_verify": True}) >= 165.0
+
+    # 2. Verification gate containing '奖励' & '每 1 天' must trigger gate handler instead of false success
+    svc = WorkflowService()
+    gate_called = {"count": 0}
+    state = {"verified": False}
+
+    async def _fake_gate(client, chat_id, messages, tried_ids, log_fn, **kwargs):
+        if not state["verified"] and any("快速安全验证" in (getattr(m, "text", "") or "") for m in messages):
+            gate_called["count"] += 1
+            state["verified"] = True
+            return True
+        return False
+
+    monkeypatch.setattr(svc, "_try_auto_pass_verify_gate_messages", _fake_gate)
+
+    class _GateBotClient:
+        async def send_message(self, chat_id, text):
+            return SimpleNamespace(id=10)
+
+        async def get_chat_history(self, chat_id, limit=8):
+            if not state["verified"]:
+                yield SimpleNamespace(
+                    id=11,
+                    from_user=SimpleNamespace(is_self=False),
+                    text="🛡️ 快速安全验证（约 2 秒）\n为了让签到奖励公平发放，签到前请先完成一次网页验证。\n✅ 每 1 天只需验证一次",
+                    caption=None,
+                    reply_markup=SimpleNamespace(
+                        inline_keyboard=[[
+                            SimpleNamespace(text="🛡️ 立即验证（2 秒）", callback_data=None, url=None, web_app=SimpleNamespace(url="https://v.example.com/app")),
+                            SimpleNamespace(text="✅ 已验证，继续", callback_data="continue", url=None, web_app=None),
+                        ]]
+                    ),
+                )
+            else:
+                yield SimpleNamespace(
+                    id=12,
+                    from_user=SimpleNamespace(is_self=False),
+                    text="🎉 签到成功！获得 5 积分",
+                    caption=None,
+                    reply_markup=None,
+                )
+
+    logs: list[str] = []
+    ctx = {"current_chat_id": 9284636547, "started_chats": {9284636547}, "last_sent_msg_id": 10, "trigger_vars": {}}
+    await svc._execute_smart_checkin(
+        _GateBotClient(),
+        {"id": "s1", "type": "smart_checkin", "target": "", "action_hint": "", "auto_verify": True, "auto_join": False, "wait_timeout": 2},
+        ctx,
+        logs.append,
+    )
+    assert gate_called["count"] == 1
+    assert "5" in (ctx.get("extracted_values") or [])
+    assert any("签到成功" in line for line in logs)
+
+
+@pytest.mark.asyncio
+async def test_smart_checkin_fails_fast_on_failed_gate_and_inline_sitekey_extract(tmp_path, monkeypatch):
+    """Failed Mini App gate in smart_checkin must abort immediately (no 2nd verification loop); JS inline sitekey extracted."""
+    from backend.core.config import get_settings
+    from backend.services.workflow_modules.webapp_browser import _extract_static_captcha_from_html
+    from backend.services.workflows import WorkflowService
+
+    monkeypatch.setenv("APP_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+
+    # 1. Inline JS sitekey extraction fallback
+    js_html = '<script>window.CFG = { sitekey: "0x4AAAAAAA1234567890abcd" };</script>'
+    parsed = _extract_static_captcha_from_html(js_html)
+    assert parsed["kind"] == "turnstile"
+    assert parsed["sitekey"] == "0x4AAAAAAA1234567890abcd"
+
+    # 2. Failed Mini App verification gate must raise immediately instead of looping
+    svc = WorkflowService()
+    monkeypatch.setattr(svc, "_has_global_captcha_solver", lambda: True)
+    attempts = {"count": 0}
+
+    async def _fail_webapp(*args, **kwargs):
+        attempts["count"] += 1
+        return False
+
+    monkeypatch.setattr(svc, "_try_webapp_verification", _fail_webapp)
+
+    class _LoopBotClient:
+        async def send_message(self, chat_id, text):
+            return SimpleNamespace(id=20)
+
+        async def get_chat_history(self, chat_id, limit=8):
+            yield SimpleNamespace(
+                id=21,
+                from_user=SimpleNamespace(is_self=False),
+                text="🛡 人机验证\n点下面的按钮打开验证页",
+                caption=None,
+                reply_markup=SimpleNamespace(
+                    inline_keyboard=[[
+                        SimpleNamespace(
+                            text="✅ 打开验证页",
+                            callback_data=None,
+                            url=None,
+                            web_app=SimpleNamespace(url="https://example.org/verify"),
+                        )
+                    ]]
+                ),
+            )
+
+    logs: list[str] = []
+    ctx = {"current_chat_id": 9272371916, "started_chats": {9272371916}, "last_sent_msg_id": 20, "trigger_vars": {}}
+    with pytest.raises(RuntimeError, match="前置安全验证小程序"):
+        await svc._execute_smart_checkin(
+            _LoopBotClient(),
+            {"id": "s1", "type": "smart_checkin", "target": "", "action_hint": "签到", "auto_verify": True, "auto_join": False, "wait_timeout": 2},
+            ctx,
+            logs.append,
+        )
+    assert attempts["count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_post_verify_confirm_scans_recent_messages(tmp_path, monkeypatch):
+    """_click_post_verify_confirm falls back to recent messages when matched_msg is stale."""
+    from backend.core.config import get_settings
+    from backend.services.workflows import WorkflowService
+
+    monkeypatch.setenv("APP_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+
+    svc = WorkflowService()
+    clicked: list[tuple[int, str]] = []
+
+    class _FreshConfirmClient:
+        async def get_chat_history(self, chat_id, limit=4):
+            yield SimpleNamespace(
+                id=502,
+                from_user=SimpleNamespace(is_self=False),
+                text="请确认继续",
+                caption=None,
+                reply_markup=SimpleNamespace(
+                    inline_keyboard=[[
+                        SimpleNamespace(text="✅ 已验证，继续", callback_data="confirm_ok", url=None, web_app=None)
+                    ]]
+                ),
+            )
+
+        async def request_callback_answer(self, chat_id, message_id, callback_data):
+            clicked.append((message_id, str(callback_data)))
+            return SimpleNamespace(message="ok")
+
+    stale_msg = SimpleNamespace(
+        id=501,
+        from_user=SimpleNamespace(is_self=False),
+        text="旧消息",
+        caption=None,
+        reply_markup=None,
+    )
+    logs: list[str] = []
+    ok_confirm = await svc._click_post_verify_confirm(
+        _FreshConfirmClient(),
+        9284636547,
+        stale_msg,
+        [],
+        logs.append,
+        ctx={},
+    )
+    assert ok_confirm is True
+    assert clicked == [(502, "confirm_ok")]
+
+
+def test_webapp_frame_sitekey_and_json_sitekey_extraction():
+    """_extract_sitekey_from_frames reads closed Shadow-DOM Turnstile iframes; JSON siteKey parsed."""
+    from backend.services.workflow_modules.webapp_browser import (
+        _extract_sitekey_from_frames,
+        _extract_static_captcha_from_html,
+    )
+
+    fake_page = SimpleNamespace(
+        frames=[
+            SimpleNamespace(url="https://v.example.com/api/telegram/app?c=123"),
+            SimpleNamespace(
+                url="https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/turnstile/if/ov2/av0/rcv/abc/0x4AAAAAAA9876543210zyx/light/fbE/new/normal/"
+            ),
+        ]
+    )
+    found = _extract_sitekey_from_frames(fake_page)
+    assert found == {"kind": "turnstile", "sitekey": "0x4AAAAAAA9876543210zyx"}
+
+    json_payload = '{"ok":true,"turnstileSiteKey":"0x4AAAAAAA_JSON_KEY_1234"}'
+    parsed = _extract_static_captcha_from_html(json_payload)
+    assert parsed["kind"] == "turnstile"
+    assert parsed["sitekey"] == "0x4AAAAAAA_JSON_KEY_1234"
+
+    obf_html = '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script><script>const x="0x4AAAAAAA_OBF_KEY_9999";</script>'
+    parsed2 = _extract_static_captcha_from_html(obf_html)
+    assert parsed2["kind"] == "turnstile"
+    assert parsed2["sitekey"] == "0x4AAAAAAA_OBF_KEY_9999"
+
+
+@pytest.mark.asyncio
+async def test_captcha_hook_intercepts_frozen_defineproperty_turnstile():
+    """_CAPTCHA_HOOK_JS must capture sitekey+callback even when window.turnstile is defined via Object.defineProperty + Object.freeze."""
+    pytest.importorskip("playwright.async_api")
+    from playwright.async_api import async_playwright
+    from backend.services.workflow_modules.webapp_browser import (
+        _CAPTCHA_HOOK_JS,
+        _INJECT_TOKEN_JS,
+        _STATE_JS,
+    )
+
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(headless=True)
+        try:
+            ctx = await browser.new_context()
+            await ctx.add_init_script(_CAPTCHA_HOOK_JS)
+            page = await ctx.new_page()
+            await page.set_content(
+                """<!doctype html><html><body>
+                <div id="ts"></div>
+                <script>
+                  window.__gotToken = '';
+                  const frozenTs = Object.freeze({
+                    render: function(el, opts) { return 'wid_1'; },
+                    getResponse: function() { return ''; }
+                  });
+                  Object.defineProperty(window, 'turnstile', {
+                    value: frozenTs,
+                    writable: false,
+                    configurable: false
+                  });
+                  window.turnstile.render('#ts', {
+                    sitekey: '0x4AAAAAAA_FROZEN_TEST_1234',
+                    callback: function(tok) { window.__gotToken = tok; }
+                  });
+                </script></body></html>"""
+            )
+            st = await page.evaluate(_STATE_JS)
+            assert st["params"]["sitekey"] == "0x4AAAAAAA_FROZEN_TEST_1234"
+            assert st["hasCallback"] is True
+            inj = await page.evaluate(_INJECT_TOKEN_JS, {"token": "tok_solved_999", "kind": "turnstile"})
+            assert inj["delivered"] is True and inj["called"] is True
+            assert await page.evaluate("() => window.__gotToken") == "tok_solved_999"
+            assert await page.evaluate("() => window.turnstile.getResponse()") == "tok_solved_999"
+        finally:
+            await browser.close()
+
+
+@pytest.mark.asyncio
+async def test_turnstile_stub_captures_action_and_callback_when_script_missing(monkeypatch):
+    playwright = pytest.importorskip("playwright.async_api")
+    from backend.services.workflow_modules import webapp_browser
+
+    captured_calls: list[dict] = []
+
+    async def fake_solve_turnstile(provider, api_key, **kwargs):
+        captured_calls.append({"provider": provider, **kwargs})
+        return {"token": "tok_with_action_ok", "user_agent": "ua"}
+
+    async def fake_safe_url(url: str) -> bool:
+        return True
+
+    html = """<!doctype html>
+<html><head><title>Check</title>
+<script src="http://127.0.0.1:1/challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" defer></script>
+</head><body>
+<h1 id="title">Security check</h1><div id="box"></div>
+<script>
+(function(){
+  var SITE = "0x4AAAAAAFkrz_vMtl2VvMx7";
+  var send = function(token) {
+    window.__submitted = { token: token };
+    document.getElementById('title').textContent = '✅ Passed';
+    window.__tgWebAppClosed = true;
+  };
+  var start = function() {
+    if (!window.turnstile) { setTimeout(start, 50); return; }
+    window.turnstile.render('#box', { sitekey: SITE, action: 'tgcheck', callback: send });
+  };
+  start();
+})();
+</script>
+</body></html>"""
+
+    monkeypatch.setattr(webapp_browser, "solve_turnstile", fake_solve_turnstile)
+    monkeypatch.setattr(webapp_browser, "is_safe_outbound_url_async", fake_safe_url)
+
+    # Serve the HTML from a local http server in-process so page.goto works cleanly
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(html.encode("utf-8"))
+
+        def log_message(self, format, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        logs: list[str] = []
+        res = await webapp_browser.auto_pass_webapp_captcha(
+            f"http://127.0.0.1:{port}/api/telegram/app?c=test",
+            log_fn=logs.append,
+            timeout=25.0,
+            captcha_provider="capmonster",
+            captcha_api_key="dummy-key",
+        )
+        assert res["ok"] is True, f"Expected ok=True, got {res}, logs={logs}"
+        assert res["token"] == "tok_with_action_ok"
+        assert len(captured_calls) == 1
+        assert captured_calls[0]["website_key"] == "0x4AAAAAAFkrz_vMtl2VvMx7"
+        assert captured_calls[0]["action"] == "tgcheck"
+        assert any("回调代理" in line for line in logs)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.asyncio
+async def test_smart_checkin_does_not_false_pass_when_stuck_on_verify_gate(monkeypatch):
+    from backend.services.workflow_modules.executor import WorkflowExecutorMixin
+
+    class DummyExecutor(WorkflowExecutorMixin):
+        async def _fetch_recent_messages(self, client, chat_id, limit=10):
+            class Msg:
+                id = 101
+                text = "🛡 人机验证\n点下面的按钮打开验证页，通过后 5 天内不用再验。"
+                caption = ""
+                out = False
+                from_user = type("U", (), {"is_self": False, "is_bot": True})()
+                reply_markup = None
+            return [Msg()]
+
+        async def _try_handle_verify_gate_in_messages(self, *args, **kwargs):
+            return False
+
+        async def _call_tg_with_flood_retry(self, fn, log_fn, label):
+            return await fn()
+
+    class DummyClient:
+        async def get_chat(self, peer):
+            return type("C", (), {"id": 123, "username": "demo_bot"})()
+
+        async def send_message(self, chat_id, text):
+            return type("M", (), {"id": 100})()
+
+    ex = DummyExecutor()
+    step = {
+        "id": "s_smart",
+        "type": "smart_checkin",
+        "target": "@demo_bot",
+        "action_hint": "签到",
+        "auto_join": False,
+        "auto_verify": True,
+        "max_rounds": 2,
+        "wait_timeout": 1.0,
+    }
+    ctx = {
+        "chat_id": 123,
+        "target_bot": "@demo_bot",
+        "trigger_vars": {},
+        "extracted": [],
+    }
+    logs: list[str] = []
+    with pytest.raises(RuntimeError, match="仍停留在人机验证门禁"):
+        await ex._execute_smart_checkin(DummyClient(), step, ctx, logs.append)
+
+
+@pytest.mark.asyncio
+async def test_webapp_browser_fast_fails_custom_graphic_captcha_before_solver(monkeypatch):
+    pytest.importorskip("playwright.async_api")
+    from backend.services.workflow_modules import webapp_browser
+
+    solver_called = False
+
+    async def fake_solve_turnstile(*args, **kwargs):
+        nonlocal solver_called
+        solver_called = True
+        return {"token": "should_not_be_called", "user_agent": "ua"}
+
+    async def fake_safe_url(url: str) -> bool:
+        return True
+
+    html = """<!doctype html>
+<html><head><title>人机验证</title>
+<script src="http://127.0.0.1:1/challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" defer></script>
+</head><body>
+<h1>人机验证</h1>
+<p>按提示输入图中的字符</p>
+<button>换一张</button>
+<script>var SITE = "0x4AAAAAAGkHZiwzx0123456";</script>
+</body></html>"""
+
+    monkeypatch.setattr(webapp_browser, "solve_turnstile", fake_solve_turnstile)
+    monkeypatch.setattr(webapp_browser, "is_safe_outbound_url_async", fake_safe_url)
+
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(html.encode("utf-8"))
+
+        def log_message(self, format, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        logs: list[str] = []
+        res = await webapp_browser.auto_pass_webapp_captcha(
+            f"http://127.0.0.1:{port}/verify?t=1",
+            log_fn=logs.append,
+            timeout=20.0,
+            captcha_provider="capmonster",
+            captcha_api_key="dummy-key",
+        )
+        assert res["ok"] is False
+        assert "图形字符" in res["reason"]
+        assert solver_called is False
+    finally:
+        server.shutdown()
+        server.server_close()

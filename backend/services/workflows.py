@@ -676,10 +676,6 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError("「打开小程序」链接必须为合法 http(s) 地址，且禁止访问内网/元数据地址")
         if target:
             parse_bot_url(target)
-        try:
-            human_wait_timeout = max(15, min(int(step.get("human_wait_timeout", 180) or 180), 600))
-        except (TypeError, ValueError):
-            human_wait_timeout = 180
         base.update(
             {
                 "button_text": button_text,
@@ -692,11 +688,6 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
                 "optional": bool(step.get("optional", False)),
                 "post_click_text": str(step.get("post_click_text") or "").strip()[:120],
                 "post_click_selector": str(step.get("post_click_selector") or "").strip()[:200],
-                "wait_for_human_on_captcha": bool(step.get("wait_for_human_on_captcha", True)),
-                "human_wait_timeout": human_wait_timeout,
-                "resume_keywords": str(
-                    step.get("resume_keywords") or "验证成功, 验证通过, 已验证, 签到成功, 通过"
-                ).strip(),
                 "wait_timeout": max(1.0, min(float(step.get("wait_timeout", 12) or 12), 60.0)),
             }
         )
@@ -813,7 +804,6 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         self._active_runs: Dict[str, Dict[str, Any]] = {}
         self._active_tasks: Dict[str, asyncio.Task] = {}
         self._pending_retry_tasks: Dict[str, asyncio.Task] = {}
-        self._human_resume_events: Dict[str, asyncio.Event] = {}
         self._history_max_entries = 30
         # Lightweight mtime+size caches to eliminate redundant JSON disk I/O on list/poll hot paths
         self._store_cache_sig: Optional[tuple[str, int, int]] = None
@@ -2289,9 +2279,6 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                     "captcha_auto_solve": True,
                     "confirm_button_text": "",
                     "optional": True,
-                    "wait_for_human_on_captcha": True,
-                    "human_wait_timeout": 180,
-                    "resume_keywords": "验证成功, 验证通过, 已验证, 签到成功, 通过",
                     "wait_timeout": 12,
                 }
             )
@@ -3282,7 +3269,6 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "current_step_id": None,
             "failed_step_id": None,
             "completed_step_ids": [],
-            "waiting_human": None,
             "logs": [],
             "account_results": [],
         }
@@ -3336,7 +3322,6 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "current_step_id": None,
             "failed_step_id": None,
             "completed_step_ids": [],
-            "waiting_human": None,
             "logs": [],
             "account_results": [
                 {
@@ -3401,32 +3386,15 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                         val = 300.0
                     return max(15.0, min(val, 1800.0))
 
-                def _on_human_wait(payload: Optional[Dict[str, Any]]) -> Optional[asyncio.Event]:
-                    if payload is None:
-                        run_state["waiting_human"] = None
-                        self._human_resume_events.pop(safe_id, None)
-                        return None
-                    ev = asyncio.Event()
-                    self._human_resume_events[safe_id] = ev
-                    run_state["waiting_human"] = {
-                        **payload,
-                        "workflow_id": safe_id,
-                        "started_at": utc_now_iso(),
-                    }
-                    return ev
-
                 account_timeout = _resolve_account_timeout()
-                if any(
-                    s.get("type") == "open_webapp" and s.get("wait_for_human_on_captcha", True)
-                    for s in enabled_steps
-                ):
-                    extra_human = sum(
-                        int(s.get("human_wait_timeout", 180) or 180)
-                        for s in enabled_steps
-                        if s.get("type") == "open_webapp" and s.get("wait_for_human_on_captcha", True)
-                    )
-                    if getattr(self, "_account_timeout_seconds", None) is None:
-                        account_timeout = max(account_timeout, min(1800.0, account_timeout + extra_human))
+                has_explicit_override = getattr(self, "_account_timeout_seconds", None) is not None
+                # Give outer wait_for extra queue headroom when waiting on per-account lock,
+                # while _execute_for_account enforces account_timeout strictly after lock acquisition.
+                outer_timeout = (
+                    account_timeout
+                    if has_explicit_override
+                    else min(1800.0, account_timeout + 300.0)
+                )
                 try:
                     ok, err_msg, completed, extracted = await asyncio.wait_for(
                         self._execute_for_account(
@@ -3436,9 +3404,8 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                             log_fn=lambda msg, a=acc: _append_log(f"[{a}] {msg}"),
                             extra_vars=extra_vars,
                             step_callback=_on_step_event,
-                            human_wait_callback=_on_human_wait,
                         ),
-                        timeout=account_timeout,
+                        timeout=outer_timeout,
                     )
                 except asyncio.TimeoutError:
                     ok = False
@@ -3535,8 +3502,6 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 }
                 self._save_history_entry(safe_id, snapshot)
                 self._active_tasks.pop(safe_id, None)
-                self._human_resume_events.pop(safe_id, None)
-                run_state["waiting_human"] = None
                 if run_state["state"] != "cancelled":
                     consec_count, auto_paused = self._record_circuit_breaker_outcome(
                         safe_id, succeeded=bool(run_state["success"])
@@ -3641,34 +3606,6 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         self._pending_retry_tasks.clear()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
-
-    def list_waiting_human_workflows(self) -> List[Dict[str, Any]]:
-        """List workflows currently paused awaiting manual human CAPTCHA verification."""
-        items: List[Dict[str, Any]] = []
-        for wf_id, run in list(self._active_runs.items()):
-            wh = run.get("waiting_human")
-            if run.get("state") == "running" and isinstance(wh, dict):
-                items.append(
-                    {
-                        "workflow_id": wf_id,
-                        "workflow_name": run.get("workflow_name") or wf_id,
-                        **wh,
-                    }
-                )
-        return items
-
-    def resume_human_verification(self, workflow_id: str) -> Dict[str, Any]:
-        """Signal a paused human-in-the-loop verification step to resume immediately."""
-        safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
-        ev = self._human_resume_events.get(safe_id)
-        active = self._active_runs.get(safe_id)
-        resumed = False
-        if ev is not None:
-            ev.set()
-            resumed = True
-        if active is not None:
-            active["waiting_human"] = None
-        return {"ok": True, "resumed": resumed, "workflow_id": safe_id}
 
     async def stop_workflow_run(self, workflow_id: str) -> Dict[str, Any]:
         safe_id = validate_storage_name(workflow_id, field_name="workflow_id")

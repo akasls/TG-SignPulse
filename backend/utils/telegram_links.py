@@ -473,6 +473,7 @@ _MATH_EXPR_RE = re.compile(
 
 _VERIFICATION_TEXT_CUES = (
     "验证",
+    "校验",
     "人机",
     "机器人",
     "禁言",
@@ -483,6 +484,11 @@ _VERIFICATION_TEXT_CUES = (
     "请选择",
     "请计算",
     "请回答",
+    "请输入",
+    "请回复",
+    "图中",
+    "算式",
+    "等于",
     "入群",
     "加群",
     "新成员",
@@ -751,10 +757,13 @@ def find_direct_verify_button(
                 return btn
 
     # If there is only 1 callback button on a verification message without a photo/math quiz, click it
+    # (never click navigation/cancel buttons like '⬅️ 首页' or '🏠 主菜单')
     if len(callback_buttons) == 1 and not getattr(message, "photo", None):
-        content = f"{getattr(message, 'text', None) or ''}\n{getattr(message, 'caption', None) or ''}"
-        if solve_simple_math_expression(content) is None:
-            return callback_buttons[0]
+        lbl = str(callback_buttons[0].text)
+        if not any(button_text_matches(ex, lbl) for ex in _POST_VERIFY_EXCLUDE_KEYWORDS):
+            content = f"{getattr(message, 'text', None) or ''}\n{getattr(message, 'caption', None) or ''}"
+            if solve_simple_math_expression(content) is None:
+                return callback_buttons[0]
     return None
 
 
@@ -780,12 +789,14 @@ _POST_VERIFY_CONFIRM_KEYWORDS = (
 
 _POST_VERIFY_EXCLUDE_KEYWORDS = (
     "主菜单",
+    "首页",
     "返回",
     "取消",
     "关闭",
     "帮助",
     "客服",
     "main menu",
+    "home",
     "menu",
     "back",
     "cancel",

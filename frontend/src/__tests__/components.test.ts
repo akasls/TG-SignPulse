@@ -207,9 +207,7 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
               button_text: '打开签到',
               save_as: 'webapp',
               fetch_page: true,
-              wait_for_human_on_captcha: true,
-              human_wait_timeout: 180,
-              resume_keywords: '验证成功, 已验证',
+              captcha_auto_solve: true,
             },
             nodeIcon: MousePointerClick,
             targetBots: ['@demo_bot'],
@@ -230,7 +228,7 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
     expect(webappHtml).toContain('匹配小程序按钮文字')
     expect(webappHtml).toContain('验证通过后点击机器人确认按钮')
     expect(webappHtml).toContain('{webapp.init_data}')
-    expect(webappHtml).toContain('自动验证失败时推送提醒并等待人工接管')
+    expect(webappHtml).not.toContain('人工接管')
   })
 
   it('redacts sensitive tokens and proxy credentials from diagnostic summaries', () => {

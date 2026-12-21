@@ -12,7 +12,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Dict, Optional, Tuple
 
-from fastapi import Depends, HTTPException, WebSocket, status
+from fastapi import Depends, HTTPException, WebSocket, WebSocketDisconnect, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
@@ -384,14 +384,20 @@ async def authenticate_websocket(
 
     Never accepts raw JWTs in URL query strings so tokens cannot leak into reverse-proxy logs.
     """
+    async def _safe_close(code: int = status.WS_1008_POLICY_VIOLATION) -> None:
+        try:
+            await websocket.close(code=code)
+        except Exception:
+            pass
+
     if ticket:
         username = consume_ws_ticket(ticket)
         if not username:
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            await _safe_close()
             return None
         user = db.query(User).filter(User.username == username).first()
         if not user:
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            await _safe_close()
             return None
         await websocket.accept()
         return user
@@ -399,21 +405,23 @@ async def authenticate_websocket(
     await websocket.accept()
     try:
         auth_msg = await asyncio.wait_for(websocket.receive_json(), timeout=timeout_seconds)
+    except WebSocketDisconnect:
+        return None
     except Exception:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        await _safe_close()
         return None
 
     if not isinstance(auth_msg, dict) or auth_msg.get("type") != "auth":
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        await _safe_close()
         return None
 
     raw_token = str(auth_msg.get("token") or "").strip()
     if not raw_token:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        await _safe_close()
         return None
 
     user = verify_token(raw_token, db)
     if not user:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        await _safe_close()
         return None
     return user

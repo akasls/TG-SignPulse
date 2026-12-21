@@ -576,55 +576,6 @@ async def send_workflow_failure_notification(
         return False
 
 
-async def send_human_verification_notification(
-    settings: Dict[str, Any],
-    *,
-    workflow_name: str,
-    account_name: str,
-    target_label: str,
-    button_label: str = "",
-    timeout_seconds: int = 180,
-    workflow_id: str = "",
-    webapp_url: str = "",
-) -> bool:
-    """Alert the operator when a Mini App requires manual human CAPTCHA / Turnstile verification."""
-    if not settings.get("telegram_bot_notify_enabled"):
-        return False
-    lines = [
-        f"工作流: {workflow_name}",
-        f"账号: {account_name}",
-        f"目标: {target_label or '未知机器人'}",
-    ]
-    if button_label:
-        lines.append(f"按钮: {button_label}")
-    lines.append(
-        f"检测到小程序包含人机验证（如 Cloudflare Turnstile），请在 {int(timeout_seconds)} 秒内打开 Telegram 手动完成验证，完成后点击下方按钮、回复 /ok 或在面板点击「已完成，继续」。"
-    )
-    inline_rows: list[list[Dict[str, str]]] = []
-    clean_url = str(webapp_url or "").strip()
-    if (
-        clean_url.lower().startswith("https://")
-        and len(clean_url) <= 512
-        and is_safe_outbound_url(clean_url, resolve_dns=False)
-    ):
-        inline_rows.append([{"text": "🌐 打开验证页", "url": clean_url}])
-    cb_wf = str(workflow_id or "").strip()[:56]
-    inline_rows.append(
-        [{"text": "✅ 已完成验证，继续执行", "callback_data": f"ok:{cb_wf}" if cb_wf else "ok:all"}]
-    )
-    try:
-        return await send_system_notification(
-            settings,
-            title="TG-SignPulse 等待人工完成人机验证",
-            body="\n".join(lines),
-            respect_quiet_hours=False,
-            telegram_reply_markup={"inline_keyboard": inline_rows},
-        )
-    except Exception as exc:
-        logger.warning("Human verification notification skipped/failed: %s", exc)
-        return False
-
-
 async def send_login_notification(
     settings: Dict[str, Any],
     *,

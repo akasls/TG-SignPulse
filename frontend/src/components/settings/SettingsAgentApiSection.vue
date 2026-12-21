@@ -385,7 +385,7 @@ onMounted(() => {
         <pre class="p-2.5 rounded bg-[var(--tg-bg)] border border-[var(--tg-border)] text-[11px] font-mono text-[var(--tg-text)] overflow-x-auto leading-relaxed">{{ mcpConfigJson }}</pre>
         <div class="text-[11px] text-[var(--tg-muted)] leading-relaxed space-y-1">
           <div><span class="text-emerald-400 font-mono">read</span>：<code>get_system_overview</code> · <code>get_daily_briefing</code> · <code>list_workflows</code> · <code>get_workflow</code> · <code>get_workflow_run_status</code> · <code>get_workflow_history</code> · <code>list_accounts</code> · <code>get_recent_logs</code> · <code>get_points_ledger</code> · <code>validate_workflow</code> · <code>dry_run_workflow</code></div>
-          <div><span class="text-blue-300 font-mono">control</span>：<code>run_workflow</code> · <code>stop_workflow</code> · <code>resume_human_verification</code> · <code>retry_failed_accounts</code> · <code>toggle_workflow</code> · <code>diagnose_workflow</code></div>
+          <div><span class="text-blue-300 font-mono">control</span>：<code>run_workflow</code> · <code>stop_workflow</code> · <code>retry_failed_accounts</code> · <code>toggle_workflow</code> · <code>diagnose_workflow</code></div>
           <div><span class="text-amber-300 font-mono">write</span>：<code>create_workflow</code> · <code>update_workflow</code> · <code>delete_workflow</code></div>
         </div>
       </div>

@@ -406,11 +406,6 @@ def run_workflow_dry_run(
             confirm_note = f"验证后点击「{confirm_btn}」 · " if confirm_btn else ""
             opt_note = "未出现则跳过 · " if step.get("optional") else ""
             auto_note = f"自动过人机验证 · {post_click_note}{confirm_note}{opt_note}" if step.get("captcha_auto_solve") else f"{confirm_note}{opt_note}"
-            hitl_note = (
-                f"失败时推送提醒并等待最多 {int(step.get('human_wait_timeout', 180) or 180)}s"
-                if step.get("wait_for_human_on_captcha", True)
-                else "失败不等待人工接管"
-            )
             trace.append({
                 "index": idx,
                 "id": step_id,
@@ -423,7 +418,7 @@ def run_workflow_dry_run(
                     if safe
                     else f"小程序直连 URL 校验不通过：{raw_url}"
                 ),
-                "detail": f"{auto_note}{hitl_note}",
+                "detail": auto_note.rstrip(" ·") or "直接打开小程序并提取 initData",
                 "rendered_preview": mock_init_data if safe else "",
             })
         elif st_type == "http_request":

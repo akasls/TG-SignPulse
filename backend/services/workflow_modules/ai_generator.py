@@ -85,7 +85,7 @@ class WorkflowAIGeneratorMixin:
                 '    // 9. push_notify: {"type":"push_notify","channel":"default","title":"监控命中","body":"{chat_title}: {text}","include_url":true}\n'
                 '    // 10. reply_message: {"type":"reply_message","text":"{group1}","quote_trigger":true}\n'
                 '    // 11. ai_reply: {"type":"ai_reply","prompt":"总结重点","action":"push","target_chat":"me"}\n'
-                '    // 12. open_webapp: {"type":"open_webapp","button_text":"立即验证, 安全验证","captcha_auto_solve":true,"confirm_button_text":"已验证，继续, 已验证","optional":true,"wait_for_human_on_captcha":true,"human_wait_timeout":180}\n'
+                '    // 12. open_webapp: {"type":"open_webapp","button_text":"立即验证, 安全验证","captcha_auto_solve":true,"confirm_button_text":"已验证，继续, 已验证","optional":true}\n'
                 '    // 13. http_request: {"type":"http_request","method":"POST","url":"https://api.example.com/sign","headers":"Authorization: {webapp.init_data}"}\n'
                 "  ],\n"
                 '  "summary": "用一句大白话向用户总结生成的执行流程"\n'
@@ -411,8 +411,6 @@ class WorkflowAIGeneratorMixin:
                     "captcha_auto_solve": True,
                     "confirm_button_text": "",
                     "optional": True,
-                    "wait_for_human_on_captcha": True,
-                    "human_wait_timeout": 180,
                 }
             )
 

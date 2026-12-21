@@ -325,8 +325,6 @@ def validate_workflow_health_data(
                 })
             if s.get("captcha_auto_solve"):
                 needs_captcha_browser = True
-            if s.get("wait_for_human_on_captcha", True):
-                needs_push = True
         elif st == "http_request":
             raw_url = str(s.get("url") or "").strip()
             if not raw_url:
@@ -376,7 +374,7 @@ def validate_workflow_health_data(
                 checks.append({
                     "level": "warning",
                     "title": "未配置小程序打码平台",
-                    "detail": "流程含小程序自动过验证步骤，建议在「设置 → 常用设置 → 小程序人机验证」配置 CapMonster / Captcha.run / YesCaptcha / 2Captcha，或启用人工接管兜底。",
+                    "detail": "流程含小程序自动过验证步骤，建议在「设置 → 常用设置 → 小程序人机验证」配置 CapMonster / Captcha.run / YesCaptcha / 2Captcha。",
                 })
             elif not api_key:
                 checks.append({

@@ -263,9 +263,6 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140): Wor
         optional: true,
         post_click_text: '',
         post_click_selector: '',
-        wait_for_human_on_captcha: true,
-        human_wait_timeout: 180,
-        resume_keywords: '验证成功, 验证通过, 已验证, 签到成功, 通过',
         wait_timeout: 12,
       }
     case 'send_message':

@@ -208,7 +208,6 @@ async def test_try_webapp_auto_captcha_exposes_vars_and_falls_back(monkeypatch, 
         ctx=ctx,
         save_as="myweb",
         fetch_page=True,
-        wait_for_human_on_captcha=True,
         captcha_auto_solve=True,
     )
     assert ok is True
@@ -240,7 +239,6 @@ async def test_try_webapp_auto_captcha_exposes_vars_and_falls_back(monkeypatch, 
         ctx={"trigger_vars": {}},
         save_as="myweb",
         fetch_page=True,
-        wait_for_human_on_captcha=False,
         captcha_auto_solve=True,
     )
     assert ok2 is False
@@ -1041,7 +1039,6 @@ def test_dry_run_and_diagnostics_for_open_webapp_auto_solve():
                 "save_as": "webapp",
                 "fetch_page": True,
                 "captcha_auto_solve": True,
-                "wait_for_human_on_captcha": False,
             },
             {
                 "id": "s2",

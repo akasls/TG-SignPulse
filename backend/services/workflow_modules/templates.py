@@ -130,9 +130,6 @@ def get_builtin_templates() -> List[Dict[str, Any]]:
                     "captcha_auto_solve": True,
                     "confirm_button_text": "",
                     "optional": True,
-                    "wait_for_human_on_captcha": True,
-                    "human_wait_timeout": 180,
-                    "resume_keywords": "验证成功, 验证通过, 已验证, 签到成功, 通过",
                     "wait_timeout": 12,
                 },
                 {

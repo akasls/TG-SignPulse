@@ -671,16 +671,6 @@ export interface GlobalSettings {
   account_health_check_time?: string | null;
 }
 
-export interface WaitingHumanWorkflow {
-  workflow_id: string;
-  workflow_name?: string;
-  account_name?: string;
-  target_label?: string;
-  button_label?: string;
-  timeout_seconds?: number;
-  reason?: string;
-}
-
 export interface RuntimeStatus {
   rss_mb: number;
   web_chat_connected: boolean;
@@ -693,7 +683,6 @@ export interface RuntimeStatus {
   storage_mb?: number;
   expired_accounts_count?: number;
   failed_workflows_count?: number;
-  waiting_human_workflows?: WaitingHumanWorkflow[];
 }
 
 export interface StorageCategoryStat {
@@ -1316,9 +1305,6 @@ export interface WorkflowStep {
   confirm_button_text?: string;
   post_click_text?: string;
   post_click_selector?: string;
-  wait_for_human_on_captcha?: boolean;
-  human_wait_timeout?: number;
-  resume_keywords?: string;
   optional?: boolean;
   // forward_message
   target_chat?: string;
@@ -1445,15 +1431,6 @@ export interface WorkflowRunStatus {
   current_step_id?: string | null;
   failed_step_id?: string | null;
   completed_step_ids?: string[];
-  waiting_human?: {
-    workflow_id?: string;
-    account_name?: string;
-    target_label?: string;
-    button_label?: string;
-    timeout_seconds?: number;
-    reason?: string;
-    started_at?: string;
-  } | null;
   logs: string[];
   account_results: WorkflowAccountResult[];
 }
@@ -1589,13 +1566,6 @@ export const startWorkflowRun = (
 export const stopWorkflowRun = (token: string, workflowId: string) =>
   request<WorkflowRunStatus>(
     `/workflows/${encodeURIComponent(workflowId)}/run/stop`,
-    { method: "POST" },
-    token
-  );
-
-export const resumeWorkflowHumanVerification = (token: string, workflowId: string) =>
-  request<{ ok: boolean; resumed: boolean; workflow_id: string }>(
-    `/workflows/${encodeURIComponent(workflowId)}/run/resume-human`,
     { method: "POST" },
     token
   );
