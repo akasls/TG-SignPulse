@@ -1,15 +1,17 @@
 ﻿<script setup lang="ts">
 import { ref, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
-import { Github, Globe, ShieldCheck, Eye, EyeOff } from 'lucide-vue-next'
+import { Github, Globe, ShieldCheck, Eye, EyeOff, Sun, Moon } from 'lucide-vue-next'
 import { login } from '../lib/api'
 import { useAuthStore } from '../stores/auth'
 import { useI18n } from '../composables/useI18n'
+import { useTheme } from '../composables/useTheme'
 import BrandLogo from '../components/BrandLogo.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
 const { locale, toggleLanguage, t } = useI18n()
+const { isDark, toggleTheme } = useTheme()
 
 const username = ref('')
 const password = ref('')
@@ -67,11 +69,13 @@ const openGithub = () => {
 </script>
 
 <template>
-  <div class="min-h-screen tg-starry-bg flex flex-col items-center justify-center p-4">
-    <div class="w-full max-w-sm px-6 py-7 rounded-md tg-glass">
-      <div class="mb-6 text-center">
-        <BrandLogo size="lg" class="mx-auto mb-3" />
-        <h1 class="text-base font-semibold text-[var(--tg-text)] tracking-tight">TG-SignPulse</h1>
+  <div class="h-[100dvh] overflow-y-auto tg-starry-bg flex flex-col items-center justify-center p-4">
+    <div class="w-full max-w-sm px-6 py-7 rounded-lg tg-panel">
+      <div class="mb-6 flex flex-col items-center">
+        <BrandLogo size="lg" class="mb-3" />
+        <h1 class="text-[17px] font-semibold tracking-[-0.025em] text-[var(--tg-text)] select-none">
+          TG-SignPulse
+        </h1>
       </div>
 
       <form @submit.prevent="handleLogin" class="space-y-3.5">
@@ -148,10 +152,14 @@ const openGithub = () => {
 
       <!-- Footer icons -->
       <div class="flex items-center justify-center gap-2 mt-6 pt-4 border-t border-[var(--tg-border)]">
-        <button type="button" @click="openGithub" class="w-8 h-8 rounded-md flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors" title="GitHub">
+        <button type="button" @click="toggleTheme" class="w-8 h-8 rounded-md flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-hover)] transition-colors" :title="isDark ? (locale === 'zh' ? '切换为亮色主题' : 'Light theme') : (locale === 'zh' ? '切换为暗色主题' : 'Dark theme')">
+          <Sun v-if="isDark" class="w-4 h-4" />
+          <Moon v-else class="w-4 h-4" />
+        </button>
+        <button type="button" @click="openGithub" class="w-8 h-8 rounded-md flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-hover)] transition-colors" title="GitHub">
           <Github class="w-4 h-4" />
         </button>
-        <button type="button" @click="toggleLanguage" class="w-8 h-8 rounded-md flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors" :title="locale === 'zh' ? 'English' : '中文'">
+        <button type="button" @click="toggleLanguage" class="w-8 h-8 rounded-md flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-hover)] transition-colors" :title="locale === 'zh' ? 'English' : '中文'">
           <Globe class="w-4 h-4" />
         </button>
       </div>

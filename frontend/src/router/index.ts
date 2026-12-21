@@ -22,6 +22,7 @@ const router = createRouter({
         { path: 'accounts', name: 'accounts', component: CanvasOverlayRouteStub },
         { path: 'logs', name: 'logs', component: CanvasOverlayRouteStub },
         { path: 'settings', name: 'settings', component: CanvasOverlayRouteStub },
+        { path: 'profile', name: 'profile', component: CanvasOverlayRouteStub },
         { path: 'chat', redirect: '/tasks' },
         { path: 'workflows', redirect: '/tasks' },
       ],

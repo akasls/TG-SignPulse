@@ -196,7 +196,7 @@ onMounted(() => {
         <button
           type="button"
           @click="copyText(mcpEndpoint, locale === 'zh' ? '已复制 MCP 地址' : 'MCP URL copied')"
-          class="w-7 h-7 rounded flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-white/[0.06] shrink-0"
+          class="w-7 h-7 rounded flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-hover)] shrink-0"
           :aria-label="locale === 'zh' ? '复制 MCP 地址' : 'Copy MCP URL'"
         >
           <Copy class="w-3.5 h-3.5" />
@@ -210,7 +210,7 @@ onMounted(() => {
         <button
           type="button"
           @click="copyText(restBaseUrl, locale === 'zh' ? '已复制 REST API 地址' : 'REST URL copied')"
-          class="w-7 h-7 rounded flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-white/[0.06] shrink-0"
+          class="w-7 h-7 rounded flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-hover)] shrink-0"
           :aria-label="locale === 'zh' ? '复制 REST API 地址' : 'Copy REST URL'"
         >
           <Copy class="w-3.5 h-3.5" />
@@ -224,7 +224,7 @@ onMounted(() => {
         <button
           type="button"
           @click="copyText(openApiUrl, locale === 'zh' ? '已复制 OpenAPI 地址' : 'OpenAPI URL copied')"
-          class="w-7 h-7 rounded flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-white/[0.06] shrink-0"
+          class="w-7 h-7 rounded flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-hover)] shrink-0"
           :aria-label="locale === 'zh' ? '复制 OpenAPI 地址' : 'Copy OpenAPI URL'"
         >
           <Copy class="w-3.5 h-3.5" />
@@ -284,7 +284,7 @@ onMounted(() => {
           maxlength="64"
           @keydown.enter.prevent="handleCreate"
           :placeholder="locale === 'zh' ? '如：Cursor / Claude / 巡检助手' : 'e.g. Cursor / Claude'"
-          class="w-full h-9 px-3 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
+          class="tg-input w-full h-9 px-3 rounded-md text-xs"
         />
       </div>
       <div class="md:col-span-3 space-y-1">
@@ -409,7 +409,7 @@ onMounted(() => {
             >
               <div class="flex items-center gap-1.5 min-w-0">
                 <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="entry.ok ? 'bg-emerald-400' : 'bg-rose-400'"></span>
-                <span class="px-1 rounded bg-white/[0.06] text-[var(--tg-muted)] uppercase">{{ entry.channel }}</span>
+                <span class="px-1 rounded bg-[var(--tg-subtle)] text-[var(--tg-muted)] uppercase">{{ entry.channel }}</span>
                 <span class="text-[var(--tg-text)]">{{ entry.action }}</span>
                 <span v-if="entry.target" class="text-blue-300 truncate max-w-[140px]">{{ entry.target }}</span>
               </div>

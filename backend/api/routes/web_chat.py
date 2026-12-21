@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from backend.core.auth import get_current_user
@@ -76,6 +76,25 @@ async def list_web_chat_dialogs(
         )
     except Exception as exc:
         _raise_http(exc)
+
+
+@router.get("/avatar")
+async def get_web_chat_avatar(
+    account_name: str = Query(..., min_length=1),
+    file_id: str = Query(..., min_length=1, max_length=256),
+    _current_user: User = Depends(get_current_user),
+):
+    try:
+        raw = await get_web_chat_service().get_avatar_bytes(account_name, file_id)
+    except Exception as exc:
+        _raise_http(exc)
+    if not raw:
+        raise HTTPException(status_code=404, detail="Avatar not found")
+    return Response(
+        content=raw,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=300"},
+    )
 
 
 @router.get("/topics")

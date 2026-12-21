@@ -17,7 +17,6 @@ import {
   testAIConnection,
 } from '../lib/api'
 import CustomSelect from '../components/CustomSelect.vue'
-import SettingsSecuritySection from '../components/settings/SettingsSecuritySection.vue'
 import SettingsAgentApiSection from '../components/settings/SettingsAgentApiSection.vue'
 import SettingsBackupSection from '../components/settings/SettingsBackupSection.vue'
 import { useI18n } from '../composables/useI18n'
@@ -80,41 +79,24 @@ const digestSending = ref(false)
 const aiConfigured = ref(false)
 const activeTab = ref<'basic' | 'ai' | 'security' | 'developer'>('basic')
 
-const captchaReady = computed(() =>
-  Boolean(settings.value.captchaProvider && settings.value.captchaApiKey.trim())
-)
-const pushReady = computed(() =>
-  Boolean(
-    settings.value.botEnabled &&
-      ((settings.value.notifyChannel === 'telegram' && settings.value.botToken.trim() && settings.value.botChatId.trim()) ||
-        (settings.value.notifyChannel === 'bark' && settings.value.notifyBarkUrl.trim()) ||
-        (settings.value.notifyChannel === 'webhook' && settings.value.notifyWebhookUrl.trim()))
-  )
-)
-const aiReady = computed(() => Boolean(aiConfigured.value || aiConfig.value.api_key.trim()))
-
 const settingsTabs = computed(() => {
   const zh = locale.value === 'zh'
   return [
     {
       id: 'basic' as const,
       label: zh ? '常用设置' : 'General',
-      ready: Boolean(settings.value.proxy.trim() || captchaReady.value || pushReady.value),
     },
     {
       id: 'ai' as const,
       label: zh ? 'AI 与 TG API' : 'AI & TG API',
-      ready: aiReady.value,
     },
     {
       id: 'security' as const,
-      label: zh ? '安全与备份' : 'Security & Backup',
-      ready: false,
+      label: zh ? '数据备份' : 'Backup',
     },
     {
       id: 'developer' as const,
       label: zh ? '开发者 (MCP)' : 'Developer',
-      ready: false,
     },
   ]
 })
@@ -198,14 +180,19 @@ const loadAllSettings = async (force = false) => {
     if (tgRes && tgRes.is_custom) {
       tgConfig.value.api_id = tgRes.api_id
       tgConfig.value.api_hash = tgRes.api_hash
+    } else if (tgRes) {
+      tgConfig.value.api_id = ''
+      tgConfig.value.api_hash = ''
     }
 
     if (aiRes && aiRes.has_config) {
       aiConfigured.value = true
       aiConfig.value.base_url = aiRes.base_url || ''
       aiConfig.value.model = aiRes.model || ''
-    } else {
+    } else if (aiRes) {
       aiConfigured.value = false
+      aiConfig.value.base_url = ''
+      aiConfig.value.model = ''
     }
 
     lastLoadedSnapshot = settingsSnapshot()
@@ -244,9 +231,9 @@ const saveSettings = async () => {
     await saveGlobalSettings(token, {
       sign_interval: settings.value.checkInterval ? parseInt(settings.value.checkInterval) : null,
       log_retention_days: Math.max(1, Number(settings.value.logDays || 7)),
-      data_dir: settings.value.dataDir || null,
-      global_proxy: settings.value.proxy || null,
-      tg_global_concurrency: settings.value.concurrency || 1,
+      data_dir: settings.value.dataDir.trim() || null,
+      global_proxy: settings.value.proxy.trim() || null,
+      tg_global_concurrency: Math.max(1, Math.min(10, Number(settings.value.concurrency || 1))),
     })
     lastLoadedSnapshot = settingsSnapshot()
     showToast(t('settings.saveSuccess'))
@@ -317,7 +304,7 @@ const captchaBaseUrlPresets = computed(() => {
 })
 
 const captchaProviderOptions = computed(() => [
-  { value: '', label: locale.value === 'zh' ? '关闭（仅无头浏览器自动）' : 'Off (browser auto only)' },
+  { value: '', label: locale.value === 'zh' ? '关闭（不启用打码平台）' : 'Off (CAPTCHA solver disabled)' },
   { value: 'capsolver', label: 'CapSolver' },
   { value: '2captcha', label: '2Captcha' },
   { value: 'capmonster', label: 'CapMonster Cloud' },
@@ -556,28 +543,26 @@ const testAi = async () => {
 <template>
   <div class="w-full pb-4 space-y-3.5">
     <!-- Unified Full-Width Top Tab Bar (identical layout grammar to Workflows / Accounts / Logs) -->
-    <div
-      class="rounded-md tg-panel px-3.5 py-2 flex items-center gap-1 overflow-x-auto no-scrollbar"
-      role="tablist"
-    >
-      <button
-        v-for="tab in settingsTabs"
-        :key="tab.id"
-        type="button"
-        role="tab"
-        :aria-selected="activeTab === tab.id"
-        @click="activeTab = tab.id"
-        class="relative inline-flex items-center gap-1.5 h-8 px-2.5 text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-        :class="
-          activeTab === tab.id
-            ? 'text-[var(--tg-text)] font-medium'
-            : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
-        "
-      >
-        <span>{{ tab.label }}</span>
-        <span v-if="tab.ready" class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
-        <span v-if="activeTab === tab.id" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-emerald-400"></span>
-      </button>
+    <div class="rounded-md tg-panel px-3.5 py-2 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0" role="tablist">
+        <button
+          v-for="tab in settingsTabs"
+          :key="tab.id"
+          type="button"
+          role="tab"
+          :aria-selected="activeTab === tab.id"
+          @click="activeTab = tab.id"
+          class="relative inline-flex items-center gap-1.5 h-8 px-2.5 text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          :class="
+            activeTab === tab.id
+              ? 'text-[var(--tg-text)] font-medium'
+              : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+          "
+        >
+          <span>{{ tab.label }}</span>
+          <span v-if="activeTab === tab.id" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
+        </button>
+      </div>
     </div>
 
     <!-- ==================== TAB 1: 常用设置（代理 + 小程序打码 + 推送通知） ==================== -->
@@ -601,7 +586,7 @@ const testAi = async () => {
               <label class="text-xs text-[var(--tg-muted)] block">{{ locale === 'zh' ? '全局代理地址（直连可留空）' : 'Global Proxy URL (optional)' }}</label>
               <input v-model="settings.proxy" type="text" placeholder="socks5://127.0.0.1:1080" class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono placeholder:text-[var(--tg-muted)]">
             </div>
-            <details :open="hasAdvancedGeneralConfig" class="rounded-md border border-white/[0.07] bg-white/[0.02] p-3">
+            <details :open="hasAdvancedGeneralConfig" class="rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] p-3">
               <summary class="text-[11px] font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none">
                 {{ locale === 'zh' ? '日志天数、并发数与数据目录（选填）' : 'Log retention, concurrency & data dir (optional)' }}
               </summary>
@@ -622,7 +607,7 @@ const testAi = async () => {
                 </div>
               </div>
             </details>
-            <div class="pt-3 mt-auto border-t border-white/[0.06] flex justify-end">
+            <div class="pt-3 mt-auto border-t border-[var(--tg-divider)] flex justify-end">
               <button @click="saveSettings" :disabled="loading" class="h-8.5 px-4 rounded-md text-xs tg-accent-btn disabled:opacity-50">{{ loading ? t('settings.saving') : (locale === 'zh' ? '保存代理设置' : t('common.save')) }}</button>
             </div>
           </div>
@@ -656,10 +641,10 @@ const testAi = async () => {
                 <input v-model="settings.captchaApiKey" type="password" :placeholder="captchaApiKeyPlaceholder" class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono">
               </div>
             </div>
-            <div v-if="captchaProviderHint" class="p-2.5 rounded-md bg-white/[0.025] border border-white/[0.07] text-[11px] text-[var(--tg-muted)] leading-relaxed">
+            <div v-if="captchaProviderHint" class="p-2.5 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[11px] text-[var(--tg-muted)] leading-relaxed">
               {{ captchaProviderHint }}
             </div>
-            <details :open="Boolean(settings.captchaProxy || settings.captchaBaseUrl)" class="rounded-md border border-white/[0.07] bg-white/[0.02] p-3">
+            <details :open="Boolean(settings.captchaProxy || settings.captchaBaseUrl)" class="rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] p-3">
               <summary class="text-[11px] font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none">
                 {{ locale === 'zh' ? '高级网络选项（留空自动复用全局代理与官方默认节点）' : 'Advanced network options (optional, reuses global proxy)' }}
               </summary>
@@ -687,7 +672,7 @@ const testAi = async () => {
                 </div>
               </div>
             </details>
-            <div class="pt-3 mt-auto border-t border-white/[0.06] flex justify-end">
+            <div class="pt-3 mt-auto border-t border-[var(--tg-divider)] flex justify-end">
               <button @click="saveCaptchaSettings" :disabled="captchaLoading" class="h-8.5 px-4 rounded-md text-xs tg-accent-btn disabled:opacity-50">{{ captchaLoading ? t('settings.saving') : (locale === 'zh' ? '保存人机验证设置' : 'Save CAPTCHA Settings') }}</button>
             </div>
           </div>
@@ -711,10 +696,10 @@ const testAi = async () => {
                 type="button"
                 @click="settings.botEnabled = !settings.botEnabled"
                 :aria-label="locale === 'zh' ? '启用或关闭通知推送' : 'Toggle push notifications'"
-                class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none"
-                :class="settings.botEnabled ? 'bg-emerald-500' : 'bg-white/15'"
+                class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none cursor-pointer"
+                :class="settings.botEnabled ? 'bg-emerald-500' : 'bg-[var(--tg-track-off)]'"
               >
-                <span class="inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform" :class="settings.botEnabled ? 'translate-x-4' : 'translate-x-1'" />
+                <span class="inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform" :class="settings.botEnabled ? 'translate-x-4' : 'translate-x-1'" />
               </button>
             </div>
           </div>
@@ -742,7 +727,7 @@ const testAi = async () => {
                   <span>{{ ch.label }}</span>
                   <span
                     v-if="settings.notifyChannel === ch.id"
-                    class="absolute bottom-0 inset-x-1.5 h-[2px] bg-emerald-400"
+                    class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"
                   ></span>
                 </button>
               </div>
@@ -967,7 +952,7 @@ const testAi = async () => {
               </div>
             </details>
 
-            <div class="pt-2 border-t border-white/[0.06] flex justify-end">
+            <div class="pt-2 border-t border-[var(--tg-divider)] flex justify-end">
               <button @click="saveBotSettings" :disabled="botLoading" class="h-8.5 px-4 rounded-md text-xs tg-accent-btn disabled:opacity-50">{{ botLoading ? t('settings.saving') : t('settings.saveChanges') }}</button>
             </div>
           </div>
@@ -994,9 +979,14 @@ const testAi = async () => {
             </div>
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">{{ t('settings.apiKey') }}</label>
-              <input v-model="aiConfig.api_key" type="password" placeholder="sk-..." class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono">
+              <input
+                v-model="aiConfig.api_key"
+                type="password"
+                :placeholder="aiConfigured ? (locale === 'zh' ? '已保存，留空保持不变' : 'Saved (leave blank to keep)') : 'sk-...'"
+                class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono placeholder:text-[var(--tg-muted)]"
+              >
             </div>
-            <div class="pt-3 mt-auto border-t border-white/[0.06] flex justify-end">
+            <div class="pt-3 mt-auto border-t border-[var(--tg-divider)] flex justify-end">
               <button @click="saveAiConfig" :disabled="aiLoading" class="h-8.5 px-4 rounded-md text-xs tg-accent-btn disabled:opacity-50">{{ aiLoading ? t('settings.saving') : t('settings.saveAiConfig') }}</button>
             </div>
           </div>
@@ -1020,7 +1010,7 @@ const testAi = async () => {
             <div class="text-[11px] text-[var(--tg-muted)]">
               <a href="https://my.telegram.org/auth" target="_blank" rel="noopener noreferrer" class="text-emerald-400 hover:underline font-mono">my.telegram.org/auth</a>
             </div>
-            <div class="pt-3 mt-auto border-t border-white/[0.06] flex justify-end">
+            <div class="pt-3 mt-auto border-t border-[var(--tg-divider)] flex justify-end">
               <button @click="saveTgConfig" :disabled="tgLoading || !tgConfig.api_id || !tgConfig.api_hash" class="h-8.5 px-4 rounded-md text-xs tg-accent-btn disabled:opacity-50">{{ tgLoading ? t('settings.saving') : t('settings.saveTgConfig') }}</button>
             </div>
           </div>
@@ -1028,9 +1018,8 @@ const testAi = async () => {
       </div>
     </template>
 
-    <!-- ==================== TAB 3: 安全与备份 ==================== -->
+    <!-- ==================== TAB 3: 数据备份 ==================== -->
     <template v-else-if="activeTab === 'security'">
-      <SettingsSecuritySection />
       <SettingsBackupSection :logDays="settings.logDays" @restored="loadAllSettings(true)" />
     </template>
 

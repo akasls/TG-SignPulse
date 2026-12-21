@@ -375,7 +375,7 @@ onMounted(() => {
             maxlength="80"
             :placeholder="locale === 'zh' ? '快照备注（可选，如：批量修改前）' : 'Optional note (e.g. before edits)'"
             @keydown.enter.prevent="handleCreateSnapshot"
-            class="flex-1 sm:w-64 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] px-3 py-1.5 text-xs outline-none focus:border-emerald-500/60"
+            class="tg-input flex-1 sm:w-64 h-8 rounded-md px-3 text-xs"
           />
           <button
             type="button"
@@ -428,7 +428,7 @@ onMounted(() => {
               type="button"
               @click="handleRestoreSnapshot(snap)"
               :disabled="snapshotRestoringId === snap.id"
-              class="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-[11px] font-medium bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-emerald-500/60 hover:text-emerald-300 transition-colors disabled:opacity-50"
+              class="tg-btn-secondary inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-[11px] disabled:opacity-50"
             >
               <RotateCcw class="w-3 h-3" />
               <span>{{ snapshotRestoringId === snap.id ? (locale === 'zh' ? '回滚中...' : 'Restoring...') : (locale === 'zh' ? '一键回滚' : 'Restore') }}</span>
@@ -497,7 +497,7 @@ onMounted(() => {
               type="button"
               @click="handleRestoreSqliteBackup(item)"
               :disabled="sqliteRestoringFile === item.filename"
-              class="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-[11px] font-medium bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-text)] hover:border-emerald-500/60 hover:text-emerald-300 transition-colors disabled:opacity-50"
+              class="tg-btn-secondary inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-[11px] disabled:opacity-50"
             >
               <RotateCcw class="w-3 h-3" />
               <span>{{ sqliteRestoringFile === item.filename ? (locale === 'zh' ? '恢复中...' : 'Restoring...') : (locale === 'zh' ? '恢复' : 'Restore') }}</span>

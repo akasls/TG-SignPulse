@@ -68,7 +68,7 @@ const downloadJson = () => {
       class="fixed inset-0 z-[70] bg-slate-950/65 backdrop-blur-[2px] flex items-center justify-center p-4"
     >
       <div class="w-full max-w-2xl tg-glass rounded-md overflow-hidden shadow-2xl border border-[var(--tg-border)] flex flex-col max-h-[82vh]">
-        <div class="px-4 h-11 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-white/[0.02]">
+        <div class="px-4 h-11 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-[var(--tg-subtle)]/50">
           <div class="flex items-center gap-2 text-xs font-semibold text-[var(--tg-text)] min-w-0">
             <Code2 class="w-4 h-4 text-emerald-400 shrink-0" />
             <span class="truncate">
@@ -102,7 +102,7 @@ const downloadJson = () => {
             </button>
           </div>
         </div>
-        <pre class="p-4 text-[11px] font-mono text-slate-200 overflow-auto flex-1 leading-relaxed select-text">{{ prettyJson }}</pre>
+        <pre class="p-4 text-[11px] font-mono bg-[var(--tg-code-bg)] text-[var(--tg-text)] overflow-auto flex-1 leading-relaxed select-text">{{ prettyJson }}</pre>
       </div>
     </div>
   </Teleport>

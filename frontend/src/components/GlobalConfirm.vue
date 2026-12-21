@@ -23,11 +23,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         class="fixed inset-0 z-[150] flex items-center justify-center p-4"
       >
         <div
-          class="absolute inset-0 bg-black/65 backdrop-blur-[2px]"
+          class="absolute inset-0 bg-black/45 dark:bg-black/65 backdrop-blur-[2px]"
           @click="respond(false)"
         ></div>
 
-        <div class="relative w-full max-w-sm rounded-lg bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-2xl p-5 space-y-4">
+        <div class="relative w-full max-w-sm rounded-md tg-glass p-5 space-y-4">
           <div class="space-y-1.5">
             <h3 class="text-sm font-semibold text-[var(--tg-text)]">
               {{ confirmState.title || (locale === 'zh' ? '请确认操作' : 'Confirm Action') }}

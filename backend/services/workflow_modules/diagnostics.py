@@ -365,33 +365,27 @@ def validate_workflow_health_data(
         except Exception:
             pass
 
-    if needs_captcha_browser:
+    if needs_captcha_browser and global_settings_getter is not None:
         try:
-            import importlib.util
+            from backend.services.captcha_solver import normalize_provider
 
-            if importlib.util.find_spec("playwright") is None:
+            gs = global_settings_getter() or {}
+            prov = normalize_provider(gs.get("captcha_provider"))
+            api_key = str(gs.get("captcha_api_key") or "").strip()
+            if not prov:
                 checks.append({
                     "level": "warning",
-                    "title": "未安装 Playwright（将退化为纯 API 模式）",
-                    "detail": "未安装 Playwright 时仅支持静态 sitekey / CF 5 秒盾纯 API 求解；若小程序为 JS 动态渲染或需要页内点击按钮，请在当前环境安装 playwright（Docker 构建可加 --build-arg INSTALL_BROWSER=true，无需额外容器）。",
+                    "title": "未配置小程序打码平台",
+                    "detail": "流程含小程序自动过验证步骤，建议在「设置 → 常用设置 → 小程序人机验证」配置 CapMonster / Captcha.run / YesCaptcha / 2Captcha，或启用人工接管兜底。",
+                })
+            elif not api_key:
+                checks.append({
+                    "level": "warning",
+                    "title": "打码平台缺少 API Key",
+                    "detail": f"系统设置已选择打码平台「{prov}」，但未填写 API Key / Token，请补全后再运行。",
                 })
         except Exception:
             pass
-        if global_settings_getter is not None:
-            try:
-                from backend.services.captcha_solver import normalize_provider
-
-                gs = global_settings_getter() or {}
-                prov = normalize_provider(gs.get("captcha_provider"))
-                api_key = str(gs.get("captcha_api_key") or "").strip()
-                if prov and not api_key:
-                    checks.append({
-                        "level": "warning",
-                        "title": "打码平台缺少 API Key",
-                        "detail": f"系统设置已选择打码平台「{prov}」，但未填写 API Key / Token，运行时将仅尝试无头浏览器自动通过。",
-                    })
-            except Exception:
-                pass
 
     has_error = any(c["level"] == "error" for c in checks)
     return {

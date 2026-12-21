@@ -26,8 +26,8 @@ const openGithub = () => {
 </script>
 
 <template>
-  <div class="min-h-screen canvas-grid flex flex-col items-center justify-center font-sans px-4">
-    <div class="w-full max-w-md p-8 rounded-lg tg-glass text-center">
+  <div class="h-[100dvh] overflow-y-auto overscroll-contain tg-starry-bg flex flex-col items-center justify-center font-sans px-4">
+    <div class="w-full max-w-md p-8 rounded-lg tg-panel text-center">
       <div class="w-14 h-14 bg-[var(--tg-accent-soft)] border border-[var(--tg-accent)]/25 mx-auto flex items-center justify-center text-[var(--tg-accent)] mb-6 rounded-lg">
         <FileQuestion class="w-8 h-8 stroke-[1.5]" />
       </div>

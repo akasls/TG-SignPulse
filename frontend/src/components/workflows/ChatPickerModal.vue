@@ -1,10 +1,18 @@
 <script setup lang="ts">
 import { getAuthToken } from '../../lib/jwt'
-import { ref, computed, watch } from 'vue'
-import { Search, Bot, Users, Radio, User, Bookmark, Loader2, RefreshCw, Check } from 'lucide-vue-next'
+import { ref, computed, watch, onUnmounted } from 'vue'
+import { Search, Bot, Users, Radio, User, Folder, Archive, Loader2, RefreshCw, Check } from 'lucide-vue-next'
 import Modal from '../Modal.vue'
 import CustomSelect from '../CustomSelect.vue'
-import { listWebChatDialogs, getAccountChats, type WebChatDialog } from '../../lib/api'
+import {
+  listWebChatDialogs,
+  listWebChatFolders,
+  fetchWebChatAvatar,
+  resolveWebChatTarget,
+  getAccountChats,
+  type WebChatDialog,
+  type WebChatFolder,
+} from '../../lib/api'
 import { useI18n } from '../../composables/useI18n'
 
 const { locale } = useI18n()
@@ -24,16 +32,34 @@ const emit = defineEmits<{
 }>()
 
 const selectedAccount = ref('')
+const folders = ref<WebChatFolder[]>([])
+const selectedScope = ref<'all' | 'archived' | number>('all')
 const dialogs = ref<WebChatDialog[]>([])
 const loading = ref(false)
+const resolvingTarget = ref(false)
+const resolveError = ref('')
 const errorMsg = ref('')
 const query = ref('')
 const typeFilter = ref<'all' | 'bot' | 'group' | 'channel' | 'private'>('all')
 const pickedValues = ref<string[]>([])
+const avatarUrls = ref<Record<string, string>>({})
 
 const formatTargetValue = (d: WebChatDialog): string => {
   if (d.username) return `@${d.username.replace(/^@/, '')}`
   return String(d.chat_id)
+}
+
+const avatarKey = (account: string, fileId: string) => `${account}:${fileId}`
+
+const getDialogAvatar = (d: WebChatDialog): string => {
+  if (!d.photo_file_id || !selectedAccount.value) return ''
+  return avatarUrls.value[avatarKey(selectedAccount.value, d.photo_file_id)] || ''
+}
+
+const getInitial = (title: string): string => {
+  const clean = (title || '').trim()
+  if (!clean) return '?'
+  return Array.from(clean)[0].toUpperCase()
 }
 
 const filteredDialogs = computed(() => {
@@ -52,20 +78,139 @@ const filteredDialogs = computed(() => {
   })
 })
 
-const loadChats = async () => {
+let loadSeq = 0
+let avatarSeq = 0
+let activeAbort: AbortController | null = null
+let avatarAbort: AbortController | null = null
+
+const abortActiveLoad = () => {
+  if (activeAbort) {
+    activeAbort.abort()
+    activeAbort = null
+  }
+}
+
+const abortAvatarLoad = () => {
+  if (avatarAbort) {
+    avatarAbort.abort()
+    avatarAbort = null
+  }
+}
+
+const revokeAllAvatars = () => {
+  for (const url of Object.values(avatarUrls.value)) {
+    if (url.startsWith('blob:')) {
+      URL.revokeObjectURL(url)
+    }
+  }
+  avatarUrls.value = {}
+}
+
+const hydrateAvatars = async (acc: string, list: WebChatDialog[]) => {
+  const token = getAuthToken()
+  if (!token || !acc) return
+  abortAvatarLoad()
+  const seq = ++avatarSeq
+  const controller = new AbortController()
+  avatarAbort = controller
+
+  const targets = list.filter(
+    (d) => d.photo_file_id && !avatarUrls.value[avatarKey(acc, d.photo_file_id)]
+  )
+  if (!targets.length) return
+
+  let cursor = 0
+  const concurrency = 3
+  const worker = async () => {
+    while (cursor < targets.length) {
+      if (seq !== avatarSeq || controller.signal.aborted) return
+      const item = targets[cursor++]
+      const fid = item.photo_file_id || ''
+      if (!fid) continue
+      const key = avatarKey(acc, fid)
+      if (avatarUrls.value[key]) continue
+      const blobUrl = await fetchWebChatAvatar(token, acc, fid, controller.signal)
+      if (!blobUrl) continue
+      if (seq !== avatarSeq || controller.signal.aborted) {
+        if (blobUrl.startsWith('blob:')) URL.revokeObjectURL(blobUrl)
+        return
+      }
+      avatarUrls.value = { ...avatarUrls.value, [key]: blobUrl }
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, () => worker()))
+}
+
+const loadChats = async (options?: { reloadFolders?: boolean }) => {
   const acc = selectedAccount.value
   if (!acc) return
   const token = getAuthToken()
   if (!token) return
+  abortActiveLoad()
+  abortAvatarLoad()
+  const seq = ++loadSeq
+  const controller = new AbortController()
+  activeAbort = controller
   loading.value = true
   errorMsg.value = ''
+
+  const needFolders = Boolean(options?.reloadFolders)
+  if (needFolders) {
+    folders.value = []
+    selectedScope.value = 'all'
+  }
+  resolveError.value = ''
+
   try {
-    const list = await listWebChatDialogs(token, acc, { limit: 60, archived: false })
+    const dialogOpts: { limit: number; archived: boolean; folder_id?: number; signal: AbortSignal } = {
+      limit: 60,
+      archived: !needFolders && selectedScope.value === 'archived',
+      signal: controller.signal,
+    }
+    if (!needFolders && typeof selectedScope.value === 'number') {
+      dialogOpts.folder_id = selectedScope.value
+    }
+
+    const list = await listWebChatDialogs(token, acc, dialogOpts)
+    if (seq !== loadSeq) return
     dialogs.value = Array.isArray(list) ? list : []
-  } catch {
+    loading.value = false
+
+    if (needFolders) {
+      // Load Telegram native folders first using the warm session before streaming avatars
+      try {
+        const folderList = await listWebChatFolders(token, acc, controller.signal)
+        if (seq === loadSeq && !controller.signal.aborted) {
+          folders.value = Array.isArray(folderList) ? folderList : []
+        }
+      } catch {
+        // Ignore optional folder errors
+      }
+    }
+
+    if (seq === loadSeq && !controller.signal.aborted) {
+      hydrateAvatars(acc, dialogs.value)
+    }
+  } catch (primaryErr: any) {
+    if (seq !== loadSeq || controller.signal.aborted) return
+    const primaryMsg = String(primaryErr?.message || '')
+    // Do not waste another 20-30s on fallback if session is clearly invalid/unauthorized or timed out
+    if (
+      primaryErr?.status === 400 &&
+      (primaryMsg.includes('登录已失效') ||
+        primaryMsg.includes('未授权') ||
+        primaryMsg.includes('Session') ||
+        primaryMsg.includes('超时'))
+    ) {
+      dialogs.value = []
+      errorMsg.value = primaryMsg
+      return
+    }
     // Fallback to cached sign-task chats endpoint
     try {
-      const fallback = await getAccountChats(token, acc, false)
+      const fallback = await getAccountChats(token, acc, false, controller.signal)
+      if (seq !== loadSeq) return
       dialogs.value = (fallback || []).map((c) => ({
         chat_id: c.id,
         title: c.title || c.first_name || c.username || String(c.id),
@@ -76,11 +221,53 @@ const loadChats = async () => {
         last_message: '',
       }))
     } catch (err: any) {
+      if (seq !== loadSeq || controller.signal.aborted) return
       dialogs.value = []
-      errorMsg.value = err?.message || (locale.value === 'zh' ? '拉取会话失败，请检查账号状态或代理' : 'Failed to load chats')
+      errorMsg.value =
+        err?.message ||
+        primaryMsg ||
+        (locale.value === 'zh' ? '拉取会话失败，请检查账号状态或代理' : 'Failed to load chats')
     }
   } finally {
-    loading.value = false
+    if (seq === loadSeq) {
+      loading.value = false
+      if (activeAbort === controller) {
+        activeAbort = null
+      }
+    }
+  }
+}
+
+const selectScope = (scope: 'all' | 'archived' | number) => {
+  if (selectedScope.value === scope) return
+  selectedScope.value = scope
+  loadChats({ reloadFolders: false })
+}
+
+const handleResolveQueryTarget = async () => {
+  const raw = query.value.trim()
+  const acc = selectedAccount.value
+  const token = getAuthToken()
+  if (!raw || !acc || !token || resolvingTarget.value) return
+  resolvingTarget.value = true
+  resolveError.value = ''
+  try {
+    const resolved = await resolveWebChatTarget(token, acc, raw)
+    if (resolved && resolved.chat_id) {
+      if (!dialogs.value.some((d) => d.chat_id === resolved.chat_id)) {
+        dialogs.value = [resolved, ...dialogs.value]
+      }
+      if (resolved.photo_file_id) {
+        hydrateAvatars(acc, [resolved])
+      }
+      handlePickValue(formatTargetValue(resolved))
+    }
+  } catch (e: any) {
+    resolveError.value =
+      e?.message ||
+      (locale.value === 'zh' ? '未能解析该目标，请检查 @用户名 或 ID 是否正确' : 'Failed to resolve target')
+  } finally {
+    resolvingTarget.value = false
   }
 }
 
@@ -97,17 +284,26 @@ watch(
           : props.accounts[0]) || ''
       const changed = selectedAccount.value !== fallbackAcc
       selectedAccount.value = fallbackAcc
-      // If selectedAccount changed, the watcher below triggers loadChats()
       if (fallbackAcc && !changed) {
-        loadChats()
+        loadChats({ reloadFolders: true })
       }
+    } else {
+      abortActiveLoad()
+      abortAvatarLoad()
+      loading.value = false
     }
   }
 )
 
+onUnmounted(() => {
+  abortActiveLoad()
+  abortAvatarLoad()
+  revokeAllAvatars()
+})
+
 watch(selectedAccount, (next, prev) => {
   if (props.isOpen && next && next !== prev) {
-    loadChats()
+    loadChats({ reloadFolders: true })
   }
 })
 
@@ -138,6 +334,13 @@ const iconForType = (type: string) => {
   if (type === 'group' || type === 'supergroup') return Users
   return User
 }
+
+const avatarBgForType = (type: string) => {
+  if (type === 'bot') return 'bg-emerald-500/12 text-emerald-400 border-emerald-500/25'
+  if (type === 'channel') return 'bg-sky-500/12 text-sky-400 border-sky-500/25'
+  if (type === 'group' || type === 'supergroup') return 'bg-amber-500/12 text-amber-400 border-amber-500/25'
+  return 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)]'
+}
 </script>
 
 <template>
@@ -161,26 +364,83 @@ const iconForType = (type: string) => {
         />
 
         <div class="relative flex-1 min-w-[140px]">
-          <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             v-model="query"
             :placeholder="locale === 'zh' ? '搜索名称、@用户名或 ID...' : 'Search name, @username, ID...'"
-            class="w-full h-8 pl-8 pr-3 rounded-full text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
+            class="tg-input w-full h-8 pl-8 pr-3 rounded-md text-xs"
           />
         </div>
 
         <button
           type="button"
-          @click="loadChats"
+          @click="loadChats({ reloadFolders: true })"
           :disabled="loading || !selectedAccount"
-          class="h-8 px-2.5 rounded-md text-[var(--tg-muted)] hover:text-[var(--tg-text)] border border-[var(--tg-border)] bg-[var(--tg-subtle)] disabled:opacity-40 transition-colors"
-          :title="locale === 'zh' ? '刷新会话' : 'Refresh'"
+          class="tg-btn-secondary h-8 px-2.5 rounded-md disabled:opacity-40 inline-flex items-center justify-center"
+          :title="locale === 'zh' ? '刷新会话与分组' : 'Refresh'"
         >
           <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': loading }" />
         </button>
       </div>
 
-      <!-- Type Filter Pills -->
+      <!-- Telegram Native Folders + Archived Scope Strip -->
+      <div class="flex items-center gap-1 border-b border-[var(--tg-border)] overflow-x-auto no-scrollbar -mx-0.5 px-0.5">
+        <button
+          type="button"
+          @click="selectScope('all')"
+          class="relative h-8 px-2.5 text-xs whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          :class="
+            selectedScope === 'all'
+              ? 'text-[var(--tg-text)] font-medium'
+              : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+          "
+        >
+          <span>{{ locale === 'zh' ? '全部会话' : 'All Chats' }}</span>
+          <span
+            v-if="selectedScope === 'all'"
+            class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"
+          ></span>
+        </button>
+        <button
+          v-for="folder in folders"
+          :key="folder.id"
+          type="button"
+          @click="selectScope(folder.id)"
+          class="relative h-8 px-2.5 text-xs whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition-colors cursor-pointer"
+          :class="
+            selectedScope === folder.id
+              ? 'text-[var(--tg-text)] font-medium'
+              : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+          "
+        >
+          <span v-if="folder.emoticon" class="text-xs leading-none">{{ folder.emoticon }}</span>
+          <Folder v-else class="w-3 h-3 shrink-0 opacity-75" />
+          <span>{{ folder.title }}</span>
+          <span
+            v-if="selectedScope === folder.id"
+            class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"
+          ></span>
+        </button>
+        <button
+          type="button"
+          @click="selectScope('archived')"
+          class="relative h-8 px-2.5 text-xs whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition-colors cursor-pointer"
+          :class="
+            selectedScope === 'archived'
+              ? 'text-[var(--tg-text)] font-medium'
+              : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+          "
+        >
+          <Archive class="w-3 h-3 shrink-0 opacity-75" />
+          <span>{{ locale === 'zh' ? '已归档' : 'Archived' }}</span>
+          <span
+            v-if="selectedScope === 'archived'"
+            class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"
+          ></span>
+        </button>
+      </div>
+
+      <!-- Type Filter Chips -->
       <div class="flex flex-wrap items-center gap-1.5">
         <button
           v-for="tab in [
@@ -193,53 +453,70 @@ const iconForType = (type: string) => {
           :key="tab.id"
           type="button"
           @click="typeFilter = tab.id as any"
-          class="px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors"
-          :class="
-            typeFilter === tab.id
-              ? 'bg-emerald-600 text-blue-100 border-blue-600/40'
-              : 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:text-[var(--tg-text)]'
-          "
+          class="px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer"
+          :class="typeFilter === tab.id ? 'tg-chip-active' : 'tg-chip'"
         >
           {{ tab.label }}
         </button>
       </div>
 
-      <!-- Saved Messages Shortcut -->
-      <button
-        v-if="allowMe"
-        type="button"
-        @click="handlePickValue('me')"
-        class="w-full px-3 py-2 rounded-md text-left flex items-center justify-between gap-2 border border-[var(--tg-border)] bg-[var(--tg-subtle)]/70 hover:border-emerald-500/60 transition-colors"
-      >
-        <div class="flex items-center gap-2 text-xs text-[var(--tg-text)]">
-          <Bookmark class="w-3.5 h-3.5 text-emerald-400" />
-          <span class="font-medium">{{ locale === 'zh' ? '收藏夹 (Saved Messages)' : 'Saved Messages' }}</span>
-        </div>
-        <span class="text-[11px] font-mono text-[var(--tg-muted)]">me</span>
-      </button>
-
       <!-- Dialogs List -->
-      <div class="rounded-lg border border-[var(--tg-border)] overflow-hidden max-h-72 overflow-y-auto divide-y divide-[var(--tg-border)]/60">
+      <div class="rounded-md border border-[var(--tg-border)] overflow-hidden max-h-80 overflow-y-auto divide-y divide-[var(--tg-divider)] bg-[var(--tg-surface)]">
         <div v-if="loading" class="flex items-center justify-center py-10 text-xs text-[var(--tg-muted)] gap-2">
-          <Loader2 class="w-4 h-4 animate-spin text-emerald-400" />
+          <Loader2 class="w-4 h-4 animate-spin text-[var(--tg-accent)]" />
           <span>{{ locale === 'zh' ? '正在按需读取会话列表...' : 'Loading dialogs...' }}</span>
         </div>
         <div v-else-if="errorMsg" class="p-4 text-xs text-rose-400 text-center">
           {{ errorMsg }}
         </div>
-        <div v-else-if="filteredDialogs.length === 0" class="py-10 text-center text-xs text-[var(--tg-muted)]">
-          {{ locale === 'zh' ? '未找到匹配的会话，也可直接手动输入 @用户名 或 Chat ID' : 'No matching chats' }}
+        <div v-else-if="filteredDialogs.length === 0" class="px-4 py-8 text-center space-y-2.5">
+          <div class="text-xs text-[var(--tg-muted)]">
+            {{ locale === 'zh' ? '未在当前列表找到匹配会话' : 'No matching chats in current list' }}
+          </div>
+          <div v-if="query.trim() && selectedAccount" class="flex flex-col items-center gap-1.5">
+            <button
+              type="button"
+              :disabled="resolvingTarget"
+              @click="handleResolveQueryTarget"
+              class="tg-btn-soft h-7.5 px-3 rounded-md text-xs inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+            >
+              <Loader2 v-if="resolvingTarget" class="w-3 h-3 animate-spin" />
+              <span>{{ resolvingTarget ? (locale === 'zh' ? '正在解析...' : 'Resolving...') : (locale === 'zh' ? `直接解析「${query.trim()}」` : `Resolve "${query.trim()}"`) }}</span>
+            </button>
+            <div v-if="resolveError" class="text-[11px] text-rose-400">{{ resolveError }}</div>
+          </div>
         </div>
         <button
           v-for="d in filteredDialogs"
           :key="d.chat_id"
           type="button"
           @click="handlePickValue(formatTargetValue(d))"
-          class="w-full px-3 py-2 text-left flex items-center justify-between gap-2 hover:bg-[var(--tg-subtle)] transition-colors"
-          :class="pickedValues.includes(formatTargetValue(d)) ? 'bg-emerald-500/15' : ''"
+          class="w-full px-3 py-2 text-left flex items-center justify-between gap-2.5 hover:bg-[var(--tg-hover)] transition-colors cursor-pointer"
+          :class="pickedValues.includes(formatTargetValue(d)) ? 'bg-[var(--tg-accent-soft)]' : ''"
         >
-          <div class="flex items-center gap-2 min-w-0">
-            <component :is="iconForType(d.type)" class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" />
+          <div class="flex items-center gap-2.5 min-w-0">
+            <!-- Chat Avatar (real thumbnail with crisp fallback initial & type badge) -->
+            <div class="relative w-8 h-8 shrink-0">
+              <div
+                class="w-8 h-8 rounded-full border overflow-hidden flex items-center justify-center text-xs font-semibold select-none"
+                :class="getDialogAvatar(d) ? 'border-[var(--tg-border)] bg-[var(--tg-subtle)]' : avatarBgForType(d.type)"
+              >
+                <img
+                  v-if="getDialogAvatar(d)"
+                  :src="getDialogAvatar(d)"
+                  :alt="d.title"
+                  class="w-full h-full object-cover"
+                />
+                <span v-else>{{ getInitial(d.title) }}</span>
+              </div>
+              <span
+                class="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[var(--tg-surface)] border border-[var(--tg-border)] flex items-center justify-center text-[var(--tg-muted)]"
+                :title="d.type"
+              >
+                <component :is="iconForType(d.type)" class="w-2.5 h-2.5" />
+              </span>
+            </div>
+
             <div class="min-w-0">
               <div class="text-xs font-medium text-[var(--tg-text)] truncate">{{ d.title }}</div>
               <div class="text-[10px] font-mono text-[var(--tg-muted)] truncate">
@@ -247,13 +524,13 @@ const iconForType = (type: string) => {
               </div>
             </div>
           </div>
-          <Check v-if="multi && pickedValues.includes(formatTargetValue(d))" class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          <Check v-if="multi && pickedValues.includes(formatTargetValue(d))" class="w-3.5 h-3.5 text-[var(--tg-accent)] shrink-0" />
         </button>
       </div>
     </div>
 
     <template v-if="multi" #footer>
-      <button type="button" @click="emit('close')" class="px-3.5 py-1.5 rounded-md text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)]">
+      <button type="button" @click="emit('close')" class="tg-btn-secondary px-3.5 py-1.5 rounded-md text-xs">
         {{ locale === 'zh' ? '取消' : 'Cancel' }}
       </button>
       <button

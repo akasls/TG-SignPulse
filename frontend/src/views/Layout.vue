@@ -8,14 +8,19 @@ import {
   Settings,
   ScrollText,
   AlertTriangle,
+  Sun,
+  Moon,
+  User,
 } from 'lucide-vue-next'
 import { useI18n } from '../composables/useI18n'
+import { useTheme } from '../composables/useTheme'
 import { useToast } from '../composables/useToast'
 import {
   getRuntimeStatus,
   resumeWorkflowHumanVerification,
   type WaitingHumanWorkflow,
 } from '../lib/api'
+import BrandLogo from '../components/BrandLogo.vue'
 import Tasks from './Tasks.vue'
 import AsyncChunkFallback from '../components/AsyncChunkFallback.vue'
 
@@ -37,11 +42,19 @@ const LogsView = defineAsyncComponent({
   loadingComponent: AsyncChunkFallback,
   delay: 120,
 })
+const ProfileView = defineAsyncComponent({
+  loader: () => import('./Profile.vue'),
+  loadingComponent: AsyncChunkFallback,
+  delay: 120,
+})
 
 const route = useRoute()
 const router = useRouter()
 const { locale } = useI18n()
+const { isDark, toggleTheme } = useTheme()
 const toast = useToast()
+
+const GITHUB_REPO_URL = 'https://github.com/akasls/TG-SignPulse'
 
 const showCommandPalette = ref(false)
 const showShortcutsModal = ref(false)
@@ -50,12 +63,13 @@ const waitingHumanList = ref<WaitingHumanWorkflow[]>([])
 const resumingHumanId = ref<string | null>(null)
 let runtimePollTimer: ReturnType<typeof setTimeout> | null = null
 
-type MainSection = 'tasks' | 'accounts' | 'logs' | 'settings'
+type MainSection = 'tasks' | 'accounts' | 'logs' | 'settings' | 'profile'
 
 const activeSection = computed<MainSection>(() => {
   if (route.name === 'accounts') return 'accounts'
   if (route.name === 'settings') return 'settings'
   if (route.name === 'logs') return 'logs'
+  if (route.name === 'profile') return 'profile'
   return 'tasks'
 })
 
@@ -189,7 +203,6 @@ const scheduleNextRuntimePoll = () => {
 
 onMounted(() => {
   unmounted = false
-  document.documentElement.classList.add('dark')
   window.addEventListener('keydown', handleGlobalShortcutKey)
   window.addEventListener('tg-accounts-updated', handleAccountsUpdatedEvent)
   document.addEventListener('visibilitychange', handleVisibilityChange)
@@ -211,28 +224,33 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="relative flex flex-col h-[100dvh] w-screen overflow-hidden tg-starry-bg text-[var(--tg-text)]">
-    <!-- ==================== UNIFIED TOP NAV (Desktop md+ only; mobile uses bottom bar) ==================== -->
-    <header class="hidden md:block shrink-0 h-12 bg-[#0b0d12]/94 backdrop-blur-md border-b border-[var(--tg-border)] z-30">
+  <div class="relative flex flex-col h-[100dvh] w-full overflow-hidden tg-starry-bg text-[var(--tg-text)]">
+    <!-- ==================== UNIFIED TOP HEADER (Desktop & Mobile) ==================== -->
+    <header
+      class="shrink-0 h-13 bg-[var(--tg-header-bg)] backdrop-blur-md border-b border-[var(--tg-border)] z-30"
+      style="box-shadow: var(--tg-header-shadow)"
+    >
       <div class="tg-container h-full flex items-center justify-between gap-3">
-        <div class="flex items-center gap-6 min-w-0 h-full">
+        <div class="flex items-center gap-5 md:gap-7 min-w-0 h-full">
           <button
             type="button"
             @click="navigateToSection('tasks')"
-            class="flex items-center gap-2 shrink-0 group cursor-pointer"
+            class="flex items-center gap-2.5 shrink-0 group cursor-pointer"
           >
-            <span class="w-2 h-2 rounded-[2px] bg-emerald-400"></span>
-            <span class="text-xs font-semibold tracking-[0.12em] text-[var(--tg-text)]">TG-SignPulse</span>
+            <BrandLogo size="sm" />
+            <span class="text-[15px] font-semibold tracking-[-0.025em] text-[var(--tg-text)] select-none">
+              TG-SignPulse
+            </span>
           </button>
 
-          <!-- Desktop Top Navigation: Flush bottom-indicator tabs (zero clunky grey box) -->
+          <!-- Desktop Top Navigation: Flush bottom-indicator tabs -->
           <nav class="hidden md:flex items-center gap-1 h-full" aria-label="Main Navigation">
             <button
               v-for="item in navItems"
               :key="item.id"
               type="button"
               @click="navigateToSection(item.id)"
-              class="relative h-full px-3 text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              class="relative h-full px-3 text-[13px] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
               :class="
                 activeSection === item.id
                   ? 'text-[var(--tg-text)] font-medium'
@@ -242,21 +260,66 @@ onUnmounted(() => {
               <component
                 :is="item.icon"
                 class="w-3.5 h-3.5 shrink-0 transition-colors"
-                :class="activeSection === item.id ? 'text-emerald-400' : 'text-[var(--tg-muted)]'"
+                :class="activeSection === item.id ? 'text-[var(--tg-accent)]' : 'text-[var(--tg-muted)]'"
               />
               <span>{{ item.label }}</span>
               <span
                 v-if="item.badge > 0"
-                class="min-w-[15px] h-[15px] px-1 rounded text-[9px] font-mono font-bold bg-rose-500 text-white inline-flex items-center justify-center"
+                class="min-w-[16px] h-[16px] px-1 rounded text-[10px] font-mono tabular-nums font-semibold bg-rose-500 text-white inline-flex items-center justify-center"
               >
                 {{ item.badge > 9 ? '9+' : item.badge }}
               </span>
               <span
                 v-if="activeSection === item.id"
-                class="absolute bottom-0 inset-x-2 h-[2px] bg-emerald-400"
+                class="absolute bottom-0 inset-x-2 h-[2px] rounded-t-full bg-[var(--tg-accent)]"
               ></span>
             </button>
           </nav>
+        </div>
+
+        <!-- Top-Right Utility Icons: Theme Switch + GitHub Repo + Profile (Desktop & Mobile) -->
+        <div class="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            @click="toggleTheme"
+            class="tg-dock-btn w-8 h-8 rounded-md inline-flex items-center justify-center cursor-pointer"
+            :title="isDark ? (locale === 'zh' ? '切换为亮色主题' : 'Switch to light theme') : (locale === 'zh' ? '切换为暗色主题' : 'Switch to dark theme')"
+            :aria-label="isDark ? (locale === 'zh' ? '切换为亮色主题' : 'Switch to light theme') : (locale === 'zh' ? '切换为暗色主题' : 'Switch to dark theme')"
+          >
+            <Sun v-if="isDark" class="w-4 h-4" />
+            <Moon v-else class="w-4 h-4" />
+          </button>
+          <a
+            :href="GITHUB_REPO_URL"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="tg-dock-btn w-8 h-8 rounded-md inline-flex items-center justify-center"
+            :title="locale === 'zh' ? '访问 GitHub 仓库' : 'GitHub Repository'"
+            :aria-label="locale === 'zh' ? '访问 GitHub 仓库' : 'GitHub Repository'"
+          >
+            <svg viewBox="0 0 24 24" fill="currentColor" class="w-4 h-4" aria-hidden="true">
+              <path
+                fill-rule="evenodd"
+                clip-rule="evenodd"
+                d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"
+              />
+            </svg>
+          </a>
+          <span class="w-px h-4 bg-[var(--tg-border)] mx-1"></span>
+          <button
+            type="button"
+            @click="navigateToSection('profile')"
+            class="w-8 h-8 rounded-md inline-flex items-center justify-center border transition-colors cursor-pointer"
+            :class="
+              activeSection === 'profile'
+                ? 'bg-[var(--tg-accent-soft)] text-[var(--tg-accent)] border-[var(--tg-accent)]/35'
+                : 'border-transparent tg-dock-btn'
+            "
+            :title="locale === 'zh' ? '个人中心' : 'Profile'"
+            :aria-label="locale === 'zh' ? '个人中心' : 'Profile'"
+          >
+            <User class="w-4 h-4" />
+          </button>
         </div>
       </div>
     </header>
@@ -302,7 +365,7 @@ onUnmounted(() => {
 
       <div
         v-if="activeSection === 'accounts'"
-        class="flex-1 min-h-0 overflow-y-auto pt-4 sm:pt-5 pb-20 md:pb-8"
+        class="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-3.5 sm:pt-5 pb-6 md:pb-8"
       >
         <div class="tg-container">
           <AccountsView />
@@ -311,7 +374,7 @@ onUnmounted(() => {
 
       <div
         v-else-if="activeSection === 'logs'"
-        class="flex-1 min-h-0 overflow-y-auto pt-4 sm:pt-5 pb-20 md:pb-8"
+        class="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-3.5 sm:pt-5 pb-6 md:pb-8"
       >
         <div class="tg-container">
           <LogsView />
@@ -320,17 +383,26 @@ onUnmounted(() => {
 
       <div
         v-else-if="activeSection === 'settings'"
-        class="flex-1 min-h-0 overflow-y-auto pt-4 sm:pt-5 pb-20 md:pb-8"
+        class="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-3.5 sm:pt-5 pb-6 md:pb-8"
       >
         <div class="tg-container">
           <SettingsView />
         </div>
       </div>
+
+      <div
+        v-else-if="activeSection === 'profile'"
+        class="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-3.5 sm:pt-5 pb-6 md:pb-8"
+      >
+        <div class="tg-container">
+          <ProfileView />
+        </div>
+      </div>
     </main>
 
-    <!-- ==================== MOBILE ADAPTIVE BOTTOM BAR (< md, clean top indicator) ==================== -->
+    <!-- ==================== MOBILE FIXED BOTTOM BAR (< md, pinned outside scrollable main) ==================== -->
     <nav
-      class="md:hidden fixed bottom-0 inset-x-0 z-40 pb-safe bg-[#0b0d12]/96 backdrop-blur-md border-t border-[var(--tg-border)]"
+      class="md:hidden shrink-0 z-40 pb-safe bg-[var(--tg-header-bg)] backdrop-blur-md border-t border-[var(--tg-border)]"
       aria-label="Mobile Navigation"
     >
       <div class="h-14 grid grid-cols-4 items-stretch">
@@ -339,7 +411,7 @@ onUnmounted(() => {
           :key="`m_${item.id}`"
           type="button"
           @click="navigateToSection(item.id)"
-          class="relative flex flex-col items-center justify-center gap-1 text-[10px] transition-colors"
+          class="relative flex flex-col items-center justify-center gap-0.5 text-[10px] transition-colors"
           :class="
             activeSection === item.id
               ? 'text-[var(--tg-text)] font-medium'
@@ -347,18 +419,19 @@ onUnmounted(() => {
           "
         >
           <span
-            v-if="activeSection === item.id"
-            class="absolute top-0 inset-x-5 h-[2px] bg-emerald-400"
-          ></span>
-          <component
-            :is="item.icon"
-            class="w-[18px] h-[18px] shrink-0"
-            :class="activeSection === item.id ? 'text-emerald-400' : 'text-[var(--tg-muted)]'"
-          />
+            class="w-9 h-6 rounded-md inline-flex items-center justify-center transition-colors"
+            :class="activeSection === item.id ? 'bg-[var(--tg-accent-soft)]' : ''"
+          >
+            <component
+              :is="item.icon"
+              class="w-[17px] h-[17px] shrink-0"
+              :class="activeSection === item.id ? 'text-[var(--tg-accent)]' : 'text-[var(--tg-muted)]'"
+            />
+          </span>
           <span>{{ item.label }}</span>
           <span
             v-if="item.badge > 0"
-            class="absolute top-1.5 right-4 min-w-[14px] h-[14px] px-1 rounded text-[9px] font-mono font-bold bg-rose-500 text-white inline-flex items-center justify-center"
+            class="absolute top-1 right-4 min-w-[14px] h-[14px] px-1 rounded text-[9px] font-mono tabular-nums font-bold bg-rose-500 text-white inline-flex items-center justify-center"
           >
             {{ item.badge > 9 ? '9+' : item.badge }}
           </span>

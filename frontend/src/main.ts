@@ -3,6 +3,9 @@ import { createPinia } from 'pinia'
 import './style.css'
 import App from './App.vue'
 import router from './router'
+import { initTheme } from './composables/useTheme'
+
+initTheme()
 
 // Actively retire legacy PWA Service Workers and purge stale precache entries
 // so self-hosted upgrades always render the live frontend bundle immediately.

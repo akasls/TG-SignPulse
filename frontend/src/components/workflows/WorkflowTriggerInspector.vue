@@ -55,7 +55,7 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
 </script>
 
 <template>
-  <div class="flex items-center justify-between px-3.5 h-10 border-b border-[var(--tg-border)] bg-white/[0.02] shrink-0">
+  <div class="flex items-center justify-between px-3.5 h-10 border-b border-[var(--tg-border)] bg-[var(--tg-subtle)]/50 shrink-0">
     <div class="flex items-center gap-2 min-w-0">
       <component :is="triggerIcon" class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
       <span class="text-xs font-semibold text-[var(--tg-text)] truncate">{{ t('workflows.trigger.title') }}</span>
@@ -228,7 +228,7 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
           <span
             v-for="(tb, tbIdx) in targetBots"
             :key="`tb_${tbIdx}_${tb}`"
-            class="inline-flex items-center gap-1 max-w-full px-2 py-0.5 rounded text-[11px] font-mono bg-white/[0.045] text-[var(--tg-text)] border border-white/[0.09]"
+            class="inline-flex items-center gap-1 max-w-full px-2 py-0.5 rounded text-[11px] font-mono bg-[var(--tg-subtle)] text-[var(--tg-text)] border border-[var(--tg-border)]"
             :title="tb"
           >
             <span class="truncate max-w-[180px]">{{ formatTargetChip(tb) }}</span>

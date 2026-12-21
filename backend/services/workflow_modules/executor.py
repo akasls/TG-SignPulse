@@ -1092,7 +1092,7 @@ class WorkflowExecutorMixin:
                 if not captcha_auto_solve:
                     log_fn(f"访问小程序验证页失败: {exc}")
                     return False
-                log_fn(f"轻量访问小程序首页失败（将改用无头浏览器打开）: {exc}")
+                log_fn(f"轻量访问小程序首页受限，继续尝试自动过人机验证: {exc}")
 
         if ctx is not None and status_code is not None:
             ctx.setdefault("trigger_vars", {})["webapp.status"] = str(status_code)
@@ -1118,7 +1118,7 @@ class WorkflowExecutorMixin:
                 log_fn(
                     "检测到小程序包含第三方人机验证挑战（如 Turnstile/reCAPTCHA/hCaptcha）"
                 )
-            log_fn("已开启自动过 CF 人机验证，尝试无头浏览器 + 可选打码平台自动通过...")
+            log_fn("已开启小程序自动过人机验证，正在调用打码平台求解...")
             auto_res: Dict[str, Any] = {"ok": False, "reason": "自动过 CF 验证未执行"}
             used_proxy = ""
             try:

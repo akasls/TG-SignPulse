@@ -253,7 +253,7 @@ onUnmounted(() => {
       :disabled="disabled"
       @click="toggle"
       @keydown="handleKeydown"
-      class="w-full flex items-center justify-between border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none transition-colors duration-120 focus:border-emerald-400/60 hover:border-[var(--tg-border-strong,var(--tg-border))] disabled:opacity-50 disabled:cursor-not-allowed text-left"
+      class="w-full flex items-center justify-between tg-input text-left disabled:opacity-50 disabled:cursor-not-allowed"
       :class="[
         sizeClasses,
         isOpen ? 'border-emerald-400/60' : '',
@@ -283,7 +283,7 @@ onUnmounted(() => {
           ref="panelRef"
           role="listbox"
           :style="panelStyle"
-          class="z-[220] rounded-md bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl shadow-black/40 py-1 overflow-y-auto overscroll-contain backdrop-blur-md"
+          class="z-[220] rounded-md tg-glass py-1 overflow-y-auto overscroll-contain"
           :class="[openUpward ? 'origin-bottom' : 'origin-top', panelClass]"
         >
           <button
@@ -302,11 +302,11 @@ onUnmounted(() => {
                 ? 'text-[11px] font-semibold text-[var(--tg-muted)] uppercase tracking-wider cursor-default pt-2.5 pb-1 px-3'
                 : 'cursor-pointer',
               !opt.disabled && normalizedValue === opt.value
-                ? 'text-emerald-300 bg-emerald-500/12 font-medium'
+                ? 'text-[var(--tg-accent)] bg-[var(--tg-accent-soft)] font-medium'
                 : !opt.disabled && activeIndex === idx
-                  ? 'bg-[var(--tg-subtle)] text-[var(--tg-text)]'
+                  ? 'bg-[var(--tg-hover)] text-[var(--tg-text)]'
                   : !opt.disabled
-                    ? 'text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]'
+                    ? 'text-[var(--tg-text)] hover:bg-[var(--tg-hover)]'
                     : '',
               opt.indent ? 'pl-6 pr-3' : 'px-3',
             ]"

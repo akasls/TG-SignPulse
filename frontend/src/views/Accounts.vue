@@ -471,11 +471,11 @@ const goTasks = (name: string) => {
                 : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
             "
           >
-            <span>{{ locale === 'zh' ? sf.zh : sf.en }}<template v-if="sf.count > 0"> <span class="font-mono text-[11px] opacity-70">{{ sf.count }}</span></template></span>
+            <span>{{ locale === 'zh' ? sf.zh : sf.en }}<template v-if="sf.count > 0"> <span class="font-mono tabular-nums text-[11px] opacity-70">{{ sf.count }}</span></template></span>
             <span
               v-if="statusFilter === sf.id"
-              class="absolute bottom-0 inset-x-1.5 h-[2px]"
-              :class="sf.id === 'error' ? 'bg-rose-400' : 'bg-emerald-400'"
+              class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full"
+              :class="sf.id === 'error' ? 'bg-rose-500' : 'bg-[var(--tg-accent)]'"
             ></span>
           </button>
         </div>
@@ -503,15 +503,15 @@ const goTasks = (name: string) => {
           </button>
           <transition enter-active-class="transition duration-150 ease-out" enter-from-class="opacity-0 scale-95" enter-to-class="opacity-100 scale-100" leave-active-class="transition duration-100 ease-in" leave-from-class="opacity-100 scale-100" leave-to-class="opacity-0 scale-95">
             <div v-if="showAddMenu" class="absolute right-0 mt-1.5 w-44 rounded-md tg-glass p-1 z-50 flex flex-col gap-0.5">
-              <button type="button" @click="openAddModal('qr')" class="flex items-center gap-2 px-2.5 py-2 rounded text-xs font-medium text-[var(--tg-text)] hover:bg-white/[0.06] transition-colors text-left">
+              <button type="button" @click="openAddModal('qr')" class="flex items-center gap-2 px-2.5 py-2 rounded text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-hover)] transition-colors text-left">
                 <QrCode class="w-3.5 h-3.5 text-emerald-400" />
                 <span>{{ t('accounts.qrLogin') }}</span>
               </button>
-              <button type="button" @click="openAddModal('code')" class="flex items-center gap-2 px-2.5 py-2 rounded text-xs font-medium text-[var(--tg-text)] hover:bg-white/[0.06] transition-colors text-left">
+              <button type="button" @click="openAddModal('code')" class="flex items-center gap-2 px-2.5 py-2 rounded text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-hover)] transition-colors text-left">
                 <Phone class="w-3.5 h-3.5 text-emerald-400" />
                 <span>{{ t('accounts.codeLogin') }}</span>
               </button>
-              <button type="button" @click="showAddMenu = false; openImportSessionModal()" class="flex items-center gap-2 px-2.5 py-2 rounded text-xs font-medium text-[var(--tg-text)] hover:bg-white/[0.06] transition-colors text-left">
+              <button type="button" @click="showAddMenu = false; openImportSessionModal()" class="flex items-center gap-2 px-2.5 py-2 rounded text-xs font-medium text-[var(--tg-text)] hover:bg-[var(--tg-hover)] transition-colors text-left">
                 <Upload class="w-3.5 h-3.5 text-emerald-400" />
                 <span>{{ locale === 'zh' ? 'Session 导入' : 'Import Session' }}</span>
               </button>
@@ -540,12 +540,12 @@ const goTasks = (name: string) => {
     <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 pb-4">
       <div
         v-for="acc in filteredAccounts" :key="acc.id"
-        class="group relative flex flex-col p-4 rounded-md tg-panel hover:border-[var(--tg-border-strong)] transition-colors"
-        :class="acc.status === 'error' ? '!border-rose-500/35' : ''"
+        class="group relative flex flex-col p-4 rounded-md tg-panel hover:border-[var(--tg-border-strong)] transition-all"
+        :class="acc.status === 'error' ? '!border-rose-500/40' : ''"
       >
         <div class="flex justify-between items-start gap-2 mb-3">
           <div class="flex items-center gap-2.5 min-w-0 flex-1">
-            <div class="w-9 h-9 shrink-0 rounded-md bg-white/[0.04] flex items-center justify-center text-xs text-emerald-300 font-semibold font-mono border border-white/[0.08] overflow-hidden">
+            <div class="w-9 h-9 shrink-0 rounded-md bg-[var(--tg-subtle)] flex items-center justify-center text-xs text-emerald-400 font-semibold font-mono border border-[var(--tg-border)] overflow-hidden">
               <img 
                 v-if="acc.avatarUrl" 
                 :src="acc.avatarUrl" 
@@ -606,7 +606,7 @@ const goTasks = (name: string) => {
           v-if="diagnosticsMap[acc.name]"
           class="flex flex-wrap items-center gap-1.5 mb-3 text-[10px] font-mono"
         >
-          <span class="px-1.5 py-0.5 rounded bg-white/[0.03] border border-white/[0.08] text-[var(--tg-muted)]">
+          <span class="px-1.5 py-0.5 rounded bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)]">
             {{ locale === 'zh' ? `任务 ${diagnosticsMap[acc.name].bound_workflows}` : `Tasks ${diagnosticsMap[acc.name].bound_workflows}` }}
           </span>
           <span
@@ -623,7 +623,7 @@ const goTasks = (name: string) => {
           <span
             v-if="diagnosticsMap[acc.name].has_proxy"
             :title="diagnosticsMap[acc.name].proxy_label"
-            class="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[var(--tg-text)]/80 truncate max-w-[140px]"
+            class="px-1.5 py-0.5 rounded bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)]/80 truncate max-w-[140px]"
           >
             {{ diagnosticsMap[acc.name].proxy_label || 'Proxy' }}
           </span>
@@ -638,7 +638,7 @@ const goTasks = (name: string) => {
         </div>
 
         <!-- Actions -->
-        <div class="mt-auto pt-3 border-t border-white/[0.06] space-y-2">
+        <div class="mt-auto pt-3 border-t border-[var(--tg-divider)] space-y-2">
           <div class="grid grid-cols-3 gap-1.5">
             <button @click="handleCheck(acc.name)" :disabled="checkingAccount === acc.name" class="tg-btn-secondary flex items-center justify-center gap-1 h-7.5 px-1.5 rounded-md text-[11px] disabled:opacity-50" :title="t('accounts.checkStatus')">
               <svg v-if="checkingAccount === acc.name" class="animate-spin w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>

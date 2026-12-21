@@ -320,9 +320,11 @@ class WebChatService:
         proxy_value = self._get_effective_proxy(account_name)
         proxy_dict = build_proxy_dict(proxy_value) if proxy_value else None
 
-        # Key VPS optimization: no_updates=True prevents background update queue/threads
+        # Key VPS optimization: no_updates=True prevents background update queue/threads.
+        # IMPORTANT: For file-based .session mode, pass the real account_name so Pyrogram
+        # opens `{account_name}.session` instead of creating an unauthorized `webchat_*.session`.
         return get_client(
-            name=f"webchat_{account_name}",
+            name=f"webchat_{account_name}" if use_in_memory else account_name,
             workdir=session_dir,
             api_id=api_id,
             api_hash=api_hash,
@@ -357,6 +359,23 @@ class WebChatService:
         except asyncio.CancelledError:
             pass
 
+    @staticmethod
+    async def _disconnect_client_safely(client: Any) -> None:
+        with contextlib.suppress(Exception):
+            async with asyncio.timeout(5.0):
+                if callable(getattr(client, "connect", None)):
+                    if getattr(client, "is_initialized", False) and callable(getattr(client, "terminate", None)):
+                        with contextlib.suppress(Exception):
+                            await client.terminate()
+                    if getattr(client, "is_connected", False) and callable(getattr(client, "disconnect", None)):
+                        await client.disconnect()
+                    return
+                stop_fn = getattr(client, "stop", None)
+                if callable(stop_fn):
+                    await stop_fn()
+                elif hasattr(client, "__aexit__"):
+                    await client.__aexit__(None, None, None)
+
     async def _close_active_unlocked(self) -> None:
         session = self._active
         self._active = None
@@ -364,12 +383,8 @@ class WebChatService:
             return
         client = session.client
         try:
-            if session.started:
-                stop_fn = getattr(client, "stop", None)
-                if callable(stop_fn):
-                    await stop_fn()
-                elif hasattr(client, "__aexit__"):
-                    await client.__aexit__(None, None, None)
+            if session.started or getattr(client, "is_connected", False):
+                await self._disconnect_client_safely(client)
         except Exception as exc:
             logger.debug("Ignoring error while closing webchat client %s: %s", session.account_name, exc)
         finally:
@@ -395,24 +410,64 @@ class WebChatService:
                 last_used_at=time.monotonic(),
             )
             try:
-                start_fn = getattr(client, "start", None)
-                if callable(start_fn):
-                    await start_fn()
-                elif hasattr(client, "__aenter__"):
-                    await client.__aenter__()
-                session.started = True
-                if hasattr(client, "get_me"):
+                connect_fn = getattr(client, "connect", None)
+                if callable(connect_fn):
+                    # Non-interactive Pyrogram connection: NEVER call client.start() which
+                    # invokes interactive stdin authorize() and freezes the event loop on expired sessions.
                     try:
-                        me = await client.get_me()
-                        session.me_id = getattr(me, "id", None)
-                    except Exception:
-                        session.me_id = None
+                        async with asyncio.timeout(20.0):
+                            is_authorized = await connect_fn()
+                            if not is_authorized:
+                                raise ValueError(
+                                    f"账号 {safe_account} 登录已失效或未授权，请重新登录"
+                                )
+                            if not getattr(client, "is_initialized", False) and callable(
+                                getattr(client, "initialize", None)
+                            ):
+                                try:
+                                    await client.initialize()
+                                except ConnectionError as exc:
+                                    if "already initialized" not in str(exc).lower():
+                                        raise
+                            session.started = True
+                            if hasattr(client, "get_me"):
+                                try:
+                                    me = await client.get_me()
+                                    session.me_id = getattr(me, "id", None)
+                                except Exception as exc:
+                                    err_upper = str(exc).upper()
+                                    if any(
+                                        k in err_upper
+                                        for k in (
+                                            "AUTH_KEY_UNREGISTERED",
+                                            "SESSION_REVOKED",
+                                            "USER_DEACTIVATED",
+                                            "UNAUTHORIZED",
+                                        )
+                                    ):
+                                        raise ValueError(
+                                            f"账号 {safe_account} 登录已失效，请重新登录"
+                                        ) from exc
+                                    session.me_id = None
+                    except TimeoutError as exc:
+                        raise ValueError(
+                            f"连接账号 {safe_account} 超时，请检查网络或代理设置"
+                        ) from exc
+                else:
+                    start_fn = getattr(client, "start", None)
+                    if callable(start_fn):
+                        await start_fn()
+                    elif hasattr(client, "__aenter__"):
+                        await client.__aenter__()
+                    session.started = True
+                    if hasattr(client, "get_me"):
+                        try:
+                            me = await client.get_me()
+                            session.me_id = getattr(me, "id", None)
+                        except Exception:
+                            session.me_id = None
             except Exception:
-                with contextlib.suppress(Exception):
-                    if session.started:
-                        stop_fn = getattr(client, "stop", None)
-                        if callable(stop_fn):
-                            await stop_fn()
+                await self._disconnect_client_safely(client)
                 raise
 
             self._active = session
@@ -521,9 +576,60 @@ class WebChatService:
         lock = get_account_lock(safe_account)
         async with lock:
             session = await self._acquire_session(safe_account)
-            folders = await self._fetch_folders_unlocked(session)
+            try:
+                async with asyncio.timeout(20.0):
+                    folders = await self._fetch_folders_unlocked(session)
+                    session.last_used_at = time.monotonic()
+                    return folders
+            except TimeoutError:
+                return []
+
+    async def get_avatar_bytes(self, account_name: str, file_id: str) -> Optional[bytes]:
+        safe_account = validate_storage_name(account_name, field_name="account_name")
+        clean_file_id = str(file_id or "").strip()
+        if not clean_file_id or len(clean_file_id) > 256:
+            return None
+        cache_key = f"{safe_account}:{clean_file_id}"
+        cached = self._avatar_cache.get(cache_key)
+        if cached is not None:
+            self._avatar_cache.move_to_end(cache_key)
+            return cached
+
+        lock = get_account_lock(safe_account)
+        async with lock:
+            cached = self._avatar_cache.get(cache_key)
+            if cached is not None:
+                self._avatar_cache.move_to_end(cache_key)
+                return cached
+
+            session = await self._acquire_session(safe_account)
+            download_fn = getattr(session.client, "download_media", None)
+            if not callable(download_fn):
+                return None
+            try:
+                async with asyncio.timeout(8.0):
+                    buf = await download_fn(clean_file_id, in_memory=True)
+            except Exception as exc:
+                logger.debug("Avatar download skipped for %s: %s", safe_account, exc)
+                return None
+
             session.last_used_at = time.monotonic()
-            return folders
+            if buf is None:
+                return None
+            if hasattr(buf, "getvalue"):
+                raw_bytes = bytes(buf.getvalue())
+            elif isinstance(buf, (bytes, bytearray)):
+                raw_bytes = bytes(buf)
+            else:
+                return None
+            if not raw_bytes or len(raw_bytes) > 512 * 1024:
+                return None
+
+            self._avatar_cache[cache_key] = raw_bytes
+            self._avatar_cache.move_to_end(cache_key)
+            while len(self._avatar_cache) > self._avatar_cache_max:
+                self._avatar_cache.popitem(last=False)
+            return raw_bytes
 
     async def _iter_dialogs_compat(
         self,
@@ -559,63 +665,66 @@ class WebChatService:
         lock = get_account_lock(safe_account)
         async with lock:
             session = await self._acquire_session(safe_account)
+            try:
+                async with asyncio.timeout(25.0):
+                    if archived:
+                        # Only fetch archived dialog headers on explicit user click; never read histories
+                        dialogs = await self._iter_dialogs_compat(session.client, limit=safe_limit, archived=True)
+                        session.last_used_at = time.monotonic()
+                        return dialogs
 
-            if archived:
-                # Only fetch archived dialog headers on explicit user click; never read histories
-                dialogs = await self._iter_dialogs_compat(session.client, limit=safe_limit, archived=True)
-                session.last_used_at = time.monotonic()
-                return dialogs
+                    if folder_id is not None:
+                        if folder_id not in session.folder_meta:
+                            await self._fetch_folders_unlocked(session)
+                        folder = session.folder_meta.get(folder_id)
+                        if folder is None:
+                            session.last_used_at = time.monotonic()
+                            return []
 
-            if folder_id is not None:
-                if folder_id not in session.folder_meta:
-                    await self._fetch_folders_unlocked(session)
-                folder = session.folder_meta.get(folder_id)
-                if folder is None:
+                        seen: Dict[int, Dict[str, Any]] = {}
+                        # 1. Batch-fetch up to safe_limit explicitly pinned/included peers in this folder
+                        raw_peers = session.folder_raw_peers.get(folder_id, [])[:safe_limit]
+                        if raw_peers and hasattr(session.client, "invoke"):
+                            try:
+                                from pyrogram import raw, types, utils as pyro_utils
+
+                                res = await session.client.invoke(
+                                    raw.functions.messages.GetPeerDialogs(
+                                        peers=[raw.types.InputDialogPeer(peer=p) for p in raw_peers]
+                                    )
+                                )
+                                users = {u.id: u for u in res.users}
+                                chats = {c.id: c for c in res.chats}
+                                msgs = {}
+                                for m in res.messages:
+                                    if isinstance(m, raw.types.MessageEmpty):
+                                        continue
+                                    cid = pyro_utils.get_peer_id(m.peer_id)
+                                    msgs[cid] = await types.Message._parse(session.client, m, users, chats)
+                                for d in res.dialogs:
+                                    if isinstance(d, raw.types.Dialog):
+                                        parsed_d = types.Dialog._parse(session.client, d, msgs, users, chats)
+                                        serialized = _serialize_dialog(parsed_d)
+                                        seen[serialized["chat_id"]] = serialized
+                            except Exception as exc:
+                                logger.debug("GetPeerDialogs for folder %s fallback: %s", folder_id, exc)
+
+                        # 2. Match recent non-archived main dialogs (bounded scan, max 100) against folder rules
+                        scan_limit = min(max(safe_limit * 2, 60), 100)
+                        recent_main = await self._iter_dialogs_compat(session.client, limit=scan_limit, archived=False)
+                        for item in recent_main:
+                            if _dialog_matches_folder(item, folder) and item["chat_id"] not in seen:
+                                seen[item["chat_id"]] = item
+
+                        result = list(seen.values())[:safe_limit]
+                        session.last_used_at = time.monotonic()
+                        return result
+
+                    dialogs = await self._iter_dialogs_compat(session.client, limit=safe_limit, archived=False)
                     session.last_used_at = time.monotonic()
-                    return []
-
-                seen: Dict[int, Dict[str, Any]] = {}
-                # 1. Batch-fetch up to safe_limit explicitly pinned/included peers in this folder
-                raw_peers = session.folder_raw_peers.get(folder_id, [])[:safe_limit]
-                if raw_peers and hasattr(session.client, "invoke"):
-                    try:
-                        from pyrogram import raw, types, utils as pyro_utils
-
-                        res = await session.client.invoke(
-                            raw.functions.messages.GetPeerDialogs(
-                                peers=[raw.types.InputDialogPeer(peer=p) for p in raw_peers]
-                            )
-                        )
-                        users = {u.id: u for u in res.users}
-                        chats = {c.id: c for c in res.chats}
-                        msgs = {}
-                        for m in res.messages:
-                            if isinstance(m, raw.types.MessageEmpty):
-                                continue
-                            cid = pyro_utils.get_peer_id(m.peer_id)
-                            msgs[cid] = await types.Message._parse(session.client, m, users, chats)
-                        for d in res.dialogs:
-                            if isinstance(d, raw.types.Dialog):
-                                parsed_d = types.Dialog._parse(session.client, d, msgs, users, chats)
-                                serialized = _serialize_dialog(parsed_d)
-                                seen[serialized["chat_id"]] = serialized
-                    except Exception as exc:
-                        logger.debug("GetPeerDialogs for folder %s fallback: %s", folder_id, exc)
-
-                # 2. Match recent non-archived main dialogs (bounded scan, max 50) against folder rules
-                scan_limit = min(max(safe_limit * 2, 35), 50)
-                recent_main = await self._iter_dialogs_compat(session.client, limit=scan_limit, archived=False)
-                for item in recent_main:
-                    if _dialog_matches_folder(item, folder) and item["chat_id"] not in seen:
-                        seen[item["chat_id"]] = item
-
-                result = list(seen.values())[:safe_limit]
-                session.last_used_at = time.monotonic()
-                return result
-
-            dialogs = await self._iter_dialogs_compat(session.client, limit=safe_limit, archived=False)
-            session.last_used_at = time.monotonic()
-            return dialogs
+                    return dialogs
+            except TimeoutError as exc:
+                raise ValueError(f"拉取账号 {safe_account} 会话列表超时，请检查代理或稍后重试") from exc
 
     async def resolve_chat(self, account_name: str, target: str) -> Dict[str, Any]:
         safe_account = validate_storage_name(account_name, field_name="account_name")

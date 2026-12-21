@@ -366,16 +366,32 @@ def test_web_chat_api_full_flow_and_security(authed_web_chat_client):
     assert res_target.status_code == 200
     assert res_target.json()["chat_id"] == 888002
 
-    # 5. Retired WebChat messaging/mutation/avatar/media endpoints must strictly return 410 Gone
+    # 5. Retired WebChat messaging/mutation/media endpoints must strictly return 410 Gone
     retired_get_paths = [
         "/api/web-chat/messages?account_name=acc_chat&chat_id=777001",
-        "/api/web-chat/avatar?account_name=acc_chat&file_id=thumb_bot_1",
         "/api/web-chat/media?account_name=acc_chat&chat_id=777001&message_id=100",
         "/api/web-chat/search?account_name=acc_chat&query=hello",
         "/api/web-chat/snippets",
     ]
     for path in retired_get_paths:
         assert client.get(path, headers=headers).status_code == 410, path
+
+    # 5b. Read-only avatar thumbnail endpoint for ChatPickerModal (authenticated + LRU cached)
+    assert client.get("/api/web-chat/avatar?account_name=acc_chat&file_id=thumb_bot_1").status_code == 401
+    avatar_res = client.get(
+        "/api/web-chat/avatar?account_name=acc_chat&file_id=thumb_bot_1",
+        headers=headers,
+    )
+    assert avatar_res.status_code == 200
+    assert avatar_res.headers["content-type"] == "image/jpeg"
+    assert avatar_res.content.startswith(b"\xff\xd8\xff\xe0")
+    # Second request hits in-memory LRU cache without downloading again
+    avatar_res_cached = client.get(
+        "/api/web-chat/avatar?account_name=acc_chat&file_id=thumb_bot_1",
+        headers=headers,
+    )
+    assert avatar_res_cached.status_code == 200
+    assert fake_clients["acc_chat"].downloaded_avatars == ["thumb_bot_1"]
 
     retired_post_paths = [
         "/api/web-chat/send",
@@ -432,3 +448,69 @@ def test_web_chat_api_full_flow_and_security(authed_web_chat_client):
     assert disc_res.json()["connected"] is False
     assert fake_clients["acc_chat"].stopped is True
     assert len(_service._avatar_cache) == 0
+
+
+@pytest.mark.asyncio
+async def test_web_chat_never_calls_interactive_start_and_uses_real_session_name(
+    tmp_path, monkeypatch
+):
+    from backend.services import web_chat as web_chat_mod
+
+    class _PyrogramStyleUnauthorizedClient:
+        def __init__(self):
+            self.is_connected = False
+            self.is_initialized = False
+            self.start_called = False
+            self.disconnected = False
+
+        async def connect(self):
+            self.is_connected = True
+            return False  # Unauthorized session!
+
+        async def start(self):
+            self.start_called = True
+            raise AssertionError("Interactive start() must never be called for Pyrogram clients")
+
+        async def disconnect(self):
+            self.is_connected = False
+            self.disconnected = True
+
+    fake_unauth = _PyrogramStyleUnauthorizedClient()
+    svc = WebChatService(client_factory=lambda _acc: fake_unauth)
+    with pytest.raises(ValueError, match="登录已失效或未授权"):
+        await svc.list_dialogs("expired_acc")
+    assert fake_unauth.start_called is False
+    assert fake_unauth.disconnected is True
+
+    # File-based .session must pass real account_name (never "webchat_<acc>")
+    session_dir = tmp_path / "sessions"
+    session_dir.mkdir(parents=True, exist_ok=True)
+    (session_dir / "real_acc.session").write_bytes(b"sqlite-placeholder")
+
+    captured_kwargs: dict = {}
+
+    def _fake_get_client(**kwargs):
+        captured_kwargs.update(kwargs)
+        return fake_unauth
+
+    monkeypatch.setattr(
+        web_chat_mod,
+        "get_settings",
+        lambda: SimpleNamespace(resolve_session_dir=lambda: session_dir),
+    )
+    monkeypatch.setattr(web_chat_mod, "get_session_mode", lambda: "file")
+    monkeypatch.setattr(web_chat_mod, "load_session_string_file", lambda _d, _a: None)
+    monkeypatch.setattr(web_chat_mod, "get_client", _fake_get_client)
+    monkeypatch.setattr(
+        "backend.services.config.get_config_service",
+        lambda: SimpleNamespace(
+            get_telegram_config=lambda: {"api_id": "12345", "api_hash": "hash123"},
+            get_global_settings=lambda: {},
+        ),
+    )
+
+    real_svc = WebChatService()
+    real_svc._build_client("real_acc")
+    assert captured_kwargs["in_memory"] is False
+    assert captured_kwargs["name"] == "real_acc"
+

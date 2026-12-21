@@ -16,6 +16,7 @@ import {
   X,
   Coins,
   Keyboard,
+  User,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -176,6 +177,14 @@ const allItems = computed<PaletteItem[]>(() => {
       icon: Settings,
       run: () => router.push('/settings'),
     },
+    {
+      id: 'nav_profile',
+      group: navGroup,
+      title: zh ? '个人中心' : 'Profile',
+      subtitle: '/profile',
+      icon: User,
+      run: () => router.push('/profile'),
+    },
   ]
 
   for (const wf of workflows.value) {
@@ -291,7 +300,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleGlobalKeydown))
         class="fixed inset-0 z-[130] bg-slate-950/45 backdrop-blur-[2px] flex items-start justify-center pt-[12vh] px-4"
         @click.self="emit('close')"
       >
-        <div class="w-full max-w-lg rounded-lg bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-2xl overflow-hidden">
+        <div class="w-full max-w-lg rounded-md tg-glass overflow-hidden">
           <!-- Search Bar -->
           <div class="px-4 h-12 flex items-center gap-2.5 border-b border-[var(--tg-border)]">
             <Search class="w-4 h-4 text-emerald-400 shrink-0" />
@@ -328,28 +337,28 @@ onUnmounted(() => window.removeEventListener('keydown', handleGlobalKeydown))
                 class="w-full px-3 py-2 rounded-md text-left flex items-center justify-between gap-3 transition-colors"
                 :class="
                   idx === activeIndex
-                    ? 'bg-emerald-500/15 text-blue-100'
-                    : 'text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]'
+                    ? 'bg-[var(--tg-accent-soft)] text-[var(--tg-text)]'
+                    : 'text-[var(--tg-text)] hover:bg-[var(--tg-hover)]'
                 "
               >
                 <div class="flex items-center gap-2.5 min-w-0">
                   <component
                     :is="item.icon"
                     class="w-4 h-4 shrink-0"
-                    :class="idx === activeIndex ? 'text-[#7dd3fc]' : 'text-[var(--tg-muted)]'"
+                    :class="idx === activeIndex ? 'text-[var(--tg-accent)]' : 'text-[var(--tg-muted)]'"
                   />
                   <div class="min-w-0">
                     <div class="text-xs font-medium truncate">{{ item.title }}</div>
-                    <div v-if="item.subtitle" class="text-[11px] opacity-70 truncate font-mono">
+                    <div v-if="item.subtitle" class="text-[11px] text-[var(--tg-muted)] truncate font-mono">
                       {{ item.subtitle }}
                     </div>
                   </div>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
-                  <span class="text-[10px] px-1.5 py-0.5 rounded-md bg-white/10 opacity-75">
+                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)]">
                     {{ item.group }}
                   </span>
-                  <CornerDownLeft v-if="idx === activeIndex" class="w-3.5 h-3.5 opacity-70" />
+                  <CornerDownLeft v-if="idx === activeIndex" class="w-3.5 h-3.5 text-[var(--tg-accent)]" />
                 </div>
               </button>
             </div>

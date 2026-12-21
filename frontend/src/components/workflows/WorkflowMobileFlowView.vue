@@ -78,16 +78,16 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
         class="mx-auto w-full max-w-md flex flex-col items-center transition-[zoom] duration-120"
         :style="{ zoom: mobileZoom }"
       >
-        <!-- Mobile Trigger Card (Scheme A Dark Glow) -->
+        <!-- Mobile Trigger Card -->
         <button
           type="button"
           @click="emit('select-node', 'trigger')"
-          class="w-full text-left rounded-md bg-[#12151e]/95 border p-3.5 shadow-md transition-colors space-y-2"
+          class="w-full text-left rounded-md tg-node border p-3.5 transition-colors space-y-2"
           :class="[
             isRunning ? 'node-running-glow' : '',
             selectedNodeId === 'trigger'
-              ? 'border-emerald-400/80'
-              : 'border-white/10',
+              ? 'border-emerald-500 ring-1 ring-emerald-500/25'
+              : 'border-[var(--tg-border)]',
           ]"
         >
           <div class="flex items-center justify-between gap-2">
@@ -104,7 +104,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
               {{ triggerScheduleLabel }}
             </span>
           </div>
-          <div class="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--tg-muted)]">
+          <div class="pt-2 border-t border-[var(--tg-divider)] flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--tg-muted)]">
             <span class="truncate">{{ triggerAccountSummary }}{{ autoStartTarget ? ' · /start' : '' }}</span>
             <span class="text-emerald-400 shrink-0">{{ locale === 'zh' ? '点此配置' : 'Configure' }}</span>
           </div>
@@ -114,7 +114,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
     <template v-for="(node, idx) in orderedNodes" :key="`m_${node.id}`">
       <!-- Vertical Wire + Insert (+) -->
       <div class="flex flex-col items-center my-0.5">
-        <div class="w-px h-3.5 bg-white/15"></div>
+        <div class="w-px h-3.5 bg-[var(--tg-border-strong)]"></div>
         <button
           type="button"
           @click="mobileInsertIndex = mobileInsertIndex === idx ? null : idx"
@@ -123,7 +123,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
         >
           <Plus class="w-3 h-3" />
         </button>
-        <div class="w-px h-3.5 bg-white/15"></div>
+        <div class="w-px h-3.5 bg-[var(--tg-border-strong)]"></div>
       </div>
 
       <!-- Inline Insert Picker for Mobile -->
@@ -147,20 +147,20 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
       <div class="w-full max-w-md">
         <div
           @click="emit('select-node', node.id)"
-          class="relative rounded-md bg-[#12151e]/95 border p-3.5 shadow-md transition-colors cursor-pointer space-y-2"
+          class="relative rounded-md tg-node border p-3.5 transition-colors cursor-pointer space-y-2"
           :class="[
             activeStepId === node.id
-              ? 'node-running-glow border-emerald-400 ring-1 ring-emerald-400/40'
+              ? 'node-running-glow border-emerald-500 ring-1 ring-emerald-500/35'
               : failedStepId === node.id
-                ? 'border-rose-500 ring-1 ring-rose-500/40'
+                ? 'border-rose-500 ring-1 ring-rose-500/35'
                 : isRunning && !activeStepId && node.enabled !== false
                   ? 'node-running-glow'
                   : '',
             selectedNodeId === node.id
-              ? 'border-emerald-400/80'
+              ? 'border-emerald-500 ring-1 ring-emerald-500/25'
               : completedStepIds?.includes(node.id) && failedStepId !== node.id
                 ? 'border-emerald-500/45'
-                : 'border-white/10',
+                : 'border-[var(--tg-border)]',
             !node.enabled ? 'opacity-45' : '',
           ]"
         >
@@ -223,7 +223,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
             </div>
           </div>
 
-          <div class="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
+          <div class="pt-2 border-t border-[var(--tg-divider)] flex items-center justify-between gap-2">
             <span
               class="text-[11px] truncate font-mono"
               :class="getNodeSummary(node).needsConfig ? 'text-amber-400' : 'text-[var(--tg-muted)]'"
@@ -308,7 +308,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
     </template>
 
     <!-- Bottom Connector into Mobile Add Grid -->
-    <div class="w-px h-5 bg-white/15 my-1"></div>
+    <div class="w-px h-5 bg-[var(--tg-border-strong)] my-1"></div>
 
     <!-- Mobile Quick-Start Templates when 0 steps exist -->
     <div
@@ -325,7 +325,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
           :key="`msc_${sc.id}`"
           type="button"
           @click="emit('apply-starter', sc)"
-          class="text-left p-2 rounded-md border border-[var(--tg-border)] bg-white/[0.03] hover:border-emerald-500/45 transition-colors space-y-0.5"
+          class="text-left p-2 rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] hover:border-emerald-500/45 transition-colors space-y-0.5"
         >
           <div class="text-[11px] font-medium text-[var(--tg-text)] truncate">{{ locale === 'zh' ? sc.titleZh : sc.titleEn }}</div>
           <div class="text-[10px] text-[var(--tg-muted)] line-clamp-2 leading-snug">{{ locale === 'zh' ? sc.descZh : sc.descEn }}</div>
@@ -344,7 +344,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
             :key="`m_add_${item.type}`"
             type="button"
             @click="emit('append-step', item.type)"
-            class="flex items-center gap-2 px-2.5 py-2 rounded-md text-left bg-white/[0.04] border border-[var(--tg-border)] hover:border-emerald-500/50 transition-colors"
+            class="flex items-center gap-2 px-2.5 py-2 rounded-md text-left bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-emerald-500/50 transition-colors"
           >
             <span class="w-2 h-2 rounded-full shrink-0" :style="{ background: item.hex }"></span>
             <span class="text-xs font-medium text-[var(--tg-text)] truncate">

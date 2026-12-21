@@ -23,6 +23,7 @@ const handleEscape = (e: KeyboardEvent) => {
 watch(
   () => props.isOpen,
   (open) => {
+    if (typeof window === 'undefined') return
     if (open) {
       window.addEventListener('keydown', handleEscape)
     } else {
@@ -33,7 +34,9 @@ watch(
 )
 
 onUnmounted(() => {
-  window.removeEventListener('keydown', handleEscape)
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', handleEscape)
+  }
 })
 </script>
 
@@ -42,22 +45,22 @@ onUnmounted(() => {
     <Transition name="modal">
       <div v-if="isOpen" data-tg-modal="open" class="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4">
         <!-- Backdrop -->
-        <div class="absolute inset-0 bg-black/70 backdrop-blur-[3px]" @click="$emit('close')"></div>
+        <div class="absolute inset-0 bg-black/45 dark:bg-black/70 backdrop-blur-[2px]" @click="$emit('close')"></div>
 
         <!-- Modal Panel -->
         <div
           :class="[
-            'relative w-full max-h-[90dvh] rounded-t-lg sm:rounded-md bg-[var(--tg-surface)] border-t sm:border border-[var(--tg-border)] shadow-2xl overflow-hidden flex flex-col',
+            'relative w-full max-h-[90dvh] rounded-t-lg sm:rounded-md tg-glass overflow-hidden flex flex-col',
             maxWidthClass || 'max-w-md',
           ]"
         >
           <!-- Mobile Drag Handle -->
           <div class="flex justify-center pt-2 pb-0.5 sm:hidden shrink-0">
-            <div class="w-9 h-1 rounded-full bg-white/15"></div>
+            <div class="w-9 h-1 rounded-full bg-[var(--tg-border-strong)]"></div>
           </div>
 
           <!-- Header -->
-          <div class="flex items-center justify-between gap-2 px-3.5 sm:px-5 h-11 sm:h-12 border-b border-[var(--tg-border)] bg-white/[0.02] shrink-0">
+          <div class="flex items-center justify-between gap-2 px-3.5 sm:px-5 h-11 sm:h-12 border-b border-[var(--tg-border)] bg-[var(--tg-subtle)]/50 shrink-0">
             <div class="flex items-center gap-2 sm:gap-3 min-w-0">
               <h3 class="text-[13px] sm:text-sm font-semibold text-[var(--tg-text)] truncate">{{ title }}</h3>
               <slot name="header-extra"></slot>
@@ -79,7 +82,7 @@ onUnmounted(() => {
           </div>
 
           <!-- Footer -->
-          <div v-if="$slots.footer" class="px-3.5 sm:px-5 py-3 border-t border-[var(--tg-border)] bg-white/[0.02] flex flex-wrap justify-end items-center gap-2 shrink-0">
+          <div v-if="$slots.footer" class="px-3.5 sm:px-5 py-3 border-t border-[var(--tg-border)] bg-[var(--tg-subtle)]/50 flex flex-wrap justify-end items-center gap-2 shrink-0">
             <slot name="footer"></slot>
           </div>
         </div>

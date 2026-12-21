@@ -1203,8 +1203,17 @@ export async function listSignTasks(token: string, accountName?: string, forceRe
   return request<SignTask[]>(url, {}, token);
 }
 
-export const getAccountChats = (token: string, accountName: string, forceRefresh?: boolean) =>
-  request<ChatInfo[]>(`/sign-tasks/chats/${encodeURIComponent(accountName)}${forceRefresh ? '?force_refresh=true' : ''}`, {}, token);
+export const getAccountChats = (
+  token: string,
+  accountName: string,
+  forceRefresh?: boolean,
+  signal?: AbortSignal
+) =>
+  request<ChatInfo[]>(
+    `/sign-tasks/chats/${encodeURIComponent(accountName)}${forceRefresh ? '?force_refresh=true' : ''}`,
+    signal ? { signal } : {},
+    token
+  );
 
 // ============ 工作流管理 ============
 
@@ -1946,10 +1955,37 @@ export interface WebChatDialog {
   last_message_date?: string | null;
 }
 
+export interface WebChatFolder {
+  id: number;
+  title: string;
+  emoticon?: string;
+  pinned_chat_ids?: number[];
+  include_chat_ids?: number[];
+  exclude_chat_ids?: number[];
+  bots?: boolean;
+  groups?: boolean;
+  broadcasts?: boolean;
+  contacts?: boolean;
+  non_contacts?: boolean;
+}
+
+export const listWebChatFolders = (
+  token: string,
+  accountName: string,
+  signal?: AbortSignal
+) => {
+  const params = new URLSearchParams({ account_name: accountName });
+  return request<WebChatFolder[]>(
+    `/web-chat/folders?${params.toString()}`,
+    signal ? { signal } : {},
+    token
+  );
+};
+
 export const listWebChatDialogs = (
   token: string,
   accountName: string,
-  options?: { limit?: number; archived?: boolean; folder_id?: number }
+  options?: { limit?: number; archived?: boolean; folder_id?: number; signal?: AbortSignal }
 ) => {
   const params = new URLSearchParams({
     account_name: accountName,
@@ -1959,8 +1995,50 @@ export const listWebChatDialogs = (
   if (options?.folder_id !== undefined && options?.folder_id !== null) {
     params.append("folder_id", String(options.folder_id));
   }
-  return request<WebChatDialog[]>(`/web-chat/dialogs?${params.toString()}`, {}, token);
+  return request<WebChatDialog[]>(
+    `/web-chat/dialogs?${params.toString()}`,
+    options?.signal ? { signal: options.signal } : {},
+    token
+  );
 };
+
+export const fetchWebChatAvatar = async (
+  token: string,
+  accountName: string,
+  fileId: string,
+  signal?: AbortSignal
+): Promise<string | null> => {
+  const params = new URLSearchParams({
+    account_name: accountName,
+    file_id: fileId,
+  });
+  try {
+    const res = await fetch(`${API_BASE}/web-chat/avatar?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal,
+    });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (!blob || blob.size === 0) return null;
+    return URL.createObjectURL(blob);
+  } catch {
+    return null;
+  }
+};
+
+export const resolveWebChatTarget = (
+  token: string,
+  accountName: string,
+  target: string
+) =>
+  request<WebChatDialog>(
+    "/web-chat/resolve",
+    {
+      method: "POST",
+      body: JSON.stringify({ account_name: accountName, target }),
+    },
+    token
+  );
 
 // ============ 配置快照与一键回滚 ============
 

@@ -19,7 +19,7 @@ const emit = defineEmits<{
 <template>
   <div
     @pointerdown.stop
-    class="absolute z-20 w-[348px] rounded-lg bg-[#141722]/90 backdrop-blur-md border border-white/10 p-3 shadow-xl space-y-2"
+    class="absolute z-20 w-[348px] rounded-md tg-glass p-3 space-y-2"
     :style="{
       left: `${left}px`,
       top: `${top}px`,
@@ -38,7 +38,7 @@ const emit = defineEmits<{
         :key="sc.id"
         type="button"
         @click="emit('apply', sc)"
-        class="text-left p-2 rounded-md border border-[var(--tg-border)] bg-white/[0.03] hover:bg-emerald-500/10 hover:border-emerald-500/60/40 transition-colors space-y-0.5"
+        class="text-left p-2 rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] hover:bg-[var(--tg-accent-soft)] hover:border-emerald-500/40 transition-colors space-y-0.5"
       >
         <div class="text-[11px] font-medium text-[var(--tg-text)] truncate">
           {{ locale === 'zh' ? sc.titleZh : sc.titleEn }}

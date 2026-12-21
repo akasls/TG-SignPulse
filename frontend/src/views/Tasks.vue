@@ -3,7 +3,6 @@ import { getAuthToken } from '../lib/jwt'
 import { ref, computed, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  ChevronDown,
   Plus,
   Search,
   Trash2,
@@ -36,7 +35,6 @@ import {
   stopWorkflowRun,
   resumeWorkflowHumanVerification,
   retryFailedWorkflowAccounts,
-  exportSingleWorkflow,
   importWorkflowsBatch,
   batchWorkflowAction,
   staggerWorkflowSchedules,
@@ -75,7 +73,7 @@ const WorkflowLogsModal = defineAsyncComponent({
 const props = withDefaults(
   defineProps<{
     expiredAccountsCount?: number
-    activeOverlay?: 'accounts' | 'settings' | 'logs' | null
+    activeOverlay?: 'accounts' | 'settings' | 'logs' | 'profile' | null
   }>(),
   {
     expiredAccountsCount: 0,
@@ -98,7 +96,6 @@ const searchQuery = ref('')
 const accountFilter = ref('')
 const taskStatusFilter = ref<'all' | 'enabled' | 'paused' | 'failed'>('all')
 const batchBusy = ref(false)
-const switcherOpen = ref(false)
 
 const syncAccountFilterFromRoute = () => {
   const qAcc = typeof route.query.account === 'string' ? route.query.account.trim() : ''
@@ -576,20 +573,17 @@ const backToOverview = async (skipDirtyGuard = false) => {
     return
   }
   canvasDirty.value = false
-  switcherOpen.value = false
   viewMode.value = 'overview'
 }
 
 const selectWorkflow = async (wf: WorkflowItem, skipDirtyGuard = false, enterEditor = true) => {
   if (viewMode.value === 'editor' && !isCreatingNew.value && selectedId.value === wf.id) {
-    switcherOpen.value = false
     return
   }
   if (viewMode.value === 'editor' && !skipDirtyGuard && !(await confirmDiscardIfDirty())) {
     return
   }
   stopPolling()
-  switcherOpen.value = false
   draftOverride.value = null
   isCreatingNew.value = false
   openAiOnNextMount.value = false
@@ -609,7 +603,6 @@ const startNewCanvasTask = async (openAi = false, skipDirtyGuard = false) => {
     return
   }
   stopPolling()
-  switcherOpen.value = false
   draftOverride.value = null
   isCreatingNew.value = true
   selectedId.value = null
@@ -703,27 +696,6 @@ const handleRetryFailedAccounts = async () => {
     isDebugging.value = false
     liveLogs.value.push(`[ERROR] ${e?.message || '重试失败'}`)
     toast.error(e?.message || (locale.value === 'zh' ? '重试失败账号出错' : 'Retry failed'))
-  }
-}
-
-const handleExportWorkflow = async (wf: WorkflowItem) => {
-  const token = getAuthToken()
-  if (!token) return
-  try {
-    const data = await exportSingleWorkflow(token, wf.id)
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    const safeName = (wf.name || wf.id).replace(/[\\/:*?"<>|]/g, '_').slice(0, 40)
-    a.download = `workflow-${safeName}.json`
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(url)
-    toast.success(locale.value === 'zh' ? `已导出「${wf.name}」（已自动脱敏密钥）` : `Exported "${wf.name}"`)
-  } catch (e: any) {
-    toast.error(e?.message || (locale.value === 'zh' ? '导出失败' : 'Export failed'))
   }
 }
 
@@ -1116,7 +1088,6 @@ const handleShowListEvent = () => {
 const handleTasksKeydown = (e: KeyboardEvent) => {
   if (e.key === 'Escape') {
     if (props.activeOverlay || showLogsModal.value || document.querySelector('[data-tg-modal="open"]')) return
-    if (switcherOpen.value) switcherOpen.value = false
     if (logDrawerOpen.value) logDrawerOpen.value = false
   }
 }
@@ -1165,7 +1136,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="relative flex-1 min-h-0 h-full w-full overflow-hidden flex flex-col" @click="switcherOpen = false">
+  <div class="relative flex-1 min-h-0 h-full w-full overflow-hidden flex flex-col">
     <!-- Hidden Import File Input (shared across Overview & Editor) -->
     <input
       ref="importFileInputRef"
@@ -1178,12 +1149,12 @@ onUnmounted(() => {
     <!-- ==================== MODE 1 (DEFAULT): UNIFIED WORKFLOW LIST ==================== -->
     <div
       v-if="viewMode === 'overview'"
-      class="flex-1 min-h-0 overflow-y-auto pt-4 sm:pt-5 pb-20 md:pb-8"
+      class="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-3.5 sm:pt-5 pb-6 md:pb-8"
     >
       <div class="tg-container">
         <!-- Unified Full-Width Workflow List Panel (Single integrated toolbar: filters left, actions right) -->
         <section class="rounded-md tg-panel overflow-hidden">
-          <div class="px-3.5 py-2.5 border-b border-[var(--tg-border)] bg-white/[0.015] flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+          <div class="px-3.5 py-2.5 border-b border-[var(--tg-border)] flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
             <!-- Left: Search + Status Filter Tabs -->
             <div class="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 min-w-0">
               <div class="relative w-full sm:w-56 shrink-0">
@@ -1214,12 +1185,12 @@ onUnmounted(() => {
                       : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
                   "
                 >
-                  <span>{{ locale === 'zh' ? tab.zh : tab.en }}<template v-if="tab.count > 0"> <span class="font-mono text-[11px] opacity-70">{{ tab.count }}</span></template></span>
-                  <span
-                    v-if="taskStatusFilter === tab.id"
-                    class="absolute bottom-0 inset-x-1.5 h-[2px]"
-                    :class="tab.id === 'failed' ? 'bg-rose-400' : 'bg-emerald-400'"
-                  ></span>
+                    <span>{{ locale === 'zh' ? tab.zh : tab.en }}<template v-if="tab.count > 0"> <span class="font-mono tabular-nums text-[11px] opacity-70">{{ tab.count }}</span></template></span>
+                    <span
+                      v-if="taskStatusFilter === tab.id"
+                      class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full"
+                      :class="tab.id === 'failed' ? 'bg-rose-500' : 'bg-[var(--tg-accent)]'"
+                    ></span>
                 </button>
                 <button
                   v-if="accountFilter"
@@ -1268,7 +1239,7 @@ onUnmounted(() => {
                   <SlidersHorizontal class="w-3.5 h-3.5" />
                   <span class="hidden xl:inline">{{ staggering ? '...' : (locale === 'zh' ? '错峰' : 'Stagger') }}</span>
                 </button>
-                <span class="hidden sm:inline-block w-px h-4 bg-white/[0.08] mx-0.5"></span>
+                <span class="hidden sm:inline-block w-px h-4 bg-[var(--tg-border)] mx-0.5"></span>
               </template>
               <button
                 type="button"
@@ -1308,19 +1279,19 @@ onUnmounted(() => {
 
           <!-- Desktop Table Header (md+) + Adaptive Rows -->
           <template v-else>
-            <div class="hidden md:grid md:grid-cols-12 gap-3 px-4 py-2.5 border-b border-[var(--tg-border)] bg-white/[0.015] text-[11px] font-medium text-[var(--tg-muted)]">
+            <div class="hidden md:grid md:grid-cols-12 gap-3 px-4 py-2.5 border-b border-[var(--tg-border)] bg-[var(--tg-subtle)]/65 text-[11px] font-medium text-[var(--tg-muted)]">
               <div class="col-span-4">{{ locale === 'zh' ? '名称' : 'Name' }}</div>
               <div class="col-span-3">{{ locale === 'zh' ? '目标' : 'Target' }}</div>
               <div class="col-span-2">{{ locale === 'zh' ? '计划' : 'Schedule' }}</div>
               <div class="col-span-3 text-right">{{ locale === 'zh' ? '操作' : 'Actions' }}</div>
             </div>
 
-            <div class="divide-y divide-white/[0.06]">
+            <div class="divide-y divide-[var(--tg-divider)]">
               <div
                 v-for="wf in filteredWorkflows"
                 :key="`card_${wf.id}`"
                 @click="selectWorkflow(wf, false, true)"
-                class="group px-3.5 sm:px-4 py-3 hover:bg-white/[0.025] transition-colors cursor-pointer"
+                class="group px-3.5 sm:px-4 py-3 hover:bg-[var(--tg-hover)] transition-colors cursor-pointer"
                 :class="wf.enabled === false && wf.trigger_mode !== 'manual' ? 'opacity-65' : ''"
               >
                 <!-- Desktop Row (md+) -->
@@ -1328,10 +1299,10 @@ onUnmounted(() => {
                   <div class="col-span-4 flex items-center gap-2 min-w-0">
                     <span class="w-2 h-2 rounded-full shrink-0" :class="getRowDotClass(wf)"></span>
                     <Star v-if="wf.pinned" class="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" />
-                    <span class="text-[13px] font-medium text-[var(--tg-text)] truncate group-hover:text-emerald-300 transition-colors">
+                    <span class="text-[13px] font-medium text-[var(--tg-text)] truncate group-hover:text-[var(--tg-accent)] transition-colors">
                       {{ wf.name }}
                     </span>
-                    <span class="text-[11px] font-mono text-[var(--tg-muted)] shrink-0">
+                    <span class="text-[11px] font-mono tabular-nums text-[var(--tg-muted)] shrink-0">
                       {{ (wf.steps || []).length }}{{ locale === 'zh' ? '步' : 's' }}
                     </span>
                   </div>
@@ -1355,11 +1326,11 @@ onUnmounted(() => {
 
                   <div class="col-span-2 min-w-0">
                     <span
-                      class="inline-block max-w-full truncate px-1.5 py-0.5 rounded text-[11px] font-mono border"
+                      class="inline-block max-w-full truncate px-1.5 py-0.5 rounded text-[11px] font-mono tabular-nums border"
                       :class="
                         wf.enabled === false && wf.trigger_mode !== 'manual'
-                          ? 'bg-white/[0.03] text-[var(--tg-muted)] border-white/[0.07]'
-                          : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20'
+                          ? 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)]'
+                          : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
                       "
                     >
                       {{ formatListTime(wf) }}<template v-if="wf.enabled !== false && wf.next_run_at"> · {{ formatRelativeCountdown(wf.next_run_at, locale) }}</template>
@@ -1442,8 +1413,8 @@ onUnmounted(() => {
                         class="ml-auto px-1.5 py-0.5 rounded text-[10px] font-mono border shrink-0"
                         :class="
                           wf.enabled === false && wf.trigger_mode !== 'manual'
-                            ? 'bg-white/[0.03] text-[var(--tg-muted)] border-white/[0.07]'
-                            : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20'
+                            ? 'bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)]'
+                            : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
                         "
                       >
                         {{ formatListTime(wf) }}
@@ -1467,7 +1438,7 @@ onUnmounted(() => {
                       </span>
                     </div>
                   </div>
-                  <div class="flex items-center justify-between gap-1.5 pl-4 pt-2 border-t border-white/[0.05]" @click.stop>
+                  <div class="flex items-center justify-between gap-1.5 pl-4 pt-2 border-t border-[var(--tg-divider)]" @click.stop>
                     <div class="flex items-center gap-1.5">
                       <button
                         v-if="wf.trigger_mode !== 'monitor' && isWorkflowRunning(wf)"
@@ -1539,264 +1510,52 @@ onUnmounted(() => {
     </div>
 
     <!-- ==================== MODE 2: VISUAL WORKFLOW CANVAS EDITOR ==================== -->
-    <WorkflowCanvasEditor
-      v-else
-      :key="editorKey"
-      :workflow="activeEditorWorkflow"
-      :initialCategory="creatingCategory"
-      :embedded="true"
-      :openAiOnMount="openAiOnNextMount"
-      :isRunning="isDebugging"
-      :activeStepId="liveStatus?.current_step_id || null"
-      :failedStepId="liveStatus?.failed_step_id || null"
-      :completedStepIds="liveStatus?.completed_step_ids || []"
-      :focusStepSignal="focusStepSignal"
-      :logDrawerOpen="logDrawerOpen"
-      :overlayOpen="Boolean(props.activeOverlay) || showLogsModal"
-      @saved="handleCanvasSaved"
-      @dirty-change="canvasDirty = $event"
-      @stop-debug="handleStopDebug"
-    >
-      <!-- Editor Top-Left Slot: Back to List + Task Switcher Dropdown -->
-      <template #switcher>
-        <div class="relative flex items-center gap-1.5 min-w-0 shrink-0" @click.stop>
-          <button
-            type="button"
-            @click="backToOverview()"
-            class="tg-dock-btn inline-flex items-center gap-1 h-7.5 px-2 rounded-lg text-xs font-medium"
-            :title="locale === 'zh' ? '返回工作流列表' : 'Back to list'"
+    <div v-else class="flex-1 min-h-0 w-full flex flex-col md:pt-4 md:pb-5 overflow-hidden">
+      <div class="tg-container !px-0 md:!px-6 lg:!px-8 flex-1 min-h-0 flex flex-col">
+        <div class="flex-1 min-h-0 flex flex-col md:rounded-md md:border md:border-[var(--tg-border)] overflow-hidden bg-[var(--tg-surface)]">
+          <WorkflowCanvasEditor
+            :key="editorKey"
+            :workflow="activeEditorWorkflow"
+            :initialCategory="creatingCategory"
+            :embedded="true"
+            :openAiOnMount="openAiOnNextMount"
+            :isRunning="isDebugging"
+            :activeStepId="liveStatus?.current_step_id || null"
+            :failedStepId="liveStatus?.failed_step_id || null"
+            :completedStepIds="liveStatus?.completed_step_ids || []"
+            :focusStepSignal="focusStepSignal"
+            :logDrawerOpen="logDrawerOpen"
+            :overlayOpen="Boolean(props.activeOverlay) || showLogsModal"
+            @saved="handleCanvasSaved"
+            @dirty-change="canvasDirty = $event"
+            @stop-debug="handleStopDebug"
           >
-            <ArrowLeft class="w-3.5 h-3.5 shrink-0" />
-            <span class="hidden sm:inline">{{ locale === 'zh' ? '列表' : 'List' }}</span>
-          </button>
-
-          <span class="w-px h-4 bg-white/[0.08] shrink-0"></span>
-
-          <button
-            type="button"
-            @click="switcherOpen = !switcherOpen"
-            class="inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg transition-colors whitespace-nowrap min-w-0 max-w-[200px] sm:max-w-[260px]"
-            :class="
-              switcherOpen
-                ? 'bg-white/[0.1] text-[var(--tg-text)]'
-                : 'text-[var(--tg-text)]/90 hover:text-[var(--tg-text)] hover:bg-white/[0.075]'
-            "
-            :title="locale === 'zh' ? '切换或新建工作流' : 'Switch or create workflow'"
-          >
-            <span
-              class="w-1.5 h-1.5 rounded-full shrink-0"
-              :class="selectedWorkflow ? getRowDotClass(selectedWorkflow) : 'bg-emerald-400'"
-            ></span>
-            <span class="text-xs font-medium truncate">
-              {{ selectedWorkflow?.name || (locale === 'zh' ? '新建工作流' : 'New Workflow') }}
-            </span>
-            <ChevronDown class="w-3.5 h-3.5 text-[var(--tg-muted)] transition-transform shrink-0" :class="{ 'rotate-180': switcherOpen }" />
-          </button>
-
-          <!-- Floating Workflow List Popover -->
-          <Transition
-            enter-active-class="transition duration-140 ease-out"
-            enter-from-class="opacity-0 translate-y-1 scale-95"
-            enter-to-class="opacity-100 translate-y-0 scale-100"
-            leave-active-class="transition duration-100 ease-in"
-            leave-from-class="opacity-100 translate-y-0 scale-100"
-            leave-to-class="opacity-0 translate-y-1 scale-95"
-          >
-              <div
-                v-if="switcherOpen"
-                class="absolute left-0 top-10 w-[300px] max-w-[88vw] tg-glass rounded-md p-2 z-50 flex flex-col gap-2"
-              >
-              <div class="flex items-center gap-1.5">
-                <div class="relative flex-1 min-w-0">
-                  <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    v-model="searchQuery"
-                    :placeholder="locale === 'zh' ? '搜工作流...' : 'Search...'"
-                    class="tg-input w-full h-8 pl-7 pr-2.5 rounded-md text-xs"
-                  />
-                </div>
+            <!-- Editor Top-Left Slot: Back to List + Static Workflow Title -->
+            <template #switcher>
+              <div class="flex items-center gap-1.5 min-w-0 shrink-0">
                 <button
                   type="button"
-                  @click="triggerImportWorkflowFile"
-                  class="h-8 w-8 rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:border-emerald-500/50 inline-flex items-center justify-center shrink-0 transition-colors"
-                  :title="locale === 'zh' ? '导入工作流 JSON' : 'Import workflow JSON'"
-                  :aria-label="locale === 'zh' ? '导入工作流 JSON' : 'Import workflow JSON'"
+                  @click="backToOverview()"
+                  class="tg-dock-btn inline-flex items-center gap-1 h-7.5 px-2 rounded-md text-xs font-medium"
+                  :title="locale === 'zh' ? '返回工作流列表' : 'Back to list'"
                 >
-                  <Upload class="w-3.5 h-3.5" />
+                  <ArrowLeft class="w-3.5 h-3.5 shrink-0" />
+                  <span class="hidden sm:inline">{{ locale === 'zh' ? '列表' : 'List' }}</span>
                 </button>
-                <button
-                  type="button"
-                  @click="startNewCanvasTask(false)"
-                  class="h-8 px-2.5 rounded-md text-xs font-medium tg-accent-btn inline-flex items-center gap-1 shrink-0"
-                >
-                  <Plus class="w-3.5 h-3.5" />
-                  <span>{{ locale === 'zh' ? '新建' : 'New' }}</span>
-                </button>
-              </div>
 
-              <div v-if="workflows.length > 0" class="flex items-center gap-1">
-                <button
-                  v-for="tab in [
-                    { id: 'all', zh: '全部', en: 'All' },
-                    { id: 'enabled', zh: '启用', en: 'On' },
-                    { id: 'paused', zh: '暂停', en: 'Off' },
-                    { id: 'failed', zh: '异常', en: 'Err' },
-                  ]"
-                  :key="tab.id"
-                  type="button"
-                  @click="taskStatusFilter = tab.id as any"
-                  class="flex-1 h-6 rounded text-[10px] font-medium border transition-colors"
-                  :class="
-                    taskStatusFilter === tab.id
-                      ? tab.id === 'failed'
-                        ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                        : 'bg-emerald-500/14 text-emerald-300 border-emerald-500/35'
-                      : 'bg-[var(--tg-subtle)]/70 text-[var(--tg-muted)] border-transparent hover:text-[var(--tg-text)]'
-                  "
-                >
-                  {{ locale === 'zh' ? tab.zh : tab.en }}<template v-if="tab.id === 'failed' && failedWorkflowsCount > 0"> ({{ failedWorkflowsCount }})</template>
-                </button>
-              </div>
+                <span class="w-px h-4 bg-[var(--tg-border)] shrink-0"></span>
 
-              <div class="max-h-72 overflow-y-auto space-y-1">
-                <div v-if="filteredWorkflows.length === 0" class="py-8 text-center text-xs text-[var(--tg-muted)]">
-                  {{ locale === 'zh' ? '暂无已保存工作流，直接在画布编排保存即可' : 'No saved workflows yet' }}
-                </div>
-
-                <div
-                  v-for="wf in filteredWorkflows"
-                  :key="wf.id"
-                  @click="selectWorkflow(wf)"
-                  class="group px-2.5 py-2 rounded-md border cursor-pointer transition-all"
-                  :class="
-                    !isCreatingNew && selectedId === wf.id
-                      ? 'bg-emerald-500/14 border-emerald-500/35'
-                      : 'border-transparent hover:bg-white/[0.06]'
-                  "
-                >
-                  <div class="flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-1.5 min-w-0">
-                      <span class="w-2 h-2 rounded-full shrink-0" :class="getRowDotClass(wf)"></span>
-                      <Star
-                        v-if="wf.pinned"
-                        class="w-3 h-3 text-amber-400 fill-amber-400 shrink-0"
-                        :aria-label="locale === 'zh' ? '已置顶' : 'Pinned'"
-                      />
-                      <span class="text-xs font-semibold text-[var(--tg-text)] truncate">{{ wf.name }}</span>
-                    </div>
-                    <span class="text-[10px] font-mono text-[var(--tg-muted)] shrink-0">
-                      {{ formatListTime(wf) }}<template v-if="wf.enabled !== false && wf.next_run_at"> · {{ formatRelativeCountdown(wf.next_run_at, locale) }}</template>
-                    </span>
-                  </div>
-                  <div class="mt-1 pl-4 flex items-center justify-between gap-2 text-[11px] text-[var(--tg-muted)]">
-                    <div class="flex items-center gap-1.5 min-w-0">
-                      <span class="font-mono truncate">{{ getPrimaryTargetLabel(wf) }}</span>
-                      <span
-                        v-if="isRanToday(wf)"
-                        class="px-1 py-0.2 rounded text-[9px] font-mono shrink-0"
-                        :class="wf.last_run?.success ? 'bg-emerald-500/12 text-emerald-400' : 'bg-rose-500/12 text-rose-400'"
-                      >{{ wf.last_run?.success ? (locale === 'zh' ? '今日已跑' : 'Today') : (locale === 'zh' ? '今日异常' : 'Err') }}{{ formatDuration(wf.last_run?.duration_ms) ? ` · ${formatDuration(wf.last_run?.duration_ms)}` : '' }}</span>
-                    </div>
-                    <div class="flex md:hidden md:group-hover:flex items-center gap-0.5 shrink-0" @click.stop>
-                      <button
-                        v-if="wf.trigger_mode !== 'monitor'"
-                        type="button"
-                        @click="handleQuickRun(wf)"
-                        class="p-1 rounded hover:bg-emerald-500/15 hover:text-emerald-400 text-[var(--tg-muted)]"
-                        :title="locale === 'zh' ? '立即运行' : 'Run now'"
-                      >
-                        <Play class="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        @click="handleTogglePinned(wf)"
-                        class="p-1 rounded-md hover:bg-white/10"
-                        :class="wf.pinned ? 'text-amber-400' : 'text-[var(--tg-muted)] hover:text-amber-300'"
-                        :title="wf.pinned ? (locale === 'zh' ? '取消置顶' : 'Unpin') : (locale === 'zh' ? '置顶任务' : 'Pin')"
-                      >
-                        <Star class="w-3 h-3" :class="wf.pinned ? 'fill-amber-400' : ''" />
-                      </button>
-                      <button
-                        type="button"
-                        @click="handleToggleEnabled(wf)"
-                        class="p-1 rounded-md hover:bg-white/10"
-                        :class="wf.enabled !== false ? 'text-emerald-400' : 'text-slate-400'"
-                        :title="wf.enabled !== false ? (locale === 'zh' ? '暂停' : 'Pause') : (locale === 'zh' ? '启用' : 'Enable')"
-                      >
-                        <Power class="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        @click="handleExportWorkflow(wf)"
-                        class="p-1 rounded hover:bg-white/10 hover:text-emerald-400"
-                        :title="locale === 'zh' ? '导出脱敏 JSON' : 'Export JSON'"
-                      >
-                        <Download class="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        @click="handleDuplicate(wf)"
-                        class="p-1 rounded-md hover:bg-white/10 hover:text-white"
-                        :title="locale === 'zh' ? '复制' : 'Duplicate'"
-                      >
-                        <Copy class="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        @click="handleDelete(wf)"
-                        class="p-1 rounded-md hover:bg-rose-500/15 hover:text-rose-400"
-                        :title="locale === 'zh' ? '删除' : 'Delete'"
-                      >
-                        <Trash2 class="w-3 h-3" />
-                      </button>
-                    </div>
-                  </div>
+                <div class="inline-flex items-center gap-1.5 h-7.5 px-2 min-w-0 max-w-[200px] sm:max-w-[280px] select-none">
+                  <span
+                    class="w-1.5 h-1.5 rounded-full shrink-0"
+                    :class="selectedWorkflow ? getRowDotClass(selectedWorkflow) : 'bg-emerald-400'"
+                  ></span>
+                  <span class="text-xs font-medium text-[var(--tg-text)] truncate">
+                    {{ selectedWorkflow?.name || (locale === 'zh' ? '新建工作流' : 'New Workflow') }}
+                  </span>
                 </div>
               </div>
-
-              <div
-                v-if="workflows.length > 0"
-                class="pt-1.5 border-t border-[var(--tg-border)] flex flex-wrap items-center justify-between gap-1 px-1 text-[11px] text-[var(--tg-muted)]"
-              >
-                <span class="text-[10px]">{{ locale === 'zh' ? `共 ${workflows.length} 个` : `${workflows.length} total` }}</span>
-                <div class="flex items-center gap-1">
-                  <button
-                    type="button"
-                    :disabled="batchBusy"
-                    @click="handleBatchToggleAll(!hasAnyEnabledWorkflow)"
-                    class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-amber-300 hover:bg-white/[0.06] disabled:opacity-50 transition-colors"
-                    :title="hasAnyEnabledWorkflow ? (locale === 'zh' ? '一键暂停所有定时/监控任务' : 'Pause all scheduled tasks') : (locale === 'zh' ? '一键启用所有定时/监控任务' : 'Enable all scheduled tasks')"
-                  >
-                    <Power class="w-2.5 h-2.5" />
-                    <span>{{ hasAnyEnabledWorkflow ? (locale === 'zh' ? '全停' : 'Pause') : (locale === 'zh' ? '全启' : 'Resume') }}</span>
-                  </button>
-                  <button
-                    type="button"
-                    :disabled="batchBusy"
-                    @click="handleExportAllWorkflows"
-                    class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-emerald-400 hover:bg-white/[0.06] disabled:opacity-50 transition-colors"
-                    :title="locale === 'zh' ? '导出全部工作流 JSON（已脱敏）' : 'Export all workflows JSON'"
-                  >
-                    <Download class="w-2.5 h-2.5" />
-                    <span>{{ locale === 'zh' ? '导出' : 'Export' }}</span>
-                  </button>
-                  <button
-                    v-if="workflows.length >= 2"
-                    type="button"
-                    :disabled="staggering"
-                    @click="handleStaggerSchedules"
-                    class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-emerald-400 hover:bg-white/[0.06] disabled:opacity-50 transition-colors"
-                    :title="locale === 'zh' ? '自动将同分钟定时任务错开 5 分钟' : 'Stagger overlapping schedules by 5m'"
-                  >
-                    <SlidersHorizontal class="w-2.5 h-2.5" />
-                    <span>{{ staggering ? (locale === 'zh' ? '错峰中' : '...') : (locale === 'zh' ? '错峰' : 'Stagger') }}</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </Transition>
-        </div>
-      </template>
+            </template>
 
       <!-- Bottom-Right Slot: Collapsible History & Live Log Drawer -->
       <template #log-drawer>
@@ -1812,7 +1571,7 @@ onUnmounted(() => {
             v-if="logDrawerOpen"
             class="pointer-events-auto w-[368px] max-w-[90vw] tg-glass rounded-md overflow-hidden"
           >
-            <div class="px-3 h-9 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-white/[0.02]">
+            <div class="px-3 h-9 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-[var(--tg-subtle)]/60">
               <div class="flex items-center gap-1.5 text-xs font-medium text-[var(--tg-text)] min-w-0">
                 <Terminal class="w-3.5 h-3.5 shrink-0" :class="isDebugging ? 'text-emerald-400 animate-pulse' : 'text-[var(--tg-muted)]'" />
                 <span class="truncate">{{ selectedWorkflow?.name || (locale === 'zh' ? '历史日志' : 'History Logs') }}</span>
@@ -1923,7 +1682,7 @@ onUnmounted(() => {
                 <span>{{ locale === 'zh' ? `执行进度 ${runProgress.done}/${runProgress.total} 账号` : `Progress ${runProgress.done}/${runProgress.total}` }}</span>
                 <span class="text-emerald-300">{{ runProgress.percent }}%</span>
               </div>
-              <div class="h-1 w-full rounded-full bg-white/[0.08] overflow-hidden">
+              <div class="h-1 w-full rounded-full bg-[var(--tg-subtle)] overflow-hidden">
                 <div
                   class="h-full rounded-full bg-emerald-500 transition-all duration-300"
                   :style="{ width: `${Math.max(6, runProgress.percent)}%` }"
@@ -1932,7 +1691,7 @@ onUnmounted(() => {
             </div>
             <div
               v-if="drawerMode === 'logs' && (liveLogs.length > 0 || recentHistoryLogs.length > 0)"
-              class="px-2.5 py-1 border-b border-[var(--tg-border)] bg-white/[0.015] flex items-center justify-between gap-1.5 text-[10px]"
+              class="px-2.5 py-1 border-b border-[var(--tg-border)] bg-[var(--tg-subtle)]/45 flex items-center justify-between gap-1.5 text-[10px]"
             >
               <button
                 type="button"
@@ -2112,6 +1871,9 @@ onUnmounted(() => {
         </button>
       </template>
     </WorkflowCanvasEditor>
+        </div>
+      </div>
+    </div>
 
     <!-- Mobile Compact Editor Log Button (< md, floats cleanly above mobile bottom bar) -->
     <button
@@ -2130,7 +1892,7 @@ onUnmounted(() => {
       v-if="viewMode === 'editor' && logDrawerOpen"
       class="md:hidden fixed inset-x-3 bottom-28 z-40 tg-glass rounded-md overflow-hidden"
     >
-      <div class="px-3 h-9 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-white/[0.02]">
+      <div class="px-3 h-9 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-[var(--tg-subtle)]/60">
         <div class="flex items-center gap-1.5 text-xs font-medium text-[var(--tg-text)] min-w-0">
           <Terminal class="w-3.5 h-3.5 shrink-0" :class="isDebugging ? 'text-emerald-400 animate-pulse' : 'text-[var(--tg-muted)]'" />
           <span class="truncate">{{ selectedWorkflow?.name || (locale === 'zh' ? '历史日志' : 'History Logs') }}</span>
@@ -2222,7 +1984,7 @@ onUnmounted(() => {
           <span>{{ locale === 'zh' ? `进度 ${runProgress.done}/${runProgress.total}` : `${runProgress.done}/${runProgress.total}` }}</span>
           <span class="text-emerald-300">{{ runProgress.percent }}%</span>
         </div>
-        <div class="h-1 w-full rounded-full bg-white/[0.08] overflow-hidden">
+        <div class="h-1 w-full rounded-full bg-[var(--tg-subtle)] overflow-hidden">
           <div
             class="h-full rounded-full bg-emerald-500 transition-all duration-300"
             :style="{ width: `${Math.max(6, runProgress.percent)}%` }"
@@ -2231,7 +1993,7 @@ onUnmounted(() => {
       </div>
       <div
         v-if="drawerMode === 'logs' && (liveLogs.length > 0 || recentHistoryLogs.length > 0)"
-        class="px-2.5 py-1 border-b border-[var(--tg-border)] bg-white/[0.015] flex items-center justify-between gap-1.5 text-[10px]"
+        class="px-2.5 py-1 border-b border-[var(--tg-border)] bg-[var(--tg-subtle)]/45 flex items-center justify-between gap-1.5 text-[10px]"
       >
         <button
           type="button"

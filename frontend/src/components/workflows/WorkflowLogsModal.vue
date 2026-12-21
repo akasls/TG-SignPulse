@@ -460,7 +460,7 @@ const jumpToRoute = (path?: string) => {
         <div class="text-xs font-medium text-[var(--tg-muted)] mb-1.5">{{ t('workflows.realtimeLogs') }}</div>
         <div
           ref="logContainer"
-          class="p-3 rounded-lg bg-[#0e1621] text-emerald-300 border border-[#243447] text-xs font-mono whitespace-pre-wrap break-all max-h-64 overflow-y-auto"
+          class="p-3 rounded-md bg-[var(--tg-code-bg)] text-emerald-400 border border-[var(--tg-border)] text-xs font-mono whitespace-pre-wrap break-all max-h-64 overflow-y-auto"
         >
           <div v-for="(line, i) in realtimeLogs" :key="i" class="leading-relaxed">{{ line }}</div>
           <div v-if="isRunning && realtimeLogs.length === 0" class="text-slate-400 flex items-center gap-2">
@@ -507,14 +507,14 @@ const jumpToRoute = (path?: string) => {
               <span class="font-mono text-[11px] text-[var(--tg-muted)]">#{{ item.run_id }}</span>
               <span
                 v-if="item.duration_ms && item.duration_ms > 0"
-                class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/[0.04] text-[var(--tg-muted)] border border-[var(--tg-border)]"
+                class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[var(--tg-surface)] text-[var(--tg-muted)] border border-[var(--tg-border)]"
               >{{ item.duration_ms < 1000 ? `${item.duration_ms}ms` : `${(item.duration_ms / 1000).toFixed(1)}s` }}</span>
             </div>
             <div class="flex items-center gap-2">
               <button
                 type="button"
                 @click="copyRunDiagnostic(item)"
-                class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-emerald-400 hover:bg-white/[0.06] transition-colors"
+                class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--tg-muted)] hover:text-emerald-400 hover:bg-[var(--tg-hover)] transition-colors"
                 :title="locale === 'zh' ? '复制脱敏排错摘要' : 'Copy redacted diagnostic'"
               >
                 <Copy class="w-3 h-3" />
@@ -572,7 +572,7 @@ const jumpToRoute = (path?: string) => {
             <summary class="cursor-pointer text-[var(--tg-muted)] hover:text-[var(--tg-text)] select-none">
               {{ t('taskLogs.logDetail') }} ({{ item.logs.length }})
             </summary>
-            <div class="mt-2 p-3 rounded-md bg-[#0e1621] text-slate-200 border border-[#243447] text-[11px] font-mono whitespace-pre-wrap break-all max-h-48 overflow-y-auto">
+            <div class="mt-2 p-3 rounded-md bg-[var(--tg-code-bg)] text-[var(--tg-text)] border border-[var(--tg-border)] text-[11px] font-mono whitespace-pre-wrap break-all max-h-48 overflow-y-auto">
               <div v-for="(line, i) in item.logs" :key="i">{{ line }}</div>
             </div>
           </details>

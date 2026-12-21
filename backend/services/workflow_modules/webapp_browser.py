@@ -723,8 +723,8 @@ async def _solve_without_browser(
     }
     if not provider or not api_key:
         result["reason"] = (
-            "未安装 playwright 且未配置打码平台 API Key；"
-            "请配置打码平台以启用纯 API 过验证，或在容器/环境内安装 playwright"
+            "未配置打码平台或缺少 API Key；"
+            "请在「系统设置 → 小程序人机验证」配置打码平台，或在节点中开启人工接管兜底"
         )
         return result
 
@@ -833,8 +833,8 @@ async def _solve_without_browser(
             return result
 
         result["reason"] = (
-            "未安装 playwright，且静态页面中未解析到可纯 API 求解的 sitekey（可能是 JS 动态渲染 SPA）；"
-            "请在当前环境安装 playwright 或在节点配置中改用人工接管"
+            "小程序静态页面中未解析到可纯 API 求解的验证码参数（可能是 JS 动态渲染页面）；"
+            "请在节点配置中开启人工接管兜底"
         )
     except CaptchaSolveError as exc:
         result["reason"] = f"纯 API 模式打码失败: {exc}"

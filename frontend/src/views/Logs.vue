@@ -2,7 +2,7 @@
 import { getAuthToken } from '../lib/jwt'
 import { ref, onMounted, onUnmounted, watch, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Trash2, ArrowUpRight, Download, Flame, Coins, FileText, ShieldCheck, Copy, AlertTriangle } from 'lucide-vue-next'
+import { Trash2, ArrowUpRight, Flame, Coins, FileText, ShieldCheck, Copy } from 'lucide-vue-next'
 import { redactDiagnosticText } from '../lib/redact'
 import {
   getTaskHistoryLogs,
@@ -13,8 +13,6 @@ import {
   clearLoginAuditLogs,
   deleteLoginAuditLog,
   getPointsLedger,
-  exportPointsLedgerCsv,
-  exportTaskLogsCsv,
   listAccounts,
   type PointsLedgerItem,
 } from '../lib/api'
@@ -52,7 +50,6 @@ const taskLogsOffset = ref(0)
 const hasMoreTaskLogs = ref(false)
 const loadingMoreTasks = ref(false)
 const ledgerItems = ref<PointsLedgerItem[]>([])
-const exportingCsv = ref(false)
 const pageLoading = ref(true)
 const accountsList = ref<string[]>([])
 const selectedLog = ref<any>(null)
@@ -87,8 +84,6 @@ const formatTime = (isoString: string) => {
   const loc = locale.value === 'zh' ? 'zh-CN' : 'en-US'
   return d.toLocaleString(loc, { hour12: false })
 }
-
-const failedTaskLogsCount = computed(() => rawTaskLogs.value.filter((l: any) => !l.success).length)
 
 const logs = computed(() => {
   let filtered = rawTaskLogs.value
@@ -216,56 +211,6 @@ const loadLedger = async () => {
     ledgerItems.value = Array.isArray(res) ? res : []
   } catch (e) {
     console.error('Failed to load points ledger', e)
-  }
-}
-
-const handleExportLedgerCsv = async () => {
-  const token = getAuthToken()
-  if (!token || exportingCsv.value) return
-  exportingCsv.value = true
-  try {
-    const blob = await exportPointsLedgerCsv(token, filterAccount.value || undefined)
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `tg-signpulse-ledger-${new Date().toISOString().slice(0, 10)}.csv`
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(url)
-    toast.success(locale.value === 'zh' ? '已导出积分账本 CSV' : 'Exported ledger CSV')
-  } catch (e: any) {
-    toast.error(e?.message || '导出失败')
-  } finally {
-    exportingCsv.value = false
-  }
-}
-
-const handleExportTaskLogsCsv = async () => {
-  const token = getAuthToken()
-  if (!token || exportingCsv.value) return
-  exportingCsv.value = true
-  try {
-    const blob = await exportTaskLogsCsv(token, {
-      account_name: filterAccount.value || undefined,
-      date: filterDate.value || undefined,
-      task_name: filterTask.value.trim() || undefined,
-      status_filter: filterStatus.value || undefined,
-      limit: 500,
-    })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `tg-signpulse-task-logs-${new Date().toISOString().slice(0, 10)}.csv`
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(url)
-    toast.success(locale.value === 'zh' ? '已导出任务执行日志 CSV' : 'Exported task logs CSV')
-  } catch (e: any) {
-    toast.error(e?.message || (locale.value === 'zh' ? '导出失败' : 'Export failed'))
-  } finally {
-    exportingCsv.value = false
   }
 }
 
@@ -438,7 +383,7 @@ onUnmounted(() => {
   <div class="w-full space-y-3.5">
     <!-- Single Integrated Panel: Top Tabs + Actions inside the Logs component -->
     <div class="rounded-md tg-panel overflow-hidden">
-      <div class="px-3.5 py-2 border-b border-[var(--tg-border)] bg-white/[0.015] flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+      <div class="px-3.5 py-2 border-b border-[var(--tg-border)] flex flex-col md:flex-row md:items-center justify-between gap-2.5">
         <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
           <button
             type="button"
@@ -446,10 +391,10 @@ onUnmounted(() => {
             class="relative h-8 px-2.5 text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             :class="activeTab === 'tasks' ? 'text-[var(--tg-text)] font-medium' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
           >
-            <FileText class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'tasks' ? 'text-emerald-400' : ''" />
+            <FileText class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'tasks' ? 'text-[var(--tg-accent)]' : ''" />
             <span>{{ t('logs.taskLogs') }}</span>
-            <span v-if="logs.length > 0" class="font-mono text-[11px] opacity-65">{{ logs.length }}</span>
-            <span v-if="activeTab === 'tasks'" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-emerald-400"></span>
+            <span v-if="logs.length > 0" class="font-mono tabular-nums text-[11px] opacity-65">{{ logs.length }}</span>
+            <span v-if="activeTab === 'tasks'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
           </button>
           <button
             type="button"
@@ -457,10 +402,10 @@ onUnmounted(() => {
             class="relative h-8 px-2.5 text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             :class="activeTab === 'ledger' ? 'text-[var(--tg-text)] font-medium' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
           >
-            <Coins class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'ledger' ? 'text-amber-400' : ''" />
+            <Coins class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'ledger' ? 'text-amber-500' : ''" />
             <span>{{ locale === 'zh' ? '积分账本' : 'Ledger' }}</span>
-            <span v-if="ledgerItems.length > 0" class="font-mono text-[11px] opacity-65">{{ ledgerItems.length }}</span>
-            <span v-if="activeTab === 'ledger'" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-emerald-400"></span>
+            <span v-if="ledgerItems.length > 0" class="font-mono tabular-nums text-[11px] opacity-65">{{ ledgerItems.length }}</span>
+            <span v-if="activeTab === 'ledger'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
           </button>
           <button
             type="button"
@@ -468,50 +413,17 @@ onUnmounted(() => {
             class="relative h-8 px-2.5 text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             :class="activeTab === 'login' ? 'text-[var(--tg-text)] font-medium' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
           >
-            <ShieldCheck class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'login' ? 'text-emerald-400' : ''" />
+            <ShieldCheck class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'login' ? 'text-[var(--tg-accent)]' : ''" />
             <span>{{ t('logs.auditLogs') }}</span>
-            <span v-if="loginLogs.length > 0" class="font-mono text-[11px] opacity-65">{{ loginLogs.length }}</span>
-            <span v-if="activeTab === 'login'" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-emerald-400"></span>
+            <span v-if="loginLogs.length > 0" class="font-mono tabular-nums text-[11px] opacity-65">{{ loginLogs.length }}</span>
+            <span v-if="activeTab === 'login'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
           </button>
         </div>
 
         <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-          <button
-            v-if="activeTab === 'tasks'"
-            type="button"
-            @click="filterStatus = filterStatus === 'error' ? '' : 'error'"
-            class="inline-flex items-center gap-1 px-2.5 h-8 rounded-md text-xs border whitespace-nowrap shrink-0 transition-colors"
-            :class="
-              filterStatus === 'error'
-                ? 'border-rose-500/45 bg-rose-500/20 text-rose-300 font-medium'
-                : failedTaskLogsCount > 0
-                  ? 'border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/15'
-                  : 'tg-btn-secondary !text-[var(--tg-muted)] hover:!text-[var(--tg-text)]'
-            "
-          >
-            <AlertTriangle class="w-3.5 h-3.5 shrink-0" />
-            <span>{{ locale === 'zh' ? '仅看失败' : 'Failed' }}<template v-if="failedTaskLogsCount > 0"> ({{ failedTaskLogsCount }})</template></span>
-          </button>
-          <button
-            v-if="activeTab === 'tasks'"
-            type="button"
-            @click="handleExportTaskLogsCsv"
-            :disabled="exportingCsv || logs.length === 0"
-            class="inline-flex items-center gap-1 px-3 h-8 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-45 disabled:cursor-not-allowed"
-          >
-            <Download class="w-3.5 h-3.5 shrink-0" />
-            <span>{{ locale === 'zh' ? '导出 CSV' : 'Export' }}</span>
-          </button>
-          <button
-            v-if="activeTab === 'ledger'"
-            type="button"
-            @click="handleExportLedgerCsv"
-            :disabled="exportingCsv || ledgerItems.length === 0"
-            class="inline-flex items-center gap-1 px-3 h-8 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-45 disabled:cursor-not-allowed"
-          >
-            <Download class="w-3.5 h-3.5 shrink-0" />
-            <span>{{ locale === 'zh' ? '导出 CSV' : 'Export' }}</span>
-          </button>
+          <div v-if="activeTab === 'ledger'" class="w-40">
+            <CustomSelect v-model="filterAccount" size="xs" :options="accountOptions" />
+          </div>
           <button
             v-if="activeTab !== 'ledger'"
             type="button"
@@ -526,39 +438,36 @@ onUnmounted(() => {
       </div>
 
       <!-- Integrated Filter Row for Task Logs -->
-      <div v-if="activeTab === 'tasks'" class="px-3.5 py-2.5 border-b border-[var(--tg-border)] grid grid-cols-2 lg:grid-cols-4 gap-2">
+      <div v-if="activeTab === 'tasks'" class="px-3.5 py-2.5 border-b border-[var(--tg-border)] grid grid-cols-2 lg:grid-cols-4 gap-2 items-center">
         <input
           v-model="filterTask"
           type="text"
           :placeholder="t('logs.taskName')"
-          class="col-span-2 lg:col-span-1 tg-input h-8.5 rounded-md px-3 text-xs w-full placeholder:text-[var(--tg-muted)]"
+          class="col-span-2 lg:col-span-1 tg-input h-9 rounded-md px-3 text-xs w-full placeholder:text-[var(--tg-muted)]"
         >
         <CustomSelect v-model="filterAccount" size="sm" :options="accountOptions" />
         <CustomSelect v-model="filterStatus" size="sm" :options="statusOptions" />
         <div class="col-span-2 lg:col-span-1">
-          <DatePicker v-model="filterDate" />
+          <DatePicker v-model="filterDate" size="sm" />
         </div>
       </div>
 
       <!-- Integrated Summary Row for Points Ledger -->
-      <div v-if="activeTab === 'ledger'" class="px-3.5 py-3 border-b border-[var(--tg-border)] grid grid-cols-2 lg:grid-cols-4 gap-2.5 items-center">
-        <div class="px-3 py-2 rounded-md bg-white/[0.025] border border-white/[0.06]">
+      <div v-if="activeTab === 'ledger'" class="px-3.5 py-3 border-b border-[var(--tg-border)] grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div class="px-3.5 py-2.5 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
           <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '追踪账本项' : 'Tracked' }}</div>
-          <div class="text-base font-semibold font-mono text-[var(--tg-text)]">{{ ledgerSummary.count }}</div>
+          <div class="text-base font-semibold font-mono tabular-nums text-[var(--tg-text)] mt-0.5">{{ ledgerSummary.count }}</div>
         </div>
-        <div class="px-3 py-2 rounded-md bg-white/[0.025] border border-white/[0.06]">
+        <div class="px-3.5 py-2.5 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
           <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '累计成功打卡' : 'Success' }}</div>
-          <div class="text-base font-semibold font-mono text-emerald-400">{{ ledgerSummary.totalSuccess }}</div>
+          <div class="text-base font-semibold font-mono tabular-nums text-emerald-400 mt-0.5">{{ ledgerSummary.totalSuccess }}</div>
         </div>
-        <div class="px-3 py-2 rounded-md bg-white/[0.025] border border-white/[0.06]">
+        <div class="px-3.5 py-2.5 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
           <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '最高连签天数' : 'Best Streak' }}</div>
-          <div class="text-base font-semibold font-mono text-amber-400 flex items-center gap-1">
+          <div class="text-base font-semibold font-mono tabular-nums text-amber-400 flex items-center gap-1 mt-0.5">
             <Flame class="w-3.5 h-3.5" />
             <span>{{ ledgerSummary.maxStreak }} {{ locale === 'zh' ? '天' : 'd' }}</span>
           </div>
-        </div>
-        <div>
-          <CustomSelect v-model="filterAccount" size="sm" :options="accountOptions" />
         </div>
       </div>
 
@@ -575,7 +484,7 @@ onUnmounted(() => {
 
         <template v-else>
           <!-- Desktop Table Header (md+) -->
-          <div class="hidden md:grid md:grid-cols-12 gap-3 px-4 py-2.5 border-b border-[var(--tg-border)] bg-white/[0.02] text-[11px] font-medium text-[var(--tg-muted)]">
+          <div class="hidden md:grid md:grid-cols-12 gap-3 px-4 py-2.5 border-b border-[var(--tg-border)] bg-[var(--tg-subtle)]/65 text-[11px] font-medium text-[var(--tg-muted)]">
             <div class="col-span-2">{{ locale === 'zh' ? '时间' : 'Time' }}</div>
             <div class="col-span-2">{{ locale === 'zh' ? '账号' : 'Account' }}</div>
             <div class="col-span-2">{{ locale === 'zh' ? '工作流' : 'Workflow' }}</div>
@@ -583,12 +492,12 @@ onUnmounted(() => {
             <div class="col-span-1 text-right">{{ locale === 'zh' ? '操作' : 'Act' }}</div>
           </div>
 
-          <div class="divide-y divide-white/[0.06]">
+          <div class="divide-y divide-[var(--tg-divider)]">
             <div
               v-for="log in logs"
               :key="log.id"
               @click="openLogDetail(log)"
-              class="group px-3.5 sm:px-4 py-2.5 hover:bg-white/[0.025] transition-colors cursor-pointer"
+              class="group px-3.5 sm:px-4 py-2.5 hover:bg-[var(--tg-hover)] transition-colors cursor-pointer"
             >
               <!-- Desktop Row (md+) -->
               <div class="hidden md:grid md:grid-cols-12 gap-3 items-center text-xs">
@@ -648,7 +557,7 @@ onUnmounted(() => {
                   >
                     {{ log.text }}
                   </p>
-                  <span class="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.07] text-[10px] font-mono text-[var(--tg-muted)] shrink-0">
+                  <span class="px-1.5 py-0.5 rounded bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[10px] font-mono text-[var(--tg-muted)] shrink-0">
                     {{ log.account }}
                   </span>
                 </div>
@@ -681,13 +590,13 @@ onUnmounted(() => {
           <div
             v-for="item in ledgerItems"
             :key="`${item.account_name}_${item.workflow_id}`"
-            class="p-4 rounded-md bg-white/[0.025] border border-[var(--tg-border)] flex flex-col justify-between gap-3"
+            class="p-4 rounded-md bg-[var(--tg-subtle)]/70 border border-[var(--tg-border)] flex flex-col justify-between gap-3"
           >
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
                   <span class="text-xs font-semibold text-[var(--tg-text)] truncate">{{ item.workflow_name }}</span>
-                  <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-white/[0.04] border border-white/[0.08] text-[var(--tg-muted)] shrink-0">
+                  <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)] shrink-0">
                     {{ item.account_name }}
                   </span>
                 </div>
@@ -704,7 +613,7 @@ onUnmounted(() => {
               </span>
             </div>
 
-            <div class="flex items-end justify-between gap-3 pt-2 border-t border-white/[0.06]">
+            <div class="flex items-end justify-between gap-3 pt-2 border-t border-[var(--tg-divider)]">
               <div class="flex items-baseline gap-2 min-w-0">
                 <span class="text-lg font-semibold font-mono text-[var(--tg-text)] truncate">
                   {{ item.latest_raw || (locale === 'zh' ? '已打卡' : 'Checked-in') }}
@@ -741,18 +650,18 @@ onUnmounted(() => {
           <p class="text-sm text-[var(--tg-text)] font-medium">{{ locale === 'zh' ? '暂无登录审计记录' : 'No login audit logs yet' }}</p>
         </div>
         <template v-else>
-          <div class="hidden md:grid md:grid-cols-12 gap-3 px-4 py-2.5 border-b border-[var(--tg-border)] bg-white/[0.02] text-[11px] font-medium text-[var(--tg-muted)]">
+          <div class="hidden md:grid md:grid-cols-12 gap-3 px-4 py-2.5 border-b border-[var(--tg-border)] bg-[var(--tg-subtle)]/65 text-[11px] font-medium text-[var(--tg-muted)]">
             <div class="col-span-3">{{ locale === 'zh' ? '时间' : 'Time' }}</div>
             <div class="col-span-2">{{ locale === 'zh' ? '用户' : 'User' }}</div>
             <div class="col-span-2">IP</div>
             <div class="col-span-4">{{ locale === 'zh' ? '结果' : 'Detail' }}</div>
             <div class="col-span-1 text-right">{{ locale === 'zh' ? '操作' : 'Act' }}</div>
           </div>
-          <div class="divide-y divide-white/[0.06]">
+          <div class="divide-y divide-[var(--tg-divider)]">
             <div
               v-for="log in loginLogs"
               :key="log.id"
-              class="group px-3.5 sm:px-4 py-2.5 hover:bg-white/[0.025] transition-colors"
+              class="group px-3.5 sm:px-4 py-2.5 hover:bg-[var(--tg-hover)] transition-colors"
             >
               <!-- Desktop Row -->
               <div class="hidden md:grid md:grid-cols-12 gap-3 items-center text-xs">
@@ -866,7 +775,7 @@ onUnmounted(() => {
           <!-- Flow logs (detailed execution log) -->
           <div v-if="logDetail?.flow_logs && logDetail.flow_logs.length > 0" class="mb-3">
             <div class="text-xs text-[var(--tg-muted)] mb-1 font-semibold">{{ t('taskLogs.logDetail') }}</div>
-            <div class="p-3 rounded-md bg-[#0a0c11] text-slate-200 border border-white/[0.08] text-xs font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto">
+            <div class="p-3 rounded-md bg-[var(--tg-code-bg)] text-[var(--tg-text)] border border-[var(--tg-border)] text-xs font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto">
               <div v-for="(line, i) in logDetail.flow_logs" :key="i">{{ line }}</div>
               <div v-if="logDetail.flow_truncated" class="text-slate-400 italic mt-1">{{ t('taskLogs.truncated') }}</div>
             </div>

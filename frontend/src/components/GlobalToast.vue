@@ -20,11 +20,11 @@ const { toasts, dismiss } = useToast()
           v-for="toast in toasts"
           :key="toast.id"
           @click="dismiss(toast.id)"
-          class="pointer-events-auto cursor-pointer flex items-center gap-2 pl-3 pr-2.5 py-2 rounded-lg text-xs font-medium shadow-2xl border backdrop-blur-md"
+          class="pointer-events-auto cursor-pointer flex items-center gap-2 pl-3 pr-2.5 py-2 rounded-md text-xs font-medium tg-glass"
           :class="{
-            'bg-[#14161b]/95 border-white/10 text-[var(--tg-text)]': toast.type === 'info',
-            'bg-[#0f241e]/95 border-emerald-500/35 text-emerald-200': toast.type === 'success',
-            'bg-[#28131a]/95 border-rose-500/35 text-rose-200': toast.type === 'error',
+            'text-[var(--tg-text)]': toast.type === 'info',
+            '!border-emerald-500/40 text-emerald-400': toast.type === 'success',
+            '!border-rose-500/40 text-rose-400': toast.type === 'error',
           }"
         >
           <CheckCircle2 v-if="toast.type === 'success'" class="w-3.5 h-3.5 text-emerald-400 shrink-0" />

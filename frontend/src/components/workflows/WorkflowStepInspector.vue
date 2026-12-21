@@ -1271,8 +1271,8 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
               class="px-2 py-0.5 text-[11px] font-mono border transition-colors"
               :class="
                 (selectedNode.delay_after || '') === preset.value
-                  ? 'rounded-lg bg-emerald-600 text-blue-100 border-blue-600/50'
-                  : 'rounded-lg bg-[var(--tg-subtle)] text-[var(--tg-muted)] border-[var(--tg-border)] hover:border-emerald-500/60/50'
+                  ? 'rounded-md tg-chip-active font-medium'
+                  : 'rounded-md tg-chip'
               "
             >
               {{ preset.label }}

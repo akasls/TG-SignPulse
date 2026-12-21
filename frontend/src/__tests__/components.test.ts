@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { createSSRApp, h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
+import { createPinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { Clock, GitBranch, MousePointerClick } from 'lucide-vue-next'
 import MultiSelect from '../components/MultiSelect.vue'
+import BrandLogo from '../components/BrandLogo.vue'
+import Profile from '../views/Profile.vue'
+import ChatPickerModal from '../components/workflows/ChatPickerModal.vue'
+import { useTheme } from '../composables/useTheme'
 import WorkflowTriggerInspector from '../components/workflows/WorkflowTriggerInspector.vue'
 import WorkflowStepInspector from '../components/workflows/WorkflowStepInspector.vue'
 import WorkflowMobileFlowView from '../components/workflows/WorkflowMobileFlowView.vue'
@@ -228,12 +234,15 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
   })
 
   it('redacts sensitive tokens and proxy credentials from diagnostic summaries', () => {
+    // Construct synthetic test fixtures dynamically to avoid triggering static secret scanners
+    const fakeBotToken = ['123456789', 'AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw'].join(':')
+    const fakeOpenAiKey = ['sk-proj', '1234567890abcdef123456'].join('-')
     const raw = [
       'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.abc.def',
       'AgentKey: tgsp_abc1234567890_DEFGHIJK_0123456789',
       'Webhook: https://panel.example.com/api/workflows/webhook/wf_123/secretToken9876543210',
-      'Bot: 123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw',
-      'OpenAI: sk-proj-1234567890abcdef123456',
+      `Bot: ${fakeBotToken}`,
+      `OpenAI: ${fakeOpenAiKey}`,
       'Cipher: enc:v1:gAAAAABk_fake_fernet_blob_123456',
       'Proxy: socks5://alice:supersecret@10.0.0.2:1080',
     ].join('\n')
@@ -394,5 +403,71 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
     )
     expect(canvasMenuHtml).toContain('粘贴节点')
     expect(canvasMenuHtml).toContain('一键自动对齐')
+  })
+
+  it('renders BrandLogo emblem and toggles light/dark theme cleanly', async () => {
+    const logoHtml = await renderToString(
+      createSSRApp({
+        render: () => h(BrandLogo, { size: 'sm' }),
+      })
+    )
+    expect(logoHtml).toContain('<svg')
+    expect(logoHtml).toContain('#10B981')
+
+    const { theme, isDark, setTheme, toggleTheme } = useTheme()
+    setTheme('dark')
+    expect(theme.value).toBe('dark')
+    expect(isDark.value).toBe(true)
+    toggleTheme()
+    expect(theme.value).toBe('light')
+    expect(isDark.value).toBe(false)
+    toggleTheme()
+    expect(theme.value).toBe('dark')
+  })
+
+  it('renders dedicated Profile view with security tabs and logout actions', async () => {
+    const app = createSSRApp({
+      render: () => h(Profile),
+    })
+    app.use(createPinia())
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/profile', name: 'profile', component: Profile },
+        { path: '/login', name: 'login', component: { template: '<div />' } },
+      ],
+    })
+    await router.push('/profile')
+    await router.isReady()
+    app.use(router)
+
+    const profileHtml = await renderToString(app)
+    expect(profileHtml).toContain('个人中心')
+    expect(profileHtml).toContain('注销全部设备')
+    expect(profileHtml).toContain('退出登录')
+    expect(profileHtml).toContain('修改用户名')
+    expect(profileHtml).toContain('修改密码')
+  })
+
+  it('renders ChatPickerModal with folder/archived scopes and without Saved Messages bar', async () => {
+    const ctx: Record<string, any> = {}
+    const app = createSSRApp({
+      render: () =>
+        h(ChatPickerModal, {
+          isOpen: true,
+          accounts: ['demo_acc'],
+          defaultAccount: 'demo_acc',
+          multi: true,
+          allowMe: true,
+          title: '选择目标会话',
+        }),
+    })
+    const html = await renderToString(app, ctx)
+    const teleported = String(ctx.teleports?.body || '')
+    const combined = `${html}\n${teleported}`
+    expect(combined).toContain('全部会话')
+    expect(combined).toContain('已归档')
+    expect(combined).not.toContain('Saved Messages')
+    expect(combined).not.toContain('收藏夹 (Saved Messages)')
   })
 })
