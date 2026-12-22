@@ -66,7 +66,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=backend-builder --chown=appuser:appuser /opt/venv /opt/venv
 RUN if [ "$INSTALL_BROWSER" = "true" ]; then \
-      mkdir -p /opt/pw-browsers \
+      apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+      && mkdir -p /opt/pw-browsers \
       && /opt/venv/bin/playwright install --with-deps chromium \
       && chown -R appuser:appuser /opt/pw-browsers \
       && rm -rf /var/lib/apt/lists/*; \
