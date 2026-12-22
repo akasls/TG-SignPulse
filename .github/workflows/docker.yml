@@ -86,6 +86,17 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Extract browser Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=browser,enable=${{ github.ref == format('refs/heads/{0}', 'main') }}
+            type=raw,value=browser-latest,enable=false
+            type=semver,pattern={{version}}-browser
+            type=sha,format=short,suffix=-browser
+
       - name: Build and push Browser Docker image (linux/amd64)
         uses: docker/build-push-action@v6
         with:
@@ -95,6 +106,7 @@ jobs:
           build-args: |
             INSTALL_BROWSER=true
           push: true
-          tags: ghcr.io/${{ github.repository }}:browser
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=browser
           cache-to: type=gha,mode=max,scope=browser
