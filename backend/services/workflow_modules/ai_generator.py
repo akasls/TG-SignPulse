@@ -22,15 +22,6 @@ class WorkflowAIGeneratorMixin:
         Uses configured OpenAI-compatible AI model when available, and gracefully
         falls back to a deterministic local parser so beginners can test immediately.
         """
-        from backend.services.workflows import (
-            SUPPORTED_STEP_TYPES,
-            infer_workflow_category,
-            normalize_edges,
-            normalize_monitor_config,
-            normalize_schedule_days,
-            normalize_step,
-            normalize_target_bots,
-        )
         clean_prompt = str(prompt or "").strip()
         if not clean_prompt:
             raise ValueError("请输入任务描述，例如：每天早上8点给 @my_bot 点击签到并检查包含签到成功")
@@ -158,15 +149,6 @@ class WorkflowAIGeneratorMixin:
         preferred_category: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Zero-dependency local natural-language parser for common TG automation requests."""
-        from backend.services.workflows import (
-            SUPPORTED_STEP_TYPES,
-            infer_workflow_category,
-            normalize_edges,
-            normalize_monitor_config,
-            normalize_schedule_days,
-            normalize_step,
-            normalize_target_bots,
-        )
         text = prompt.strip()
         lower = text.lower()
 
@@ -661,15 +643,6 @@ class WorkflowAIGeneratorMixin:
         apply: bool = True,
     ) -> Optional[Dict[str, Any]]:
         """Modify an existing workflow via plain-language instruction (LLM + local fallback)."""
-        from backend.services.workflows import (
-            SUPPORTED_STEP_TYPES,
-            infer_workflow_category,
-            normalize_edges,
-            normalize_monitor_config,
-            normalize_schedule_days,
-            normalize_step,
-            normalize_target_bots,
-        )
         existing = self.get_workflow(workflow_id)
         if not existing:
             return None
@@ -802,15 +775,7 @@ class WorkflowAIGeneratorMixin:
         prompt: str,
     ) -> tuple[Dict[str, Any], str]:
         """Deterministic local natural-language editor for modifying an existing workflow."""
-        from backend.services.workflows import (
-            SUPPORTED_STEP_TYPES,
-            infer_workflow_category,
-            normalize_edges,
-            normalize_monitor_config,
-            normalize_schedule_days,
-            normalize_step,
-            normalize_target_bots,
-        )
+        from backend.services.workflows import normalize_target_bots
         import copy
 
         wf = copy.deepcopy(existing)

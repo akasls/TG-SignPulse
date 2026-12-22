@@ -674,7 +674,6 @@ async def send_daily_digest(
     force: bool = False,
 ) -> Dict[str, Any]:
     """Build and send a compact daily summary of task/workflow runs."""
-    from datetime import datetime
 
     if not force and not settings.get("daily_digest_enabled"):
         return {"sent": False, "skipped": True, "reason": "disabled"}
