@@ -1,6 +1,6 @@
 ﻿<script setup lang="ts">
 import { getAuthToken } from '../lib/jwt'
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import {
   getGlobalSettings,
   saveGlobalSettings,
@@ -17,11 +17,21 @@ import {
   testAIConnection,
 } from '../lib/api'
 import CustomSelect from '../components/CustomSelect.vue'
-import SettingsAgentApiSection from '../components/settings/SettingsAgentApiSection.vue'
-import SettingsBackupSection from '../components/settings/SettingsBackupSection.vue'
+import AsyncChunkFallback from '../components/AsyncChunkFallback.vue'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
+
+const SettingsAgentApiSection = defineAsyncComponent({
+  loader: () => import('../components/settings/SettingsAgentApiSection.vue'),
+  loadingComponent: AsyncChunkFallback,
+  delay: 120,
+})
+const SettingsBackupSection = defineAsyncComponent({
+  loader: () => import('../components/settings/SettingsBackupSection.vue'),
+  loadingComponent: AsyncChunkFallback,
+  delay: 120,
+})
 
 const { t, locale } = useI18n()
 const toast = useToast()
@@ -134,70 +144,90 @@ const settingsSnapshot = () =>
     aiConfig: aiConfig.value,
   })
 let lastLoadedSnapshot = ''
+let lastSettingsLoadedAt = 0
+let settingsLoadInFlight: Promise<void> | null = null
+const SETTINGS_REFRESH_COOLDOWN_MS = 15_000
+
 const hasUnsavedChanges = () =>
   Boolean(lastLoadedSnapshot) && settingsSnapshot() !== lastLoadedSnapshot
 
 const loadAllSettings = async (force = false) => {
-  if (!force && hasUnsavedChanges()) return
+  if (!force) {
+    if (Date.now() - lastSettingsLoadedAt < SETTINGS_REFRESH_COOLDOWN_MS) return
+    if (hasUnsavedChanges()) return
+  }
+  if (settingsLoadInFlight && !force) return settingsLoadInFlight
   const token = getAuthToken()
   if (!token) return
 
+  const run = (async () => {
+    try {
+      const [res, tgRes, aiRes] = await Promise.all([
+        getGlobalSettings(token),
+        getTelegramConfig(token).catch(() => null),
+        getAIConfig(token).catch(() => null),
+      ])
+      settings.value.checkInterval = res.sign_interval ? String(res.sign_interval) : ''
+      settings.value.logDays = res.log_retention_days || 7
+      settings.value.dataDir = res.data_dir || ''
+      settings.value.proxy = res.global_proxy || ''
+      settings.value.concurrency = res.tg_global_concurrency || 1
+      settings.value.botEnabled = res.telegram_bot_notify_enabled || false
+      settings.value.botLoginNotify = res.telegram_bot_login_notify_enabled || false
+      settings.value.botTaskFailure = res.telegram_bot_task_failure_enabled ?? true
+      settings.value.notifyChannel = res.notify_channel || 'telegram'
+      settings.value.notifyChannels = Array.isArray(res.notify_channels) ? res.notify_channels : []
+      settings.value.notifyBarkUrl = res.notify_bark_url || ''
+      settings.value.notifyWebhookUrl = res.notify_webhook_url || ''
+      settings.value.notifyWebhookPreset = res.notify_webhook_preset || 'custom'
+      settings.value.notifyCooldownMinutes = Number(res.notify_cooldown_minutes || 0)
+      settings.value.notifyQuietHours = res.notify_quiet_hours || ''
+      settings.value.notifyTitlePrefix = res.notify_title_prefix || ''
+      settings.value.controlBotEnabled = Boolean(res.control_bot_enabled)
+      settings.value.botToken = res.telegram_bot_token || ''
+      settings.value.botChatId = res.telegram_bot_chat_id || ''
+      settings.value.botThreadId = res.telegram_bot_message_thread_id ? String(res.telegram_bot_message_thread_id) : ''
+      settings.value.dailyDigestEnabled = Boolean(res.daily_digest_enabled)
+      settings.value.dailyDigestTime = res.daily_digest_time || '22:00'
+      settings.value.accountHealthCheckEnabled = Boolean(res.account_health_check_enabled)
+      settings.value.accountHealthCheckTime = res.account_health_check_time || '07:30'
+      settings.value.captchaProvider = res.captcha_provider || ''
+      settings.value.captchaApiKey = res.captcha_api_key || ''
+      settings.value.captchaProxy = res.captcha_proxy || ''
+      settings.value.captchaBaseUrl = res.captcha_base_url || ''
+
+      if (tgRes && tgRes.is_custom) {
+        tgConfig.value.api_id = tgRes.api_id
+        tgConfig.value.api_hash = tgRes.api_hash
+      } else if (tgRes) {
+        tgConfig.value.api_id = ''
+        tgConfig.value.api_hash = ''
+      }
+
+      if (aiRes && aiRes.has_config) {
+        aiConfigured.value = true
+        aiConfig.value.base_url = aiRes.base_url || ''
+        aiConfig.value.model = aiRes.model || ''
+      } else if (aiRes) {
+        aiConfigured.value = false
+        aiConfig.value.base_url = ''
+        aiConfig.value.model = ''
+      }
+
+      lastLoadedSnapshot = settingsSnapshot()
+      lastSettingsLoadedAt = Date.now()
+    } catch (e) {
+      console.error('Failed to load settings', e)
+    }
+  })()
+
+  settingsLoadInFlight = run
   try {
-    const [res, tgRes, aiRes] = await Promise.all([
-      getGlobalSettings(token),
-      getTelegramConfig(token).catch(() => null),
-      getAIConfig(token).catch(() => null),
-    ])
-    settings.value.checkInterval = res.sign_interval ? String(res.sign_interval) : ''
-    settings.value.logDays = res.log_retention_days || 7
-    settings.value.dataDir = res.data_dir || ''
-    settings.value.proxy = res.global_proxy || ''
-    settings.value.concurrency = res.tg_global_concurrency || 1
-    settings.value.botEnabled = res.telegram_bot_notify_enabled || false
-    settings.value.botLoginNotify = res.telegram_bot_login_notify_enabled || false
-    settings.value.botTaskFailure = res.telegram_bot_task_failure_enabled ?? true
-    settings.value.notifyChannel = res.notify_channel || 'telegram'
-    settings.value.notifyChannels = Array.isArray(res.notify_channels) ? res.notify_channels : []
-    settings.value.notifyBarkUrl = res.notify_bark_url || ''
-    settings.value.notifyWebhookUrl = res.notify_webhook_url || ''
-    settings.value.notifyWebhookPreset = res.notify_webhook_preset || 'custom'
-    settings.value.notifyCooldownMinutes = Number(res.notify_cooldown_minutes || 0)
-    settings.value.notifyQuietHours = res.notify_quiet_hours || ''
-    settings.value.notifyTitlePrefix = res.notify_title_prefix || ''
-    settings.value.controlBotEnabled = Boolean(res.control_bot_enabled)
-    settings.value.botToken = res.telegram_bot_token || ''
-    settings.value.botChatId = res.telegram_bot_chat_id || ''
-    settings.value.botThreadId = res.telegram_bot_message_thread_id ? String(res.telegram_bot_message_thread_id) : ''
-    settings.value.dailyDigestEnabled = Boolean(res.daily_digest_enabled)
-    settings.value.dailyDigestTime = res.daily_digest_time || '22:00'
-    settings.value.accountHealthCheckEnabled = Boolean(res.account_health_check_enabled)
-    settings.value.accountHealthCheckTime = res.account_health_check_time || '07:30'
-    settings.value.captchaProvider = res.captcha_provider || ''
-    settings.value.captchaApiKey = res.captcha_api_key || ''
-    settings.value.captchaProxy = res.captcha_proxy || ''
-    settings.value.captchaBaseUrl = res.captcha_base_url || ''
-
-    if (tgRes && tgRes.is_custom) {
-      tgConfig.value.api_id = tgRes.api_id
-      tgConfig.value.api_hash = tgRes.api_hash
-    } else if (tgRes) {
-      tgConfig.value.api_id = ''
-      tgConfig.value.api_hash = ''
+    await run
+  } finally {
+    if (settingsLoadInFlight === run) {
+      settingsLoadInFlight = null
     }
-
-    if (aiRes && aiRes.has_config) {
-      aiConfigured.value = true
-      aiConfig.value.base_url = aiRes.base_url || ''
-      aiConfig.value.model = aiRes.model || ''
-    } else if (aiRes) {
-      aiConfigured.value = false
-      aiConfig.value.base_url = ''
-      aiConfig.value.model = ''
-    }
-
-    lastLoadedSnapshot = settingsSnapshot()
-  } catch (e) {
-    console.error('Failed to load settings', e)
   }
 }
 
@@ -939,14 +969,14 @@ const testAi = async () => {
                   <div class="flex items-center justify-between gap-2 text-[10px] text-[var(--tg-muted)]">
                     <span>{{ locale === 'zh' ? '推送样式实时预览' : 'Live Alert Preview' }}</span>
                     <span class="font-mono">
-                      {{ (settings.notifyChannels.length ? settings.notifyChannels.join(' + ') : settings.notifyChannel).toUpperCase() }}{{ settings.notifyQuietHours ? ` · 静默 ${settings.notifyQuietHours}` : '' }}{{ settings.notifyCooldownMinutes > 0 ? ` · 冷却 ${settings.notifyCooldownMinutes}m` : '' }}
+                      {{ (settings.notifyChannels.length ? settings.notifyChannels.join(' + ') : settings.notifyChannel).toUpperCase() }}{{ settings.notifyQuietHours ? (locale === 'zh' ? ` · 静默 ${settings.notifyQuietHours}` : ` · Quiet ${settings.notifyQuietHours}`) : '' }}{{ settings.notifyCooldownMinutes > 0 ? (locale === 'zh' ? ` · 冷却 ${settings.notifyCooldownMinutes}m` : ` · Cooldown ${settings.notifyCooldownMinutes}m`) : '' }}
                     </span>
                   </div>
                   <div class="text-xs font-semibold text-[var(--tg-text)] truncate">
-                    {{ settings.notifyTitlePrefix.trim() ? `${settings.notifyTitlePrefix.trim()} ` : '' }}TG-SignPulse 工作流执行失败
+                    {{ settings.notifyTitlePrefix.trim() ? `${settings.notifyTitlePrefix.trim()} ` : '' }}{{ locale === 'zh' ? 'TG-SignPulse 工作流执行失败' : 'TG-SignPulse Workflow Failed' }}
                   </div>
                   <div class="text-[11px] text-[var(--tg-muted)] font-mono">
-                    工作流: Emby 每日签到 · 失败账号: 1/3
+                    {{ locale === 'zh' ? '工作流: Emby 每日签到 · 失败账号: 1/3' : 'Workflow: Daily Check-in · Failed accounts: 1/3' }}
                   </div>
                 </div>
               </div>

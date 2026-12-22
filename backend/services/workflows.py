@@ -20,6 +20,7 @@ import os
 import re
 import time
 import uuid
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock
@@ -791,6 +792,27 @@ from backend.services.workflow_modules.ai_generator import WorkflowAIGeneratorMi
 from backend.services.workflow_modules.executor import WorkflowExecutorMixin
 
 
+def _cancel_task_safely(task: Optional[asyncio.Task]) -> None:
+    """Cancel an asyncio.Task safely from either its owning event loop or a worker thread."""
+    if task is None or task.done():
+        return
+    try:
+        task_loop = task.get_loop()
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+        if running_loop is task_loop:
+            task.cancel()
+        elif not task_loop.is_closed():
+            task_loop.call_soon_threadsafe(task.cancel)
+    except Exception:
+        try:
+            task.cancel()
+        except Exception:
+            pass
+
+
 class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
     """Manages workflow persistence, templates, and multi-account execution."""
 
@@ -804,42 +826,60 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         self._active_runs: Dict[str, Dict[str, Any]] = {}
         self._active_tasks: Dict[str, asyncio.Task] = {}
         self._pending_retry_tasks: Dict[str, asyncio.Task] = {}
+        self._run_queue_order: List[str] = []
+        self._run_scheduler_sem: Optional[asyncio.Semaphore] = None
+        self._run_scheduler_loop: Optional[asyncio.AbstractEventLoop] = None
+        self._run_scheduler_limit: int = 0
+        self._max_finished_active_runs: int = 16
         self._history_max_entries = 30
-        # Lightweight mtime+size caches to eliminate redundant JSON disk I/O on list/poll hot paths
+        self._max_latest_history_cache: int = 256
+        self._max_history_entries_cache: int = 64
+        # Lightweight mtime+size LRU caches to eliminate redundant JSON disk I/O on list/poll hot paths
         self._store_cache_sig: Optional[tuple[str, int, int]] = None
         self._store_cache_data: Optional[Dict[str, Any]] = None
-        self._latest_history_cache: Dict[str, tuple[str, int, int, Optional[Dict[str, Any]]]] = {}
-        self._history_entries_cache: Dict[str, tuple[str, int, int, List[Dict[str, Any]]]] = {}
+        self._latest_history_cache: OrderedDict[str, tuple[str, int, int, Optional[Dict[str, Any]]]] = OrderedDict()
+        self._history_entries_cache: OrderedDict[str, tuple[str, int, int, List[Dict[str, Any]]]] = OrderedDict()
+        self._ensured_dirs: set[str] = set()
+        self._fast_cancelled_run_ids: set[str] = set()
         self._history_lock = Lock()
         self._cached_ai_sig: Optional[tuple] = None
         self._cached_ai_tools: Optional[Any] = None
 
+    def _ensure_dir_once(self, path: Path) -> Path:
+        key = str(path)
+        if key not in self._ensured_dirs:
+            path.mkdir(parents=True, exist_ok=True)
+            if len(self._ensured_dirs) >= 32:
+                self._ensured_dirs.clear()
+            self._ensured_dirs.add(key)
+        return path
+
     def _workflows_dir(self) -> Path:
         settings = get_settings()
-        path = settings.resolve_workdir() / "workflows"
-        path.mkdir(parents=True, exist_ok=True)
-        return path
+        return self._ensure_dir_once(settings.resolve_workdir() / "workflows")
 
     def _store_path(self) -> Path:
         return self._workflows_dir() / "workflows.json"
 
-    def _history_dir(self) -> Path:
+    def _history_dir(self, *, ensure: bool = True) -> Path:
         path = self._workflows_dir() / "history"
-        path.mkdir(parents=True, exist_ok=True)
+        if ensure:
+            return self._ensure_dir_once(path)
         return path
 
-    def _history_file(self, workflow_id: str) -> Path:
+    def _history_file(self, workflow_id: str, *, ensure_dir: bool = True) -> Path:
         safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
-        return self._history_dir() / f"{safe_id}.json"
+        return self._history_dir(ensure=ensure_dir) / f"{safe_id}.json"
 
     def _load_store_unlocked(self, *, readonly: bool = False) -> Dict[str, Any]:
         path = self._store_path()
-        if not path.exists():
+        try:
+            st = path.stat()
+        except OSError:
             self._store_cache_sig = None
             self._store_cache_data = None
             return {"workflows": []}
         try:
-            st = path.stat()
             sig = (str(path), st.st_mtime_ns, st.st_size)
             if self._store_cache_sig == sig and self._store_cache_data is not None:
                 return self._store_cache_data if readonly else copy.deepcopy(self._store_cache_data)
@@ -854,6 +894,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
 
     def _save_store_unlocked(self, data: Dict[str, Any]) -> None:
         path = self._store_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_json(path, data, indent=2)
         try:
             st = path.stat()
@@ -863,35 +904,106 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             self._store_cache_sig = None
             self._store_cache_data = None
 
-    def _get_latest_history_summary(self, workflow_id: str) -> Optional[Dict[str, Any]]:
-        """Read latest run summary using file mtime+size cache to avoid N+1 disk JSON parses."""
-        path = self._history_file(workflow_id)
-        if not path.exists():
-            self._latest_history_cache.pop(workflow_id, None)
+    @staticmethod
+    def _build_history_summary(latest: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if not isinstance(latest, dict):
             return None
+        return {
+            "run_id": latest.get("run_id"),
+            "state": latest.get("state", "finished"),
+            "success": latest.get("success"),
+            "total_accounts": latest.get("total_accounts", 0),
+            "success_count": latest.get("success_count", 0),
+            "failed_count": latest.get("failed_count", 0),
+            "started_at": latest.get("started_at"),
+            "finished_at": latest.get("finished_at"),
+            "duration_ms": latest.get("duration_ms"),
+        }
+
+    def _put_latest_history_cache_unlocked(
+        self,
+        workflow_id: str,
+        path_str: str,
+        mtime_ns: int,
+        size: int,
+        summary: Optional[Dict[str, Any]],
+    ) -> None:
+        self._latest_history_cache[workflow_id] = (path_str, mtime_ns, size, summary)
+        self._latest_history_cache.move_to_end(workflow_id)
+        max_cap = max(1, int(getattr(self, "_max_latest_history_cache", 256)))
+        while len(self._latest_history_cache) > max_cap:
+            self._latest_history_cache.popitem(last=False)
+
+    def _put_history_entries_cache_unlocked(
+        self,
+        workflow_id: str,
+        path_str: str,
+        mtime_ns: int,
+        size: int,
+        entries: List[Dict[str, Any]],
+    ) -> None:
+        self._history_entries_cache[workflow_id] = (path_str, mtime_ns, size, entries)
+        self._history_entries_cache.move_to_end(workflow_id)
+        max_cap = max(1, int(getattr(self, "_max_history_entries_cache", 64)))
+        while len(self._history_entries_cache) > max_cap:
+            self._history_entries_cache.popitem(last=False)
+
+    def _scan_history_stats(self) -> Dict[str, tuple[str, int, int]]:
+        """Single-pass directory scan of history/*.json to avoid N per-workflow stat/mkdir bursts."""
+        hist_dir = self._history_dir(ensure=False)
+        stats: Dict[str, tuple[str, int, int]] = {}
         try:
-            st = path.stat()
+            with os.scandir(hist_dir) as it:
+                for entry in it:
+                    name = entry.name
+                    if not name.endswith(".json"):
+                        continue
+                    try:
+                        st = entry.stat()
+                        stats[name[:-5]] = (entry.path, st.st_mtime_ns, st.st_size)
+                    except OSError:
+                        continue
+        except OSError:
+            return stats
+        return stats
+
+    def _get_latest_history_summary(
+        self,
+        workflow_id: str,
+        *,
+        stat_hint: Optional[tuple[str, int, int]] = None,
+        has_hint: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        """Read latest run summary using file mtime+size LRU cache to avoid N+1 disk JSON parses."""
+        if has_hint:
+            if stat_hint is None:
+                with self._history_lock:
+                    self._latest_history_cache.pop(workflow_id, None)
+                return None
+            path_str, mtime_ns, size = stat_hint
+            path = Path(path_str)
+        else:
+            path = self._history_file(workflow_id, ensure_dir=False)
+            try:
+                st = path.stat()
+            except OSError:
+                with self._history_lock:
+                    self._latest_history_cache.pop(workflow_id, None)
+                return None
+            path_str, mtime_ns, size = str(path), st.st_mtime_ns, st.st_size
+
+        with self._history_lock:
             cached = self._latest_history_cache.get(workflow_id)
-            if cached and cached[0] == str(path) and cached[1] == st.st_mtime_ns and cached[2] == st.st_size:
+            if cached and cached[0] == path_str and cached[1] == mtime_ns and cached[2] == size:
+                self._latest_history_cache.move_to_end(workflow_id)
                 return dict(cached[3]) if cached[3] else None
+
+        try:
             items = json.loads(path.read_text(encoding="utf-8"))
             latest = items[0] if isinstance(items, list) and items and isinstance(items[0], dict) else None
-            summary = (
-                {
-                    "run_id": latest.get("run_id"),
-                    "state": latest.get("state", "finished"),
-                    "success": latest.get("success"),
-                    "total_accounts": latest.get("total_accounts", 0),
-                    "success_count": latest.get("success_count", 0),
-                    "failed_count": latest.get("failed_count", 0),
-                    "started_at": latest.get("started_at"),
-                    "finished_at": latest.get("finished_at"),
-                    "duration_ms": latest.get("duration_ms"),
-                }
-                if latest
-                else None
-            )
-            self._latest_history_cache[workflow_id] = (str(path), st.st_mtime_ns, st.st_size, summary)
+            summary = self._build_history_summary(latest)
+            with self._history_lock:
+                self._put_latest_history_cache_unlocked(workflow_id, path_str, mtime_ns, size, summary)
             return dict(summary) if summary else None
         except Exception:
             return None
@@ -921,17 +1033,26 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 ordered.append(validated)
         return ordered or ["*"]
 
-    def _enrich_workflow(self, wf: Dict[str, Any]) -> Dict[str, Any]:
+    def _enrich_workflow(
+        self,
+        wf: Dict[str, Any],
+        *,
+        history_stats: Optional[Dict[str, tuple[str, int, int]]] = None,
+        monitor_svc: Any = None,
+    ) -> Dict[str, Any]:
         wf_id = str(wf.get("id") or "")
         steps = list(wf.get("steps") or [])
         edges = normalize_edges(wf.get("edges"), steps)
         active = self._active_runs.get(wf_id)
-        is_running = bool(active and active.get("state") == "running")
+        active_state = str(active.get("state") or "") if active else ""
+        is_running = active_state in ("running", "queued")
+        queue_position = int(active.get("queue_position") or 0) if active and active_state == "queued" else 0
         last_run = None
         if active:
             last_run = {
                 "run_id": active.get("run_id"),
                 "state": active.get("state"),
+                "queue_position": queue_position,
                 "success": active.get("success"),
                 "total_accounts": active.get("total_accounts", 0),
                 "success_count": active.get("success_count", 0),
@@ -940,6 +1061,10 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 "finished_at": active.get("finished_at"),
                 "duration_ms": active.get("duration_ms"),
             }
+        elif history_stats is not None:
+            last_run = self._get_latest_history_summary(
+                wf_id, stat_hint=history_stats.get(wf_id), has_hint=True
+            )
         else:
             last_run = self._get_latest_history_summary(wf_id)
         trigger_mode = str(wf.get("trigger_mode") or "manual")
@@ -960,9 +1085,12 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         monitor_active = False
         if trigger_mode == "monitor" and enabled_flag:
             try:
-                from backend.services.keyword_monitor import get_keyword_monitor_service
+                svc = monitor_svc
+                if svc is None:
+                    from backend.services.keyword_monitor import get_keyword_monitor_service
 
-                monitor_active = get_keyword_monitor_service().is_workflow_monitoring_active(wf_id)
+                    svc = get_keyword_monitor_service()
+                monitor_active = svc.is_workflow_monitoring_active(wf_id)
             except Exception:
                 monitor_active = False
         next_run_at = compute_next_run_text(
@@ -1006,6 +1134,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "monitor_active": monitor_active,
             "edges": edges,
             "is_running": is_running,
+            "queue_position": queue_position,
             "last_run": last_run,
         }
 
@@ -1014,16 +1143,44 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             data = self._load_store_unlocked(readonly=True)
             workflows = list(data.get("workflows", []))
         workflows.sort(key=lambda w: 0 if w.get("pinned") else 1)
-        return [self._enrich_workflow(wf) for wf in workflows]
+        history_stats = self._scan_history_stats() if workflows else {}
+        monitor_svc = None
+        if any(
+            str(w.get("trigger_mode") or "") == "monitor" and bool(w.get("enabled", True))
+            for w in workflows
+        ):
+            try:
+                from backend.services.keyword_monitor import get_keyword_monitor_service
+
+                monitor_svc = get_keyword_monitor_service()
+            except Exception:
+                monitor_svc = None
+        return [
+            self._enrich_workflow(wf, history_stats=history_stats, monitor_svc=monitor_svc)
+            for wf in workflows
+        ]
 
     def get_workflow(self, workflow_id: str) -> Optional[Dict[str, Any]]:
         safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
+        target: Optional[Dict[str, Any]] = None
         with _WORKFLOW_STORE_LOCK:
             data = self._load_store_unlocked(readonly=True)
             for wf in data.get("workflows", []):
                 if wf.get("id") == safe_id:
-                    return self._enrich_workflow(wf)
-        return None
+                    target = wf
+                    break
+        if target is None:
+            return None
+        return self._enrich_workflow(target)
+
+    def _lookup_workflow_name(self, workflow_id: str) -> str:
+        """Fast store-cache name lookup without enriching runtime/history fields."""
+        with _WORKFLOW_STORE_LOCK:
+            data = self._load_store_unlocked(readonly=True)
+            for wf in data.get("workflows", []):
+                if wf.get("id") == workflow_id:
+                    return str(wf.get("name") or workflow_id)
+        return workflow_id
 
     @staticmethod
     def _normalize_trigger(
@@ -1355,11 +1512,9 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
     def delete_workflow(self, workflow_id: str) -> bool:
         safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
         active_task = self._active_tasks.get(safe_id)
-        if active_task and not active_task.done():
-            active_task.cancel()
+        _cancel_task_safely(active_task)
         retry_task = self._pending_retry_tasks.pop(safe_id, None)
-        if retry_task and not retry_task.done():
-            retry_task.cancel()
+        _cancel_task_safely(retry_task)
 
         with _WORKFLOW_STORE_LOCK:
             data = self._load_store_unlocked()
@@ -1370,15 +1525,20 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             data["workflows"] = next_list
             self._save_store_unlocked(data)
 
+        if safe_id in self._run_queue_order:
+            self._run_queue_order.remove(safe_id)
+            self._recompute_queue_positions()
         self._active_runs.pop(safe_id, None)
         self._active_tasks.pop(safe_id, None)
-        self._latest_history_cache.pop(safe_id, None)
-        try:
-            hist = self._history_file(safe_id)
-            if hist.exists():
-                hist.unlink()
-        except Exception:
-            pass
+        with self._history_lock:
+            self._latest_history_cache.pop(safe_id, None)
+            self._history_entries_cache.pop(safe_id, None)
+            try:
+                hist = self._history_file(safe_id, ensure_dir=False)
+                if hist.exists():
+                    hist.unlink()
+            except Exception:
+                pass
         delete_indexed_workflow_history(safe_id)
         return True
 
@@ -1446,35 +1606,62 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         )
 
     def get_history(self, workflow_id: str, limit: int = 20) -> List[Dict[str, Any]]:
-        path = self._history_file(workflow_id)
-        if not path.exists():
+        path = self._history_file(workflow_id, ensure_dir=False)
+        entries = self._read_history_entries_cached(path)
+        if not entries:
             return []
-        try:
-            items = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(items, list):
-                return []
-            return items[: max(1, limit)]
-        except Exception:
-            return []
+        return [dict(item) for item in entries[: max(1, limit)] if isinstance(item, dict)]
 
-    def _save_history_entry(self, workflow_id: str, entry: Dict[str, Any]) -> None:
+    def _save_history_entry(
+        self,
+        workflow_id: str,
+        entry: Dict[str, Any],
+        *,
+        workflow_name: Optional[str] = None,
+    ) -> None:
         path = self._history_file(workflow_id)
         with self._history_lock:
-            existing = self.get_history(workflow_id, limit=self._history_max_entries)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            existing = list(self._read_history_entries_unlocked(path))[: self._history_max_entries]
             existing.insert(0, entry)
             existing = existing[: self._history_max_entries]
             try:
                 atomic_write_json(path, existing, indent=2)
-                self._latest_history_cache.pop(workflow_id, None)
-                self._history_entries_cache.pop(workflow_id, None)
+                try:
+                    st = path.stat()
+                    path_str = str(path)
+                    summary = self._build_history_summary(existing[0] if existing else None)
+                    self._put_latest_history_cache_unlocked(
+                        workflow_id, path_str, st.st_mtime_ns, st.st_size, summary
+                    )
+                    self._put_history_entries_cache_unlocked(
+                        workflow_id, path_str, st.st_mtime_ns, st.st_size, existing
+                    )
+                except OSError:
+                    self._latest_history_cache.pop(workflow_id, None)
+                    self._history_entries_cache.pop(workflow_id, None)
             except Exception as exc:
                 logger.warning("Failed to save workflow history for %s: %s", workflow_id, exc)
         try:
-            wf_meta = self.get_workflow(workflow_id)
-            wf_name = str((wf_meta or {}).get("name") or workflow_id)
+            wf_name = str(workflow_name or "").strip() or self._lookup_workflow_name(workflow_id)
             index_workflow_run_entry(workflow_id, wf_name, entry)
         except Exception:
             pass
+
+    async def _save_history_entry_async(
+        self,
+        workflow_id: str,
+        entry: Dict[str, Any],
+        *,
+        workflow_name: Optional[str] = None,
+    ) -> None:
+        """Persist workflow run history in a worker thread to avoid blocking the asyncio event loop."""
+        await asyncio.to_thread(
+            self._save_history_entry,
+            workflow_id,
+            entry,
+            workflow_name=workflow_name,
+        )
 
     def export_workflows(self) -> List[Dict[str, Any]]:
         """Export clean workflow definitions for full-config backup."""
@@ -1572,12 +1759,8 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
 
         if clean_action == "delete":
             for wid in unique_ids:
-                active_task = self._active_tasks.get(wid)
-                if active_task and not active_task.done():
-                    active_task.cancel()
-                retry_task = self._pending_retry_tasks.pop(wid, None)
-                if retry_task and not retry_task.done():
-                    retry_task.cancel()
+                _cancel_task_safely(self._active_tasks.get(wid))
+                _cancel_task_safely(self._pending_retry_tasks.pop(wid, None))
 
         with _WORKFLOW_STORE_LOCK:
             data = self._load_store_unlocked()
@@ -1610,17 +1793,25 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                     self._save_store_unlocked(data)
 
         if clean_action == "delete":
+            queue_changed = False
             for wid in affected_ids:
+                if wid in self._run_queue_order:
+                    self._run_queue_order.remove(wid)
+                    queue_changed = True
                 self._active_runs.pop(wid, None)
                 self._active_tasks.pop(wid, None)
-                self._latest_history_cache.pop(wid, None)
-                try:
-                    hist = self._history_file(wid)
-                    if hist.exists():
-                        hist.unlink()
-                except Exception:
-                    pass
+                with self._history_lock:
+                    self._latest_history_cache.pop(wid, None)
+                    self._history_entries_cache.pop(wid, None)
+                    try:
+                        hist = self._history_file(wid, ensure_dir=False)
+                        if hist.exists():
+                            hist.unlink()
+                    except Exception:
+                        pass
                 delete_indexed_workflow_history(wid)
+            if queue_changed:
+                self._recompute_queue_positions()
 
         affected_set = set(affected_ids)
         missing = [wid for wid in unique_ids if wid not in affected_set]
@@ -2736,25 +2927,29 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         days = max(1, int(retention_days or 7))
         cutoff = datetime.now(timezone.utc) - timedelta(days=days)
         removed = 0
-        hist_dir = self._history_dir()
+        hist_dir = self._history_dir(ensure=False)
         if not hist_dir.exists():
             return 0
         for path in hist_dir.glob("*.json"):
+            wf_id = path.stem
             try:
-                items = json.loads(path.read_text(encoding="utf-8"))
-                if not isinstance(items, list):
-                    continue
-                kept = []
-                for entry in items:
-                    ts = self._parse_iso_dt(
-                        entry.get("finished_at") or entry.get("started_at")
-                    )
-                    if ts is not None and ts < cutoff:
-                        removed += 1
+                with self._history_lock:
+                    items = json.loads(path.read_text(encoding="utf-8"))
+                    if not isinstance(items, list):
                         continue
-                    kept.append(entry)
-                if len(kept) != len(items):
-                    atomic_write_json(path, kept, indent=2)
+                    kept = []
+                    for entry in items:
+                        ts = self._parse_iso_dt(
+                            entry.get("finished_at") or entry.get("started_at")
+                        )
+                        if ts is not None and ts < cutoff:
+                            removed += 1
+                            continue
+                        kept.append(entry)
+                    if len(kept) != len(items):
+                        atomic_write_json(path, kept, indent=2)
+                        self._latest_history_cache.pop(wf_id, None)
+                        self._history_entries_cache.pop(wf_id, None)
             except Exception as exc:
                 logger.warning("Failed to prune workflow history %s: %s", path.name, exc)
         try:
@@ -2795,16 +2990,18 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             workflows = list(data.get("workflows", []))
         return {str(w.get("id") or ""): str(w.get("name") or w.get("id") or "") for w in workflows}
 
-    def _read_history_entries_cached(self, path: Path) -> List[Dict[str, Any]]:
-        """Read workflow history JSON with mtime+size cache to avoid repeated disk parses."""
+    def _read_history_entries_unlocked(self, path: Path) -> List[Dict[str, Any]]:
+        """Read workflow history JSON with mtime+size LRU cache (caller holds self._history_lock)."""
         wf_id = path.stem
         try:
             st = path.stat()
         except OSError:
             self._history_entries_cache.pop(wf_id, None)
             return []
+        path_str = str(path)
         cached = self._history_entries_cache.get(wf_id)
-        if cached and cached[0] == str(path) and cached[1] == st.st_mtime_ns and cached[2] == st.st_size:
+        if cached and cached[0] == path_str and cached[1] == st.st_mtime_ns and cached[2] == st.st_size:
+            self._history_entries_cache.move_to_end(wf_id)
             return cached[3]
         try:
             entries = json.loads(path.read_text(encoding="utf-8"))
@@ -2812,10 +3009,13 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 entries = []
         except Exception:
             entries = []
-        if len(self._history_entries_cache) > 128:
-            self._history_entries_cache.clear()
-        self._history_entries_cache[wf_id] = (str(path), st.st_mtime_ns, st.st_size, entries)
+        self._put_history_entries_cache_unlocked(wf_id, path_str, st.st_mtime_ns, st.st_size, entries)
         return entries
+
+    def _read_history_entries_cached(self, path: Path) -> List[Dict[str, Any]]:
+        """Thread-safe mtime+size LRU cached read of a workflow history JSON file."""
+        with self._history_lock:
+            return list(self._read_history_entries_unlocked(path))
 
     def get_unified_history_logs(
         self,
@@ -3068,7 +3268,8 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         target_list = override_accounts if override_accounts else workflow.get("account_names", ["*"])
         if not target_list or "*" in target_list:
             return self._discover_all_accounts()
-        discovered = set(self._discover_all_accounts())
+        has_tags = any(str(acc or "").strip().lower().startswith("@tag:") for acc in target_list)
+        discovered = set(self._discover_all_accounts()) if has_tags else set()
         result: List[str] = []
         for acc in target_list:
             raw = str(acc or "").strip()
@@ -3284,9 +3485,52 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "account_results": [],
         }
 
+    def _resolve_max_concurrent_runs(self) -> int:
+        override = getattr(self, "_max_concurrent_runs", None)
+        if override is not None:
+            return max(1, min(int(override), 10))
+        raw = str(os.getenv("WORKFLOW_MAX_CONCURRENT_RUNS", "2") or "2").strip()
+        try:
+            val = int(raw)
+        except ValueError:
+            val = 2
+        return max(1, min(val, 10))
+
+    def _get_run_scheduler_semaphore(self) -> asyncio.Semaphore:
+        limit = self._resolve_max_concurrent_runs()
+        loop = asyncio.get_running_loop()
+        if (
+            self._run_scheduler_sem is None
+            or self._run_scheduler_loop is not loop
+            or self._run_scheduler_limit != limit
+        ):
+            self._run_scheduler_sem = asyncio.Semaphore(limit)
+            self._run_scheduler_loop = loop
+            self._run_scheduler_limit = limit
+        return self._run_scheduler_sem
+
+    def _recompute_queue_positions(self) -> None:
+        for idx, wf_id in enumerate(self._run_queue_order, start=1):
+            st = self._active_runs.get(wf_id)
+            if st and st.get("state") == "queued":
+                st["queue_position"] = idx
+
+    def _prune_finished_runs(self) -> None:
+        finished = [
+            (str(st.get("finished_at") or ""), wf_id)
+            for wf_id, st in self._active_runs.items()
+            if st.get("state") not in ("running", "queued")
+        ]
+        if len(finished) <= self._max_finished_active_runs:
+            return
+        finished.sort(key=lambda item: item[0])
+        to_evict = len(finished) - self._max_finished_active_runs
+        for _, wf_id in finished[:to_evict]:
+            self._active_runs.pop(wf_id, None)
+
     def is_workflow_running(self, workflow_id: str) -> bool:
         active = self._active_runs.get(workflow_id)
-        return bool(active and active.get("state") == "running")
+        return bool(active and active.get("state") in ("running", "queued"))
 
     async def start_workflow_run(
         self,
@@ -3309,7 +3553,18 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         if prev_retry is not None and not prev_retry.done():
             prev_retry.cancel()
 
-        accounts = self._resolve_execution_accounts(workflow, account_names)
+        raw_target_accounts = account_names if account_names else workflow.get("account_names", ["*"])
+        needs_account_scan = (
+            not raw_target_accounts
+            or "*" in raw_target_accounts
+            or any(str(a or "").strip().lower().startswith("@tag:") for a in raw_target_accounts)
+        )
+        if needs_account_scan:
+            accounts = await asyncio.to_thread(
+                self._resolve_execution_accounts, workflow, account_names
+            )
+        else:
+            accounts = self._resolve_execution_accounts(workflow, account_names)
         if not accounts:
             raise ValueError("没有可用于执行的 Telegram 账号，请先在账号管理中登录账号")
 
@@ -3318,11 +3573,28 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         started_mono = time.monotonic()
         enabled_steps = self._order_steps_from_graph(workflow)
 
+        scheduler_sem = self._get_run_scheduler_semaphore()
+        active_executing = sum(
+            1 for st in self._active_runs.values() if st.get("state") == "running"
+        )
+        should_queue = (
+            active_executing >= self._resolve_max_concurrent_runs()
+            or scheduler_sem.locked()
+            or bool(self._run_queue_order)
+        )
+        initial_state = "queued" if should_queue else "running"
+        queue_position = 0
+        if should_queue:
+            if safe_id not in self._run_queue_order:
+                self._run_queue_order.append(safe_id)
+            queue_position = self._run_queue_order.index(safe_id) + 1
+
         run_state: Dict[str, Any] = {
             "workflow_id": safe_id,
             "workflow_name": workflow["name"],
             "run_id": run_id,
-            "state": "running",
+            "state": initial_state,
+            "queue_position": queue_position,
             "success": None,
             "total_accounts": len(accounts),
             "success_count": 0,
@@ -3333,7 +3605,13 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "current_step_id": None,
             "failed_step_id": None,
             "completed_step_ids": [],
-            "logs": [],
+            "logs": (
+                [
+                    f"[{time.strftime('%H:%M:%S')}] 已加入自动调度队列（排队位置 #{queue_position}），等待前序工作流释放资源..."
+                ]
+                if should_queue
+                else []
+            ),
             "account_results": [
                 {
                     "account_name": acc,
@@ -3356,9 +3634,10 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             def _append_log(line: str) -> None:
                 ts = time.strftime("%H:%M:%S")
                 entry = f"[{ts}] {line}"
-                run_state["logs"].append(entry)
-                if len(run_state["logs"]) > 2000:
-                    run_state["logs"].pop(0)
+                logs = run_state["logs"]
+                logs.append(entry)
+                if len(logs) > 1000:
+                    run_state["logs"] = logs[-800:]
 
             def _resolve_concurrency() -> int:
                 try:
@@ -3443,79 +3722,114 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                     _append_log(f"[{acc}] 工作流执行失败: {err_msg}")
 
             concurrency = _resolve_concurrency()
-            _append_log(
-                f"开始执行工作流「{workflow['name']}」，共 {len(accounts)} 个账号，{len(enabled_steps)} 个启用节点"
-                + (f"（并发度 {min(concurrency, len(accounts))}）" if concurrency > 1 and len(accounts) > 1 else "")
-            )
+            acquired_slot = False
+            final_state = "finished"
             try:
-                if concurrency > 1 and len(accounts) > 1:
-                    worker_sem = asyncio.Semaphore(min(concurrency, len(accounts)))
+                async with scheduler_sem:
+                    acquired_slot = True
+                    if safe_id in self._run_queue_order and self._active_runs.get(safe_id) is run_state:
+                        self._run_queue_order.remove(safe_id)
+                        self._recompute_queue_positions()
+                    run_state["state"] = "running"
+                    run_state["queue_position"] = 0
+                    started_mono_exec = time.monotonic()
+                    run_state["started_at"] = utc_now_iso()
+                    _append_log(
+                        f"开始执行工作流「{workflow['name']}」，共 {len(accounts)} 个账号，{len(enabled_steps)} 个启用节点"
+                        + (f"（并发度 {min(concurrency, len(accounts))}）" if concurrency > 1 and len(accounts) > 1 else "")
+                    )
+                    if concurrency > 1 and len(accounts) > 1:
+                        worker_sem = asyncio.Semaphore(min(concurrency, len(accounts)))
 
-                    async def _bounded_worker(idx: int, acc: str) -> None:
-                        # Stagger initial launch gently when account_interval > 0 to avoid burst spikes
-                        if idx > 0:
-                            base_gap = parse_delay_seconds(workflow.get("account_interval", "2-5"), default=0.0)
-                            if base_gap > 0:
-                                await asyncio.sleep(min(base_gap, 3.0) * min(idx, concurrency))
-                        async with worker_sem:
+                        async def _bounded_worker(idx: int, acc: str) -> None:
+                            # Stagger initial launch gently when account_interval > 0 to avoid burst spikes
+                            if idx > 0:
+                                base_gap = parse_delay_seconds(workflow.get("account_interval", "2-5"), default=0.0)
+                                if base_gap > 0:
+                                    await asyncio.sleep(min(base_gap, 3.0) * min(idx, concurrency))
+                            async with worker_sem:
+                                await _run_one_account(idx, acc)
+
+                        await asyncio.gather(*(_bounded_worker(i, a) for i, a in enumerate(accounts)))
+                    else:
+                        for idx, acc in enumerate(accounts):
                             await _run_one_account(idx, acc)
+                            if idx < len(accounts) - 1:
+                                gap = parse_delay_seconds(workflow.get("account_interval", "2-5"), default=2.0)
+                                if gap > 0:
+                                    _append_log(f"等待 {gap:.1f} 秒后切换下一个账号...")
+                                    await asyncio.sleep(gap)
 
-                    await asyncio.gather(*(_bounded_worker(i, a) for i, a in enumerate(accounts)))
-                else:
-                    for idx, acc in enumerate(accounts):
-                        await _run_one_account(idx, acc)
-                        if idx < len(accounts) - 1:
-                            gap = parse_delay_seconds(workflow.get("account_interval", "2-5"), default=2.0)
-                            if gap > 0:
-                                _append_log(f"等待 {gap:.1f} 秒后切换下一个账号...")
-                                await asyncio.sleep(gap)
-
-                run_state["state"] = "finished"
-                run_state["success"] = run_state["failed_count"] == 0
-                run_state["current_step_id"] = None
-                run_state["finished_at"] = utc_now_iso()
-                run_state["duration_ms"] = int((time.monotonic() - started_mono) * 1000)
-                _append_log(
-                    f"工作流执行结束：成功 {run_state['success_count']}/{run_state['total_accounts']}，"
-                    f"失败 {run_state['failed_count']}/{run_state['total_accounts']}（耗时 {run_state['duration_ms'] / 1000:.1f}s）"
-                )
+                    final_state = "finished"
+                    run_state["success"] = run_state["failed_count"] == 0
+                    run_state["current_step_id"] = None
+                    run_state["finished_at"] = utc_now_iso()
+                    run_state["duration_ms"] = int((time.monotonic() - started_mono_exec) * 1000)
+                    _append_log(
+                        f"工作流执行结束：成功 {run_state['success_count']}/{run_state['total_accounts']}，"
+                        f"失败 {run_state['failed_count']}/{run_state['total_accounts']}（耗时 {run_state['duration_ms'] / 1000:.1f}s）"
+                    )
             except asyncio.CancelledError:
-                run_state["state"] = "cancelled"
-                run_state["success"] = False
-                run_state["current_step_id"] = None
-                run_state["finished_at"] = utc_now_iso()
-                run_state["duration_ms"] = int((time.monotonic() - started_mono) * 1000)
-                for item in run_state["account_results"]:
-                    if item["status"] in ("pending", "running"):
-                        item["status"] = "cancelled"
-                _append_log("工作流已被用户手动停止")
+                final_state = "cancelled"
+                if run_id not in self._fast_cancelled_run_ids:
+                    run_state["state"] = "cancelled"
+                    run_state["queue_position"] = 0
+                    run_state["success"] = False
+                    run_state["current_step_id"] = None
+                    run_state["finished_at"] = utc_now_iso()
+                    run_state["duration_ms"] = int((time.monotonic() - started_mono) * 1000)
+                    for item in run_state["account_results"]:
+                        if item["status"] in ("pending", "running"):
+                            item["status"] = "cancelled"
+                    _append_log("工作流已被用户手动停止")
             except Exception as exc:
-                run_state["state"] = "finished"
+                final_state = "finished"
+                run_state["queue_position"] = 0
                 run_state["success"] = False
                 run_state["current_step_id"] = None
                 run_state["finished_at"] = utc_now_iso()
                 run_state["duration_ms"] = int((time.monotonic() - started_mono) * 1000)
                 _append_log(f"工作流调度异常: {exc}")
             finally:
-                snapshot = {
-                    "run_id": run_state["run_id"],
-                    "state": run_state["state"],
-                    "success": bool(run_state["success"]),
-                    "total_accounts": run_state["total_accounts"],
-                    "success_count": run_state["success_count"],
-                    "failed_count": run_state["failed_count"],
-                    "started_at": run_state["started_at"],
-                    "finished_at": run_state["finished_at"],
-                    "duration_ms": run_state["duration_ms"],
-                    "failed_step_id": run_state["failed_step_id"],
-                    "account_results": [dict(r) for r in run_state["account_results"]],
-                    "logs": list(run_state["logs"])[-500:],
-                }
-                self._save_history_entry(safe_id, snapshot)
-                self._active_tasks.pop(safe_id, None)
-                if run_state["state"] != "cancelled":
-                    consec_count, auto_paused = self._record_circuit_breaker_outcome(
-                        safe_id, succeeded=bool(run_state["success"])
+                fast_cancelled = run_id in self._fast_cancelled_run_ids
+                self._fast_cancelled_run_ids.discard(run_id)
+                current_task = asyncio.current_task()
+                if self._active_runs.get(safe_id) is run_state and safe_id in self._run_queue_order:
+                    self._run_queue_order.remove(safe_id)
+                    self._recompute_queue_positions()
+                if not fast_cancelled:
+                    snapshot = {
+                        "run_id": run_state["run_id"],
+                        "state": final_state,
+                        "success": bool(run_state["success"]),
+                        "total_accounts": run_state["total_accounts"],
+                        "success_count": run_state["success_count"],
+                        "failed_count": run_state["failed_count"],
+                        "started_at": run_state["started_at"],
+                        "finished_at": run_state["finished_at"],
+                        "duration_ms": run_state["duration_ms"],
+                        "failed_step_id": run_state["failed_step_id"],
+                        "account_results": [dict(r) for r in run_state["account_results"]],
+                        "logs": list(run_state["logs"])[-500:],
+                    }
+                    try:
+                        await self._save_history_entry_async(
+                            safe_id, snapshot, workflow_name=workflow["name"]
+                        )
+                    except (Exception, asyncio.CancelledError) as hist_exc:
+                        logger.warning("Async workflow history save failed for %s: %s", safe_id, hist_exc)
+                    run_state["state"] = final_state
+                if self._active_tasks.get(safe_id) is current_task:
+                    self._active_tasks.pop(safe_id, None)
+                # Shrink in-memory logs once persisted & evict oldest finished entries to bound RAM
+                if len(run_state["logs"]) > 200:
+                    run_state["logs"] = run_state["logs"][-200:]
+                self._prune_finished_runs()
+                if not fast_cancelled and run_state["state"] != "cancelled":
+                    consec_count, auto_paused = await asyncio.to_thread(
+                        self._record_circuit_breaker_outcome,
+                        safe_id,
+                        succeeded=bool(run_state["success"]),
                     )
                     if auto_paused:
                         _append_log(
@@ -3527,7 +3841,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                             await sync_jobs()
                         except Exception:
                             pass
-                if run_state["failed_count"] > 0 and run_state["state"] != "cancelled":
+                if not fast_cancelled and run_state["failed_count"] > 0 and run_state["state"] != "cancelled":
                     try:
                         from backend.services.config import get_config_service
                         from backend.services.push_notifications import (
@@ -3592,7 +3906,8 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                                 description=f"workflow auto-retry {safe_id} (+{retry_mins}m)",
                             )
                             self._pending_retry_tasks[safe_id] = retry_task
-                trim_memory()
+                if acquired_slot:
+                    trim_memory()
 
         task = create_logged_task(
             _runner(),
@@ -3615,18 +3930,80 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 tasks.append(task)
         self._active_tasks.clear()
         self._pending_retry_tasks.clear()
+        self._run_queue_order.clear()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
+    def _finalize_cancelled_run_state(
+        self,
+        safe_id: str,
+        run_state: Dict[str, Any],
+        *,
+        from_queue: bool = False,
+    ) -> None:
+        if safe_id in self._run_queue_order:
+            self._run_queue_order.remove(safe_id)
+            self._recompute_queue_positions()
+        run_state["state"] = "cancelled"
+        run_state["queue_position"] = 0
+        run_state["success"] = False
+        run_state["current_step_id"] = None
+        if not run_state.get("finished_at"):
+            run_state["finished_at"] = utc_now_iso()
+        if run_state.get("duration_ms") is None:
+            run_state["duration_ms"] = 0
+        for item in run_state.get("account_results", []):
+            if item.get("status") in ("pending", "running"):
+                item["status"] = "cancelled"
+        ts = time.strftime("%H:%M:%S")
+        msg = "工作流已在排队阶段被用户手动停止" if from_queue else "工作流已被用户手动停止"
+        logs = run_state.setdefault("logs", [])
+        if not logs or msg not in logs[-1]:
+            logs.append(f"[{ts}] {msg}")
+        if len(logs) > 200:
+            run_state["logs"] = logs[-200:]
+        self._prune_finished_runs()
+
     async def stop_workflow_run(self, workflow_id: str) -> Dict[str, Any]:
         safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
+        retry_task = self._pending_retry_tasks.pop(safe_id, None)
+        _cancel_task_safely(retry_task)
+
+        active = self._active_runs.get(safe_id)
         task = self._active_tasks.get(safe_id)
+
+        # Queued workflows have not started executing yet: cancel & free queue slot immediately without waiting.
+        if active and active.get("state") == "queued":
+            run_id = str(active.get("run_id") or "")
+            if run_id:
+                if len(self._fast_cancelled_run_ids) >= 128:
+                    self._fast_cancelled_run_ids.clear()
+                self._fast_cancelled_run_ids.add(run_id)
+            self._finalize_cancelled_run_state(safe_id, active, from_queue=True)
+            if task is not None:
+                if self._active_tasks.get(safe_id) is task:
+                    self._active_tasks.pop(safe_id, None)
+                if not task.done():
+                    task.cancel()
+            return self.get_run_status(safe_id)
+
         if task and not task.done():
             task.cancel()
             try:
                 await asyncio.wait_for(asyncio.shield(task), timeout=2.0)
             except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
                 pass
+            if self._active_tasks.get(safe_id) is task and task.done():
+                self._active_tasks.pop(safe_id, None)
+
+        # Guard against cancelling a task before its coroutine entered the try/finally block
+        active_after = self._active_runs.get(safe_id)
+        if active_after and active_after.get("state") in ("running", "queued"):
+            if task is None or task.done():
+                self._finalize_cancelled_run_state(safe_id, active_after, from_queue=False)
+                if self._active_tasks.get(safe_id) is task:
+                    self._active_tasks.pop(safe_id, None)
+
         return self.get_run_status(safe_id)
 
     def validate_workflow_health(self, workflow_id: str) -> Optional[Dict[str, Any]]:
@@ -3695,7 +4072,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         from backend.services.workflow_modules.ledger import build_extracted_ledger
 
         with _WORKFLOW_STORE_LOCK:
-            workflows = list(self._load_store_unlocked().get("workflows", []))
+            workflows = list(self._load_store_unlocked(readonly=True).get("workflows", []))
         return build_extracted_ledger(
             workflows,
             lambda wf_id, lim: self.get_history(wf_id, limit=lim),

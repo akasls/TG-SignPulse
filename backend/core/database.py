@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -17,6 +18,7 @@ Base = declarative_base()
 
 _engine: Optional[Engine] = None
 _SessionLocal: Optional[sessionmaker] = None
+_engine_lock = threading.Lock()
 
 
 def init_engine() -> None:
@@ -24,41 +26,91 @@ def init_engine() -> None:
     if _engine is not None and _SessionLocal is not None:
         return
 
-    settings = get_settings()
-    engine = create_engine(
-        settings.database_url,
-        echo=False,
-        connect_args={"check_same_thread": False, "timeout": 30},
-    )
+    with _engine_lock:
+        if _engine is not None and _SessionLocal is not None:
+            return
 
-    @event.listens_for(engine, "connect")
-    def set_sqlite_pragma(dbapi_connection, connection_record):
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA journal_mode=WAL")
-        cursor.execute("PRAGMA busy_timeout=30000")
-        cursor.execute("PRAGMA synchronous=NORMAL")
-        cursor.execute("PRAGMA cache_size=-8000")
-        cursor.execute("PRAGMA temp_store=MEMORY")
-        cursor.close()
+        settings = get_settings()
+        is_sqlite = str(settings.database_url or "").startswith("sqlite")
+        connect_args = {"check_same_thread": False, "timeout": 30} if is_sqlite else {}
+        engine = create_engine(
+            settings.database_url,
+            echo=False,
+            connect_args=connect_args,
+        )
 
-    _engine = engine
-    _SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
-    ensure_schema_migrations(engine)
+        if is_sqlite:
+            @event.listens_for(engine, "connect")
+            def set_sqlite_pragma(dbapi_connection, connection_record):
+                del connection_record
+                cursor = dbapi_connection.cursor()
+                try:
+                    # Note: PRAGMA foreign_keys=ON is intentionally not forced globally
+                    # because legacy TaskLog records (and existing regression tests) may
+                    # store task_id rows without a parent row in the legacy tasks table.
+                    cursor.execute("PRAGMA journal_mode=WAL")
+                    cursor.execute("PRAGMA busy_timeout=30000")
+                    cursor.execute("PRAGMA synchronous=NORMAL")
+                    cursor.execute("PRAGMA cache_size=-8000")
+                    cursor.execute("PRAGMA temp_store=MEMORY")
+                    cursor.execute("PRAGMA wal_autocheckpoint=1000")
+                    cursor.execute("PRAGMA journal_size_limit=67108864")
+                finally:
+                    cursor.close()
+
+        _engine = engine
+        _SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+        ensure_schema_migrations(engine)
 
 
 def ensure_schema_migrations(engine: Optional[Engine] = None) -> None:
-    """Apply lightweight, idempotent SQLite column additions for upgrades."""
+    """Apply lightweight, idempotent SQLite column additions and performance indexes."""
     target = engine or _engine
     if target is None or not target.url.drivername.startswith("sqlite"):
         return
     try:
         with target.begin() as conn:
-            cols = {
-                row[1]
-                for row in conn.execute(text("PRAGMA table_info(users)")).fetchall()
+            tables = {
+                row[0]
+                for row in conn.execute(
+                    text("SELECT name FROM sqlite_master WHERE type='table'")
+                ).fetchall()
             }
-            if cols and "totp_recovery_codes" not in cols:
-                conn.execute(text("ALTER TABLE users ADD COLUMN totp_recovery_codes TEXT"))
+            if "users" in tables:
+                cols = {
+                    row[1]
+                    for row in conn.execute(text("PRAGMA table_info(users)")).fetchall()
+                }
+                if cols and "totp_recovery_codes" not in cols:
+                    conn.execute(
+                        text("ALTER TABLE users ADD COLUMN totp_recovery_codes TEXT")
+                    )
+
+            index_ddls = (
+                (
+                    "login_logs",
+                    "CREATE INDEX IF NOT EXISTS ix_login_logs_created_at ON login_logs (created_at)",
+                ),
+                (
+                    "task_logs",
+                    "CREATE INDEX IF NOT EXISTS ix_task_logs_task_started ON task_logs (task_id, started_at)",
+                ),
+                (
+                    "workflow_run_history",
+                    "CREATE INDEX IF NOT EXISTS ix_wf_hist_wf_created ON workflow_run_history (workflow_id, created_at)",
+                ),
+                (
+                    "workflow_run_history",
+                    "CREATE INDEX IF NOT EXISTS ix_wf_hist_acc_created ON workflow_run_history (account_name, created_at)",
+                ),
+                (
+                    "workflow_run_history",
+                    "CREATE INDEX IF NOT EXISTS ix_wf_hist_created_id ON workflow_run_history (created_at, id)",
+                ),
+            )
+            for table_name, ddl in index_ddls:
+                if table_name in tables:
+                    conn.execute(text(ddl))
     except Exception:
         pass
 

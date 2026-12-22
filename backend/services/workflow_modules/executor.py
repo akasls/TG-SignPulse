@@ -165,10 +165,41 @@ class WorkflowExecutorMixin:
         }
 
         try:
-            account_timeout = _resolve_timeout_seconds("WORKFLOW_ACCOUNT_TIMEOUT_SECONDS", 300.0, minimum=30.0)
+            timeout_override = getattr(self, "_account_timeout_seconds", None)
+            if timeout_override is not None:
+                account_timeout = max(0.05, float(timeout_override))
+            else:
+                account_timeout = _resolve_timeout_seconds("WORKFLOW_ACCOUNT_TIMEOUT_SECONDS", 300.0, minimum=30.0)
+            lock_override = getattr(self, "_account_lock_timeout_seconds", None)
+            if lock_override is not None:
+                lock_wait_timeout = max(0.05, float(lock_override))
+            else:
+                lock_wait_timeout = _resolve_timeout_seconds(
+                    "WORKFLOW_ACCOUNT_LOCK_TIMEOUT_SECONDS", 180.0, minimum=5.0
+                )
+
+            lock_acquired = False
+            lock_wait_t0: Optional[float] = None
             if account_lock.locked():
-                log_fn(f"账号 {account_name} 正在执行其他任务，排队等待账号锁释放...")
-            async with account_lock:
+                lock_wait_t0 = time.monotonic()
+                log_fn(
+                    f"账号 {account_name} 正在执行其他任务，排队等待账号锁释放（上限 {lock_wait_timeout:g}s）..."
+                )
+            try:
+                async with asyncio.timeout(lock_wait_timeout):
+                    await account_lock.acquire()
+                lock_acquired = True
+            except TimeoutError:
+                msg = f"等待账号 {account_name} 执行锁超时（超过 {lock_wait_timeout:g}s），已跳过以防并发阻塞"
+                log_fn(msg)
+                return False, msg, completed, ""
+
+            if lock_wait_t0 is not None:
+                waited = time.monotonic() - lock_wait_t0
+                if waited >= 0.05:
+                    log_fn(f"账号 {account_name} 已获取执行锁（等待 {_format_step_elapsed(waited)}），继续执行")
+
+            try:
                 async with get_global_semaphore():
                     async with asyncio.timeout(account_timeout), client:
                         try:
@@ -416,6 +447,9 @@ class WorkflowExecutorMixin:
                         if is_multi_target and target_errors:
                             summary_err = f"{targets_ok}/{len(target_slots)} 目标成功，失败: {'; '.join(target_errors[:4])}"
                             return False, summary_err, completed, " | ".join(all_extracted)
+            finally:
+                if lock_acquired:
+                    account_lock.release()
             extracted_summary = " | ".join(ctx.get("extracted_values") or [])
             return True, "", completed, extracted_summary
         except asyncio.CancelledError:
@@ -710,7 +744,7 @@ class WorkflowExecutorMixin:
             ],
             "logs": logs[-200:],
         }
-        self._save_history_entry(wf["id"], snapshot)
+        await self._save_history_entry_async(wf["id"], snapshot, workflow_name=wf.get("name"))
         return {"ok": ok, "error": err_msg, "completed": completed, "logs": logs}
 
     async def _call_tg_with_flood_retry(

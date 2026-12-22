@@ -93,7 +93,7 @@ const loadHistory = async () => {
 
 const applyStatus = (data: any, appendLogs = false) => {
   runState.value = data.state || 'idle'
-  isRunning.value = data.state === 'running' || data.is_running === true
+  isRunning.value = data.state === 'running' || data.state === 'queued' || data.is_running === true
   totalAccounts.value = data.total_accounts || 0
   successCount.value = data.success_count || 0
   failedCount.value = data.failed_count || 0
@@ -139,7 +139,7 @@ const startPolling = () => {
       const status = await getWorkflowRunStatus(token, props.workflow.id)
       if (disposed || !props.isOpen) return
       applyStatus(status, false)
-      if (status.state !== 'running') {
+      if (status.state !== 'running' && status.state !== 'queued') {
         if (pollTimer) {
           clearInterval(pollTimer)
           pollTimer = null
@@ -233,7 +233,7 @@ watch(
         const token = getAuthToken()
         try {
           const st = await getWorkflowRunStatus(token, props.workflow.id)
-          if (st.state === 'running') {
+          if (st.state === 'running' || st.state === 'queued') {
             connectLive()
           } else {
             realtimeLogs.value = []
@@ -396,8 +396,8 @@ const jumpToRoute = (path?: string) => {
           type="button"
           @click="loadHistory"
           :disabled="loadingHistory"
-          aria-label="Refresh history"
-          title="Refresh history"
+          :aria-label="locale === 'zh' ? '刷新历史记录' : 'Refresh history'"
+          :title="locale === 'zh' ? '刷新历史记录' : 'Refresh history'"
           class="p-1.5 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors disabled:opacity-50"
         >
           <RefreshCw class="w-4 h-4" :class="{ 'animate-spin': loadingHistory }" />

@@ -5,6 +5,7 @@ import logging
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from apscheduler.jobstores.base import JobLookupError
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
@@ -18,51 +19,114 @@ from backend.utils.memory import trim_memory
 logger = logging.getLogger("backend.scheduler")
 scheduler: AsyncIOScheduler | None = None
 _sync_lock: asyncio.Lock | None = None
+_sync_lock_loop: asyncio.AbstractEventLoop | None = None
 
 
 def _get_sync_lock() -> asyncio.Lock:
-    global _sync_lock
-    if _sync_lock is None:
+    global _sync_lock, _sync_lock_loop
+    try:
+        current_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        current_loop = None
+    if _sync_lock is None or (current_loop is not None and _sync_lock_loop is not current_loop):
         _sync_lock = asyncio.Lock()
+        _sync_lock_loop = current_loop
     return _sync_lock
 
 
-def _now_in_configured_tz() -> datetime:
+def _get_configured_tz() -> ZoneInfo | None:
     try:
         from backend.core.config import get_settings
 
         tz_name = str(get_settings().timezone or "").strip()
         if tz_name:
-            return datetime.now(ZoneInfo(tz_name)).replace(tzinfo=None)
+            return ZoneInfo(tz_name)
     except Exception:
         pass
+    return None
+
+
+def _now_in_configured_tz() -> datetime:
+    tz = _get_configured_tz()
+    if tz is not None:
+        return datetime.now(tz).replace(tzinfo=None)
     return datetime.now()
 
 
 def _parse_clock_time(value: str):
+    cleaned = str(value or "").strip()
     for fmt in ("%H:%M:%S", "%H:%M"):
         try:
-            return datetime.strptime(value, fmt).time()
+            return datetime.strptime(cleaned, fmt).time()
         except ValueError:
             continue
     raise ValueError(f"Invalid clock time: {value}")
 
 
-def create_cron_trigger(cron_str: str) -> CronTrigger:
-    """自动解析格式并创建 CronTrigger，支持 5位和6位 cron 表达式以及 HH:MM 或 HH:MM:SS"""
-    if ":" in cron_str:
-        parts = cron_str.split(":")
-        try:
-            if len(parts) == 2:
-                hour, minute = parts
-                cron_str = f"0 {int(minute)} {int(hour)} * * *"
-            elif len(parts) == 3:
-                hour, minute, second = parts
-                cron_str = f"{int(second)} {int(minute)} {int(hour)} * * *"
-        except ValueError:
-            pass
+def _compute_range_delay_seconds(start_str: str, end_str: str, now: datetime) -> float:
+    """Compute bounded remaining range delay window in seconds (handles misfire & overnight)."""
+    start_time = _parse_clock_time(start_str)
+    end_time = _parse_clock_time(end_str)
+    start_dt = now.replace(
+        hour=start_time.hour,
+        minute=start_time.minute,
+        second=start_time.second,
+        microsecond=0,
+    )
+    end_dt = now.replace(
+        hour=end_time.hour,
+        minute=end_time.minute,
+        second=end_time.second,
+        microsecond=0,
+    )
+    is_overnight = end_dt < start_dt
+    if is_overnight:
+        end_dt += timedelta(days=1)
 
-    parts = cron_str.split()
+    if now >= start_dt:
+        if now >= end_dt:
+            return 0.0
+        return max(0.0, (end_dt - now).total_seconds())
+    return max(0.0, (end_dt - start_dt).total_seconds())
+
+
+def _triggers_equivalent(existing_trigger: object, new_trigger: object) -> bool:
+    """Return True when two APScheduler triggers represent the exact same schedule."""
+    if type(existing_trigger) is not type(new_trigger):
+        return False
+    if isinstance(existing_trigger, IntervalTrigger) and isinstance(new_trigger, IntervalTrigger):
+        return (
+            existing_trigger.interval == new_trigger.interval
+            and str(existing_trigger.timezone) == str(new_trigger.timezone)
+        )
+    if isinstance(existing_trigger, CronTrigger) and isinstance(new_trigger, CronTrigger):
+        return (
+            str(existing_trigger.timezone) == str(new_trigger.timezone)
+            and tuple((f.name, str(f)) for f in existing_trigger.fields)
+            == tuple((f.name, str(f)) for f in new_trigger.fields)
+        )
+    return str(existing_trigger) == str(new_trigger)
+
+
+def create_cron_trigger(cron_str: str, timezone: ZoneInfo | str | None = None) -> CronTrigger:
+    """自动解析格式并创建 CronTrigger，支持 5位和6位 cron 表达式以及 HH:MM 或 HH:MM:SS"""
+    if not isinstance(cron_str, str) or not cron_str.strip():
+        raise ValueError("Cron expression cannot be empty")
+    raw = cron_str.strip()
+    tz = timezone if timezone is not None else _get_configured_tz()
+
+    if ":" in raw and " " not in raw:
+        parts = raw.split(":")
+        if len(parts) == 2:
+            hour, minute = parts
+            raw = f"0 {int(minute)} {int(hour)} * * *"
+        elif len(parts) == 3:
+            hour, minute, second = parts
+            raw = f"{int(second)} {int(minute)} {int(hour)} * * *"
+        else:
+            raise ValueError(f"Invalid clock time: {cron_str}")
+
+    parts = raw.split()
     if len(parts) == 6:
         return CronTrigger(
             second=parts[0],
@@ -70,9 +134,10 @@ def create_cron_trigger(cron_str: str) -> CronTrigger:
             hour=parts[2],
             day=parts[3],
             month=parts[4],
-            day_of_week=parts[5]
+            day_of_week=parts[5],
+            timezone=tz,
         )
-    return CronTrigger.from_crontab(cron_str)
+    return CronTrigger.from_crontab(raw, timezone=tz)
 
 
 async def _job_run_task(task_id: int) -> None:
@@ -84,6 +149,10 @@ async def _job_run_task(task_id: int) -> None:
             return
         # run_task_once 将被改为 async
         await run_task_once(db, task)
+    except asyncio.CancelledError:
+        logger.info("Scheduler: DB task %s cancelled", task_id)
+    except Exception as exc:
+        logger.error("Scheduler: DB task %s failed: %s", task_id, exc, exc_info=True)
     finally:
         db.close()
         trim_memory()
@@ -111,31 +180,10 @@ async def _job_run_sign_task(account_name: str, task_name: str) -> None:
 
             if range_start_str and range_end_str:
                 try:
-                    # 解析时间
-                    start_time = _parse_clock_time(range_start_str)
-                    end_time = _parse_clock_time(range_end_str)
-
-                    # 转换为当前配置时区日期的 datetime
                     now = _now_in_configured_tz()
-                    start_dt = now.replace(
-                        hour=start_time.hour,
-                        minute=start_time.minute,
-                        second=start_time.second,
-                        microsecond=0,
+                    total_seconds = _compute_range_delay_seconds(
+                        range_start_str, range_end_str, now
                     )
-                    end_dt = now.replace(
-                        hour=end_time.hour,
-                        minute=end_time.minute,
-                        second=end_time.second,
-                        microsecond=0,
-                    )
-
-                    # 如果结束时间小于开始时间，假设是第二天（虽然CRON触发通常在开始时间，这里做个防御）
-                    if end_dt < start_dt:
-                        end_dt += timedelta(days=1)
-
-                    # 计算总秒数
-                    total_seconds = (end_dt - start_dt).total_seconds()
 
                     if total_seconds > 0:
                         # 生成随机延迟
@@ -210,14 +258,8 @@ async def _job_run_workflow(workflow_id: str) -> None:
             end_str = wf.get("range_end")
             if start_str and end_str:
                 try:
-                    start_t = _parse_clock_time(start_str)
-                    end_t = _parse_clock_time(end_str)
                     now = _now_in_configured_tz()
-                    start_dt = now.replace(hour=start_t.hour, minute=start_t.minute, second=0, microsecond=0)
-                    end_dt = now.replace(hour=end_t.hour, minute=end_t.minute, second=0, microsecond=0)
-                    if end_dt < start_dt:
-                        end_dt += timedelta(days=1)
-                    total_sec = (end_dt - start_dt).total_seconds()
+                    total_sec = _compute_range_delay_seconds(start_str, end_str, now)
                     if total_sec > 0:
                         delay = random.uniform(0, total_sec)
                         logger.info(
@@ -307,8 +349,12 @@ async def _job_maintenance() -> None:
         )
 
         # 清理数据库任务日志（遵循系统设置的保留天数）
-        count = cleanup_old_logs(db, days=retention_days)
-        logger.info("Maintenance: 已清理 %d 条数据库任务日志 (保留 %d 天)", count, retention_days)
+        try:
+            count = cleanup_old_logs(db, days=retention_days)
+            logger.info("Maintenance: 已清理 %d 条数据库任务日志 (保留 %d 天)", count, retention_days)
+        except Exception as exc:
+            db.rollback()
+            logger.warning("Maintenance: 清理数据库任务日志失败: %s", exc)
 
         # 清理过期登录审计日志（至少保留 30 天，上限 90 天，防止 LoginLog 表无限增长）
         login_retention_days = min(max(retention_days, 30), 90)
@@ -330,9 +376,13 @@ async def _job_maintenance() -> None:
             db.rollback()
             logger.warning("Maintenance: 清理过期登录审计日志失败: %s", exc)
 
-        # 清理签到任务日志
-        sign_service = get_sign_task_service()
-        sign_service._cleanup_old_logs(retention_days)
+        # 清理签到任务日志与过期内存状态
+        try:
+            sign_service = get_sign_task_service()
+            sign_service._cleanup_old_logs(retention_days)
+            sign_service._prune_stale_entries()
+        except Exception as exc:
+            logger.warning("Maintenance: 清理签到任务日志失败: %s", exc)
 
         # 清理工作流历史日志
         try:
@@ -344,8 +394,7 @@ async def _job_maintenance() -> None:
         except Exception as exc:
             logger.warning("Maintenance: 清理工作流历史记录失败: %s", exc)
 
-        # 清理内存中的过期状态与废弃的待验证登录会话
-        sign_service._prune_stale_entries()
+        # 清理废弃的待验证登录会话
         try:
             from backend.services.telegram import get_telegram_service
 
@@ -371,6 +420,8 @@ async def _job_maintenance() -> None:
                 logger.warning("Maintenance: SQLite 轮转热备失败: %s", exc)
 
         await asyncio.to_thread(_sqlite_maintenance_and_backup)
+    except Exception as exc:
+        logger.error("Maintenance job failed unexpectedly: %s", exc, exc_info=True)
     finally:
         db.close()
         trim_memory()
@@ -400,45 +451,97 @@ async def sync_jobs() -> None:
         _sync_jobs_locked()
 
 
+def _upsert_scheduled_job(
+    existing_jobs: dict[str, object],
+    *,
+    job_id: str,
+    func,
+    trigger,
+    args: list | None = None,
+) -> None:
+    """Idempotently add or reschedule a job without resetting unchanged triggers."""
+    assert scheduler is not None
+    existing = existing_jobs.get(job_id)
+    if existing is not None:
+        existing_trigger = getattr(existing, "trigger", None)
+        existing_args = list(getattr(existing, "args", ()) or ())
+        desired_args = list(args or ())
+        if (
+            existing_trigger is not None
+            and _triggers_equivalent(existing_trigger, trigger)
+            and existing_args == desired_args
+        ):
+            return
+        try:
+            if existing_args == desired_args:
+                scheduler.reschedule_job(job_id, trigger=trigger)
+                return
+        except JobLookupError:
+            pass
+
+    add_kwargs = {
+        "trigger": trigger,
+        "id": job_id,
+        "replace_existing": True,
+    }
+    if args is not None:
+        add_kwargs["args"] = args
+    scheduler.add_job(func, **add_kwargs)
+
+
+def _remove_job_safely(job_id: str) -> None:
+    if scheduler is None:
+        return
+    try:
+        scheduler.remove_job(job_id)
+    except JobLookupError:
+        pass
+    except Exception as exc:
+        logger.warning("Scheduler: 移除任务 %s 失败: %s", job_id, exc)
+
+
 def _sync_jobs_locked() -> None:
     if scheduler is None:
         return
-    from backend.services.sign_tasks import get_sign_task_service
+    tz = _get_configured_tz()
+    managed_prefixes = ("db-", "sign-", "wf-", "sys-")
+    existing_jobs = {
+        job.id: job
+        for job in scheduler.get_jobs()
+        if job.id.startswith(managed_prefixes)
+    }
+    existing_ids = set(existing_jobs.keys())
+    desired_ids: set[str] = set()
+    failed_prefixes: set[str] = set()
 
+    # 1. 同步数据库任务
     db: Session = get_session_local()()
     try:
-        # 1. 同步数据库任务
         tasks = db.query(Task).filter(Task.enabled).all()
-        existing_ids = {
-            job.id
-            for job in scheduler.get_jobs()
-            if job.id.startswith("db-")
-            or job.id.startswith("sign-")
-            or job.id.startswith("wf-")
-            or job.id.startswith("sys-")
-        }
-        desired_ids = set()
-
         for task in tasks:
             job_id = f"db-{task.id}"
             desired_ids.add(job_id)
-
             try:
-                trigger = create_cron_trigger(task.cron)
-                if job_id in existing_ids:
-                    scheduler.reschedule_job(job_id, trigger=trigger)
-                else:
-                    scheduler.add_job(
-                        _job_run_task,
-                        trigger=trigger,
-                        id=job_id,
-                        args=[task.id],
-                        replace_existing=True,
-                    )
+                trigger = create_cron_trigger(task.cron, timezone=tz)
+                _upsert_scheduled_job(
+                    existing_jobs,
+                    job_id=job_id,
+                    func=_job_run_task,
+                    trigger=trigger,
+                    args=[task.id],
+                )
             except Exception as e:
                 logger.warning("Error scheduling DB task %s: %s", task.id, e)
+    except Exception as exc:
+        failed_prefixes.add("db-")
+        logger.warning("Error syncing DB task jobs: %s", exc)
+    finally:
+        db.close()
 
-        # 2. 同步签到任务 (SignTask)
+    # 2. 同步签到任务 (SignTask)
+    try:
+        from backend.services.sign_tasks import get_sign_task_service
+
         sign_task_service = get_sign_task_service()
         sign_task_service._expand_wildcard_tasks()
         sign_tasks = sign_task_service.list_tasks(force_refresh=True)
@@ -450,154 +553,151 @@ def _sync_jobs_locked() -> None:
                 continue
 
             job_id = f"sign-{account_name}-{task_name}"
+
+            if not st.get("enabled", True) or st.get("execution_mode") == "listen":
+                if job_id in existing_ids:
+                    _remove_job_safely(job_id)
+                continue
+
             desired_ids.add(job_id)
-
-            if not st.get("enabled", True):
-                if job_id in existing_ids:
-                    scheduler.remove_job(job_id)
-                continue
-
-            if st.get("execution_mode") == "listen":
-                if job_id in existing_ids:
-                    scheduler.remove_job(job_id)
-                continue
-
             try:
-                trigger = create_cron_trigger(st["sign_at"])
-                if st.get("execution_mode") == "range" and st.get("range_start"):
-                    trigger = create_cron_trigger(st["range_start"])
-
-                if job_id in existing_ids:
-                    scheduler.reschedule_job(job_id, trigger=trigger)
-                else:
-                    scheduler.add_job(
-                        _job_run_sign_task,
-                        trigger=trigger,
-                        id=job_id,
-                        args=[account_name, task_name],
-                        replace_existing=True,
-                    )
+                cron_expr = (
+                    st["range_start"]
+                    if st.get("execution_mode") == "range" and st.get("range_start")
+                    else st["sign_at"]
+                )
+                trigger = create_cron_trigger(cron_expr, timezone=tz)
+                _upsert_scheduled_job(
+                    existing_jobs,
+                    job_id=job_id,
+                    func=_job_run_sign_task,
+                    trigger=trigger,
+                    args=[account_name, task_name],
+                )
             except Exception as e:
                 logger.warning("Error scheduling sign task %s: %s", task_name, e)
+    except Exception as exc:
+        failed_prefixes.add("sign-")
+        logger.warning("Error syncing sign task jobs: %s", exc)
 
-        # 3. 同步定时工作流任务 (Workflow)
-        try:
-            from backend.services.workflows import (
-                get_workflow_service,
-                schedule_days_to_cron_dow,
-            )
-            from backend.services.workflow_modules.triggers import (
-                normalize_daily_times,
-                normalize_interval_minutes,
-            )
+    # 3. 同步定时工作流任务 (Workflow)
+    try:
+        from backend.services.workflows import (
+            get_workflow_service,
+            schedule_days_to_cron_dow,
+        )
+        from backend.services.workflow_modules.triggers import (
+            normalize_daily_times,
+            normalize_interval_minutes,
+        )
 
-            wf_list = get_workflow_service().list_workflows()
-            for wf in wf_list:
-                wf_id = str(wf.get("id") or "").strip()
-                mode = str(wf.get("trigger_mode") or "manual").strip()
-                if not wf_id or mode not in ("daily", "range", "interval") or not wf.get("enabled", True):
+        wf_list = get_workflow_service().list_workflows()
+        for wf in wf_list:
+            wf_id = str(wf.get("id") or "").strip()
+            mode = str(wf.get("trigger_mode") or "manual").strip()
+            if not wf_id or mode not in ("daily", "range", "interval") or not wf.get("enabled", True):
+                continue
+            try:
+                if mode == "interval":
+                    job_id = f"wf-{wf_id}"
+                    desired_ids.add(job_id)
+                    mins = normalize_interval_minutes(wf.get("interval_minutes"), 60)
+                    trigger = IntervalTrigger(minutes=mins, timezone=tz)
+                    _upsert_scheduled_job(
+                        existing_jobs,
+                        job_id=job_id,
+                        func=_job_run_workflow,
+                        trigger=trigger,
+                        args=[wf_id],
+                    )
                     continue
-                try:
-                    if mode == "interval":
-                        job_id = f"wf-{wf_id}"
-                        desired_ids.add(job_id)
-                        mins = normalize_interval_minutes(wf.get("interval_minutes"), 60)
-                        trigger = IntervalTrigger(minutes=mins)
-                        if job_id in existing_ids:
-                            scheduler.reschedule_job(job_id, trigger=trigger)
-                        else:
-                            scheduler.add_job(
-                                _job_run_workflow,
-                                trigger=trigger,
-                                id=job_id,
-                                args=[wf_id],
-                                replace_existing=True,
-                            )
-                        continue
 
-                    dow = schedule_days_to_cron_dow(wf.get("schedule_days"))
-                    if mode == "daily":
-                        clocks = normalize_daily_times(
-                            wf.get("daily_times"),
-                            str(wf.get("schedule_time") or "08:00"),
-                            strict=False,
+                dow = schedule_days_to_cron_dow(wf.get("schedule_days"))
+                if mode == "daily":
+                    clocks = normalize_daily_times(
+                        wf.get("daily_times"),
+                        str(wf.get("schedule_time") or "08:00"),
+                        strict=False,
+                    )
+                else:
+                    clocks = [str(wf.get("range_start") or "08:00")]
+
+                for slot_idx, clock_str in enumerate(clocks):
+                    job_id = f"wf-{wf_id}" if slot_idx == 0 else f"wf-{wf_id}-{slot_idx}"
+                    desired_ids.add(job_id)
+                    if dow != "*" and ":" in clock_str and " " not in clock_str.strip():
+                        parts = clock_str.strip().split(":")
+                        h_val = int(parts[0])
+                        m_val = int(parts[1])
+                        s_val = int(parts[2]) if len(parts) >= 3 else 0
+                        trigger = CronTrigger(
+                            second=s_val,
+                            minute=m_val,
+                            hour=h_val,
+                            day_of_week=dow,
+                            timezone=tz,
                         )
                     else:
-                        clocks = [str(wf.get("range_start") or "08:00")]
+                        trigger = create_cron_trigger(clock_str, timezone=tz)
+                    _upsert_scheduled_job(
+                        existing_jobs,
+                        job_id=job_id,
+                        func=_job_run_workflow,
+                        trigger=trigger,
+                        args=[wf_id],
+                    )
+            except Exception as exc:
+                logger.warning("Error scheduling workflow %s: %s", wf_id, exc)
+    except Exception as exc:
+        failed_prefixes.add("wf-")
+        logger.warning("Error syncing workflow jobs: %s", exc)
 
-                    for slot_idx, clock_str in enumerate(clocks):
-                        job_id = f"wf-{wf_id}" if slot_idx == 0 else f"wf-{wf_id}-{slot_idx}"
-                        desired_ids.add(job_id)
-                        if dow != "*" and ":" in clock_str:
-                            parts = clock_str.split(":")
-                            h_val = int(parts[0])
-                            m_val = int(parts[1])
-                            s_val = int(parts[2]) if len(parts) >= 3 else 0
-                            trigger = CronTrigger(
-                                second=s_val,
-                                minute=m_val,
-                                hour=h_val,
-                                day_of_week=dow,
-                            )
-                        else:
-                            trigger = create_cron_trigger(clock_str)
-                        if job_id in existing_ids:
-                            scheduler.reschedule_job(job_id, trigger=trigger)
-                        else:
-                            scheduler.add_job(
-                                _job_run_workflow,
-                                trigger=trigger,
-                                id=job_id,
-                                args=[wf_id],
-                                replace_existing=True,
-                            )
-                except Exception as exc:
-                    logger.warning("Error scheduling workflow %s: %s", wf_id, exc)
-        except Exception as exc:
-            logger.warning("Error syncing workflow jobs: %s", exc)
+    # 4. 同步系统级可选定时任务（每日汇总日报 & 账号轻巡检）
+    try:
+        from backend.services.config import get_config_service
 
-        # 4. 同步系统级可选定时任务（每日汇总日报 & 账号轻巡检）
-        try:
-            from backend.services.config import get_config_service
+        global_cfg = get_config_service().get_global_settings()
+    except Exception as exc:
+        failed_prefixes.add("sys-")
+        logger.warning("Error reading global settings for system jobs: %s", exc)
+        global_cfg = None
 
-            global_cfg = get_config_service().get_global_settings()
-            if global_cfg.get("daily_digest_enabled"):
+    if isinstance(global_cfg, dict):
+        if global_cfg.get("daily_digest_enabled"):
+            job_id = "sys-daily-digest"
+            desired_ids.add(job_id)
+            try:
                 digest_time = str(global_cfg.get("daily_digest_time") or "22:00").strip() or "22:00"
-                job_id = "sys-daily-digest"
-                desired_ids.add(job_id)
-                trigger = create_cron_trigger(digest_time)
-                if job_id in existing_ids:
-                    scheduler.reschedule_job(job_id, trigger=trigger)
-                else:
-                    scheduler.add_job(
-                        _job_daily_digest,
-                        trigger=trigger,
-                        id=job_id,
-                        replace_existing=True,
-                    )
+                trigger = create_cron_trigger(digest_time, timezone=tz)
+                _upsert_scheduled_job(
+                    existing_jobs,
+                    job_id=job_id,
+                    func=_job_daily_digest,
+                    trigger=trigger,
+                )
+            except Exception as exc:
+                logger.warning("Error scheduling daily digest job: %s", exc)
 
-            if global_cfg.get("account_health_check_enabled"):
+        if global_cfg.get("account_health_check_enabled"):
+            job_id = "sys-account-health"
+            desired_ids.add(job_id)
+            try:
                 check_time = str(global_cfg.get("account_health_check_time") or "07:30").strip() or "07:30"
-                job_id = "sys-account-health"
-                desired_ids.add(job_id)
-                trigger = create_cron_trigger(check_time)
-                if job_id in existing_ids:
-                    scheduler.reschedule_job(job_id, trigger=trigger)
-                else:
-                    scheduler.add_job(
-                        _job_account_health_check,
-                        trigger=trigger,
-                        id=job_id,
-                        replace_existing=True,
-                    )
-        except Exception as exc:
-            logger.warning("Error syncing system optional jobs: %s", exc)
+                trigger = create_cron_trigger(check_time, timezone=tz)
+                _upsert_scheduled_job(
+                    existing_jobs,
+                    job_id=job_id,
+                    func=_job_account_health_check,
+                    trigger=trigger,
+                )
+            except Exception as exc:
+                logger.warning("Error scheduling account health check job: %s", exc)
 
-        # remove obsolete jobs
-        for job_id in existing_ids - desired_ids:
-            scheduler.remove_job(job_id)
-    finally:
-        db.close()
+    # remove obsolete jobs (never prune subsystems whose source failed to load)
+    for job_id in existing_ids - desired_ids:
+        if any(job_id.startswith(prefix) for prefix in failed_prefixes):
+            continue
+        _remove_job_safely(job_id)
 
 
 async def init_scheduler(sync_on_startup: bool = True) -> AsyncIOScheduler:
@@ -606,6 +706,7 @@ async def init_scheduler(sync_on_startup: bool = True) -> AsyncIOScheduler:
         from backend.core.config import get_settings
 
         settings = get_settings()
+        tz = _get_configured_tz()
         scheduler = AsyncIOScheduler(
             timezone=settings.timezone,
             job_defaults={
@@ -619,7 +720,7 @@ async def init_scheduler(sync_on_startup: bool = True) -> AsyncIOScheduler:
         # 添加每日凌晨 3 点执行的维护任务
         scheduler.add_job(
             _job_maintenance,
-            trigger=CronTrigger.from_crontab("0 3 * * *"),
+            trigger=CronTrigger.from_crontab("0 3 * * *", timezone=tz),
             id="system-maintenance",
             replace_existing=True,
         )
@@ -627,7 +728,7 @@ async def init_scheduler(sync_on_startup: bool = True) -> AsyncIOScheduler:
         # 每 5 分钟回收废弃的待验证 Telegram 登录会话，防止连接与锁泄漏
         scheduler.add_job(
             _job_reap_login_sessions,
-            trigger=IntervalTrigger(minutes=5),
+            trigger=IntervalTrigger(minutes=5, timezone=tz),
             id="system-reap-login-sessions",
             replace_existing=True,
         )
@@ -638,10 +739,12 @@ async def init_scheduler(sync_on_startup: bool = True) -> AsyncIOScheduler:
 
 
 def shutdown_scheduler() -> None:
-    global scheduler
+    global scheduler, _sync_lock, _sync_lock_loop
     if scheduler:
         scheduler.shutdown(wait=False)
         scheduler = None
+    _sync_lock = None
+    _sync_lock_loop = None
 
 
 def add_or_update_sign_task_job(

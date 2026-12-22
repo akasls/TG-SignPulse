@@ -16,7 +16,7 @@ defineProps<{
   inspectResult: WorkflowInspectTargetResult | null
   templateVarChips: Array<{ token: string; labelZh: string; labelEn: string }>
   regexQuickPresets: Array<{ labelZh: string; labelEn: string; pattern: string }>
-  delayPresets: Array<{ label: string; value: string }>
+  delayPresets: Array<{ label: string; labelEn?: string; value: string }>
   checkResultLivePreview: {
     verdict: string
     verdictText: string
@@ -102,13 +102,21 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
         />
         <div class="flex flex-wrap gap-1">
           <button
-            v-for="preset in [
-              { label: locale === 'zh' ? '自动识别' : 'Auto', val: '' },
-              { label: '签到', val: '签到' },
-              { label: '打卡', val: '打卡' },
-              { label: '/checkin', val: '/checkin' },
-              { label: '/sign', val: '/sign' },
-            ]"
+            v-for="preset in (locale === 'zh'
+              ? [
+                  { label: '自动识别', val: '' },
+                  { label: '签到', val: '签到' },
+                  { label: '打卡', val: '打卡' },
+                  { label: '/checkin', val: '/checkin' },
+                  { label: '/sign', val: '/sign' },
+                ]
+              : [
+                  { label: 'Auto', val: '' },
+                  { label: 'Check-in', val: 'Check-in' },
+                  { label: 'Sign', val: 'Sign' },
+                  { label: '/checkin', val: '/checkin' },
+                  { label: '/sign', val: '/sign' },
+                ])"
             :key="preset.label"
             type="button"
             @click="selectedNode.action_hint = preset.val; emit('mark-dirty')"
@@ -156,7 +164,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
             <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '积分提取正则（留空自动提数字+积分/金币）' : 'Extract Regex (optional)' }}</label>
             <input
               v-model="selectedNode.extract_regex"
-              placeholder="(\d+(?:\.\d+)?)\s*(?:积分|金币|分|GB|MB)"
+              :placeholder="locale === 'zh' ? '(\\d+(?:\\.\\d+)?)\\s*(?:积分|金币|分|GB|MB)' : '(\\d+(?:\\.\\d+)?)\\s*(?:points|coins|GB|MB)'"
               class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
             />
           </div>
@@ -287,7 +295,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
         </div>
         <div class="flex flex-wrap gap-1.5">
           <button
-            v-for="cmd in ['/start', '/checkin', '/sign', '签到', '打卡']"
+            v-for="cmd in (locale === 'zh' ? ['/start', '/checkin', '/sign', '签到', '打卡'] : ['/start', '/checkin', '/sign', 'Check-in', 'Sign'])"
             :key="cmd"
             type="button"
             @click="selectedNode.text = cmd; emit('mark-dirty')"
@@ -796,7 +804,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
         <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '自定义前缀（选填）' : 'Prefix (Optional)' }}</label>
         <input
           v-model="selectedNode.copy_prefix"
-          placeholder="【{chat_title}】{sender}:"
+          :placeholder="locale === 'zh' ? '【{chat_title}】{sender}:' : '[{chat_title}] {sender}:'"
           class="w-full h-9 px-2.5 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
         />
         <div class="flex flex-wrap gap-1">
@@ -1193,7 +1201,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
     <details v-if="selectedNode.type !== 'wait'" class="pt-3 border-t border-[var(--tg-border)]">
       <summary class="text-[11px] text-[var(--tg-muted)] cursor-pointer select-none">
         {{ locale === 'zh' ? '高级容错与延迟（重试 / 忽略失败 / 延迟）' : 'Retries, Error Handling & Delay' }}
-        <span v-if="(selectedNode.retry_count ?? 0) > 0 || selectedNode.on_error === 'continue' || selectedNode.delay_after" class="ml-1 text-emerald-400">· 已配置</span>
+        <span v-if="(selectedNode.retry_count ?? 0) > 0 || selectedNode.on_error === 'continue' || selectedNode.delay_after" class="ml-1 text-emerald-400">· {{ locale === 'zh' ? '已配置' : 'Configured' }}</span>
       </summary>
       <div class="mt-3 space-y-3">
         <div class="grid grid-cols-2 gap-2">
@@ -1249,7 +1257,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
                   : 'rounded-md tg-chip'
               "
             >
-              {{ preset.label }}
+              {{ locale === 'zh' ? preset.label : (preset.labelEn || preset.label) }}
             </button>
           </div>
         </div>

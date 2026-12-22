@@ -13,13 +13,47 @@ _BLOCKED_METADATA_HOSTS = frozenset(
     {
         "169.254.169.254",
         "169.254.170.2",
+        "169.254.169.253",
+        "169.254.169.123",
         "fd00:ec2::254",
         "100.100.100.200",
         "metadata.google.internal",
         "metadata.goog",
         "metadata.azure.com",
+        "metadata",
+        "instance-data",
     }
 )
+
+# Non-routable / special-purpose ranges that must always be blocked for SSRF defense
+_ALWAYS_BLOCKED_IPV4_NETS = (
+    ipaddress.ip_network("0.0.0.0/8"),          # "This" network (RFC 1122)
+    ipaddress.ip_network("100.64.0.0/10"),      # CGNAT / Shared Address Space (RFC 6598)
+    ipaddress.ip_network("169.254.0.0/16"),     # Link-local & Cloud IMDS
+    ipaddress.ip_network("192.0.0.0/24"),       # IETF Protocol Assignments
+    ipaddress.ip_network("192.0.2.0/24"),       # TEST-NET-1
+    ipaddress.ip_network("198.18.0.0/15"),      # Benchmarking (RFC 2544)
+    ipaddress.ip_network("198.51.100.0/24"),    # TEST-NET-2
+    ipaddress.ip_network("203.0.113.0/24"),     # TEST-NET-3
+    ipaddress.ip_network("224.0.0.0/4"),        # Multicast
+    ipaddress.ip_network("240.0.0.0/4"),        # Reserved / Broadcast
+)
+
+_ALWAYS_BLOCKED_IPV6_NETS = (
+    ipaddress.ip_network("::/128"),             # Unspecified
+    ipaddress.ip_network("fe80::/10"),          # Link-local
+    ipaddress.ip_network("ff00::/8"),           # Multicast
+    ipaddress.ip_network("fd00:ec2::254/128"),  # AWS IMDSv2 IPv6
+    ipaddress.ip_network("100::/64"),           # Discard-Only (RFC 6666)
+    ipaddress.ip_network("2001:db8::/32"),      # Documentation
+)
+
+_NAT64_WELL_KNOWN_NET = ipaddress.ip_network("64:ff9b::/96")
+_NAT64_LOCAL_USE_NET = ipaddress.ip_network("64:ff9b:1::/48")
+_IPV4_TRANSLATED_NET = ipaddress.ip_network("::ffff:0:0:0/96")
+_IPV4_COMPAT_NET = ipaddress.ip_network("::/96")
+
+_ALLOWED_PROXY_SCHEMES = frozenset({"http", "https", "socks4", "socks4a", "socks5", "socks5h"})
 
 _SAFE_VAR_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,31}$")
 
@@ -29,9 +63,26 @@ _REDOS_NESTED_QUANTIFIER_RE = re.compile(
 )
 
 
+def _parse_int_part(token: str) -> Optional[int]:
+    if not token:
+        return None
+    try:
+        if token.startswith(("0x", "0X")):
+            return int(token, 16)
+        if len(token) > 1 and token.startswith("0") and all(c in "01234567" for c in token):
+            return int(token, 8)
+        if token.isdigit():
+            return int(token, 10)
+    except ValueError:
+        return None
+    return None
+
+
 def _parse_obfuscated_ip(host: str) -> Optional[ipaddress.IPv4Address | ipaddress.IPv6Address]:
-    """Parse standard IPv4/IPv6 as well as integer/hex/octal single-token IPv4 encodings."""
+    """Parse standard IPv4/IPv6 as well as integer/hex/octal/shortened inet_aton IPv4 encodings."""
     cleaned = host.strip("[]")
+    if "%" in cleaned:
+        cleaned = cleaned.split("%", 1)[0]
     try:
         ip = ipaddress.ip_address(cleaned)
         if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
@@ -41,56 +92,101 @@ def _parse_obfuscated_ip(host: str) -> Optional[ipaddress.IPv4Address | ipaddres
         pass
 
     # Single-integer IPv4 bypasses e.g. http://2852039166/ or http://0xa9fea9fe/
-    try:
-        if cleaned.startswith("0x") or cleaned.startswith("0X"):
-            val = int(cleaned, 16)
-        elif cleaned.isdigit():
-            val = int(cleaned, 10)
-        elif cleaned.startswith("0") and all(c in "01234567" for c in cleaned):
-            val = int(cleaned, 8)
-        else:
-            val = -1
-        if 0 <= val <= 0xFFFFFFFF:
-            return ipaddress.IPv4Address(val)
-    except ValueError:
-        pass
+    single_val = _parse_int_part(cleaned)
+    if single_val is not None and 0 <= single_val <= 0xFFFFFFFF:
+        return ipaddress.IPv4Address(single_val)
 
-    # Dotted hex/octal IPv4 e.g. 0xa9.0xfe.0xa9.0xfe or 0251.0376.0251.0376
+    # Dotted inet_aton forms: 2-part (a.b), 3-part (a.b.c), 4-part (a.b.c.d) in dec/hex/oct
     parts = cleaned.split(".")
-    if len(parts) == 4:
-        octets = []
-        for p in parts:
-            try:
-                if p.startswith(("0x", "0X")):
-                    num = int(p, 16)
-                elif len(p) > 1 and p.startswith("0") and all(c in "01234567" for c in p):
-                    num = int(p, 8)
-                elif p.isdigit():
-                    num = int(p, 10)
-                else:
-                    return None
-                if not (0 <= num <= 255):
-                    return None
-                octets.append(num)
-            except ValueError:
-                return None
-        return ipaddress.IPv4Address(bytes(octets))
+    if 2 <= len(parts) <= 4:
+        nums = [_parse_int_part(p) for p in parts]
+        if any(n is None for n in nums):
+            return None
+        parsed_nums = [n for n in nums if n is not None]
+        if len(parsed_nums) == 4:
+            if all(0 <= n <= 255 for n in parsed_nums):
+                return ipaddress.IPv4Address(bytes(parsed_nums))
+            return None
+        if len(parsed_nums) == 3:
+            a, b, c = parsed_nums
+            if 0 <= a <= 255 and 0 <= b <= 255 and 0 <= c <= 0xFFFF:
+                return ipaddress.IPv4Address((a << 24) | (b << 16) | c)
+            return None
+        if len(parsed_nums) == 2:
+            a, b = parsed_nums
+            if 0 <= a <= 255 and 0 <= b <= 0xFFFFFF:
+                return ipaddress.IPv4Address((a << 24) | b)
+            return None
 
     return None
+
+
+def _extract_embedded_ipv4s(ip: ipaddress.IPv6Address) -> List[ipaddress.IPv4Address]:
+    """Extract all IPv4 addresses embedded inside IPv6 transition/translation mechanisms."""
+    embedded: List[ipaddress.IPv4Address] = []
+    if ip.ipv4_mapped is not None:
+        embedded.append(ip.ipv4_mapped)
+    if ip.sixtofour is not None:
+        embedded.append(ip.sixtofour)
+    if ip.teredo is not None:
+        server_v4, client_v4 = ip.teredo
+        embedded.append(server_v4)
+        embedded.append(client_v4)
+    packed = ip.packed
+    if ip in _NAT64_WELL_KNOWN_NET or ip in _NAT64_LOCAL_USE_NET or ip in _IPV4_TRANSLATED_NET:
+        embedded.append(ipaddress.IPv4Address(packed[12:16]))
+    elif ip in _IPV4_COMPAT_NET and ip not in (
+        ipaddress.IPv6Address("::"),
+        ipaddress.IPv6Address("::1"),
+    ):
+        embedded.append(ipaddress.IPv4Address(packed[12:16]))
+    return embedded
 
 
 def _is_disallowed_ip(
     ip: ipaddress.IPv4Address | ipaddress.IPv6Address, *, strict_private: bool
 ) -> bool:
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        for v4 in _extract_embedded_ipv4s(ip):
+            if _is_disallowed_ip(v4, strict_private=strict_private):
+                return True
+        if str(ip) in _BLOCKED_METADATA_HOSTS:
+            return True
+        if any(ip in net for net in _ALWAYS_BLOCKED_IPV6_NETS):
+            return True
+        if ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
+            return True
+        if strict_private and (ip.is_private or ip.is_loopback):
+            return True
+        return False
+
     if str(ip) in _BLOCKED_METADATA_HOSTS:
+        return True
+    if any(ip in net for net in _ALWAYS_BLOCKED_IPV4_NETS):
         return True
     if ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
         return True
     if strict_private and (ip.is_private or ip.is_loopback):
         return True
     return False
+
+
+def _resolve_strict_private(block_private: Optional[bool]) -> bool:
+    return (
+        block_private
+        if block_private is not None
+        else os.getenv("APP_BLOCK_PRIVATE_WEBHOOKS", "").strip().lower() in ("1", "true", "yes")
+    )
+
+
+def _has_backslash_in_authority(url_str: str) -> bool:
+    """Reject backslashes in the authority section to prevent WHATWG vs RFC3986 parser differentials."""
+    scheme_idx = url_str.find("://")
+    if scheme_idx < 0:
+        return False
+    rest = url_str[scheme_idx + 3 :]
+    authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    return "\\" in authority
 
 
 def is_safe_outbound_url(
@@ -112,6 +208,8 @@ def is_safe_outbound_url(
     low = url_str.lower()
     if not (low.startswith("http://") or low.startswith("https://")):
         return False
+    if _has_backslash_in_authority(url_str):
+        return False
 
     try:
         parsed = urlparse(url_str)
@@ -122,13 +220,14 @@ def is_safe_outbound_url(
     if not host or host in _BLOCKED_METADATA_HOSTS:
         return False
 
-    strict_private = (
-        block_private
-        if block_private is not None
-        else os.getenv("APP_BLOCK_PRIVATE_WEBHOOKS", "").strip().lower() in ("1", "true", "yes")
-    )
+    strict_private = _resolve_strict_private(block_private)
 
-    if strict_private and (host == "localhost" or host.endswith(".localhost") or host.endswith(".internal")):
+    if strict_private and (
+        host == "localhost"
+        or host.endswith(".localhost")
+        or host.endswith(".internal")
+        or host.endswith(".local")
+    ):
         return False
 
     ip = _parse_obfuscated_ip(host)
@@ -215,6 +314,95 @@ def parse_set_cookie_pairs(raw_cookies: List[str]) -> Dict[str, str]:
     return pairs
 
 
+def _resolve_pinned_safe_ip(host: str, port: int, *, strict_private: bool) -> str:
+    """Resolve host once, verify every returned IP is safe, and return a pinned IP to defeat DNS rebinding."""
+    cleaned = str(host or "").strip().lower().rstrip(".")
+    if not cleaned or cleaned in _BLOCKED_METADATA_HOSTS:
+        raise ValueError(f"Unsafe outbound host blocked: {host}")
+    if strict_private and (
+        cleaned == "localhost"
+        or cleaned.endswith(".localhost")
+        or cleaned.endswith(".internal")
+        or cleaned.endswith(".local")
+    ):
+        raise ValueError(f"Unsafe private host blocked: {host}")
+
+    literal_ip = _parse_obfuscated_ip(cleaned)
+    if literal_ip is not None:
+        if _is_disallowed_ip(literal_ip, strict_private=strict_private):
+            raise ValueError(f"Unsafe outbound IP blocked: {literal_ip}")
+        return str(literal_ip)
+
+    infos = socket.getaddrinfo(cleaned, port, type=socket.SOCK_STREAM)
+    validated_ips: List[str] = []
+    for entry in infos:
+        sockaddr = entry[4]
+        if not sockaddr:
+            continue
+        raw_ip = str(sockaddr[0])
+        resolved_ip = _parse_obfuscated_ip(raw_ip)
+        if resolved_ip is None:
+            continue
+        if _is_disallowed_ip(resolved_ip, strict_private=strict_private):
+            raise ValueError(f"Unsafe resolved target IP blocked for host: {host}")
+        validated_ips.append(str(resolved_ip))
+
+    if not validated_ips:
+        raise ValueError(f"Could not resolve safe IP for host: {host}")
+    return validated_ips[0]
+
+
+def _build_ssrf_safe_transport(*, strict_private: bool) -> Any:
+    """Build an httpx AsyncHTTPTransport that pins TCP connections to validated IPs (anti-DNS-rebinding)."""
+    import asyncio
+    import httpcore
+    import httpx
+
+    class _SSRFSafeNetworkBackend(httpcore.AsyncNetworkBackend):
+        def __init__(self, inner: httpcore.AsyncNetworkBackend) -> None:
+            self._inner = inner
+
+        async def connect_tcp(
+            self,
+            host: str,
+            port: int,
+            timeout: Optional[float] = None,
+            local_address: Optional[str] = None,
+            socket_options: Any = None,
+        ) -> Any:
+            pinned_ip = await asyncio.to_thread(
+                _resolve_pinned_safe_ip,
+                host,
+                port,
+                strict_private=strict_private,
+            )
+            return await self._inner.connect_tcp(
+                pinned_ip,
+                port,
+                timeout=timeout,
+                local_address=local_address,
+                socket_options=socket_options,
+            )
+
+        async def connect_unix_socket(
+            self,
+            path: str,
+            timeout: Optional[float] = None,
+            socket_options: Any = None,
+        ) -> Any:
+            raise ValueError("Unix domain socket outbound connections are blocked")
+
+        async def sleep(self, seconds: float) -> None:
+            await self._inner.sleep(seconds)
+
+    transport = httpx.AsyncHTTPTransport()
+    pool = getattr(transport, "_pool", None)
+    inner_backend = getattr(pool, "_network_backend", None)
+    if pool is not None and inner_backend is not None:
+        pool._network_backend = _SSRFSafeNetworkBackend(inner_backend)
+    return transport
+
+
 async def safe_fetch_bounded(
     method: str,
     url: str,
@@ -230,11 +418,12 @@ async def safe_fetch_bounded(
     set_cookies_out: Optional[List[str]] = None,
     proxy: Optional[str] = None,
 ) -> Tuple[int, str, str]:
-    """Perform an SSRF-safe, redirect-validated, byte-capped streaming HTTP request."""
+    """Perform an SSRF-safe, DNS-rebinding-protected, redirect-validated, byte-capped streaming HTTP request."""
     import httpx
 
+    strict_private = _resolve_strict_private(block_private)
     current_url = str(url or "").strip()
-    if not await is_safe_outbound_url_async(current_url, block_private=block_private):
+    if not await is_safe_outbound_url_async(current_url, block_private=strict_private):
         raise ValueError(f"Unsafe outbound URL blocked: {current_url}")
 
     cur_method = str(method or "GET").strip().upper()
@@ -248,9 +437,12 @@ async def safe_fetch_bounded(
     clean_proxy = str(proxy or "").strip()
     if clean_proxy:
         parsed_proxy = urlparse(clean_proxy if "://" in clean_proxy else f"http://{clean_proxy}")
+        proxy_scheme = (parsed_proxy.scheme or "http").lower()
+        if proxy_scheme not in _ALLOWED_PROXY_SCHEMES:
+            raise ValueError(f"Unsupported proxy scheme blocked: {proxy_scheme}")
         proxy_host = (parsed_proxy.hostname or "").strip()
         proxy_port = parsed_proxy.port or (
-            1080 if (parsed_proxy.scheme or "").lower().startswith("socks") else 8080
+            1080 if proxy_scheme.startswith("socks") else 8080
         )
         if not proxy_host or not await is_safe_proxy_host_async(proxy_host, proxy_port):
             raise ValueError(f"Unsafe proxy target blocked: {proxy_host}")
@@ -259,6 +451,10 @@ async def safe_fetch_bounded(
         elif "://" not in clean_proxy:
             clean_proxy = f"http://{clean_proxy}"
         client_kwargs["proxy"] = clean_proxy
+    else:
+        client_kwargs["transport"] = _build_ssrf_safe_transport(
+            strict_private=strict_private
+        )
 
     async with httpx.AsyncClient(**client_kwargs) as http_client:
         for hop in range(hops + 1):
@@ -275,16 +471,24 @@ async def safe_fetch_bounded(
                     loc = str(resp.headers.get("location") or "").strip()
                     if loc:
                         next_url = urljoin(current_url, loc)
-                        if not await is_safe_outbound_url_async(next_url, block_private=block_private):
+                        if not await is_safe_outbound_url_async(
+                            next_url, block_private=strict_private
+                        ):
                             raise ValueError(f"Unsafe redirect target blocked: {next_url}")
-                        # Strip sensitive auth/cookie headers on cross-origin redirect
+                        # Strip sensitive auth/cookie/api-key headers on cross-origin redirect
                         prev_origin = (urlparse(current_url).scheme, urlparse(current_url).netloc.lower())
                         next_origin = (urlparse(next_url).scheme, urlparse(next_url).netloc.lower())
                         if next_origin != prev_origin:
                             req_headers = {
                                 k: v
                                 for k, v in req_headers.items()
-                                if k.lower() not in ("authorization", "proxy-authorization", "cookie")
+                                if k.lower()
+                                not in (
+                                    "authorization",
+                                    "proxy-authorization",
+                                    "cookie",
+                                    "x-api-key",
+                                )
                             }
                         current_url = next_url
                         if status_code == 303 or (status_code in (301, 302) and cur_method == "POST"):

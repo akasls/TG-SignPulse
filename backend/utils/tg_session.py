@@ -20,6 +20,7 @@ _SESSION_MODE_FILE = "file"
 _SESSION_MODE_STRING = "string"
 
 _GLOBAL_SEMAPHORE: Optional[asyncio.Semaphore] = None
+_GLOBAL_SEMAPHORE_LOOP: Optional[asyncio.AbstractEventLoop] = None
 
 
 def get_session_mode() -> str:
@@ -38,10 +39,15 @@ def get_no_updates_flag() -> bool:
 
 
 def get_global_semaphore() -> asyncio.Semaphore:
-    global _GLOBAL_SEMAPHORE
-    if _GLOBAL_SEMAPHORE is None:
+    global _GLOBAL_SEMAPHORE, _GLOBAL_SEMAPHORE_LOOP
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if _GLOBAL_SEMAPHORE is None or (loop is not None and _GLOBAL_SEMAPHORE_LOOP is not loop):
         limit = _resolve_concurrency_limit()
         _GLOBAL_SEMAPHORE = asyncio.Semaphore(limit)
+        _GLOBAL_SEMAPHORE_LOOP = loop
     return _GLOBAL_SEMAPHORE
 
 
@@ -66,10 +72,15 @@ def _resolve_concurrency_limit() -> int:
 
 def update_global_semaphore(new_limit: int) -> None:
     """Update the global semaphore with a new concurrency limit at runtime."""
-    global _GLOBAL_SEMAPHORE
+    global _GLOBAL_SEMAPHORE, _GLOBAL_SEMAPHORE_LOOP
     if new_limit < 1:
         new_limit = 1
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
     _GLOBAL_SEMAPHORE = asyncio.Semaphore(new_limit)
+    _GLOBAL_SEMAPHORE_LOOP = loop
 
 
 from threading import Lock

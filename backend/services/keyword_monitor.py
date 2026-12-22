@@ -23,6 +23,7 @@ from backend.utils.tg_session import (
     get_session_mode,
     load_session_string_file,
 )
+from backend.utils.url_safety import validate_safe_regex
 
 logger = logging.getLogger("backend.keyword_monitor")
 settings = get_settings()
@@ -76,6 +77,32 @@ except Exception as exc:  # pragma: no cover - fallback for unsupported runtimes
 
 DEFAULT_CONTINUE_TIMEOUT = 25
 DEFAULT_HISTORY_LIMIT = 10
+_MAX_WF_COOLDOWNS = 2000
+_WF_COOLDOWN_TTL_SECONDS = 86400.0
+_MAX_SKIP_LOG_ENTRIES = 1000
+_SKIP_LOG_TTL_SECONDS = 3600.0
+_MAX_REGEX_CACHE_ENTRIES = 256
+_MAX_REGEX_SCAN_TEXT_LEN = 8192
+_MAX_FLOODWAIT_RETRY_SECONDS = 60
+
+
+def _prune_timestamp_cache(
+    cache: dict[Any, float],
+    *,
+    max_entries: int,
+    ttl_seconds: float,
+    now: float,
+) -> None:
+    if len(cache) <= max_entries:
+        return
+    cutoff = now - ttl_seconds
+    for k in [k for k, ts in cache.items() if ts < cutoff]:
+        cache.pop(k, None)
+    if len(cache) > max_entries:
+        excess = len(cache) - max_entries
+        oldest = sorted(cache.items(), key=lambda item: item[1])[:excess]
+        for k, _ in oldest:
+            cache.pop(k, None)
 
 
 def _is_callback_data_invalid(exc: BaseException) -> bool:
@@ -431,6 +458,7 @@ class KeywordMonitorService:
         self._task_logs: dict[tuple[str, str], list[str]] = {}
         self._task_status: dict[tuple[str, str], dict[str, Any]] = {}
         self._skip_log_times: dict[tuple[str, str, str], float] = {}
+        self._compiled_regex_cache: dict[tuple[str, int], Optional[re.Pattern[str]]] = {}
         self._ai_tools: Optional[Any] = None
         self._ai_cfg_signature: Optional[tuple[str, str, str]] = None
 
@@ -443,7 +471,8 @@ class KeywordMonitorService:
 
             wf_service = get_workflow_service()
             workflows = wf_service.list_workflows()
-        except Exception:
+        except Exception as exc:
+            logger.warning("Failed to load workflow monitor rules: %s", exc)
             return []
         result: list[dict[str, Any]] = []
         for wf in workflows:
@@ -527,30 +556,39 @@ class KeywordMonitorService:
         now = time.monotonic()
         for item in matching_items:
             wf_id = item["workflow_id"]
-            wf = wf_service.get_workflow(wf_id) or item["workflow"]
-            if not wf.get("enabled", True):
-                continue
-            mon = wf.get("monitor_config") or {}
-            if is_in_quiet_hours(str(mon.get("quiet_hours") or "")):
-                continue
-            if not self._chat_matches_listen_targets(chat, str(mon.get("listen_chats") or "")):
-                continue
-            matched = match_monitor_message(
-                mon,
-                text,
-                is_self=is_self,
-                is_bot=is_bot,
-            )
-            if not matched:
-                continue
-            cooldown = max(0, int(mon.get("cooldown_seconds", 3) or 0))
-            cd_key = (wf_id, chat_id)
-            if cooldown > 0:
-                last_ts = self._wf_cooldowns.get(cd_key, 0.0)
-                if now - last_ts < cooldown:
-                    continue
-            self._wf_cooldowns[cd_key] = now
             try:
+                wf = wf_service.get_workflow(wf_id) or item["workflow"]
+                if not wf.get("enabled", True):
+                    continue
+                mon = wf.get("monitor_config") or {}
+                if is_in_quiet_hours(str(mon.get("quiet_hours") or "")):
+                    continue
+                if not self._chat_matches_listen_targets(chat, str(mon.get("listen_chats") or "")):
+                    continue
+                matched = match_monitor_message(
+                    mon,
+                    text,
+                    is_self=is_self,
+                    is_bot=is_bot,
+                )
+                if not matched:
+                    continue
+                try:
+                    cooldown = max(0, int(mon.get("cooldown_seconds", 3) or 0))
+                except (TypeError, ValueError):
+                    cooldown = 3
+                cd_key = (wf_id, chat_id)
+                if cooldown > 0:
+                    last_ts = self._wf_cooldowns.get(cd_key, 0.0)
+                    if now - last_ts < cooldown:
+                        continue
+                    self._wf_cooldowns[cd_key] = now
+                    _prune_timestamp_cache(
+                        self._wf_cooldowns,
+                        max_entries=_MAX_WF_COOLDOWNS,
+                        ttl_seconds=_WF_COOLDOWN_TTL_SECONDS,
+                        now=now,
+                    )
                 await wf_service.execute_monitor_trigger(
                     wf_id,
                     account_name=account_name,
@@ -600,6 +638,14 @@ class KeywordMonitorService:
                 return await callback()
             except errors.FloodWait as exc:
                 wait_seconds = max(int(getattr(exc, "value", 1) or 1), 1)
+                if wait_seconds > _MAX_FLOODWAIT_RETRY_SECONDS:
+                    logger.warning(
+                        "%s hit excessive FloodWait (%ss > %ss cap), aborting retry",
+                        operation,
+                        wait_seconds,
+                        _MAX_FLOODWAIT_RETRY_SECONDS,
+                    )
+                    raise
                 logger.warning(
                     "%s hit FloodWait, retrying in %ss (%s/%s)",
                     operation,
@@ -650,6 +696,12 @@ class KeywordMonitorService:
         if now - last_logged_at < interval_seconds:
             return False
         self._skip_log_times[cache_key] = now
+        _prune_timestamp_cache(
+            self._skip_log_times,
+            max_entries=_MAX_SKIP_LOG_ENTRIES,
+            ttl_seconds=_SKIP_LOG_TTL_SECONDS,
+            now=now,
+        )
         return True
 
     def _append_task_log(
@@ -828,6 +880,27 @@ class KeywordMonitorService:
                     )
         return rules
 
+    def _get_compiled_regex(
+        self, pattern: str, flags: int
+    ) -> Optional[re.Pattern[str]]:
+        cache_key = (pattern, flags)
+        if cache_key in self._compiled_regex_cache:
+            return self._compiled_regex_cache[cache_key]
+
+        compiled: Optional[re.Pattern[str]] = None
+        try:
+            validate_safe_regex(pattern)
+            compiled = re.compile(pattern, flags=flags)
+        except (ValueError, re.error) as exc:
+            logger.warning("Rejected unsafe/invalid keyword monitor regex %r: %s", pattern, exc)
+            compiled = None
+
+        if len(self._compiled_regex_cache) >= _MAX_REGEX_CACHE_ENTRIES:
+            oldest_key = next(iter(self._compiled_regex_cache))
+            self._compiled_regex_cache.pop(oldest_key, None)
+        self._compiled_regex_cache[cache_key] = compiled
+        return compiled
+
     def _match_keyword(self, action: Dict[str, Any], text: str) -> Optional[str]:
         keywords = _parse_keywords(
             action.get("keywords"),
@@ -839,6 +912,7 @@ class KeywordMonitorService:
         mode = (action.get("match_mode") or "contains").strip()
         ignore_case = bool(action.get("ignore_case", True))
         haystack = text.lower() if ignore_case else text
+        scan_text = text[:_MAX_REGEX_SCAN_TEXT_LEN]
 
         for keyword in keywords:
             needle = keyword.lower() if ignore_case else keyword
@@ -846,12 +920,11 @@ class KeywordMonitorService:
                 return keyword
             if mode == "regex":
                 flags = re.IGNORECASE if ignore_case else 0
-                try:
-                    match = re.search(keyword, text, flags=flags)
+                compiled = self._get_compiled_regex(keyword, flags)
+                if compiled is not None:
+                    match = compiled.search(scan_text)
                     if match:
                         return _regex_keyword_value(match)
-                except re.error as exc:
-                    logger.warning("Invalid keyword monitor regex %r: %s", keyword, exc)
                 continue
             if mode not in {"exact", "regex"} and needle in haystack:
                 return keyword
@@ -985,7 +1058,7 @@ class KeywordMonitorService:
                 return True
             except errors.FloodWait as exc:
                 wait_seconds = max(int(getattr(exc, "value", 1) or 1), 1)
-                if attempt >= max_retries:
+                if wait_seconds > _MAX_FLOODWAIT_RETRY_SECONDS or attempt >= max_retries:
                     logger.warning("Keyword monitor callback FloodWait failed: %s", exc)
                     return False
                 await asyncio.sleep(wait_seconds)
@@ -1237,6 +1310,12 @@ class KeywordMonitorService:
 
     async def _download_photo_bytes(self, client: Any, message: Message) -> bytes:
         image_buffer = await client.download_media(message.photo.file_id, in_memory=True)
+        if image_buffer is None:
+            raise RuntimeError("Failed to download photo media (empty buffer)")
+        if isinstance(image_buffer, (bytes, bytearray)):
+            return bytes(image_buffer)
+        if hasattr(image_buffer, "getvalue"):
+            return bytes(image_buffer.getvalue())
         image_buffer.seek(0)
         return image_buffer.read()
 
@@ -1754,40 +1833,63 @@ class KeywordMonitorService:
                         )
 
                 if push_channel not in {"forward", "continue"}:
-                    push_settings = dict(global_settings)
-                    push_settings["keyword_monitor_push_channel"] = push_channel
-                    push_settings["keyword_monitor_bark_url"] = rule.action.get("bark_url")
-                    push_settings["keyword_monitor_custom_url"] = rule.action.get(
-                        "custom_url"
-                    )
-                    await send_keyword_push(
-                        push_settings,
-                        {
-                            "title": "TG-SignPulse keyword matched",
-                            "body": forward_text,
-                            "text": text,
-                            "keyword": matched,
-                            "account_name": account_name,
-                            "task_name": rule.task_name,
-                            "chat_id": getattr(message.chat, "id", None),
-                            "chat_title": chat_title,
-                            "sender": sender,
-                            "message_id": message.id,
-                            "url": url,
-                        },
-                    )
-                    self._append_rule_log(
-                        rule,
-                        f"关键词命中通知已处理：推送方式={push_channel}",
-                    )
+                    try:
+                        push_settings = dict(global_settings)
+                        push_settings["keyword_monitor_push_channel"] = push_channel
+                        push_settings["keyword_monitor_bark_url"] = rule.action.get("bark_url")
+                        push_settings["keyword_monitor_custom_url"] = rule.action.get(
+                            "custom_url"
+                        )
+                        await send_keyword_push(
+                            push_settings,
+                            {
+                                "title": "TG-SignPulse keyword matched",
+                                "body": forward_text,
+                                "text": text,
+                                "keyword": matched,
+                                "account_name": account_name,
+                                "task_name": rule.task_name,
+                                "chat_id": getattr(message.chat, "id", None),
+                                "chat_title": chat_title,
+                                "sender": sender,
+                                "message_id": message.id,
+                                "url": url,
+                            },
+                        )
+                        self._append_rule_log(
+                            rule,
+                            f"关键词命中通知已处理：推送方式={push_channel}",
+                        )
+                    except Exception as exc:
+                        logger.warning(
+                            "Failed to push keyword match for task %s via %s: %s",
+                            rule.task_name,
+                            push_channel,
+                            exc,
+                        )
+                        self._append_rule_log(
+                            rule,
+                            f"关键词命中通知失败（{push_channel}）：{exc}",
+                        )
                 if continue_enabled:
-                    await self._execute_continue_actions(
-                        account_name=account_name,
-                        client=client,
-                        rule=rule,
-                        message=message,
-                        variables=variables,
-                    )
+                    try:
+                        await self._execute_continue_actions(
+                            account_name=account_name,
+                            client=client,
+                            rule=rule,
+                            message=message,
+                            variables=variables,
+                        )
+                    except Exception as exc:
+                        logger.warning(
+                            "Failed to run continue actions for task %s: %s",
+                            rule.task_name,
+                            exc,
+                        )
+                        self._append_rule_log(
+                            rule,
+                            f"关键词命中后续动作执行失败：{exc}",
+                        )
         except Exception as exc:
             logger.warning("Keyword monitor handling failed: %s", exc, exc_info=True)
 
@@ -2024,6 +2126,8 @@ class KeywordMonitorService:
         self._rules = []
         self._workflow_rules = []
         self._active_workflow_ids = set()
+        self._wf_cooldowns.clear()
+        self._skip_log_times.clear()
         self._active_key = ""
         trim_memory()
 

@@ -245,7 +245,8 @@ async def create_workflow_from_template(
 
     wf_name = (req.name or "").strip() or str(tpl.get("name_zh") or template_id)
     try:
-        created = get_workflow_service().create_workflow(
+        created = await asyncio.to_thread(
+            get_workflow_service().create_workflow,
             name=wf_name,
             description=str(tpl.get("description_zh") or ""),
             category=tpl.get("category"),
@@ -390,7 +391,7 @@ async def stagger_workflow_schedules(
 ):
     del current_user
     gap = payload.gap_minutes if payload else 5
-    res = get_workflow_service().stagger_schedules(gap_minutes=gap)
+    res = await asyncio.to_thread(get_workflow_service().stagger_schedules, gap_minutes=gap)
     if res["updated_count"] > 0:
         await _sync_all_runtime()
     return res
@@ -403,7 +404,8 @@ async def import_workflows_batch(
 ):
     del current_user
     try:
-        res = get_workflow_service().import_workflows_batch(
+        res = await asyncio.to_thread(
+            get_workflow_service().import_workflows_batch,
             payload.workflows,
             conflict_mode=payload.conflict_mode,
         )
@@ -421,7 +423,9 @@ async def batch_workflow_action(
 ):
     del current_user
     try:
-        res = get_workflow_service().batch_action(payload.workflow_ids, payload.action)
+        res = await asyncio.to_thread(
+            get_workflow_service().batch_action, payload.workflow_ids, payload.action
+        )
         if res["action"] in ("enable", "disable", "delete") and res["affected"] > 0:
             await _sync_all_runtime()
         return res
@@ -437,7 +441,8 @@ async def migrate_legacy_task(
     del current_user
     from backend.services.sign_tasks import get_sign_task_service
 
-    legacy = get_sign_task_service().get_task(
+    legacy = await asyncio.to_thread(
+        get_sign_task_service().get_task,
         payload.task_name,
         account_name=payload.account_name,
         aggregate=not bool(payload.account_name),
@@ -445,7 +450,7 @@ async def migrate_legacy_task(
     if not legacy:
         raise HTTPException(status_code=404, detail="未找到对应的旧版任务")
     try:
-        wf = get_workflow_service().migrate_legacy_sign_task(legacy)
+        wf = await asyncio.to_thread(get_workflow_service().migrate_legacy_sign_task, legacy)
         await _sync_all_runtime()
         return wf
     except ValueError as exc:
@@ -458,7 +463,8 @@ async def create_workflow(
     current_user=Depends(get_current_user),
 ):
     try:
-        wf = get_workflow_service().create_workflow(
+        wf = await asyncio.to_thread(
+            get_workflow_service().create_workflow,
             name=payload.name,
             description=payload.description,
             category=payload.category,
@@ -518,7 +524,8 @@ async def update_workflow(
     current_user=Depends(get_current_user),
 ):
     try:
-        updated = get_workflow_service().update_workflow(
+        updated = await asyncio.to_thread(
+            get_workflow_service().update_workflow,
             workflow_id,
             name=payload.name,
             description=payload.description,
@@ -618,7 +625,9 @@ async def auto_fix_workflow(
 ):
     del current_user
     try:
-        res = get_workflow_service().apply_workflow_auto_fix(workflow_id, payload.patch_id)
+        res = await asyncio.to_thread(
+            get_workflow_service().apply_workflow_auto_fix, workflow_id, payload.patch_id
+        )
         if not res:
             raise HTTPException(status_code=404, detail="工作流不存在")
         await _sync_all_runtime()
@@ -652,7 +661,7 @@ async def delete_workflow(
     current_user=Depends(get_current_user),
 ):
     try:
-        deleted = get_workflow_service().delete_workflow(workflow_id)
+        deleted = await asyncio.to_thread(get_workflow_service().delete_workflow, workflow_id)
         if not deleted:
             raise HTTPException(status_code=404, detail="工作流不存在")
         await _sync_all_runtime()
@@ -669,7 +678,7 @@ async def duplicate_workflow(
     current_user=Depends(get_current_user),
 ):
     try:
-        cloned = get_workflow_service().duplicate_workflow(workflow_id)
+        cloned = await asyncio.to_thread(get_workflow_service().duplicate_workflow, workflow_id)
         if not cloned:
             raise HTTPException(status_code=404, detail="工作流不存在")
         await _sync_all_runtime()
@@ -901,7 +910,7 @@ async def stop_workflow_run(
 
 
 @router.get("/{workflow_id}/run/status")
-def get_workflow_run_status(
+async def get_workflow_run_status(
     workflow_id: str,
     current_user=Depends(get_current_user),
 ):
@@ -956,12 +965,14 @@ async def workflow_logs_ws(
             run_status = get_workflow_service().get_run_status(workflow_id)
             logs = run_status.get("logs") or []
             state = run_status.get("state", "idle")
-            is_running = state == "running"
+            queue_position = int(run_status.get("queue_position") or 0) if state == "queued" else 0
+            is_running = state in ("running", "queued")
             if is_running or bool(logs):
                 seen_activity = True
 
             snapshot_sig = (
                 state,
+                queue_position,
                 run_status.get("success"),
                 run_status.get("success_count"),
                 run_status.get("failed_count"),
@@ -981,6 +992,7 @@ async def workflow_logs_ws(
                         "type": "update",
                         "logs": new_logs,
                         "state": state,
+                        "queue_position": queue_position,
                         "is_running": is_running,
                         "success": run_status.get("success"),
                         "total_accounts": run_status.get("total_accounts", 0),

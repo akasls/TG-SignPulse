@@ -360,6 +360,25 @@ async def verify_account_login(
         )
 
 
+def _render_qr_png_data_uri(qr_uri: str) -> Optional[str]:
+    """Render QR PNG off the event loop to avoid blocking concurrent requests."""
+    try:
+        import base64
+        from io import BytesIO
+
+        import qrcode
+
+        qr = qrcode.QRCode(version=1, box_size=8, border=2)
+        qr.add_data(qr_uri)
+        qr.make(fit=True)
+        img = qr.make_image(fill_color="black", back_color="white")
+        buf = BytesIO()
+        img.save(buf, format="PNG")
+        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("utf-8")
+    except Exception:
+        return None
+
+
 @router.post("/qr/start", response_model=QrLoginStartResponse)
 async def start_qr_login(
     request: QrLoginStartRequest,
@@ -381,24 +400,7 @@ async def start_qr_login(
             account_name=request.account_name, proxy=request.proxy
         )
 
-        qr_image = None
-        try:
-            import base64
-            from io import BytesIO
-
-            import qrcode
-
-            qr = qrcode.QRCode(version=1, box_size=8, border=2)
-            qr.add_data(result["qr_uri"])
-            qr.make(fit=True)
-            img = qr.make_image(fill_color="black", back_color="white")
-            buf = BytesIO()
-            img.save(buf, format="PNG")
-            qr_image = "data:image/png;base64," + base64.b64encode(
-                buf.getvalue()
-            ).decode("utf-8")
-        except Exception:
-            qr_image = None
+        qr_image = await asyncio.to_thread(_render_qr_png_data_uri, result["qr_uri"])
 
         return QrLoginStartResponse(
             login_id=result["login_id"],
@@ -545,29 +547,38 @@ async def check_accounts_status(
                 seen.add(normalized)
                 names.append(normalized)
         else:
-            names = [item.get("name", "") for item in service.list_accounts()]
+            raw_accounts = await asyncio.to_thread(service.list_accounts)
+            names = [item.get("name", "") for item in raw_accounts]
             names = [n for n in names if n]
 
         timeout_seconds = max(1.0, min(float(request.timeout_seconds or 8.0), 20.0))
-        results: list[AccountStatusItem] = []
-        for idx, name in enumerate(names):
-            try:
-                item = await service.check_account_status(
-                    name, timeout_seconds=timeout_seconds
-                )
-            except Exception as exc:
-                item = {
-                    "account_name": name,
-                    "ok": False,
-                    "status": "error",
-                    "message": str(exc) or "status check failed",
-                    "code": "STATUS_CHECK_FAILED",
-                    "checked_at": None,
-                    "needs_relogin": False,
-                }
-            results.append(AccountStatusItem(**item))
-            if idx < len(names) - 1:
-                await asyncio.sleep(0.15)
+        concurrency = min(3, max(1, len(names)))
+        sem = asyncio.Semaphore(concurrency)
+
+        async def _check_one(idx: int, name: str) -> AccountStatusItem:
+            if idx > 0:
+                # Light stagger to avoid instantaneous Telegram connection bursts
+                await asyncio.sleep(min(idx, concurrency) * 0.05)
+            async with sem:
+                try:
+                    item = await service.check_account_status(
+                        name, timeout_seconds=timeout_seconds
+                    )
+                except Exception as exc:
+                    item = {
+                        "account_name": name,
+                        "ok": False,
+                        "status": "error",
+                        "message": str(exc) or "status check failed",
+                        "code": "STATUS_CHECK_FAILED",
+                        "checked_at": None,
+                        "needs_relogin": False,
+                    }
+                return AccountStatusItem(**item)
+
+        results = list(
+            await asyncio.gather(*(_check_one(idx, name) for idx, name in enumerate(names)))
+        )
 
         return AccountStatusCheckResponse(results=results)
     except Exception as e:
@@ -592,7 +603,10 @@ def get_recent_account_logs(
     try:
         from backend.services.workflows import get_workflow_service
 
-        wf_history = get_workflow_service().get_unified_history_logs(limit=limit)
+        wf_history = get_workflow_service().get_unified_history_logs(
+            limit=limit,
+            include_flow_logs=False,
+        )
         history = sorted(
             [*history, *wf_history],
             key=lambda item: str(item.get("time") or ""),
@@ -710,13 +724,43 @@ def check_account_exists(
     return {"exists": exists, "account_name": account_name}
 
 
+def _lookup_avatar_cache(
+    avatar_cache_dir: Path, account_name: str, ttl_seconds: int = 604800
+) -> tuple[str, Path, Path]:
+    """Check local avatar cache synchronously (intended for asyncio.to_thread)."""
+    import time
+
+    avatar_cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_file = avatar_cache_dir / f"{account_name}.jpg"
+    no_avatar_marker = avatar_cache_dir / f"{account_name}.no_avatar"
+    now = time.time()
+
+    if no_avatar_marker.exists():
+        if now - no_avatar_marker.stat().st_mtime < ttl_seconds:
+            return "no_avatar", cache_file, no_avatar_marker
+        no_avatar_marker.unlink(missing_ok=True)
+
+    if cache_file.exists():
+        if now - cache_file.stat().st_mtime < ttl_seconds:
+            return "hit", cache_file, no_avatar_marker
+
+    return "miss", cache_file, no_avatar_marker
+
+
+def _persist_avatar_cache(cache_file: Path, no_avatar_marker: Path, avatar_bytes: Optional[bytes]) -> bool:
+    if avatar_bytes:
+        cache_file.write_bytes(avatar_bytes)
+        no_avatar_marker.unlink(missing_ok=True)
+        return True
+    no_avatar_marker.write_text("")
+    return False
+
+
 @router.get("/{account_name}/avatar")
 async def get_account_avatar(
     account_name: str, current_user: User = Depends(get_current_user)
 ):
     """获取账号 Telegram 头像（带本地缓存）"""
-    import time
-
     from fastapi.responses import FileResponse, Response
     from backend.core.config import get_settings
 
@@ -725,48 +769,37 @@ async def get_account_avatar(
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
-    if not get_telegram_service().account_exists(account_name):
+    service = get_telegram_service()
+    if not await asyncio.to_thread(service.account_exists, account_name):
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     settings = get_settings()
     avatar_cache_dir = settings.resolve_workdir() / "avatars"
-    avatar_cache_dir.mkdir(parents=True, exist_ok=True)
-    cache_file = avatar_cache_dir / f"{account_name}.jpg"
-    no_avatar_marker = avatar_cache_dir / f"{account_name}.no_avatar"
-
     avatar_headers = {"Cache-Control": "private, max-age=3600"}
 
-    # 如果已标记为无头像（7天内），直接返回 204（避免前端控制台报 404 红字）
-    if no_avatar_marker.exists():
-        age = time.time() - no_avatar_marker.stat().st_mtime
-        if age < 604800:
-            return Response(status_code=status.HTTP_204_NO_CONTENT, headers=avatar_headers)
-        else:
-            no_avatar_marker.unlink(missing_ok=True)
-
-    # 如果缓存存在且不超过 7 天，直接返回
-    if cache_file.exists():
-        age = time.time() - cache_file.stat().st_mtime
-        if age < 604800:
-            return FileResponse(cache_file, media_type="image/jpeg", headers=avatar_headers)
+    cache_state, cache_file, no_avatar_marker = await asyncio.to_thread(
+        _lookup_avatar_cache, avatar_cache_dir, account_name
+    )
+    if cache_state == "no_avatar":
+        return Response(status_code=status.HTTP_204_NO_CONTENT, headers=avatar_headers)
+    if cache_state == "hit":
+        return FileResponse(cache_file, media_type="image/jpeg", headers=avatar_headers)
 
     # 尝试下载头像
     try:
-        avatar_bytes = await get_telegram_service().download_account_avatar(account_name)
+        avatar_bytes = await service.download_account_avatar(account_name)
         if avatar_bytes:
-            cache_file.write_bytes(avatar_bytes)
-            no_avatar_marker.unlink(missing_ok=True)
+            await asyncio.to_thread(_persist_avatar_cache, cache_file, no_avatar_marker, avatar_bytes)
             return Response(
                 content=avatar_bytes,
                 media_type="image/jpeg",
                 headers=avatar_headers,
             )
-        else:
-            no_avatar_marker.write_text("")
+        await asyncio.to_thread(_persist_avatar_cache, cache_file, no_avatar_marker, None)
     except Exception:
-        if cache_file.exists():
+        if await asyncio.to_thread(cache_file.exists):
             return FileResponse(cache_file, media_type="image/jpeg", headers=avatar_headers)
-        no_avatar_marker.write_text("")
+        await asyncio.to_thread(_persist_avatar_cache, cache_file, no_avatar_marker, None)
 
     return Response(status_code=status.HTTP_204_NO_CONTENT, headers=avatar_headers)
 
@@ -788,7 +821,7 @@ async def update_account(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
     service = get_telegram_service()
-    accounts = service.list_accounts(force_refresh=True)
+    accounts = await asyncio.to_thread(service.list_accounts, True)
     current_account = next(
         (
             acc
@@ -819,7 +852,8 @@ async def update_account(
                 target_account_name,
             )
 
-        set_account_profile(
+        await asyncio.to_thread(
+            set_account_profile,
             target_account_name,
             remark=request.remark,
             proxy=request.proxy,
@@ -838,10 +872,11 @@ async def update_account(
         except Exception:
             pass
 
+        refreshed_accounts = await asyncio.to_thread(service.list_accounts, True)
         updated = next(
             (
                 acc
-                for acc in service.list_accounts(force_refresh=True)
+                for acc in refreshed_accounts
                 if acc.get("name") == target_account_name
             ),
             None,
@@ -1036,7 +1071,12 @@ def get_accounts_diagnostics(current_user: User = Depends(get_current_user)):
     cutoff_iso = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
     recent_logs: list[dict] = []
     try:
-        recent_logs.extend(get_workflow_service().get_unified_history_logs(limit=600) or [])
+        recent_logs.extend(
+            get_workflow_service().get_unified_history_logs(
+                limit=600, include_flow_logs=False
+            )
+            or []
+        )
     except Exception:
         pass
     try:
@@ -1056,6 +1096,32 @@ def get_accounts_diagnostics(current_user: User = Depends(get_current_user)):
         else:
             bucket["fail"] += 1
 
+    # Pre-index enabled workflow bindings once to avoid repeated parsing per account
+    parsed_wf_bindings: list[tuple[bool, set[str], set[str]]] = []
+    for wf in workflows:
+        if wf.get("enabled") is False:
+            continue
+        has_wildcard = False
+        direct_names: set[str] = set()
+        tag_names: set[str] = set()
+        for b in wf.get("account_names") or []:
+            bs = str(b or "").strip()
+            if not bs:
+                continue
+            if bs == "*":
+                has_wildcard = True
+                break
+            if bs.lower().startswith("@tag:"):
+                tag = bs[5:].strip().lower()
+                if tag:
+                    tag_names.add(tag)
+            else:
+                direct_names.add(bs)
+        parsed_wf_bindings.append((has_wildcard, direct_names, tag_names))
+
+    sess_dir = getattr(service, "session_dir", None) or getattr(service, "sessions_dir", None)
+    sess_dir_path = Path(sess_dir) if sess_dir is not None else None
+
     result: dict[str, AccountDiagnosticItem] = {}
     for acc in accounts:
         name = str(acc.get("name") or "")
@@ -1065,20 +1131,8 @@ def get_accounts_diagnostics(current_user: User = Depends(get_current_user)):
 
         # Count bound workflows (direct, wildcard "*", or @tag:<tag>)
         bound = 0
-        for wf in workflows:
-            if wf.get("enabled") is False:
-                continue
-            bindings = wf.get("account_names") or []
-            matched = False
-            for b in bindings:
-                bs = str(b or "").strip()
-                if bs == "*" or bs == name:
-                    matched = True
-                    break
-                if bs.lower().startswith("@tag:") and bs[5:].strip().lower() in acc_tags_low:
-                    matched = True
-                    break
-            if matched:
+        for has_wildcard, direct_names, tag_names in parsed_wf_bindings:
+            if has_wildcard or name in direct_names or (tag_names and not acc_tags_low.isdisjoint(tag_names)):
                 bound += 1
 
         stats = runs_by_acc.get(name) or {"ok": 0, "fail": 0}
@@ -1095,16 +1149,18 @@ def get_accounts_diagnostics(current_user: User = Depends(get_current_user)):
                 proxy_label = "proxy"
 
         size_kb = 0.0
-        try:
-            sess_dir = getattr(service, "session_dir", None) or getattr(service, "sessions_dir", None)
-            if sess_dir is not None:
-                sess_path = Path(sess_dir) / f"{name}.session"
+        raw_size = acc.get("size")
+        if isinstance(raw_size, (int, float)) and raw_size > 0:
+            size_kb = round(float(raw_size) / 1024.0, 1)
+        elif sess_dir_path is not None:
+            try:
+                sess_path = sess_dir_path / f"{name}.session"
                 if not sess_path.exists():
-                    sess_path = Path(sess_dir) / f"{name}.session_string"
+                    sess_path = sess_dir_path / f"{name}.session_string"
                 if sess_path.exists():
                     size_kb = round(sess_path.stat().st_size / 1024.0, 1)
-        except Exception:
-            pass
+            except Exception:
+                pass
 
         warnings: list[str] = []
         if acc.get("needs_relogin") or acc.get("status") == "invalid":
@@ -1282,16 +1338,15 @@ def export_account_logs(
     except Exception:
         pass
 
-    content = f"Account Logs for: {account_name}\n"
-    content += "=" * 40 + "\n\n"
-
-    for item in history:
-        time_str = item.get("time", "").replace("T", " ")[:19]
+    lines = [f"Account Logs for: {account_name}\n", "=" * 40 + "\n\n"]
+    for item in history[:1000]:
+        time_str = str(item.get("time") or "").replace("T", " ")[:19]
         run_status = "SUCCESS" if item.get("success") else "FAILED"
-        content += f"[{time_str}] Task: {item.get('task_name')} | Status: {run_status}\n"
+        lines.append(f"[{time_str}] Task: {item.get('task_name')} | Status: {run_status}\n")
         if item.get("message"):
-            content += f"Message: {item.get('message')}\n"
-        content += "-" * 20 + "\n"
+            lines.append(f"Message: {item.get('message')}\n")
+        lines.append("-" * 20 + "\n")
+    content = "".join(lines)
 
     safe_name = re.sub(r"[^a-zA-Z0-9_\-\.]", "_", account_name) or "account"
     return Response(

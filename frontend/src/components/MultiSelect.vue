@@ -116,7 +116,7 @@ const selectedItems = computed(() => {
           type="button"
           @click.stop="removeSelected(item.value)"
           class="hover:text-white transition-colors"
-          :aria-label="`Remove ${item.label}`"
+          :aria-label="locale === 'zh' ? `移除 ${item.label}` : `Remove ${item.label}`"
         >
           <X class="w-2.5 h-2.5" />
         </button>

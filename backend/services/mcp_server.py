@@ -9,9 +9,12 @@ Implements MCP Streamable HTTP specification (2025-03-26 / 2024-11-05):
 from __future__ import annotations
 
 import json
+import logging
+import re
 import secrets
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend.core.logging_utils import redact_sensitive_text
 from backend.services.agent_audit import record_agent_audit
 from backend.services.agent_ops import (
     op_create_workflow,
@@ -39,6 +42,54 @@ from tg_signer import __version__ as APP_VERSION
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
+_MAX_MCP_BATCH_SIZE = 20
+_MAX_JSON_DEPTH = 20
+_MAX_SAMPLE_REPLY_LEN = 4000
+_MAX_QUERY_LEN = 200
+_MAX_ACCOUNT_NAMES = 200
+_SAFE_MCP_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9._-]{8,96}$")
+_logger = logging.getLogger("backend.mcp")
+
+
+def _exceeds_json_depth(obj: Any, max_depth: int = _MAX_JSON_DEPTH) -> bool:
+    stack: List[Tuple[Any, int]] = [(obj, 0)]
+    while stack:
+        cur, depth = stack.pop()
+        if depth > max_depth:
+            return True
+        if isinstance(cur, dict):
+            for val in cur.values():
+                if isinstance(val, (dict, list)):
+                    stack.append((val, depth + 1))
+        elif isinstance(cur, list):
+            for item in cur:
+                if isinstance(item, (dict, list)):
+                    stack.append((item, depth + 1))
+    return False
+
+
+def _parse_bounded_int(raw: Any, *, default: int, minimum: int, maximum: int, name: str) -> int:
+    if raw is None:
+        return default
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        try:
+            if isinstance(raw, bool):
+                raise ValueError
+            parsed = int(raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"参数 `{name}` 必须为整数") from exc
+    else:
+        parsed = raw
+    return max(minimum, min(parsed, maximum))
+
+
+def _sanitize_session_id(candidate: Optional[str]) -> Optional[str]:
+    if not candidate:
+        return None
+    cleaned = str(candidate).strip()
+    if _SAFE_MCP_SESSION_ID_RE.match(cleaned):
+        return cleaned
+    return None
 
 MCP_TOOLS: List[Dict[str, Any]] = [
     # ---- READ SCOPE ----
@@ -360,6 +411,7 @@ def _tool_text_result(payload: Any, *, is_error: bool = False) -> Dict[str, Any]
         if isinstance(payload, str)
         else json.dumps(payload, ensure_ascii=False, indent=2)
     )
+    text = redact_sensitive_text(text)
     res: Dict[str, Any] = {"content": [{"type": "text", "text": text}]}
     if is_error:
         res["isError"] = True
@@ -406,22 +458,25 @@ async def _execute_tool(
         elif name == "get_daily_briefing":
             result = _tool_text_result(op_get_daily_briefing())
         elif name == "list_workflows":
+            query_str = str(args.get("query") or "")
+            if len(query_str) > _MAX_QUERY_LEN:
+                raise ValueError(f"参数 `query` 长度不能超过 {_MAX_QUERY_LEN}")
             result = _tool_text_result(
                 op_list_workflows(
-                    query=str(args.get("query") or ""),
+                    query=query_str,
                     enabled=args.get("enabled") if isinstance(args.get("enabled"), bool) else None,
                     trigger_mode=args.get("trigger_mode"),
                 )
             )
         elif name == "get_workflow":
-            result = _tool_text_result(op_get_workflow(str(args.get("workflow") or "")))
+            result = _tool_text_result(op_get_workflow(str(args.get("workflow") or "")[:200]))
         elif name == "get_workflow_run_status":
-            result = _tool_text_result(op_get_workflow_run_status(str(args.get("workflow") or "")))
+            result = _tool_text_result(op_get_workflow_run_status(str(args.get("workflow") or "")[:200]))
         elif name == "get_workflow_history":
             result = _tool_text_result(
                 op_get_workflow_history(
-                    str(args.get("workflow") or ""),
-                    limit=int(args.get("limit") or 10),
+                    str(args.get("workflow") or "")[:200],
+                    limit=_parse_bounded_int(args.get("limit"), default=10, minimum=1, maximum=50, name="limit"),
                 )
             )
         elif name == "list_accounts":
@@ -429,52 +484,66 @@ async def _execute_tool(
         elif name == "get_recent_logs":
             result = _tool_text_result(
                 op_get_recent_logs(
-                    limit=int(args.get("limit") or 30),
-                    account_name=args.get("account_name"),
+                    limit=_parse_bounded_int(args.get("limit"), default=30, minimum=1, maximum=200, name="limit"),
+                    account_name=str(args["account_name"])[:64] if args.get("account_name") else None,
                     success=args.get("success") if isinstance(args.get("success"), bool) else None,
-                    date=args.get("date"),
+                    date=str(args["date"])[:32] if args.get("date") else None,
                 )
             )
         elif name == "get_points_ledger":
             result = _tool_text_result(
                 op_get_points_ledger(
-                    account_name=args.get("account_name"),
-                    limit=int(args.get("limit") or 50),
+                    account_name=str(args["account_name"])[:64] if args.get("account_name") else None,
+                    limit=_parse_bounded_int(args.get("limit"), default=50, minimum=1, maximum=200, name="limit"),
                 )
             )
         elif name == "validate_workflow":
-            result = _tool_text_result(op_validate_workflow(str(args.get("workflow") or "")))
+            result = _tool_text_result(op_validate_workflow(str(args.get("workflow") or "")[:200]))
         elif name == "dry_run_workflow":
+            sample_reply = str(args.get("sample_reply") or "")
+            if len(sample_reply) > _MAX_SAMPLE_REPLY_LEN:
+                raise ValueError(f"参数 `sample_reply` 长度不能超过 {_MAX_SAMPLE_REPLY_LEN}")
             result = _tool_text_result(
                 op_dry_run_workflow(
-                    str(args.get("workflow") or ""),
-                    sample_reply=str(args.get("sample_reply") or ""),
-                    account_name=str(args.get("account_name") or ""),
+                    str(args.get("workflow") or "")[:200],
+                    sample_reply=sample_reply,
+                    account_name=str(args.get("account_name") or "")[:64],
                 )
             )
         elif name == "run_workflow":
+            acc_names = args.get("account_names")
+            if acc_names is not None:
+                if (
+                    not isinstance(acc_names, list)
+                    or len(acc_names) > _MAX_ACCOUNT_NAMES
+                    or not all(isinstance(a, str) and len(a.strip()) <= 64 for a in acc_names)
+                ):
+                    raise ValueError(f"参数 `account_names` 必须为不超过 {_MAX_ACCOUNT_NAMES} 项的字符串数组")
             result = _tool_text_result(
                 await op_run_workflow(
-                    str(args.get("workflow") or ""),
-                    account_names=args.get("account_names"),
+                    str(args.get("workflow") or "")[:200],
+                    account_names=acc_names,
                 )
             )
         elif name == "stop_workflow":
-            result = _tool_text_result(await op_stop_workflow(str(args.get("workflow") or "")))
+            result = _tool_text_result(await op_stop_workflow(str(args.get("workflow") or "")[:200]))
         elif name == "retry_failed_accounts":
-            result = _tool_text_result(await op_retry_failed_accounts(str(args.get("workflow") or "")))
+            result = _tool_text_result(await op_retry_failed_accounts(str(args.get("workflow") or "")[:200]))
         elif name == "toggle_workflow":
             if "enabled" not in args or not isinstance(args.get("enabled"), bool):
                 raise ValueError("参数 `enabled` 必须为布尔值 (true/false)")
             result = _tool_text_result(
-                await op_toggle_workflow(str(args.get("workflow") or ""), bool(args["enabled"]))
+                await op_toggle_workflow(str(args.get("workflow") or "")[:200], bool(args["enabled"]))
             )
         elif name == "diagnose_workflow":
+            sample_reply = str(args.get("sample_reply") or "")
+            if len(sample_reply) > _MAX_SAMPLE_REPLY_LEN:
+                raise ValueError(f"参数 `sample_reply` 长度不能超过 {_MAX_SAMPLE_REPLY_LEN}")
             result = _tool_text_result(
                 op_diagnose_workflow(
-                    str(args.get("workflow") or ""),
+                    str(args.get("workflow") or "")[:200],
                     include_dry_run=bool(args.get("include_dry_run", False)),
-                    sample_reply=str(args.get("sample_reply") or ""),
+                    sample_reply=sample_reply,
                 )
             )
         elif name == "create_workflow":
@@ -483,9 +552,9 @@ async def _execute_tool(
             updates = args.get("updates")
             if not isinstance(updates, dict):
                 raise ValueError("参数 `updates` 必须为对象字典")
-            result = _tool_text_result(await op_update_workflow(str(args.get("workflow") or ""), updates))
+            result = _tool_text_result(await op_update_workflow(str(args.get("workflow") or "")[:200], updates))
         elif name == "delete_workflow":
-            result = _tool_text_result(await op_delete_workflow(str(args.get("workflow") or "")))
+            result = _tool_text_result(await op_delete_workflow(str(args.get("workflow") or "")[:200]))
 
         if result is not None:
             if should_audit:
@@ -499,17 +568,20 @@ async def _execute_tool(
                 )
             return result
     except LookupError as exc:
+        safe_msg = redact_sensitive_text(str(exc))
         if should_audit:
-            record_agent_audit(channel="mcp", action=name, actor=actor, scope=granted_scope, target=target_hint, ok=False, detail=str(exc))
-        return _tool_text_result({"error": "NOT_FOUND", "message": str(exc)}, is_error=True)
+            record_agent_audit(channel="mcp", action=name, actor=actor, scope=granted_scope, target=target_hint, ok=False, detail=safe_msg)
+        return _tool_text_result({"error": "NOT_FOUND", "message": safe_msg}, is_error=True)
     except ValueError as exc:
+        safe_msg = redact_sensitive_text(str(exc))
         if should_audit:
-            record_agent_audit(channel="mcp", action=name, actor=actor, scope=granted_scope, target=target_hint, ok=False, detail=str(exc))
-        return _tool_text_result({"error": "INVALID_ARGUMENT", "message": str(exc)}, is_error=True)
+            record_agent_audit(channel="mcp", action=name, actor=actor, scope=granted_scope, target=target_hint, ok=False, detail=safe_msg)
+        return _tool_text_result({"error": "INVALID_ARGUMENT", "message": safe_msg}, is_error=True)
     except Exception as exc:
+        _logger.exception("Unhandled MCP tool error tool=%s actor=%s: %s", name, actor, exc)
         if should_audit:
-            record_agent_audit(channel="mcp", action=name, actor=actor, scope=granted_scope, target=target_hint, ok=False, detail=str(exc))
-        return _tool_text_result({"error": "EXECUTION_ERROR", "message": str(exc)}, is_error=True)
+            record_agent_audit(channel="mcp", action=name, actor=actor, scope=granted_scope, target=target_hint, ok=False, detail=redact_sensitive_text(str(exc)))
+        return _tool_text_result({"error": "EXECUTION_ERROR", "message": "Internal tool execution error"}, is_error=True)
 
     return _tool_text_result({"error": f"Unhandled tool: {name}"}, is_error=True)
 
@@ -527,11 +599,18 @@ async def handle_mcp_jsonrpc(
     """
     extra_headers: Dict[str, str] = {}
 
+    if _exceeds_json_depth(payload):
+        return _jsonrpc_error(None, -32600, "Invalid Request: JSON nesting depth exceeds limit"), extra_headers
+
     if isinstance(payload, list):
         if not payload:
             return _jsonrpc_error(None, -32600, "Invalid Request: empty batch"), extra_headers
-        if len(payload) > 20:
-            return _jsonrpc_error(None, -32600, "Invalid Request: batch size exceeds limit (max 20)"), extra_headers
+        if len(payload) > _MAX_MCP_BATCH_SIZE:
+            return _jsonrpc_error(
+                None,
+                -32600,
+                f"Invalid Request: batch size exceeds limit (max {_MAX_MCP_BATCH_SIZE})",
+            ), extra_headers
         responses = []
         for item in payload:
             resp, hdrs = await _handle_single_rpc(
@@ -566,6 +645,8 @@ async def _handle_single_rpc(
         return _jsonrpc_error(req_id, -32600, "Invalid JSON-RPC 2.0 Request"), headers
 
     method = msg["method"]
+    if len(method) > 128:
+        return _jsonrpc_error(msg.get("id"), -32600, "Invalid Request: method name too long"), headers
     params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
     has_id = "id" in msg and msg["id"] is not None
     req_id = msg.get("id")
@@ -581,7 +662,7 @@ async def _handle_single_rpc(
             if requested in SUPPORTED_PROTOCOL_VERSIONS
             else DEFAULT_PROTOCOL_VERSION
         )
-        session_id = incoming_session_id or f"mcp_{secrets.token_urlsafe(18)}"
+        session_id = _sanitize_session_id(incoming_session_id) or f"mcp_{secrets.token_urlsafe(18)}"
         headers["Mcp-Session-Id"] = session_id
         return (
             _jsonrpc_result(
@@ -623,8 +704,8 @@ async def _handle_single_rpc(
 
     if method == "tools/call":
         tool_name = str(params.get("name") or "").strip()
-        if not tool_name:
-            return _jsonrpc_error(req_id, -32602, "Missing required param: name"), headers
+        if not tool_name or len(tool_name) > 128:
+            return _jsonrpc_error(req_id, -32602, "Missing or invalid param: name"), headers
         arguments = params.get("arguments")
         if arguments is None:
             arguments = {}
@@ -638,31 +719,36 @@ async def _handle_single_rpc(
 
     if method == "resources/read":
         uri = str(params.get("uri") or "").strip()
-        if uri == "tg-signpulse://overview":
-            data = op_get_overview()
-        elif uri == "tg-signpulse://workflows":
-            data = op_list_workflows()
-        elif uri == "tg-signpulse://accounts":
-            data = op_list_accounts()
-        elif uri == "tg-signpulse://logs/recent":
-            data = op_get_recent_logs(limit=30)
-        else:
-            return _jsonrpc_error(req_id, -32002, f"Resource not found: {uri}"), headers
-        return (
-            _jsonrpc_result(
-                req_id,
-                {
-                    "contents": [
-                        {
-                            "uri": uri,
-                            "mimeType": "application/json",
-                            "text": json.dumps(data, ensure_ascii=False, indent=2),
-                        }
-                    ]
-                },
-            ),
-            headers,
-        )
+        try:
+            if uri == "tg-signpulse://overview":
+                data = op_get_overview()
+            elif uri == "tg-signpulse://workflows":
+                data = op_list_workflows()
+            elif uri == "tg-signpulse://accounts":
+                data = op_list_accounts()
+            elif uri == "tg-signpulse://logs/recent":
+                data = op_get_recent_logs(limit=30)
+            else:
+                return _jsonrpc_error(req_id, -32002, f"Resource not found: {redact_sensitive_text(uri)[:120]}"), headers
+            serialized = redact_sensitive_text(json.dumps(data, ensure_ascii=False, indent=2))
+            return (
+                _jsonrpc_result(
+                    req_id,
+                    {
+                        "contents": [
+                            {
+                                "uri": uri,
+                                "mimeType": "application/json",
+                                "text": serialized,
+                            }
+                        ]
+                    },
+                ),
+                headers,
+            )
+        except Exception as exc:
+            _logger.exception("Unhandled MCP resource read error uri=%s: %s", uri, exc)
+            return _jsonrpc_error(req_id, -32603, "Internal resource read error"), headers
 
     if not has_id:
         return None, headers

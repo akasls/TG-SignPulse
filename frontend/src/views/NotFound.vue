@@ -46,11 +46,12 @@ const openGithub = () => {
 
       <!-- Footer icons -->
       <div class="flex items-center justify-center gap-3 mt-8 pt-6 border-t border-[var(--tg-border)]">
-        <button @click="openGithub" class="w-8 h-8 flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors rounded-md" title="GitHub">
+        <button @click="openGithub" class="w-8 h-8 flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors rounded-md" title="GitHub" aria-label="GitHub">
           <Github class="w-4 h-4" />
         </button>
-        <button @click="toggleLanguage" class="w-8 h-8 flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors rounded-md" :title="locale === 'zh' ? 'English' : '中文'">
+        <button @click="toggleLanguage" class="h-8 px-2 inline-flex items-center justify-center gap-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors rounded-md" :title="locale === 'zh' ? 'Switch to English' : '切换为中文'" :aria-label="locale === 'zh' ? 'Switch to English' : '切换为中文'">
           <Globe class="w-4 h-4" />
+          <span class="text-[11px] font-mono font-medium leading-none">{{ locale === 'zh' ? '中' : 'EN' }}</span>
         </button>
       </div>
     </div>

@@ -187,7 +187,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
                   ></span>
                 </div>
                 <div class="text-[10px] font-mono text-[var(--tg-muted)]">
-                  {{ getMeta(node.type).badge }} · #{{ String(idx + 1).padStart(2, '0') }}
+                  {{ locale === 'zh' ? getMeta(node.type).badge : getMeta(node.type).badgeEn }} · #{{ String(idx + 1).padStart(2, '0') }}
                 </div>
               </div>
             </div>

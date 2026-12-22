@@ -21,6 +21,7 @@ export interface NodeMeta {
   type: WorkflowStepType
   icon: any
   badge: string
+  badgeEn: string
   hex: string
   colorBar: string
   iconClass: string
@@ -46,6 +47,7 @@ export const allNodeMetas: NodeMeta[] = [
     type: 'smart_checkin',
     icon: Sparkles,
     badge: '智能签到',
+    badgeEn: 'Smart',
     hex: '#10B981',
     colorBar: 'bg-emerald-500',
     iconClass: 'rounded-md text-emerald-400 bg-emerald-500/15 border border-emerald-500/30',
@@ -56,6 +58,7 @@ export const allNodeMetas: NodeMeta[] = [
     type: 'send_message',
     icon: Send,
     badge: '发消息',
+    badgeEn: 'Send',
     hex: '#0EA5E9',
     colorBar: 'bg-sky-500',
     iconClass: 'rounded-md text-sky-400 bg-sky-500/15 border border-sky-500/30',
@@ -66,6 +69,7 @@ export const allNodeMetas: NodeMeta[] = [
     type: 'verify_group',
     icon: ShieldCheck,
     badge: '过验证',
+    badgeEn: 'Verify',
     hex: '#3B82F6',
     colorBar: 'bg-blue-500',
     iconClass: 'rounded-md text-blue-400 bg-blue-500/15 border border-blue-500/30',
@@ -76,6 +80,7 @@ export const allNodeMetas: NodeMeta[] = [
     type: 'click_button',
     icon: MousePointerClick,
     badge: '点按钮',
+    badgeEn: 'Button',
     hex: '#06B6D4',
     colorBar: 'bg-cyan-500',
     iconClass: 'rounded-md text-cyan-400 bg-cyan-500/15 border border-cyan-500/30',
@@ -86,6 +91,7 @@ export const allNodeMetas: NodeMeta[] = [
     type: 'condition',
     icon: GitBranch,
     badge: '条件',
+    badgeEn: 'Branch',
     hex: '#D946EF',
     colorBar: 'bg-fuchsia-500',
     iconClass: 'rounded-md text-fuchsia-400 bg-fuchsia-500/15 border border-fuchsia-500/30',
@@ -96,6 +102,7 @@ export const allNodeMetas: NodeMeta[] = [
     type: 'check_result',
     icon: CheckCircle2,
     badge: '验结果',
+    badgeEn: 'Check',
     hex: '#10B981',
     colorBar: 'bg-emerald-500',
     iconClass: 'rounded-md text-emerald-400 bg-emerald-500/15 border border-emerald-500/30',
@@ -106,6 +113,7 @@ export const allNodeMetas: NodeMeta[] = [
     type: 'push_notify',
     icon: Bell,
     badge: '通知',
+    badgeEn: 'Notify',
     hex: '#10B981',
     colorBar: 'bg-emerald-500',
     iconClass: 'rounded-md text-emerald-400 bg-emerald-500/15 border border-emerald-500/30',
@@ -116,6 +124,7 @@ export const allNodeMetas: NodeMeta[] = [
     type: 'switch_target',
     icon: ArrowRightLeft,
     badge: '切目标',
+    badgeEn: 'Target',
     hex: '#F59E0B',
     colorBar: 'bg-amber-500',
     iconClass: 'rounded-md text-amber-400 bg-amber-500/15 border border-amber-500/30',
@@ -126,6 +135,7 @@ export const allNodeMetas: NodeMeta[] = [
     type: 'join_chat',
     icon: UserPlus,
     badge: '加群',
+    badgeEn: 'Join',
     hex: '#F59E0B',
     colorBar: 'bg-amber-500',
     iconClass: 'rounded-md text-amber-400 bg-amber-500/15 border border-amber-500/30',
@@ -136,6 +146,7 @@ export const allNodeMetas: NodeMeta[] = [
     type: 'forward_message',
     icon: Forward,
     badge: '转发',
+    badgeEn: 'Forward',
     hex: '#6366F1',
     colorBar: 'bg-indigo-500',
     iconClass: 'rounded-md text-indigo-400 bg-indigo-500/15 border border-indigo-500/30',
@@ -146,6 +157,7 @@ export const allNodeMetas: NodeMeta[] = [
     type: 'reply_message',
     icon: Reply,
     badge: '回复',
+    badgeEn: 'Reply',
     hex: '#0EA5E9',
     colorBar: 'bg-sky-500',
     iconClass: 'rounded-md text-sky-400 bg-sky-500/15 border border-sky-500/30',
@@ -156,6 +168,7 @@ export const allNodeMetas: NodeMeta[] = [
     type: 'ai_reply',
     icon: Sparkles,
     badge: 'AI',
+    badgeEn: 'AI',
     hex: '#3B82F6',
     colorBar: 'bg-blue-500',
     iconClass: 'rounded-md text-blue-400 bg-blue-500/15 border border-blue-500/30',
@@ -166,6 +179,7 @@ export const allNodeMetas: NodeMeta[] = [
     type: 'http_request',
     icon: Globe,
     badge: '接口',
+    badgeEn: 'HTTP',
     hex: '#6366F1',
     colorBar: 'bg-indigo-500',
     iconClass: 'rounded-md text-indigo-400 bg-indigo-500/15 border border-indigo-500/30',
@@ -176,6 +190,7 @@ export const allNodeMetas: NodeMeta[] = [
     type: 'open_webapp',
     icon: AppWindow,
     badge: '小程序验证',
+    badgeEn: 'MiniApp',
     hex: '#06B6D4',
     colorBar: 'bg-cyan-500',
     iconClass: 'rounded-md text-cyan-400 bg-cyan-500/15 border border-cyan-500/30',
@@ -189,6 +204,7 @@ export const legacyNodeMeta: Record<string, NodeMeta> = {
     type: 'start_bot',
     icon: Bot,
     badge: '启动',
+    badgeEn: 'Start',
     hex: '#0EA5E9',
     colorBar: NODE_ACCENT_BAR,
     iconClass: NODE_ICON_CLS,
@@ -199,6 +215,7 @@ export const legacyNodeMeta: Record<string, NodeMeta> = {
     type: 'auto_join_required',
     icon: Sparkles,
     badge: '加群',
+    badgeEn: 'Join',
     hex: '#F59E0B',
     colorBar: NODE_ACCENT_BAR,
     iconClass: NODE_ICON_CLS,
@@ -209,6 +226,7 @@ export const legacyNodeMeta: Record<string, NodeMeta> = {
     type: 'wait',
     icon: Clock,
     badge: '等待',
+    badgeEn: 'Wait',
     hex: '#64748B',
     colorBar: 'bg-slate-500',
     iconClass: NODE_ICON_CLS,
@@ -222,7 +240,8 @@ export const getMeta = (type: WorkflowStepType): NodeMeta =>
 
 export const makeId = () => `n_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
 
-export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140): WorkflowStep => {
+export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140, loc: string = 'zh'): WorkflowStep => {
+  const isZh = loc === 'zh'
   const base: WorkflowStep = {
     id: makeId(),
     type,
@@ -273,8 +292,10 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140): Wor
       return {
         ...base,
         channel: 'default',
-        title: 'TG-SignPulse 监控命中',
-        body: '命中关键词「{keyword}」\n来源：{chat_title} / {sender}\n内容：{text}',
+        title: isZh ? 'TG-SignPulse 监控命中' : 'TG-SignPulse Monitor Alert',
+        body: isZh
+          ? '命中关键词「{keyword}」\n来源：{chat_title} / {sender}\n内容：{text}'
+          : 'Matched "{keyword}"\nChat: {chat_title} / {sender}\nMessage: {text}',
         include_url: true,
       }
     case 'reply_message':
@@ -282,7 +303,9 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140): Wor
     case 'ai_reply':
       return {
         ...base,
-        prompt: '请用简洁中文总结该消息核心信息，若包含兑换码/链接请一并提取：',
+        prompt: isZh
+          ? '请用简洁中文总结该消息核心信息，若包含兑换码/链接请一并提取：'
+          : 'Summarize the key info concisely, and extract any redeem codes or links:',
         action: 'push',
         target_chat: 'me',
         quote_trigger: true,
@@ -315,8 +338,8 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140): Wor
       return {
         ...base,
         target: '',
-        success_keywords: '成功, 已签到',
-        failure_keywords: '失败, 错误',
+        success_keywords: isZh ? '成功, 已签到' : 'success, checked in',
+        failure_keywords: isZh ? '失败, 错误' : 'failed, error',
         extract_regex: '',
         save_as: '',
         wait_timeout: 8,
@@ -353,7 +376,7 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140): Wor
       return {
         ...base,
         operator: 'contains',
-        keywords: '已签到, 已经签到',
+        keywords: isZh ? '已签到, 已经签到' : 'already checked in',
         on_match: 'stop_success',
         target: '',
         true_step_id: '',
@@ -372,14 +395,20 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140): Wor
 }
 
 export const delayPresets = [
-  { label: '无', value: '' },
-  { label: '1s', value: '1' },
-  { label: '2s', value: '2' },
-  { label: '1-3s', value: '1-3' },
-  { label: '3-5s', value: '3-5' },
+  { label: '无', labelEn: 'None', value: '' },
+  { label: '1s', labelEn: '1s', value: '1' },
+  { label: '2s', labelEn: '2s', value: '2' },
+  { label: '1-3s', labelEn: '1-3s', value: '1-3' },
+  { label: '3-5s', labelEn: '3-5s', value: '3-5' },
 ]
 
-export function getStarterScenarios(triggerMode: WorkflowTriggerMode, category: WorkflowCategory): StarterScenario[] {
+export function getStarterScenarios(
+  triggerMode: WorkflowTriggerMode,
+  category: WorkflowCategory,
+  loc: string = 'zh',
+): StarterScenario[] {
+  const isZh = loc === 'zh'
+  const checkinBtn = isZh ? '签到' : 'Check-in'
   if (triggerMode === 'monitor' || category === 'monitor') {
     return [
       {
@@ -389,7 +418,7 @@ export function getStarterScenarios(triggerMode: WorkflowTriggerMode, category: 
         descZh: '监听群组关键词，命中后自动转发至收藏夹 (me)',
         descEn: 'Watch keywords and forward matched messages to me',
         buildSteps: () => [
-          { ...createDefaultNode('forward_message', 296, 140), target_chat: 'me', mode: 'forward' },
+          { ...createDefaultNode('forward_message', 296, 140, loc), target_chat: 'me', mode: 'forward' },
         ],
       },
       {
@@ -398,7 +427,7 @@ export function getStarterScenarios(triggerMode: WorkflowTriggerMode, category: 
         titleEn: 'Push alert on match',
         descZh: '命中关键词后立刻通过 Telegram / Bark / Webhook 推送',
         descEn: 'Send push notification with link when matched',
-        buildSteps: () => [createDefaultNode('push_notify', 296, 140)],
+        buildSteps: () => [createDefaultNode('push_notify', 296, 140, loc)],
       },
       {
         id: 'mon_reply',
@@ -407,7 +436,7 @@ export function getStarterScenarios(triggerMode: WorkflowTriggerMode, category: 
         descZh: '命中关键词或正则后直接在群内快捷回复',
         descEn: 'Quickly reply in triggered chat using {group1}',
         buildSteps: () => [
-          { ...createDefaultNode('reply_message', 296, 140), text: '{group1}', quote_trigger: true },
+          { ...createDefaultNode('reply_message', 296, 140, loc), text: '{group1}', quote_trigger: true },
         ],
       },
       {
@@ -416,7 +445,7 @@ export function getStarterScenarios(triggerMode: WorkflowTriggerMode, category: 
         titleEn: 'AI summarize & push',
         descZh: '用 AI 提取消息重点/兑换码并推送到通知中心',
         descEn: 'Summarize matched message with AI and push alert',
-        buildSteps: () => [createDefaultNode('ai_reply', 296, 140)],
+        buildSteps: () => [createDefaultNode('ai_reply', 296, 140, loc)],
       },
     ]
   }
@@ -429,8 +458,8 @@ export function getStarterScenarios(triggerMode: WorkflowTriggerMode, category: 
         descZh: '打开机器人 → 点击「签到」按钮 → 验证回复关键词',
         descEn: 'Open bot -> Click check-in button -> Check result',
         buildSteps: () => [
-          { ...createDefaultNode('click_button', 296, 140), button_text: '签到' },
-          createDefaultNode('check_result', 296 + COL_GAP, 140),
+          { ...createDefaultNode('click_button', 296, 140, loc), button_text: checkinBtn },
+          createDefaultNode('check_result', 296 + COL_GAP, 140, loc),
         ],
       },
       {
@@ -440,8 +469,8 @@ export function getStarterScenarios(triggerMode: WorkflowTriggerMode, category: 
         descZh: '定时发送 /checkin 或自定义消息 → 验证结果',
         descEn: 'Send /checkin on schedule -> Verify result',
         buildSteps: () => [
-          { ...createDefaultNode('send_message', 296, 140), text: '/checkin' },
-          createDefaultNode('check_result', 296 + COL_GAP, 140),
+          { ...createDefaultNode('send_message', 296, 140, loc), text: '/checkin' },
+          createDefaultNode('check_result', 296 + COL_GAP, 140, loc),
         ],
       },
       {
@@ -451,9 +480,9 @@ export function getStarterScenarios(triggerMode: WorkflowTriggerMode, category: 
         descZh: '点击签到 → 智能过算术/AI验证码 → 验证结果',
         descEn: 'Click check-in -> Auto-solve captcha -> Check result',
         buildSteps: () => [
-          { ...createDefaultNode('click_button', 296, 140), button_text: '签到' },
-          createDefaultNode('verify_group', 296 + COL_GAP, 140),
-          createDefaultNode('check_result', 296 + COL_GAP * 2, 140),
+          { ...createDefaultNode('click_button', 296, 140, loc), button_text: checkinBtn },
+          createDefaultNode('verify_group', 296 + COL_GAP, 140, loc),
+          createDefaultNode('check_result', 296 + COL_GAP * 2, 140, loc),
         ],
       },
       {
@@ -464,14 +493,14 @@ export function getStarterScenarios(triggerMode: WorkflowTriggerMode, category: 
         descEn: 'Auto-pass Mini App CF verification -> Click Verified -> Check in (skips if already verified)',
         buildSteps: () => [
           {
-            ...createDefaultNode('open_webapp', 296, 140),
+            ...createDefaultNode('open_webapp', 296, 140, loc),
             button_text: '',
             confirm_button_text: '',
             captcha_auto_solve: true,
             optional: true,
           },
-          { ...createDefaultNode('click_button', 296 + COL_GAP, 140), button_text: '签到', optional: true },
-          createDefaultNode('check_result', 296 + COL_GAP * 2, 140),
+          { ...createDefaultNode('click_button', 296 + COL_GAP, 140, loc), button_text: checkinBtn, optional: true },
+          createDefaultNode('check_result', 296 + COL_GAP * 2, 140, loc),
         ],
       },
     ]
@@ -484,8 +513,8 @@ export function getStarterScenarios(triggerMode: WorkflowTriggerMode, category: 
       descZh: '自动提取机器人要求的群/频道并加入过验证',
       descEn: 'Extract required chats from bot reply and verify',
       buildSteps: () => [
-        { ...createDefaultNode('join_chat', 296, 140), auto_extract_from_reply: true, auto_verify_group: true },
-        createDefaultNode('verify_group', 296 + COL_GAP, 140),
+        { ...createDefaultNode('join_chat', 296, 140, loc), auto_extract_from_reply: true, auto_verify_group: true },
+        createDefaultNode('verify_group', 296 + COL_GAP, 140, loc),
       ],
     },
     {
@@ -495,7 +524,7 @@ export function getStarterScenarios(triggerMode: WorkflowTriggerMode, category: 
       descZh: '粘贴多个群组链接批量加入并自动处理入群验证',
       descEn: 'Join multiple groups and auto-solve group guards',
       buildSteps: () => [
-        { ...createDefaultNode('join_chat', 296, 140), auto_extract_from_reply: false, auto_verify_group: true },
+        { ...createDefaultNode('join_chat', 296, 140, loc), auto_extract_from_reply: false, auto_verify_group: true },
       ],
     },
   ]

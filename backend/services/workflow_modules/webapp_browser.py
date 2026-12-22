@@ -42,12 +42,12 @@ _BROWSER_SEMAPHORE_LIMIT: int = 0
 
 
 def _resolve_browser_concurrency() -> int:
-    raw = str(os.getenv("WEBAPP_BROWSER_CONCURRENCY", "2") or "2").strip()
+    raw = str(os.getenv("WEBAPP_BROWSER_CONCURRENCY", "1") or "1").strip()
     try:
         val = int(raw)
     except ValueError:
-        val = 2
-    return max(1, min(val, 10))
+        val = 1
+    return max(1, min(val, 4))
 
 
 def _get_browser_semaphore() -> asyncio.Semaphore:
@@ -1769,6 +1769,12 @@ async def auto_pass_webapp_captcha(
                     try:
                         if browser is not None:
                             await browser.close()
+                    except Exception:
+                        pass
+                    try:
+                        from backend.utils.memory import trim_memory
+
+                        trim_memory()
                     except Exception:
                         pass
     except Exception as exc:

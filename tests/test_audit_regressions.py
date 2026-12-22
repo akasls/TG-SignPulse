@@ -1595,3 +1595,300 @@ async def test_webapp_browser_fast_fails_custom_graphic_captcha_before_solver(mo
     finally:
         server.shutdown()
         server.server_close()
+
+
+@pytest.mark.asyncio
+async def test_workflow_scheduler_queues_excess_runs_and_bounds_finished_memory(monkeypatch):
+    import asyncio
+    from backend.services.workflows import WorkflowService
+
+    svc = WorkflowService()
+    svc._max_concurrent_runs = 2
+    svc._max_finished_active_runs = 2
+
+    running_now = 0
+    peak_running = 0
+    gate = asyncio.Event()
+    executed_ids: list[str] = []
+
+    async def fake_execute_for_account(
+        *, account_name, workflow, steps, log_fn, extra_vars=None, step_callback=None
+    ):
+        nonlocal running_now, peak_running
+        running_now += 1
+        peak_running = max(peak_running, running_now)
+        executed_ids.append(workflow["id"])
+        try:
+            await gate.wait()
+            return True, "", len(steps), "ok"
+        finally:
+            running_now -= 1
+
+    monkeypatch.setattr(svc, "_resolve_execution_accounts", lambda wf, accs: ["acc1"])
+    monkeypatch.setattr(svc, "_execute_for_account", fake_execute_for_account)
+
+    wf_ids = []
+    for i in range(4):
+        wf = svc.create_workflow(
+            name=f"queue-test-{i}",
+            target_bots=["me"],
+            steps=[{"type": "wait", "seconds": "0"}],
+        )
+        wf_ids.append(wf["id"])
+
+    statuses = []
+    for wid in wf_ids:
+        statuses.append(await svc.start_workflow_run(wid))
+
+    # Give tasks a tick to enter scheduler semaphore
+    await asyncio.sleep(0.05)
+
+    running_states = [svc.get_run_status(wid)["state"] for wid in wf_ids]
+    assert running_states.count("running") == 2, f"Expected 2 running, got {running_states}"
+    assert running_states.count("queued") == 2, f"Expected 2 queued, got {running_states}"
+
+    # Duplicate trigger on a queued workflow must return already_running=True
+    queued_id = wf_ids[running_states.index("queued")]
+    dup_res = await svc.start_workflow_run(queued_id)
+    assert dup_res.get("already_running") is True
+    assert svc.is_workflow_running(queued_id) is True
+
+    # Verify queue positions are 1 and 2
+    q_positions = sorted(
+        int(svc.get_run_status(wid).get("queue_position") or 0)
+        for wid in wf_ids
+        if svc.get_run_status(wid)["state"] == "queued"
+    )
+    assert q_positions == [1, 2]
+
+    # Release gate and wait for all 4 workflows to finish
+    gate.set()
+    tasks = [svc._active_tasks.get(wid) for wid in wf_ids]
+    await asyncio.gather(*(t for t in tasks if t is not None))
+
+    assert peak_running == 2
+    assert len(executed_ids) == 4
+    assert svc._run_queue_order == []
+    # Memory eviction must cap finished _active_runs to _max_finished_active_runs (2)
+    assert len(svc._active_runs) <= 2
+
+
+@pytest.mark.asyncio
+async def test_workflow_browser_default_concurrency_is_memory_safe(monkeypatch):
+    from backend.services.workflow_modules import webapp_browser
+
+    monkeypatch.delenv("WEBAPP_BROWSER_CONCURRENCY", raising=False)
+    assert webapp_browser._resolve_browser_concurrency() == 1
+    monkeypatch.setenv("WEBAPP_BROWSER_CONCURRENCY", "99")
+    assert webapp_browser._resolve_browser_concurrency() == 4
+
+
+@pytest.mark.asyncio
+async def test_stop_queued_workflow_cancels_immediately_and_recomputes_queue_positions(
+    tmp_path: Path, monkeypatch
+):
+    import asyncio
+    import time
+    from backend.core.config import get_settings
+    from backend.services.workflows import WorkflowService
+
+    monkeypatch.setenv("APP_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+
+    svc = WorkflowService()
+    svc._max_concurrent_runs = 1
+    gate = asyncio.Event()
+    started_ids: list[str] = []
+
+    async def fake_execute_for_account(
+        *, account_name, workflow, steps, log_fn, extra_vars=None, step_callback=None
+    ):
+        started_ids.append(workflow["id"])
+        await gate.wait()
+        return True, "", len(steps), "ok"
+
+    monkeypatch.setattr(svc, "_resolve_execution_accounts", lambda wf, accs=None: ["acc1"])
+    monkeypatch.setattr(svc, "_execute_for_account", fake_execute_for_account)
+
+    wf_ids = []
+    for i in range(4):
+        wf = svc.create_workflow(
+            name=f"queued-cancel-{i}",
+            account_names=["acc1"],
+            target_bots=["me"],
+            steps=[{"type": "wait", "seconds": "0"}],
+        )
+        wf_ids.append(wf["id"])
+
+    for wid in wf_ids:
+        await svc.start_workflow_run(wid)
+
+    # Give event loop a tick so wf_ids[0] acquires the scheduler slot
+    await asyncio.sleep(0.03)
+    assert svc.get_run_status(wf_ids[0])["state"] == "running"
+    assert svc.get_run_status(wf_ids[1])["state"] == "queued"
+    assert svc.get_run_status(wf_ids[1])["queue_position"] == 1
+    assert svc.get_run_status(wf_ids[2])["queue_position"] == 2
+    assert svc.get_run_status(wf_ids[3])["queue_position"] == 3
+
+    # Stop the first queued workflow -> must return immediately & shift remaining queue positions
+    t0 = time.monotonic()
+    stopped = await svc.stop_workflow_run(wf_ids[1])
+    elapsed = time.monotonic() - t0
+
+    assert elapsed < 0.25, f"Stopping a queued workflow took too long: {elapsed:.3f}s"
+    assert stopped["state"] == "cancelled"
+    assert stopped["queue_position"] == 0
+    assert stopped["success"] is False
+    assert svc.is_workflow_running(wf_ids[1]) is False
+    assert wf_ids[1] not in svc._run_queue_order
+    assert wf_ids[1] not in svc._active_tasks
+    assert svc.get_run_status(wf_ids[2])["queue_position"] == 1
+    assert svc.get_run_status(wf_ids[3])["queue_position"] == 2
+
+    # Immediately restarting the cancelled workflow must queue cleanly at #3 without clobbering
+    restarted = await svc.start_workflow_run(wf_ids[1])
+    assert restarted["state"] == "queued"
+    assert restarted["queue_position"] == 3
+    assert svc._active_tasks.get(wf_ids[1]) is not None
+
+    # Allow cancelled old task tick to settle; restarted task must remain intact
+    await asyncio.sleep(0.03)
+    assert svc.get_run_status(wf_ids[1])["state"] == "queued"
+    assert svc._active_tasks.get(wf_ids[1]) is not None
+
+    # Release gate and verify all 4 workflows finish cleanly
+    gate.set()
+    tasks = [svc._active_tasks.get(wid) for wid in wf_ids]
+    await asyncio.gather(*(t for t in tasks if t is not None))
+    assert svc._run_queue_order == []
+    assert set(started_ids) == set(wf_ids)
+
+
+@pytest.mark.asyncio
+async def test_workflow_history_cache_bounds_consistency_fast_polling_and_lock_timeout(
+    tmp_path: Path, monkeypatch
+):
+    import asyncio
+    import time
+    from backend.core.config import get_settings
+    from backend.services.workflows import WorkflowService
+    from backend.utils.account_locks import get_account_lock
+
+    monkeypatch.setenv("APP_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+
+    svc = WorkflowService()
+    svc._max_latest_history_cache = 3
+    svc._max_history_entries_cache = 2
+    svc._max_concurrent_runs = 2
+
+    wf_ids: list[str] = []
+    now = datetime.now(timezone.utc).isoformat()
+    for i in range(5):
+        wf = svc.create_workflow(
+            name=f"cache-bound-wf-{i}",
+            account_names=[f"acc_{i}"],
+            target_bots=["me"],
+            steps=[{"type": "wait", "seconds": "0"}],
+        )
+        wf_ids.append(wf["id"])
+        svc._save_history_entry(
+            wf["id"],
+            {
+                "run_id": f"run_{i}_v1",
+                "state": "finished",
+                "success": True,
+                "total_accounts": 1,
+                "success_count": 1,
+                "failed_count": 0,
+                "started_at": now,
+                "finished_at": now,
+                "account_results": [{"account_name": f"acc_{i}", "status": "success", "finished_at": now}],
+                "logs": [f"log_{i}"],
+            },
+            workflow_name=wf["name"],
+        )
+
+    # 1. Caches must respect configured LRU bounds
+    assert len(svc._latest_history_cache) <= 3
+    assert len(svc._history_entries_cache) <= 2
+
+    # 2. Direct disk mutation must invalidate both summary & entries caches cleanly
+    target_id = wf_ids[-1]
+    hist_path = svc._history_file(target_id, ensure_dir=False)
+    mutated = [
+        {
+            "run_id": "run_mutated_disk",
+            "state": "finished",
+            "success": False,
+            "total_accounts": 1,
+            "success_count": 0,
+            "failed_count": 1,
+            "started_at": now,
+            "finished_at": now,
+            "account_results": [{"account_name": "acc_4", "status": "failed", "finished_at": now}],
+            "logs": ["disk mutated payload with different byte length"],
+        }
+    ]
+    hist_path.write_text(json.dumps(mutated, ensure_ascii=False), encoding="utf-8")
+    listed = svc.list_workflows()
+    listed_by_id = {w["id"]: w for w in listed}
+    assert listed_by_id[target_id]["last_run"]["run_id"] == "run_mutated_disk"
+    assert svc.get_history(target_id, limit=5)[0]["run_id"] == "run_mutated_disk"
+
+    # 3. delete_workflow cleans BOTH _latest_history_cache and _history_entries_cache
+    assert svc.delete_workflow(target_id) is True
+    assert target_id not in svc._latest_history_cache
+    assert target_id not in svc._history_entries_cache
+
+    # 4. Fast list_workflows / get_run_status polling under concurrent runs
+    gate = asyncio.Event()
+
+    async def fake_execute_for_account(
+        *, account_name, workflow, steps, log_fn, extra_vars=None, step_callback=None
+    ):
+        await gate.wait()
+        return True, "", len(steps), "ok"
+
+    monkeypatch.setattr(svc, "_execute_for_account", fake_execute_for_account)
+    active_ids = wf_ids[:3]
+    for wid in active_ids:
+        await svc.start_workflow_run(wid)
+    await asyncio.sleep(0.03)
+
+    # Warm pass + 20 timed polls while 2 workflows run and 1 is queued
+    svc.list_workflows()
+    t0 = time.monotonic()
+    for _ in range(20):
+        rows = svc.list_workflows()
+        assert len(rows) == 4
+        for wid in active_ids:
+            st = svc.get_run_status(wid)
+            assert st["state"] in ("running", "queued")
+    avg_ms = ((time.monotonic() - t0) / 20.0) * 1000.0
+    assert avg_ms < 25.0, f"Hot-path list/status poll too slow: {avg_ms:.2f}ms/iter"
+
+    gate.set()
+    tasks = [svc._active_tasks.get(wid) for wid in active_ids]
+    await asyncio.gather(*(t for t in tasks if t is not None))
+
+    # 5. Per-account lock contention timeout in executor prevents indefinite hang
+    exec_svc = WorkflowService(client_factory=lambda _acc: SimpleNamespace())
+    exec_svc._account_lock_timeout_seconds = 0.08
+    lock = get_account_lock("acc_locked_test")
+    await lock.acquire()
+    logs_locked: list[str] = []
+    try:
+        ok, err, completed, _ = await exec_svc._execute_for_account(
+            account_name="acc_locked_test",
+            workflow={"id": "wf_lock", "name": "LockTest", "target_bots": ["me"]},
+            steps=[{"id": "s1", "type": "wait", "seconds": "0"}],
+            log_fn=logs_locked.append,
+        )
+        assert ok is False
+        assert "执行锁超时" in err
+        assert completed == 0
+        assert any("排队等待账号锁释放" in line for line in logs_locked)
+    finally:
+        lock.release()

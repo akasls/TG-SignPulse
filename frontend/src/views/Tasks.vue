@@ -25,6 +25,7 @@ import {
   ArrowLeft,
   Pencil,
   Sparkles,
+  MoreHorizontal,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -92,9 +93,40 @@ const { ask } = useConfirm()
 
 const workflows = ref<WorkflowItem[]>([])
 const searchQuery = ref('')
+const debouncedSearchQuery = ref('')
+let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
 const accountFilter = ref('')
 const taskStatusFilter = ref<'all' | 'enabled' | 'paused' | 'failed'>('all')
 const batchBusy = ref(false)
+const moreMenuOpen = ref(false)
+const moreMenuRef = ref<HTMLElement | null>(null)
+
+watch(searchQuery, (val) => {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
+  if (!val.trim()) {
+    debouncedSearchQuery.value = ''
+    return
+  }
+  searchDebounceTimer = setTimeout(() => {
+    debouncedSearchQuery.value = val
+    searchDebounceTimer = null
+  }, 150)
+})
+
+const closeMoreMenu = () => {
+  moreMenuOpen.value = false
+}
+
+const handleDocumentPointerDown = (e: PointerEvent) => {
+  if (!moreMenuOpen.value) return
+  const target = e.target as Node | null
+  if (moreMenuRef.value && target && !moreMenuRef.value.contains(target)) {
+    moreMenuOpen.value = false
+  }
+}
 
 const syncAccountFilterFromRoute = () => {
   const qAcc = typeof route.query.account === 'string' ? route.query.account.trim() : ''
@@ -251,8 +283,12 @@ const hasAnyEnabledWorkflow = computed(() =>
   workflows.value.some((wf) => wf.trigger_mode !== 'manual' && wf.enabled !== false)
 )
 
+const hasAnyScheduledWorkflow = computed(() =>
+  workflows.value.some((wf) => wf.trigger_mode !== 'manual')
+)
+
 const filteredWorkflows = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase()
+  const q = debouncedSearchQuery.value.trim().toLowerCase()
   const accNeedle = accountFilter.value.trim()
   const list = workflows.value.filter((wf) => {
     if (accNeedle) {
@@ -282,8 +318,46 @@ const filteredWorkflows = computed(() => {
   })
 })
 
-const isWorkflowRunning = (wf: WorkflowItem): boolean =>
-  Boolean(wf.is_running || wf.last_run?.state === 'running' || (isDebugging.value && selectedId.value === wf.id))
+const optimisticRunState = ref<Record<string, { state: 'queued' | 'running'; queue_position: number; ts: number }>>({})
+const optimisticStoppedAt = ref<Record<string, number>>({})
+const pendingRunIds = ref<Record<string, boolean>>({})
+const pendingStopIds = ref<Record<string, boolean>>({})
+const batchRunningAll = ref(false)
+const prevActiveSnapshot = ref<Record<string, boolean>>({})
+
+const getWorkflowActiveState = (wf: WorkflowItem): 'queued' | 'running' | null => {
+  if (optimisticStoppedAt.value[wf.id]) return null
+  const opt = optimisticRunState.value[wf.id]
+  if (opt && pendingRunIds.value[wf.id]) return opt.state
+  if (wf.last_run?.state === 'queued') return 'queued'
+  if (wf.is_running || wf.last_run?.state === 'running') return 'running'
+  if (isDebugging.value && selectedId.value === wf.id) {
+    return liveStatus.value?.state === 'queued' ? 'queued' : 'running'
+  }
+  return opt ? opt.state : null
+}
+
+const isWorkflowRunning = (wf: WorkflowItem): boolean => getWorkflowActiveState(wf) !== null
+const isWorkflowQueued = (wf: WorkflowItem): boolean => getWorkflowActiveState(wf) === 'queued'
+const getWorkflowQueuePos = (wf: WorkflowItem): number => {
+  if (optimisticStoppedAt.value[wf.id]) return 0
+  const opt = optimisticRunState.value[wf.id]
+  if (opt && pendingRunIds.value[wf.id]) return opt.queue_position
+  const serverPos = Number(wf.queue_position ?? wf.last_run?.queue_position ?? 0)
+  if (serverPos > 0) return serverPos
+  return opt?.queue_position || 0
+}
+
+const runningWorkflowCount = computed(
+  () => workflows.value.filter((wf) => getWorkflowActiveState(wf) === 'running').length,
+)
+const queuedWorkflowCount = computed(
+  () => workflows.value.filter((wf) => getWorkflowActiveState(wf) === 'queued').length,
+)
+const activeWorkflowCount = computed(() => runningWorkflowCount.value + queuedWorkflowCount.value)
+const runnableWorkflows = computed(() =>
+  filteredWorkflows.value.filter((wf) => wf.trigger_mode !== 'monitor' && !isWorkflowRunning(wf)),
+)
 
 const drawerAccountOptions = computed<string[]>(() => {
   const set = new Set<string>()
@@ -335,11 +409,11 @@ const filteredRecentHistoryLogs = computed(() => {
 })
 
 const formatListTime = (wf: WorkflowItem): string => {
-  if (wf.trigger_mode === 'monitor') return locale.value === 'zh' ? '监控' : 'Mon'
+  if (wf.trigger_mode === 'monitor') return locale.value === 'zh' ? '监控' : 'Monitor'
   if (wf.trigger_mode === 'daily') return wf.schedule_time || '08:00'
   if (wf.trigger_mode === 'range') return wf.range_start || '08:00'
   if (wf.trigger_mode === 'interval') return `${wf.interval_minutes || 60}m`
-  return locale.value === 'zh' ? '手动' : 'Man'
+  return locale.value === 'zh' ? '手动' : 'Manual'
 }
 
 const formatDuration = (ms?: number | null): string => {
@@ -363,7 +437,9 @@ const isRanToday = (wf: WorkflowItem): boolean => {
 }
 
 const getRowDotClass = (wf: WorkflowItem) => {
-  if (wf.is_running || wf.last_run?.state === 'running') return 'bg-emerald-400 animate-pulse'
+  const st = getWorkflowActiveState(wf)
+  if (st === 'queued') return 'bg-amber-400 animate-pulse'
+  if (st === 'running') return 'bg-emerald-400 animate-pulse'
   if (wf.enabled === false && wf.trigger_mode !== 'manual') return 'bg-slate-500'
   if (wf.last_run?.success) return 'bg-emerald-400'
   if (wf.last_run && wf.last_run.state !== 'cancelled') return 'bg-rose-400'
@@ -406,7 +482,7 @@ const loadWorkflowDrawerLogs = async (wfId: string) => {
     if (st && Array.isArray(st.logs) && st.logs.length > 0) {
       liveLogs.value = st.logs.slice(-60)
     }
-    if (st && st.state === 'running') {
+    if (st && (st.state === 'running' || st.state === 'queued')) {
       isDebugging.value = true
       startLivePolling(wfId)
       return
@@ -454,7 +530,7 @@ const startHttpFallbackPolling = (wfId: string) => {
       if (Array.isArray(st.logs) && st.logs.length > 0) {
         liveLogs.value = st.logs.slice(-80)
       }
-      if (st.state !== 'running') {
+      if (st.state !== 'running' && st.state !== 'queued') {
         stopPolling()
         isDebugging.value = false
         await loadAll(false)
@@ -503,6 +579,7 @@ const startLivePolling = (wfId: string) => {
             liveStatus.value = {
               ...(liveStatus.value || ({} as WorkflowRunStatus)),
               state: msg.state,
+              queue_position: msg.queue_position ?? liveStatus.value?.queue_position ?? 0,
               success: msg.success,
               total_accounts: msg.total_accounts,
               success_count: msg.success_count,
@@ -629,13 +706,17 @@ const handleCanvasSaved = async (saved: WorkflowItem, runDebugAfter: boolean, te
     drawerMode.value = 'logs'
     logDrawerOpen.value = true
     isDebugging.value = true
-    liveLogs.value = [`[${new Date().toTimeString().slice(0, 8)}] 启动调试运行：${saved.name}...`]
+    liveLogs.value = [
+      `[${new Date().toTimeString().slice(0, 8)}] ${
+        locale.value === 'zh' ? `启动调试运行：${saved.name}...` : `Starting debug run: ${saved.name}...`
+      }`,
+    ]
     try {
       await startWorkflowRun(token, saved.id, testAccounts)
       startLivePolling(saved.id)
     } catch (e: any) {
       isDebugging.value = false
-      liveLogs.value.push(`[ERROR] ${e?.message || '触发失败'}`)
+      liveLogs.value.push(`[ERROR] ${e?.message || (locale.value === 'zh' ? '触发失败' : 'Trigger failed')}`)
       toast.error(e?.message || (locale.value === 'zh' ? '触发调试运行失败' : 'Debug run failed'))
     }
   }
@@ -650,7 +731,7 @@ const handleStopDebug = async () => {
     await stopWorkflowRun(token, wf.id)
     toast.info(locale.value === 'zh' ? '已发送停止指令' : 'Stop requested')
   } catch (e: any) {
-    toast.error(e?.message || 'Stop failed')
+    toast.error(e?.message || (locale.value === 'zh' ? '停止失败' : 'Stop failed'))
   }
 }
 
@@ -662,13 +743,17 @@ const handleRetryFailedAccounts = async () => {
   drawerMode.value = 'logs'
   logDrawerOpen.value = true
   isDebugging.value = true
-  liveLogs.value = [`[${new Date().toTimeString().slice(0, 8)}] 仅重试失败账号：${wf.name}...`]
+  liveLogs.value = [
+    `[${new Date().toTimeString().slice(0, 8)}] ${
+      locale.value === 'zh' ? `仅重试失败账号：${wf.name}...` : `Retrying failed accounts: ${wf.name}...`
+    }`,
+  ]
   try {
     await retryFailedWorkflowAccounts(token, wf.id)
     startLivePolling(wf.id)
   } catch (e: any) {
     isDebugging.value = false
-    liveLogs.value.push(`[ERROR] ${e?.message || '重试失败'}`)
+    liveLogs.value.push(`[ERROR] ${e?.message || (locale.value === 'zh' ? '重试失败' : 'Retry failed')}`)
     toast.error(e?.message || (locale.value === 'zh' ? '重试失败账号出错' : 'Retry failed'))
   }
 }
@@ -758,41 +843,237 @@ const handleQuickRun = async (wf: WorkflowItem) => {
     return
   }
   const token = getAuthToken()
-  if (!token) return
-  await selectWorkflow(wf, false, viewMode.value === 'editor')
-  if (selectedId.value !== wf.id) return
-  drawerMode.value = 'logs'
+  if (!token || pendingRunIds.value[wf.id]) return
+  if (isWorkflowRunning(wf)) {
+    toast.info(locale.value === 'zh' ? `「${wf.name}」已在队列或运行中` : `"${wf.name}" is already active`)
+    return
+  }
+
+  const now = Date.now()
+  if (optimisticStoppedAt.value[wf.id]) {
+    const nextStopped = { ...optimisticStoppedAt.value }
+    delete nextStopped[wf.id]
+    optimisticStoppedAt.value = nextStopped
+  }
+  const predictedQueued = runningWorkflowCount.value >= 2
+  const predictedPos = predictedQueued ? queuedWorkflowCount.value + 1 : 0
+  pendingRunIds.value = { ...pendingRunIds.value, [wf.id]: true }
+  optimisticRunState.value = {
+    ...optimisticRunState.value,
+    [wf.id]: {
+      state: predictedQueued ? 'queued' : 'running',
+      queue_position: predictedPos,
+      ts: now,
+    },
+  }
+
   if (viewMode.value === 'editor') {
-    logDrawerOpen.value = true
-  }
-  isDebugging.value = true
-  liveLogs.value = [`[${new Date().toTimeString().slice(0, 8)}] 启动运行：${wf.name}...`]
-  try {
-    await startWorkflowRun(token, wf.id)
-    if (viewMode.value === 'overview') {
-      toast.success(locale.value === 'zh' ? `已触发运行「${wf.name}」` : `Started "${wf.name}"`)
+    await selectWorkflow(wf, false, true)
+    if (selectedId.value !== wf.id) {
+      const nextPending = { ...pendingRunIds.value }
+      delete nextPending[wf.id]
+      pendingRunIds.value = nextPending
+      return
     }
-    startLivePolling(wf.id)
-  } catch (e: any) {
-    isDebugging.value = false
-    liveLogs.value.push(`[ERROR] ${e?.message || '触发失败'}`)
-    toast.error(e?.message || (locale.value === 'zh' ? '触发运行失败' : 'Run failed'))
+    drawerMode.value = 'logs'
+    logDrawerOpen.value = true
+    isDebugging.value = true
+    liveLogs.value = [
+      `[${new Date().toTimeString().slice(0, 8)}] ${
+        locale.value === 'zh' ? `启动运行：${wf.name}...` : `Starting run: ${wf.name}...`
+      }`,
+    ]
   }
+
+  try {
+    const res = await startWorkflowRun(token, wf.id)
+    // Skip applying response if user already clicked Stop while start request was in flight
+    if (!optimisticStoppedAt.value[wf.id]) {
+      const state = res?.state === 'queued' ? 'queued' : 'running'
+      const qpos = Number(res?.queue_position || 0)
+      optimisticRunState.value = {
+        ...optimisticRunState.value,
+        [wf.id]: { state, queue_position: qpos, ts: Date.now() },
+      }
+      if (viewMode.value === 'overview') {
+        if (state === 'queued') {
+          toast.info(
+            locale.value === 'zh'
+              ? `「${wf.name}」已加入自动调度队列${qpos > 0 ? ` (#${qpos})` : ''}`
+              : `"${wf.name}" queued${qpos > 0 ? ` (#${qpos})` : ''}`,
+          )
+        } else {
+          toast.success(locale.value === 'zh' ? `已启动「${wf.name}」` : `Started "${wf.name}"`)
+        }
+        scheduleOverviewFastPoll()
+      } else {
+        startLivePolling(wf.id)
+      }
+    }
+  } catch (e: any) {
+    const copy = { ...optimisticRunState.value }
+    delete copy[wf.id]
+    optimisticRunState.value = copy
+    if (viewMode.value === 'editor') {
+      isDebugging.value = false
+      liveLogs.value.push(`[ERROR] ${e?.message || (locale.value === 'zh' ? '触发失败' : 'Trigger failed')}`)
+    }
+    toast.error(e?.message || (locale.value === 'zh' ? '触发运行失败' : 'Run failed'))
+  } finally {
+    const nextPending = { ...pendingRunIds.value }
+    delete nextPending[wf.id]
+    pendingRunIds.value = nextPending
+  }
+}
+
+const handleRunAllVisible = async () => {
+  const token = getAuthToken()
+  if (!token || batchRunningAll.value) return
+  const targets = runnableWorkflows.value
+  if (targets.length === 0) {
+    toast.info(locale.value === 'zh' ? '当前没有可启动的工作流' : 'No runnable workflows')
+    return
+  }
+  batchRunningAll.value = true
+  let started = 0
+  let queued = 0
+  let failed = 0
+  const now = Date.now()
+  const baseRunning = runningWorkflowCount.value
+  const baseQueued = queuedWorkflowCount.value
+  const nextOpt = { ...optimisticRunState.value }
+  const nextPending = { ...pendingRunIds.value }
+  const nextStopped = { ...optimisticStoppedAt.value }
+
+  targets.forEach((wf, idx) => {
+    delete nextStopped[wf.id]
+    nextPending[wf.id] = true
+    const totalBefore = baseRunning + idx
+    const isQ = totalBefore >= 2
+    nextOpt[wf.id] = {
+      state: isQ ? 'queued' : 'running',
+      queue_position: isQ ? baseQueued + Math.max(1, totalBefore - 1) : 0,
+      ts: now,
+    }
+  })
+  optimisticStoppedAt.value = nextStopped
+  pendingRunIds.value = nextPending
+  optimisticRunState.value = nextOpt
+
+  try {
+    const BATCH_SIZE = 4
+    for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+      const slice = targets.slice(i, i + BATCH_SIZE)
+      await Promise.allSettled(
+        slice.map(async (wf) => {
+          try {
+            const res = await startWorkflowRun(token, wf.id)
+            if (!optimisticStoppedAt.value[wf.id]) {
+              const state = res?.state === 'queued' ? 'queued' : 'running'
+              const qpos = Number(res?.queue_position || 0)
+              optimisticRunState.value = {
+                ...optimisticRunState.value,
+                [wf.id]: { state, queue_position: qpos, ts: Date.now() },
+              }
+              if (state === 'queued') queued += 1
+              else started += 1
+            }
+          } catch {
+            failed += 1
+            const copy = { ...optimisticRunState.value }
+            delete copy[wf.id]
+            optimisticRunState.value = copy
+          } finally {
+            const p = { ...pendingRunIds.value }
+            delete p[wf.id]
+            pendingRunIds.value = p
+          }
+        })
+      )
+    }
+    scheduleOverviewFastPoll()
+    if (locale.value === 'zh') {
+      toast.success(
+        `已自动调度 ${started + queued} 个工作流（执行 ${started}，排队 ${queued}${failed ? `，失败 ${failed}` : ''}）`,
+      )
+    } else {
+      toast.success(
+        `Scheduled ${started + queued} workflow(s) (${started} running, ${queued} queued${failed ? `, ${failed} failed` : ''})`,
+      )
+    }
+  } finally {
+    batchRunningAll.value = false
+  }
+}
+
+const handleStopAllActive = async () => {
+  const token = getAuthToken()
+  if (!token) return
+  const active = workflows.value.filter((wf) => isWorkflowRunning(wf))
+  if (active.length === 0) return
+  const now = Date.now()
+  const nextStopped = { ...optimisticStoppedAt.value }
+  const nextPendingStop = { ...pendingStopIds.value }
+  for (const wf of active) {
+    nextStopped[wf.id] = now
+    nextPendingStop[wf.id] = true
+  }
+  optimisticStoppedAt.value = nextStopped
+  pendingStopIds.value = nextPendingStop
+  optimisticRunState.value = {}
+  toast.info(locale.value === 'zh' ? `已请求停止 ${active.length} 个工作流` : `Stopping ${active.length} workflow(s)`)
+  try {
+    await Promise.allSettled(active.map((wf) => stopWorkflowRun(token, wf.id)))
+  } finally {
+    const p = { ...pendingStopIds.value }
+    for (const wf of active) delete p[wf.id]
+    pendingStopIds.value = p
+  }
+  await loadAll(false)
 }
 
 const handleQuickStop = async (wf: WorkflowItem) => {
   const token = getAuthToken()
-  if (!token) return
+  if (!token || pendingStopIds.value[wf.id]) return
+  const prevOpt = optimisticRunState.value[wf.id]
+  const wasQueuedPos = getWorkflowQueuePos(wf)
+
+  // Instant optimistic UI transition (Stop -> Run) with zero lag
+  pendingStopIds.value = { ...pendingStopIds.value, [wf.id]: true }
+  optimisticStoppedAt.value = { ...optimisticStoppedAt.value, [wf.id]: Date.now() }
+  const nextOpt = { ...optimisticRunState.value }
+  delete nextOpt[wf.id]
+  if (wasQueuedPos > 0) {
+    for (const [id, entry] of Object.entries(nextOpt)) {
+      if (entry.state === 'queued' && entry.queue_position > wasQueuedPos) {
+        nextOpt[id] = { ...entry, queue_position: entry.queue_position - 1 }
+      }
+    }
+  }
+  optimisticRunState.value = nextOpt
+  if (selectedId.value === wf.id) {
+    stopPolling()
+    isDebugging.value = false
+  }
+
   try {
     await stopWorkflowRun(token, wf.id)
-    if (selectedId.value === wf.id) {
-      stopPolling()
-      isDebugging.value = false
-    }
     toast.info(locale.value === 'zh' ? `已请求停止「${wf.name}」` : `Stopping "${wf.name}"`)
-    await loadAll(false)
+    // Reconcile state cleanly via coalesced loadAll without blocking UI responsiveness
+    loadAll(false)
   } catch (e: any) {
+    const nextStopped = { ...optimisticStoppedAt.value }
+    delete nextStopped[wf.id]
+    optimisticStoppedAt.value = nextStopped
+    if (prevOpt) {
+      optimisticRunState.value = { ...optimisticRunState.value, [wf.id]: prevOpt }
+    }
     toast.error(e?.message || (locale.value === 'zh' ? '停止失败' : 'Stop failed'))
+    loadAll(false)
+  } finally {
+    const p = { ...pendingStopIds.value }
+    delete p[wf.id]
+    pendingStopIds.value = p
   }
 }
 
@@ -835,7 +1116,7 @@ const handleDelete = async (wf: WorkflowItem) => {
 
 const loadRecentLogs = async () => {
   const token = getAuthToken()
-  if (!token) return
+  if (!token || loadingRecentLogs.value) return
   loadingRecentLogs.value = true
   try {
     const rows = await getTaskHistoryLogs(token, { limit: 15 }).catch(() => [])
@@ -980,7 +1261,8 @@ const handleDryRun = async () => {
   runningDryRun.value = true
   try {
     dryRunResult.value = await dryRunWorkflow(token, wf.id, {
-      sample_reply: '签到成功，获得 10 积分',
+      sample_reply:
+        locale.value === 'zh' ? '签到成功，获得 10 积分' : 'Check-in succeeded, earned 10 points',
     })
   } catch (e: any) {
     toast.error(e?.message || (locale.value === 'zh' ? '模拟演练失败' : 'Dry-run failed'))
@@ -1022,33 +1304,132 @@ const openFullLogsModal = () => {
   showLogsModal.value = true
 }
 
-const loadAll = async (autoSelectFirst = false) => {
+let overviewRefreshTimer: ReturnType<typeof setInterval> | null = null
+let overviewFastPollTimer: ReturnType<typeof setInterval> | null = null
+let loadAllInFlight: Promise<void> | null = null
+let loadAllPending = false
+let loadAllSeq = 0
+
+const stopOverviewFastPoll = () => {
+  if (overviewFastPollTimer) {
+    clearInterval(overviewFastPollTimer)
+    overviewFastPollTimer = null
+  }
+}
+
+const scheduleOverviewFastPoll = () => {
+  if (overviewFastPollTimer) return
+  overviewFastPollTimer = setInterval(async () => {
+    if (document.visibilityState !== 'visible' || viewMode.value !== 'overview') return
+    if (loadAllInFlight) return
+    await loadAll(false, { isPoll: true })
+    if (activeWorkflowCount.value === 0) {
+      stopOverviewFastPoll()
+    }
+  }, 1800)
+}
+
+const loadAll = async (autoSelectFirst = false, options?: { isPoll?: boolean }): Promise<void> => {
   const token = getAuthToken()
   if (!token) return
-  const wfRes = await listWorkflows(token).catch(() => [])
-  workflows.value = Array.isArray(wfRes) ? wfRes : []
-  if (logDrawerOpen.value) {
-    loadRecentLogs()
-  }
-
-  const qWf = typeof route.query.wf === 'string' ? route.query.wf : ''
-  if (qWf && workflows.value.some((w) => w.id === qWf)) {
-    const target = workflows.value.find((w) => w.id === qWf)!
-    selectWorkflow(target, true, true)
-    router.replace({ path: '/tasks', query: { ...route.query, wf: undefined } })
-    return
-  }
-
-  if (autoSelectFirst && viewMode.value === 'editor' && !isCreatingNew.value && !draftOverride.value) {
-    if (selectedId.value && workflows.value.some((w) => w.id === selectedId.value)) {
-      loadWorkflowDrawerLogs(selectedId.value)
-    } else if (workflows.value.length > 0) {
-      selectWorkflow(workflows.value[0], true, true)
-    } else {
-      isCreatingNew.value = true
-      selectedId.value = null
+  if (loadAllInFlight) {
+    if (!options?.isPoll) {
+      loadAllPending = true
     }
+    return loadAllInFlight
   }
+
+  const mySeq = ++loadAllSeq
+  const reqStartedAt = Date.now()
+  const run = (async () => {
+    try {
+      const wfRes = await listWorkflows(token).catch(() => null)
+      if (mySeq !== loadAllSeq || !Array.isArray(wfRes)) return
+      const nextList = wfRes
+      const nextSnapshot: Record<string, boolean> = {}
+      const nextOptimistic = { ...optimisticRunState.value }
+      const nextStopped = { ...optimisticStoppedAt.value }
+      let finishedAny = false
+
+      for (const wf of nextList) {
+        const serverActive = Boolean(
+          wf.is_running || wf.last_run?.state === 'running' || wf.last_run?.state === 'queued'
+        )
+        nextSnapshot[wf.id] = serverActive
+
+        const stopTs = nextStopped[wf.id]
+        if (stopTs) {
+          if (!serverActive || (!pendingStopIds.value[wf.id] && reqStartedAt >= stopTs + 1500)) {
+            delete nextStopped[wf.id]
+          }
+        }
+
+        const opt = nextOptimistic[wf.id]
+        if (opt) {
+          if (serverActive) {
+            nextOptimistic[wf.id] = {
+              state: wf.last_run?.state === 'queued' ? 'queued' : 'running',
+              queue_position: Number(wf.queue_position ?? wf.last_run?.queue_position ?? 0),
+              ts: opt.ts,
+            }
+          } else if (!pendingRunIds.value[wf.id] && reqStartedAt >= opt.ts) {
+            delete nextOptimistic[wf.id]
+          }
+        }
+
+        if (prevActiveSnapshot.value[wf.id] && !serverActive && viewMode.value === 'overview') {
+          finishedAny = true
+          notifyOverviewRunDone(wf.id, wf.last_run?.state, wf.last_run?.success)
+        }
+      }
+
+      prevActiveSnapshot.value = nextSnapshot
+      optimisticRunState.value = nextOptimistic
+      optimisticStoppedAt.value = nextStopped
+      workflows.value = nextList
+
+      if (finishedAny) {
+        window.dispatchEvent(new CustomEvent('tg-accounts-updated'))
+      }
+      if (
+        nextList.some((w) => w.is_running || w.last_run?.state === 'queued' || w.last_run?.state === 'running') ||
+        Object.keys(nextOptimistic).length > 0
+      ) {
+        scheduleOverviewFastPoll()
+      }
+      if (logDrawerOpen.value) {
+        loadRecentLogs()
+      }
+
+      const qWf = typeof route.query.wf === 'string' ? route.query.wf : ''
+      if (qWf && workflows.value.some((w) => w.id === qWf)) {
+        const target = workflows.value.find((w) => w.id === qWf)!
+        selectWorkflow(target, true, true)
+        router.replace({ path: '/tasks', query: { ...route.query, wf: undefined } })
+        return
+      }
+
+      if (autoSelectFirst && viewMode.value === 'editor' && !isCreatingNew.value && !draftOverride.value) {
+        if (selectedId.value && workflows.value.some((w) => w.id === selectedId.value)) {
+          loadWorkflowDrawerLogs(selectedId.value)
+        } else if (workflows.value.length > 0) {
+          selectWorkflow(workflows.value[0], true, true)
+        } else {
+          isCreatingNew.value = true
+          selectedId.value = null
+        }
+      }
+    } finally {
+      loadAllInFlight = null
+      if (loadAllPending) {
+        loadAllPending = false
+        void loadAll(false)
+      }
+    }
+  })()
+
+  loadAllInFlight = run
+  return run
 }
 
 const handleShowListEvent = () => {
@@ -1061,16 +1442,18 @@ const handleShowListEvent = () => {
 
 const handleTasksKeydown = (e: KeyboardEvent) => {
   if (e.key === 'Escape') {
+    if (moreMenuOpen.value) {
+      moreMenuOpen.value = false
+      return
+    }
     if (props.activeOverlay || showLogsModal.value || document.querySelector('[data-tg-modal="open"]')) return
     if (logDrawerOpen.value) logDrawerOpen.value = false
   }
 }
 
-let overviewRefreshTimer: ReturnType<typeof setInterval> | null = null
-
 const handleOverviewVisibility = () => {
   if (document.visibilityState === 'visible' && viewMode.value === 'overview' && !props.activeOverlay) {
-    loadAll(false)
+    loadAll(false, { isPoll: true })
   }
 }
 
@@ -1079,10 +1462,11 @@ onMounted(async () => {
   window.addEventListener('keydown', handleTasksKeydown)
   window.addEventListener('tg-tasks-show-list', handleShowListEvent)
   document.addEventListener('visibilitychange', handleOverviewVisibility)
+  document.addEventListener('pointerdown', handleDocumentPointerDown)
   await loadAll(false)
   overviewRefreshTimer = setInterval(() => {
     if (document.visibilityState === 'visible' && viewMode.value === 'overview' && !props.activeOverlay && !isDebugging.value) {
-      loadAll(false)
+      loadAll(false, { isPoll: true })
     }
   }, 30_000)
   if (route.query.action === 'ai') {
@@ -1101,10 +1485,16 @@ onUnmounted(() => {
   window.removeEventListener('keydown', handleTasksKeydown)
   window.removeEventListener('tg-tasks-show-list', handleShowListEvent)
   document.removeEventListener('visibilitychange', handleOverviewVisibility)
+  document.removeEventListener('pointerdown', handleDocumentPointerDown)
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
   if (overviewRefreshTimer) {
     clearInterval(overviewRefreshTimer)
     overviewRefreshTimer = null
   }
+  stopOverviewFastPoll()
   stopPolling()
 })
 </script>
@@ -1126,8 +1516,8 @@ onUnmounted(() => {
       class="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-3.5 sm:pt-5 pb-6 md:pb-8"
     >
       <div class="tg-container">
-        <!-- Unified Full-Width Workflow List Panel (Single integrated toolbar: filters left, actions right) -->
-        <section class="rounded-md tg-panel overflow-hidden">
+        <!-- Unified Full-Width Workflow List Panel (Single integrated toolbar: filters left, clean primary actions + More menu right) -->
+        <section class="rounded-md tg-panel">
           <div class="px-3.5 py-2.5 border-b border-[var(--tg-border)] flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
             <!-- Left: Search + Status Filter Tabs -->
             <div class="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 min-w-0">
@@ -1136,16 +1526,25 @@ onUnmounted(() => {
                 <input
                   v-model="searchQuery"
                   :placeholder="locale === 'zh' ? '搜索名称或 @bot...' : 'Search name or @bot...'"
-                  class="tg-input w-full h-8 pl-8 pr-2.5 rounded-md text-xs"
+                  class="tg-input w-full h-8 pl-8 pr-7 rounded-md text-xs"
                 />
+                <button
+                  v-if="searchQuery"
+                  type="button"
+                  @click="searchQuery = ''"
+                  class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded inline-flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
+                  :aria-label="locale === 'zh' ? '清空搜索' : 'Clear search'"
+                >
+                  <X class="w-3 h-3" />
+                </button>
               </div>
               <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
                 <button
                   v-for="tab in [
                     { id: 'all', zh: '全部', en: 'All', count: workflows.length },
-                    { id: 'enabled', zh: '启用', en: 'On', count: enabledWorkflowsCount },
-                    { id: 'paused', zh: '暂停', en: 'Off', count: workflows.length - enabledWorkflowsCount },
-                    { id: 'failed', zh: '异常', en: 'Err', count: failedWorkflowsCount },
+                    { id: 'enabled', zh: '启用', en: 'Enabled', count: enabledWorkflowsCount },
+                    { id: 'paused', zh: '暂停', en: 'Paused', count: workflows.length - enabledWorkflowsCount },
+                    { id: 'failed', zh: '异常', en: 'Failed', count: failedWorkflowsCount },
                   ]"
                   :key="`ov_${tab.id}`"
                   type="button"
@@ -1179,51 +1578,8 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <!-- Right: All Workflow Actions inside Panel Top-Right -->
-            <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-              <template v-if="workflows.length > 0">
-                <button
-                  type="button"
-                  :disabled="batchBusy"
-                  @click="handleBatchToggleAll(!hasAnyEnabledWorkflow)"
-                  class="tg-dock-btn h-8 px-2 rounded-md text-xs inline-flex items-center gap-1 disabled:opacity-40"
-                  :title="hasAnyEnabledWorkflow ? (locale === 'zh' ? '全部暂停' : 'Pause All') : (locale === 'zh' ? '全部启用' : 'Resume All')"
-                >
-                  <Power class="w-3.5 h-3.5" />
-                  <span class="hidden xl:inline">{{ hasAnyEnabledWorkflow ? (locale === 'zh' ? '全停' : 'Pause') : (locale === 'zh' ? '全启' : 'Resume') }}</span>
-                </button>
-                <button
-                  type="button"
-                  :disabled="batchBusy"
-                  @click="handleExportAllWorkflows"
-                  class="tg-dock-btn h-8 px-2 rounded-md text-xs inline-flex items-center gap-1 disabled:opacity-40"
-                  :title="locale === 'zh' ? '导出全部 JSON' : 'Export All'"
-                >
-                  <Download class="w-3.5 h-3.5" />
-                  <span class="hidden xl:inline">{{ locale === 'zh' ? '导出' : 'Export' }}</span>
-                </button>
-                <button
-                  v-if="workflows.length >= 2"
-                  type="button"
-                  :disabled="staggering"
-                  @click="handleStaggerSchedules"
-                  class="tg-dock-btn h-8 px-2 rounded-md text-xs inline-flex items-center gap-1 disabled:opacity-40"
-                  :title="locale === 'zh' ? '错开同分钟定时任务' : 'Stagger schedules'"
-                >
-                  <SlidersHorizontal class="w-3.5 h-3.5" />
-                  <span class="hidden xl:inline">{{ staggering ? '...' : (locale === 'zh' ? '错峰' : 'Stagger') }}</span>
-                </button>
-                <span class="hidden sm:inline-block w-px h-4 bg-[var(--tg-border)] mx-0.5"></span>
-              </template>
-              <button
-                type="button"
-                @click="triggerImportWorkflowFile"
-                class="tg-btn-secondary h-8 px-2.5 rounded-md text-xs inline-flex items-center justify-center gap-1.5"
-                :title="locale === 'zh' ? '导入 JSON' : 'Import JSON'"
-              >
-                <Upload class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
-                <span class="hidden sm:inline">{{ locale === 'zh' ? '导入' : 'Import' }}</span>
-              </button>
+            <!-- Right: Clean Primary Creation Actions + Compact More Dropdown -->
+            <div class="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 @click="startNewCanvasTask(true)"
@@ -1240,7 +1596,132 @@ onUnmounted(() => {
                 <Plus class="w-3.5 h-3.5" />
                 <span>{{ locale === 'zh' ? '新建工作流' : 'New Workflow' }}</span>
               </button>
+
+              <!-- Compact More Actions Dropdown (Batch Run / Pause / Stagger / Import / Export) -->
+              <div ref="moreMenuRef" class="relative shrink-0">
+                <button
+                  type="button"
+                  @click="moreMenuOpen = !moreMenuOpen"
+                  aria-haspopup="menu"
+                  :aria-expanded="moreMenuOpen"
+                  :aria-label="locale === 'zh' ? '更多操作' : 'More actions'"
+                  :title="locale === 'zh' ? '更多操作' : 'More actions'"
+                  class="tg-btn-secondary h-8 w-8 rounded-md inline-flex items-center justify-center transition-colors cursor-pointer"
+                  :class="moreMenuOpen ? '!border-emerald-500/50 !text-[var(--tg-text)]' : ''"
+                >
+                  <MoreHorizontal class="w-4 h-4" />
+                </button>
+
+                <Transition
+                  enter-active-class="transition duration-120 ease-out"
+                  enter-from-class="opacity-0 -translate-y-1 scale-95"
+                  enter-to-class="opacity-100 translate-y-0 scale-100"
+                  leave-active-class="transition duration-90 ease-in"
+                  leave-from-class="opacity-100 translate-y-0 scale-100"
+                  leave-to-class="opacity-0 -translate-y-1 scale-95"
+                >
+                  <div
+                    v-if="moreMenuOpen"
+                    role="menu"
+                    class="absolute right-0 top-full mt-1.5 z-40 w-52 max-w-[calc(100vw-2rem)] rounded-md tg-glass border border-[var(--tg-border)] shadow-xl p-1 text-xs space-y-0.5"
+                  >
+                    <template v-if="workflows.length > 0">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        :disabled="batchRunningAll || runnableWorkflows.length === 0"
+                        @click="closeMoreMenu(); handleRunAllVisible()"
+                        class="w-full px-2.5 py-2 rounded text-left text-[var(--tg-text)] hover:bg-[var(--tg-hover)] disabled:opacity-40 disabled:pointer-events-none flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                      >
+                        <span class="inline-flex items-center gap-2 min-w-0">
+                          <Play class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          <span class="truncate">{{ locale === 'zh' ? '全部运行' : 'Run All' }}</span>
+                        </span>
+                        <span
+                          v-if="runnableWorkflows.length > 0"
+                          class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/12 text-emerald-400 shrink-0"
+                        >
+                          {{ runnableWorkflows.length }}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        :disabled="batchBusy || !hasAnyScheduledWorkflow"
+                        @click="closeMoreMenu(); handleBatchToggleAll(!hasAnyEnabledWorkflow)"
+                        class="w-full px-2.5 py-2 rounded text-left text-[var(--tg-text)] hover:bg-[var(--tg-hover)] disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 transition-colors cursor-pointer"
+                      >
+                        <Power class="w-3.5 h-3.5 shrink-0" :class="hasAnyEnabledWorkflow ? 'text-amber-400' : 'text-emerald-400'" />
+                        <span class="truncate">
+                          {{
+                            hasAnyEnabledWorkflow
+                              ? (locale === 'zh' ? '全部暂停' : 'Pause All')
+                              : (locale === 'zh' ? '全部启用' : 'Enable All')
+                          }}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        :disabled="staggering || workflows.length < 2"
+                        @click="closeMoreMenu(); handleStaggerSchedules()"
+                        class="w-full px-2.5 py-2 rounded text-left text-[var(--tg-text)] hover:bg-[var(--tg-hover)] disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 transition-colors cursor-pointer"
+                      >
+                        <SlidersHorizontal class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" />
+                        <span class="truncate">
+                          {{ staggering ? (locale === 'zh' ? '错峰排期中...' : 'Staggering...') : (locale === 'zh' ? '错峰排期' : 'Stagger Schedules') }}
+                        </span>
+                      </button>
+                      <div class="my-1 border-t border-[var(--tg-border)]"></div>
+                    </template>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      @click="closeMoreMenu(); triggerImportWorkflowFile()"
+                      class="w-full px-2.5 py-2 rounded text-left text-[var(--tg-text)] hover:bg-[var(--tg-hover)] flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Upload class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" />
+                      <span class="truncate">{{ locale === 'zh' ? '导入 JSON' : 'Import JSON' }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      :disabled="batchBusy || workflows.length === 0"
+                      @click="closeMoreMenu(); handleExportAllWorkflows()"
+                      class="w-full px-2.5 py-2 rounded text-left text-[var(--tg-text)] hover:bg-[var(--tg-hover)] disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Download class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" />
+                      <span class="truncate">{{ locale === 'zh' ? '导出全部' : 'Export All' }}</span>
+                    </button>
+                  </div>
+                </Transition>
+              </div>
             </div>
+          </div>
+
+          <!-- Active Queue Banner (shown whenever >=1 workflow is running or queued) -->
+          <div
+            v-if="activeWorkflowCount > 0"
+            class="px-3.5 sm:px-4 py-2 border-b border-[var(--tg-border)] bg-emerald-500/[0.06] flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
+              <span class="font-medium text-[var(--tg-text)]">
+                {{
+                  locale === 'zh'
+                    ? `自动调度中：${runningWorkflowCount} 个运行中${queuedWorkflowCount > 0 ? ` · ${queuedWorkflowCount} 个排队中` : ''}`
+                    : `Scheduler active: ${runningWorkflowCount} running${queuedWorkflowCount > 0 ? ` · ${queuedWorkflowCount} queued` : ''}`
+                }}
+              </span>
+            </div>
+            <button
+              type="button"
+              @click="handleStopAllActive"
+              class="h-6.5 px-2.5 rounded text-[11px] font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 inline-flex items-center gap-1 transition-colors cursor-pointer"
+            >
+              <Square class="w-2.5 h-2.5 fill-current" />
+              <span>{{ locale === 'zh' ? '全部停止' : 'Stop all' }}</span>
+            </button>
           </div>
 
           <!-- Empty State (Minimal, zero duplicate action buttons) -->
@@ -1277,14 +1758,20 @@ onUnmounted(() => {
                       {{ wf.name }}
                     </span>
                     <span class="text-[11px] font-mono tabular-nums text-[var(--tg-muted)] shrink-0">
-                      {{ (wf.steps || []).length }}{{ locale === 'zh' ? '步' : 's' }}
+                      {{ (wf.steps || []).length }}{{ locale === 'zh' ? '步' : ((wf.steps || []).length === 1 ? ' step' : ' steps') }}
                     </span>
                   </div>
 
                   <div class="col-span-3 flex items-center gap-2 min-w-0 text-xs text-[var(--tg-muted)]">
                     <span class="font-mono truncate">{{ getPrimaryTargetLabel(wf) }}</span>
                     <span
-                      v-if="isWorkflowRunning(wf)"
+                      v-if="isWorkflowQueued(wf)"
+                      class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/30 animate-pulse shrink-0"
+                    >
+                      {{ locale === 'zh' ? '排队中' : 'Queued' }}<template v-if="getWorkflowQueuePos(wf) > 0"> #{{ getWorkflowQueuePos(wf) }}</template>
+                    </span>
+                    <span
+                      v-else-if="isWorkflowRunning(wf)"
                       class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 animate-pulse shrink-0"
                     >
                       {{ locale === 'zh' ? '运行中' : 'Running' }}<template v-if="selectedId === wf.id && runProgress.total > 0"> {{ runProgress.done }}/{{ runProgress.total }}</template>
@@ -1396,9 +1883,15 @@ onUnmounted(() => {
                     </div>
                     <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 pl-4 text-xs text-[var(--tg-muted)]">
                       <span class="font-mono truncate max-w-[200px]">{{ getPrimaryTargetLabel(wf) }}</span>
-                      <span class="text-[11px] font-mono opacity-75">{{ (wf.steps || []).length }}{{ locale === 'zh' ? '步' : 's' }}</span>
+                      <span class="text-[11px] font-mono opacity-75">{{ (wf.steps || []).length }}{{ locale === 'zh' ? '步' : ((wf.steps || []).length === 1 ? ' step' : ' steps') }}</span>
                       <span
-                        v-if="isWorkflowRunning(wf)"
+                        v-if="isWorkflowQueued(wf)"
+                        class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/30 animate-pulse"
+                      >
+                        {{ locale === 'zh' ? '排队中' : 'Queued' }}<template v-if="getWorkflowQueuePos(wf) > 0"> #{{ getWorkflowQueuePos(wf) }}</template>
+                      </span>
+                      <span
+                        v-else-if="isWorkflowRunning(wf)"
                         class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 animate-pulse"
                       >
                         {{ locale === 'zh' ? '运行中' : 'Running' }}
@@ -1448,6 +1941,8 @@ onUnmounted(() => {
                         @click="handleToggleEnabled(wf)"
                         class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center"
                         :class="wf.enabled !== false ? 'text-emerald-400' : 'text-[var(--tg-muted)]'"
+                        :title="wf.enabled !== false ? (locale === 'zh' ? '暂停' : 'Pause') : (locale === 'zh' ? '启用' : 'Enable')"
+                        :aria-label="wf.enabled !== false ? (locale === 'zh' ? '暂停' : 'Pause') : (locale === 'zh' ? '启用' : 'Enable')"
                       >
                         <Power class="w-3.5 h-3.5" />
                       </button>
@@ -1456,6 +1951,8 @@ onUnmounted(() => {
                         @click="handleTogglePinned(wf)"
                         class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center"
                         :class="wf.pinned ? 'text-amber-400' : 'text-[var(--tg-muted)]'"
+                        :title="wf.pinned ? (locale === 'zh' ? '取消置顶' : 'Unpin') : (locale === 'zh' ? '置顶' : 'Pin')"
+                        :aria-label="wf.pinned ? (locale === 'zh' ? '取消置顶' : 'Unpin') : (locale === 'zh' ? '置顶' : 'Pin')"
                       >
                         <Star class="w-3.5 h-3.5" :class="wf.pinned ? 'fill-amber-400' : ''" />
                       </button>
@@ -1463,6 +1960,8 @@ onUnmounted(() => {
                         type="button"
                         @click="handleDuplicate(wf)"
                         class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center"
+                        :title="locale === 'zh' ? '复制' : 'Duplicate'"
+                        :aria-label="locale === 'zh' ? '复制' : 'Duplicate'"
                       >
                         <Copy class="w-3.5 h-3.5" />
                       </button>
@@ -1470,6 +1969,8 @@ onUnmounted(() => {
                         type="button"
                         @click="handleDelete(wf)"
                         class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center hover:!text-rose-400"
+                        :title="locale === 'zh' ? '删除' : 'Delete'"
+                        :aria-label="locale === 'zh' ? '删除' : 'Delete'"
                       >
                         <Trash2 class="w-3.5 h-3.5" />
                       </button>

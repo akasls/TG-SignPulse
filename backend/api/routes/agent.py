@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from backend.core.auth import get_current_user, verify_token as verify_admin_jwt
 from backend.core.database import get_db
+from backend.core.logging_utils import redact_sensitive_text
 from backend.core.rate_limit import compose_rate_limit_key, get_rate_limiter
 from backend.models.user import User
 from backend.services.agent_audit import (
@@ -46,7 +47,11 @@ from backend.services.api_tokens import (
     get_agent_token_service,
     scope_allows,
 )
-from backend.services.mcp_server import handle_mcp_jsonrpc
+from backend.services.mcp_server import (
+    _exceeds_json_depth,
+    _sanitize_session_id,
+    handle_mcp_jsonrpc,
+)
 from tg_signer import __version__ as APP_VERSION
 
 router = APIRouter()
@@ -240,7 +245,7 @@ def clear_agent_audit(current_user: User = Depends(get_current_user)):
 
 
 class AgentRunRequest(BaseModel):
-    account_names: Optional[List[str]] = None
+    account_names: Optional[List[str]] = Field(default=None, max_length=200)
 
 
 class AgentToggleRequest(BaseModel):
@@ -264,9 +269,9 @@ def agent_daily_briefing(_ctx: AgentAuthContext = Depends(require_agent_scope("r
 
 @router.get("/workflows")
 def agent_list_workflows(
-    query: str = "",
+    query: str = Query("", max_length=200),
     enabled: Optional[bool] = None,
-    trigger_mode: Optional[str] = None,
+    trigger_mode: Optional[str] = Query(default=None, max_length=32),
     _ctx: AgentAuthContext = Depends(require_agent_scope("read")),
 ):
     return op_list_workflows(query=query, enabled=enabled, trigger_mode=trigger_mode)
@@ -355,6 +360,9 @@ async def agent_run_workflow(
     payload: Optional[AgentRunRequest] = Body(default=None),
     ctx: AgentAuthContext = Depends(require_agent_scope("control")),
 ):
+    if payload and payload.account_names is not None:
+        if any(not isinstance(a, str) or len(a.strip()) > 64 for a in payload.account_names):
+            raise HTTPException(status_code=422, detail="account_names 项长度不能超过 64 字符")
     try:
         res = await op_run_workflow(
             workflow,
@@ -363,11 +371,13 @@ async def agent_run_workflow(
         record_agent_audit(channel="rest", action="run_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=True)
         return res
     except LookupError as exc:
-        record_agent_audit(channel="rest", action="run_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        safe_err = redact_sensitive_text(str(exc))
+        record_agent_audit(channel="rest", action="run_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=safe_err)
+        raise HTTPException(status_code=404, detail=safe_err) from exc
     except ValueError as exc:
-        record_agent_audit(channel="rest", action="run_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        safe_err = redact_sensitive_text(str(exc))
+        record_agent_audit(channel="rest", action="run_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=safe_err)
+        raise HTTPException(status_code=400, detail=safe_err) from exc
 
 
 @router.post("/workflows/{workflow}/stop")
@@ -448,14 +458,17 @@ async def agent_create_workflow(
     payload: Dict[str, Any] = Body(...),
     ctx: AgentAuthContext = Depends(require_agent_scope("write")),
 ):
+    if _exceeds_json_depth(payload):
+        raise HTTPException(status_code=422, detail="Payload JSON nesting depth exceeds limit")
     target_name = str(payload.get("name") or "") if isinstance(payload, dict) else ""
     try:
         res = await op_create_workflow(payload)
         record_agent_audit(channel="rest", action="create_workflow", actor=ctx.subject, scope=ctx.scope, target=res.get("id") or target_name, ok=True)
         return res
     except (ValueError, TypeError) as exc:
-        record_agent_audit(channel="rest", action="create_workflow", actor=ctx.subject, scope=ctx.scope, target=target_name, ok=False, detail=str(exc))
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        safe_err = redact_sensitive_text(str(exc))
+        record_agent_audit(channel="rest", action="create_workflow", actor=ctx.subject, scope=ctx.scope, target=target_name, ok=False, detail=safe_err)
+        raise HTTPException(status_code=422, detail=safe_err) from exc
 
 
 @router.patch("/workflows/{workflow}")
@@ -464,16 +477,20 @@ async def agent_update_workflow(
     payload: Dict[str, Any] = Body(...),
     ctx: AgentAuthContext = Depends(require_agent_scope("write")),
 ):
+    if _exceeds_json_depth(payload):
+        raise HTTPException(status_code=422, detail="Payload JSON nesting depth exceeds limit")
     try:
         res = await op_update_workflow(workflow, payload)
         record_agent_audit(channel="rest", action="update_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=True)
         return res
     except LookupError as exc:
-        record_agent_audit(channel="rest", action="update_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        safe_err = redact_sensitive_text(str(exc))
+        record_agent_audit(channel="rest", action="update_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=safe_err)
+        raise HTTPException(status_code=404, detail=safe_err) from exc
     except (ValueError, TypeError) as exc:
-        record_agent_audit(channel="rest", action="update_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        safe_err = redact_sensitive_text(str(exc))
+        record_agent_audit(channel="rest", action="update_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=safe_err)
+        raise HTTPException(status_code=422, detail=safe_err) from exc
 
 
 @router.delete("/workflows/{workflow}")
@@ -486,11 +503,13 @@ async def agent_delete_workflow(
         record_agent_audit(channel="rest", action="delete_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=True)
         return res
     except LookupError as exc:
-        record_agent_audit(channel="rest", action="delete_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        safe_err = redact_sensitive_text(str(exc))
+        record_agent_audit(channel="rest", action="delete_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=safe_err)
+        raise HTTPException(status_code=404, detail=safe_err) from exc
     except ValueError as exc:
-        record_agent_audit(channel="rest", action="delete_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        safe_err = redact_sensitive_text(str(exc))
+        record_agent_audit(channel="rest", action="delete_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=safe_err)
+        raise HTTPException(status_code=400, detail=safe_err) from exc
 
 
 @router.get("/accounts")
@@ -732,7 +751,7 @@ async def _handle_mcp_post(request: Request, db: Session) -> Response:
             content={"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error: invalid JSON"}},
         )
 
-    session_id = (request.headers.get("mcp-session-id") or "").strip() or None
+    session_id = _sanitize_session_id(request.headers.get("mcp-session-id"))
     result, extra_headers = await handle_mcp_jsonrpc(
         payload,
         granted_scope=ctx.scope,

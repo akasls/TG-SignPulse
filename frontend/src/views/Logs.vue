@@ -78,12 +78,38 @@ const loadAccounts = async () => {
   }
 }
 
+const dateFormatters = new Map<string, Intl.DateTimeFormat>()
+const getDateFormatter = (loc: string) => {
+  let fmt = dateFormatters.get(loc)
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(loc, {
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    })
+    dateFormatters.set(loc, fmt)
+  }
+  return fmt
+}
+
 const formatTime = (isoString: string) => {
   if (!isoString) return ''
   const d = new Date(isoString)
+  if (Number.isNaN(d.getTime())) return isoString
   const loc = locale.value === 'zh' ? 'zh-CN' : 'en-US'
-  return d.toLocaleString(loc, { hour12: false })
+  return getDateFormatter(loc).format(d)
 }
+
+let logsAbortController: AbortController | null = null
+let detailAbortController: AbortController | null = null
+let activeLoadSeq = 0
+let detailLoadSeq = 0
+let lastLogsRefreshAt = 0
+let logsLoadingInFlight = false
 
 const logs = computed(() => {
   let filtered = rawTaskLogs.value
@@ -108,7 +134,7 @@ const logs = computed(() => {
   }))
 })
 
-const loadTaskLogs = async (append = false) => {
+const loadTaskLogs = async (append = false, signal?: AbortSignal, seq?: number) => {
   const token = getAuthToken()
   if (!token) return
 
@@ -123,8 +149,10 @@ const loadTaskLogs = async (append = false) => {
       limit: PAGE_SIZE,
       offset: append ? taskLogsOffset.value : 0,
       account_name: filterAccount.value || undefined,
-      date: filterDate.value || undefined
+      date: filterDate.value || undefined,
+      signal,
     })
+    if (seq !== undefined && seq !== activeLoadSeq) return
 
     if (append) {
       rawTaskLogs.value = [...rawTaskLogs.value, ...res]
@@ -133,7 +161,8 @@ const loadTaskLogs = async (append = false) => {
     }
     taskLogsOffset.value = (append ? taskLogsOffset.value : 0) + res.length
     hasMoreTaskLogs.value = res.length >= PAGE_SIZE
-  } catch (e) {
+  } catch (e: any) {
+    if (e?.name === 'AbortError') return
     console.error('Failed to fetch logs', e)
   } finally {
     loadingMoreTasks.value = false
@@ -164,11 +193,23 @@ const copyDiagnosticSummary = async () => {
   }
 }
 
-const loginLogs = ref<any[]>([])
+const rawLoginLogs = ref<any[]>([])
 const loginLogsOffset = ref(0)
 const hasMoreLoginLogs = ref(false)
 const loadingMoreLogins = ref(false)
-const loadLoginLogs = async (append = false) => {
+
+const loginLogs = computed(() =>
+  rawLoginLogs.value.map((l: any) => ({
+    id: l.id,
+    time: formatTime(l.created_at),
+    username: l.username,
+    ip: l.ip_address || '-',
+    status: l.success ? 'success' : 'error',
+    text: translateLoginDetail(l.detail, l.success)
+  }))
+)
+
+const loadLoginLogs = async (append = false, signal?: AbortSignal, seq?: number) => {
   const token = getAuthToken()
   if (!token) return
 
@@ -182,37 +223,54 @@ const loadLoginLogs = async (append = false) => {
     const res = await getLoginAuditLogs(token, {
       limit: PAGE_SIZE,
       offset: append ? loginLogsOffset.value : 0,
-      date: filterDate.value || undefined
+      date: filterDate.value || undefined,
+      signal,
     })
+    if (seq !== undefined && seq !== activeLoadSeq) return
 
-    const mapped = res.map((l: any) => ({
-      id: l.id,
-      time: formatTime(l.created_at),
-      username: l.username,
-      ip: l.ip_address || '-',
-      status: l.success ? 'success' : 'error',
-      text: translateLoginDetail(l.detail, l.success)
-    }))
-    loginLogs.value = append ? [...loginLogs.value, ...mapped] : mapped
+    rawLoginLogs.value = append ? [...rawLoginLogs.value, ...res] : res
     loginLogsOffset.value = (append ? loginLogsOffset.value : 0) + res.length
     hasMoreLoginLogs.value = res.length >= PAGE_SIZE
-  } catch (e) {
+  } catch (e: any) {
+    if (e?.name === 'AbortError') return
     console.error('Failed to fetch login logs', e)
   } finally {
     loadingMoreLogins.value = false
   }
 }
 
-const loadLedger = async () => {
+const loadLedger = async (signal?: AbortSignal, seq?: number) => {
   const token = getAuthToken()
   if (!token) return
   try {
-    const res = await getPointsLedger(token, filterAccount.value || undefined)
+    const res = await getPointsLedger(token, filterAccount.value || undefined, signal)
+    if (seq !== undefined && seq !== activeLoadSeq) return
     ledgerItems.value = Array.isArray(res) ? res : []
-  } catch (e) {
+  } catch (e: any) {
+    if (e?.name === 'AbortError') return
     console.error('Failed to load points ledger', e)
   }
 }
+
+const ledgerCards = computed(() =>
+  ledgerItems.value.map((item) => {
+    const pts = item.recent_points || []
+    let maxAbs = 1
+    for (const p of pts) {
+      const v = Math.abs(p.num ?? 1)
+      if (v > maxAbs) maxAbs = v
+    }
+    return {
+      ...item,
+      formattedLastUpdated: formatTime(item.last_updated),
+      bars: pts.map((pt) => ({
+        date: pt.date,
+        raw: pt.raw,
+        heightPct: Math.max(20, Math.round(((pt.num ?? 1) / maxAbs) * 100)),
+      })),
+    }
+  })
+)
 
 const ledgerSummary = computed(() => {
   let totalSuccess = 0
@@ -227,21 +285,47 @@ const ledgerSummary = computed(() => {
 })
 
 const loadLogs = async (silent = false) => {
+  if (silent && logsLoadingInFlight) return
+  if (logsAbortController) {
+    logsAbortController.abort()
+  }
+  const controller = new AbortController()
+  logsAbortController = controller
+  const seq = ++activeLoadSeq
+  logsLoadingInFlight = true
+  lastLogsRefreshAt = Date.now()
+
   if (!silent) pageLoading.value = true
   try {
     if (activeTab.value === 'tasks') {
-      await loadTaskLogs()
+      await loadTaskLogs(false, controller.signal, seq)
     } else if (activeTab.value === 'ledger') {
-      await loadLedger()
+      await loadLedger(controller.signal, seq)
     } else {
-      await loadLoginLogs()
+      await loadLoginLogs(false, controller.signal, seq)
     }
   } finally {
-    if (!silent) pageLoading.value = false
+    if (seq === activeLoadSeq) {
+      logsLoadingInFlight = false
+      if (!silent) pageLoading.value = false
+    }
   }
 }
 
+const closeLogDetail = () => {
+  if (detailAbortController) {
+    detailAbortController.abort()
+    detailAbortController = null
+  }
+  selectedLog.value = null
+  logDetail.value = null
+  detailLoading.value = false
+}
+
 const openLogDetail = async (log: any) => {
+  if (detailAbortController) {
+    detailAbortController.abort()
+  }
   selectedLog.value = log
   logDetail.value = null
 
@@ -249,18 +333,27 @@ const openLogDetail = async (log: any) => {
   const token = getAuthToken()
   if (!token || !log.account || !log.task || !log.created_at) return
 
+  const controller = new AbortController()
+  detailAbortController = controller
+  const seq = ++detailLoadSeq
   detailLoading.value = true
   try {
     const detail = await getTaskHistoryLogDetail(token, {
       account_name: log.account,
       task_name: log.task,
-      created_at: log.created_at
+      created_at: log.created_at,
+      signal: controller.signal,
     })
-    logDetail.value = detail
-  } catch (e) {
+    if (seq === detailLoadSeq) {
+      logDetail.value = detail
+    }
+  } catch (e: any) {
+    if (e?.name === 'AbortError') return
     console.error('Failed to fetch log detail', e)
   } finally {
-    detailLoading.value = false
+    if (seq === detailLoadSeq) {
+      detailLoading.value = false
+    }
   }
 }
 
@@ -318,63 +411,120 @@ const goToTaskPage = () => {
 }
 
 let initialized = false
+let applyingRouteQuery = false
 
-watch(activeTab, () => {
-  if (initialized) loadLogs()
-})
-
-watch([filterAccount, filterDate], () => {
-  if (initialized) loadLogs()
+watch([activeTab, filterAccount, filterDate], () => {
+  if (initialized && !applyingRouteQuery) {
+    loadLogs()
+  }
 })
 
 const applyRouteQuery = () => {
-  const qTab = route.query.tab as string | undefined
-  if (qTab === 'tasks' || qTab === 'ledger' || qTab === 'login') {
-    activeTab.value = qTab
+  let changed = false
+  applyingRouteQuery = true
+  try {
+    const qTab = route.query.tab as string | undefined
+    if ((qTab === 'tasks' || qTab === 'ledger' || qTab === 'login') && activeTab.value !== qTab) {
+      activeTab.value = qTab
+      changed = true
+    }
+    const qDate = route.query.date as string | undefined
+    if (qDate && /^\d{4}-\d{2}-\d{2}$/.test(qDate) && filterDate.value !== qDate) {
+      filterDate.value = qDate
+      changed = true
+    }
+    const qAccount = route.query.account as string | undefined
+    if (qAccount !== undefined && filterAccount.value !== qAccount) {
+      filterAccount.value = qAccount
+      changed = true
+    }
+  } finally {
+    applyingRouteQuery = false
   }
-  const qDate = route.query.date as string | undefined
-  if (qDate && /^\d{4}-\d{2}-\d{2}$/.test(qDate)) {
-    filterDate.value = qDate
-  }
-  const qAccount = route.query.account as string | undefined
-  if (qAccount !== undefined) {
-    filterAccount.value = qAccount
-  }
+  return changed
 }
 
 watch(
   () => [route.query.tab, route.query.date, route.query.account],
   () => {
-    applyRouteQuery()
+    if (applyRouteQuery() && initialized) {
+      loadLogs()
+    }
   }
 )
 
-let autoRefreshTimer: ReturnType<typeof setInterval> | null = null
+let autoRefreshTimer: ReturnType<typeof setTimeout> | null = null
+let logsUnmounted = false
+
+const stopAutoRefresh = () => {
+  if (autoRefreshTimer) {
+    clearTimeout(autoRefreshTimer)
+    autoRefreshTimer = null
+  }
+}
+
+const canSilentAutoRefresh = () => {
+  if (document.visibilityState !== 'visible' || selectedLog.value || logsLoadingInFlight) {
+    return false
+  }
+  // Do not overwrite user-paginated views (> first page) during background polling
+  if (activeTab.value === 'tasks' && (loadingMoreTasks.value || taskLogsOffset.value > PAGE_SIZE)) {
+    return false
+  }
+  if (activeTab.value === 'login' && (loadingMoreLogins.value || loginLogsOffset.value > PAGE_SIZE)) {
+    return false
+  }
+  return true
+}
+
+const scheduleAutoRefresh = () => {
+  if (logsUnmounted) return
+  stopAutoRefresh()
+  if (document.visibilityState !== 'visible') return
+  autoRefreshTimer = setTimeout(async () => {
+    autoRefreshTimer = null
+    if (logsUnmounted || document.visibilityState !== 'visible') return
+    if (canSilentAutoRefresh()) {
+      await loadLogs(true)
+    }
+    scheduleAutoRefresh()
+  }, 15_000)
+}
 
 const handleVisibilityRefresh = () => {
   if (document.visibilityState === 'visible') {
-    loadLogs(true)
+    if (canSilentAutoRefresh() && Date.now() - lastLogsRefreshAt >= 5_000) {
+      loadLogs(true).finally(() => scheduleAutoRefresh())
+    } else {
+      scheduleAutoRefresh()
+    }
+  } else {
+    stopAutoRefresh()
   }
 }
 
 onMounted(() => {
+  logsUnmounted = false
   applyRouteQuery()
   initialized = true
   loadAccounts()
-  loadLogs()
+  loadLogs().finally(() => {
+    scheduleAutoRefresh()
+  })
   document.addEventListener('visibilitychange', handleVisibilityRefresh)
-  autoRefreshTimer = setInterval(() => {
-    if (document.visibilityState === 'visible' && !selectedLog.value) {
-      loadLogs(true)
-    }
-  }, 15_000)
 })
 
 onUnmounted(() => {
+  logsUnmounted = true
   document.removeEventListener('visibilitychange', handleVisibilityRefresh)
-  if (autoRefreshTimer) {
-    clearInterval(autoRefreshTimer)
-    autoRefreshTimer = null
+  stopAutoRefresh()
+  if (logsAbortController) {
+    logsAbortController.abort()
+    logsAbortController = null
+  }
+  if (detailAbortController) {
+    detailAbortController.abort()
+    detailAbortController = null
   }
 })
 </script>
@@ -489,7 +639,7 @@ onUnmounted(() => {
             <div class="col-span-2">{{ locale === 'zh' ? '账号' : 'Account' }}</div>
             <div class="col-span-2">{{ locale === 'zh' ? '工作流' : 'Workflow' }}</div>
             <div class="col-span-5">{{ locale === 'zh' ? '执行结果' : 'Result' }}</div>
-            <div class="col-span-1 text-right">{{ locale === 'zh' ? '操作' : 'Act' }}</div>
+            <div class="col-span-1 text-right">{{ locale === 'zh' ? '操作' : 'Actions' }}</div>
           </div>
 
           <div class="divide-y divide-[var(--tg-divider)]">
@@ -588,7 +738,7 @@ onUnmounted(() => {
 
         <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
           <div
-            v-for="item in ledgerItems"
+            v-for="item in ledgerCards"
             :key="`${item.account_name}_${item.workflow_id}`"
             class="p-4 rounded-md bg-[var(--tg-subtle)]/70 border border-[var(--tg-border)] flex flex-col justify-between gap-3"
           >
@@ -601,7 +751,7 @@ onUnmounted(() => {
                   </span>
                 </div>
                 <div class="text-[11px] font-mono text-[var(--tg-muted)] mt-1">
-                  {{ locale === 'zh' ? '成功' : 'OK' }} {{ item.success_runs }}/{{ item.total_runs }} · {{ formatTime(item.last_updated) }}
+                  {{ locale === 'zh' ? '成功' : 'OK' }} {{ item.success_runs }}/{{ item.total_runs }} · {{ item.formattedLastUpdated }}
                 </div>
               </div>
               <span
@@ -628,15 +778,13 @@ onUnmounted(() => {
               </div>
 
               <!-- Mini 7-sample sparkline -->
-              <div v-if="item.recent_points?.length" class="flex items-end gap-1 h-7 shrink-0">
+              <div v-if="item.bars.length" class="flex items-end gap-1 h-7 shrink-0">
                 <div
-                  v-for="(pt, pIdx) in item.recent_points"
+                  v-for="(bar, pIdx) in item.bars"
                   :key="pIdx"
-                  :title="`${pt.date}: ${pt.raw}`"
+                  :title="`${bar.date}: ${bar.raw}`"
                   class="w-2 rounded-t bg-emerald-500/75"
-                  :style="{
-                    height: `${Math.max(20, Math.round(((pt.num ?? 1) / Math.max(...item.recent_points.map(p => Math.abs(p.num ?? 1)), 1)) * 100))}%`
-                  }"
+                  :style="{ height: `${bar.heightPct}%` }"
                 ></div>
               </div>
             </div>
@@ -655,7 +803,7 @@ onUnmounted(() => {
             <div class="col-span-2">{{ locale === 'zh' ? '用户' : 'User' }}</div>
             <div class="col-span-2">IP</div>
             <div class="col-span-4">{{ locale === 'zh' ? '结果' : 'Detail' }}</div>
-            <div class="col-span-1 text-right">{{ locale === 'zh' ? '操作' : 'Act' }}</div>
+            <div class="col-span-1 text-right">{{ locale === 'zh' ? '操作' : 'Actions' }}</div>
           </div>
           <div class="divide-y divide-[var(--tg-divider)]">
             <div
@@ -698,6 +846,8 @@ onUnmounted(() => {
                       type="button"
                       @click="handleDeleteLoginLog(log.id)"
                       class="p-1 rounded text-[var(--tg-muted)] hover:text-rose-400"
+                      :title="locale === 'zh' ? '删除该条记录' : 'Delete'"
+                      :aria-label="locale === 'zh' ? '删除该条记录' : 'Delete'"
                     >
                       <Trash2 class="w-3.5 h-3.5" />
                     </button>
@@ -724,7 +874,7 @@ onUnmounted(() => {
     </div>
 
     <!-- Log Detail Modal -->
-    <Modal :isOpen="!!selectedLog" @close="selectedLog = null; logDetail = null" :title="t('logs.detailTitle')">
+    <Modal :isOpen="!!selectedLog" @close="closeLogDetail" :title="t('logs.detailTitle')">
       <div v-if="selectedLog" class="space-y-3 text-sm">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2.5">

@@ -104,6 +104,12 @@ const diagnosticsMap = ref<Record<string, AccountDiagnosticItem>>({})
 
 const errorAccountsCount = computed(() => accounts.value.filter((acc) => acc.status === 'error').length)
 
+const statusFilterTabs = computed(() => [
+  { id: 'all' as const, zh: '全部', en: 'All', count: accounts.value.length },
+  { id: 'active' as const, zh: '正常', en: 'Active', count: accounts.value.length - errorAccountsCount.value },
+  { id: 'error' as const, zh: '异常', en: 'Error', count: errorAccountsCount.value },
+])
+
 const filteredAccounts = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   return accounts.value.filter((acc) => {
@@ -130,60 +136,109 @@ const importForm = ref({
 })
 
 let avatarAbortController: AbortController | null = null
+let loadAccountsSeq = 0
 
-const revokeAvatarUrls = () => {
+const revokeAvatarUrls = (keepNames?: Set<string>) => {
   if (avatarAbortController) {
     avatarAbortController.abort()
     avatarAbortController = null
   }
   for (const acc of accounts.value) {
-    if (acc.avatarUrl) {
+    if (acc.avatarUrl && (!keepNames || !keepNames.has(acc.name))) {
       URL.revokeObjectURL(acc.avatarUrl)
       acc.avatarUrl = ''
     }
   }
 }
 
+const getAccountStatusLabel = (acc: any): string => {
+  if (acc.statusKind === 'expired') return t('accounts.loginExpired')
+  if (acc.statusKind === 'error') return locale.value === 'zh' ? '异常' : 'Error'
+  if (acc.statusKind === 'checking') return t('accounts.checking')
+  if (acc.statusKind === 'quota') return acc.customStatusLabel || ''
+  return locale.value === 'zh' ? '正常' : 'Active'
+}
+
+const getAccountErrorMessage = (acc: any): string => {
+  if (acc.rawMessage) return acc.rawMessage
+  if (acc.statusKind === 'expired') return t('accounts.loginExpired')
+  if (acc.statusKind === 'error') return locale.value === 'zh' ? '连接或检测异常' : 'Check failed'
+  return ''
+}
+
+const localizeDiagnosticWarning = (warning: string): string => {
+  if (locale.value === 'zh') return warning
+  if (warning === '登录已失效需重登') return 'Session expired'
+  if (warning === '暂未绑定启用任务') return 'No active tasks'
+  const lowRateMatch = warning.match(/(\d+)%/)
+  if (warning.includes('成功率偏低') && lowRateMatch) {
+    return `Low 7d rate (${lowRateMatch[1]}%)`
+  }
+  return warning
+}
+
 const loadAccounts = async () => {
   const token = getAuthToken()
   if (!token) return
+  const seq = ++loadAccountsSeq
+
+  // Start diagnostics in parallel without blocking initial account list render
+  const diagPromise = getAccountsDiagnostics(token)
+    .then((diagRes) => {
+      if (seq === loadAccountsSeq) {
+        diagnosticsMap.value = diagRes || {}
+      }
+    })
+    .catch(() => {})
 
   try {
-    const [res, diagRes] = await Promise.all([
-      listAccounts(token),
-      getAccountsDiagnostics(token).catch(() => ({})),
-    ])
-    diagnosticsMap.value = diagRes || {}
-    revokeAvatarUrls()
+    const res = await listAccounts(token)
+    if (seq !== loadAccountsSeq) return
+
+    // Preserve already-loaded avatar blob URLs across refreshes to prevent flicker & duplicate fetches
+    const existingAvatarMap = new Map<string, string>()
+    for (const prev of accounts.value) {
+      if (prev.avatarUrl) {
+        existingAvatarMap.set(prev.name, prev.avatarUrl)
+      }
+    }
+    const nextNames = new Set(res.accounts.map((acc) => acc.name))
+    revokeAvatarUrls(nextNames)
+
     avatarAbortController = new AbortController()
     const signal = avatarAbortController.signal
     accounts.value = res.accounts.map((acc) => {
       let uiStatus: 'active' | 'empty' | 'error' = 'active'
-      let statusLabel = locale.value === 'zh' ? '正常' : 'Active'
-      let message = ''
+      let statusKind: 'active' | 'expired' | 'error' | 'checking' | 'quota' = 'active'
+      let customStatusLabel = ''
+      let rawMessage = ''
 
       if (acc.needs_relogin || acc.status === 'invalid') {
         uiStatus = 'error'
-        statusLabel = t('accounts.loginExpired')
-        message = acc.status_message || t('accounts.loginExpired')
+        statusKind = 'expired'
+        rawMessage = acc.status_message || ''
       } else if (acc.status === 'error' || acc.status === 'not_found') {
         uiStatus = 'error'
-        statusLabel = locale.value === 'zh' ? '异常' : 'Error'
-        message = acc.status_message || (locale.value === 'zh' ? '连接或检测异常' : 'Check failed')
+        statusKind = 'error'
+        rawMessage = acc.status_message || ''
       } else if (acc.status === 'checking') {
         if (acc.status_message) {
           uiStatus = 'error'
-          statusLabel = locale.value === 'zh' ? '异常' : 'Error'
-          message = acc.status_message
+          statusKind = 'error'
+          rawMessage = acc.status_message
         } else {
           uiStatus = 'empty'
-          statusLabel = t('accounts.checking')
+          statusKind = 'checking'
         }
       } else if (acc.status_message?.includes('流量') || acc.status_message?.includes('额度')) {
         uiStatus = 'empty'
-        statusLabel = acc.status_message
-        message = acc.status_message
+        statusKind = 'quota'
+        customStatusLabel = acc.status_message
+        rawMessage = acc.status_message
       }
+
+      const cachedAvatar = existingAvatarMap.get(acc.name) || ''
+      const varsCount = acc.vars ? Object.keys(acc.vars).length : 0
 
       return {
         id: acc.name,
@@ -191,41 +246,64 @@ const loadAccounts = async () => {
         remark: acc.remark,
         tags: Array.isArray(acc.tags) ? acc.tags : [],
         status: uiStatus,
-        statusLabel,
-        message,
-        avatarUrl: '',
-        avatarLoaded: false,
+        statusKind,
+        customStatusLabel,
+        rawMessage,
+        avatarUrl: cachedAvatar,
+        avatarLoaded: Boolean(cachedAvatar),
+        varsCount,
         raw: acc,
       }
     })
-    for (const acc of accounts.value) {
-      loadAvatar(acc, signal)
+    pageLoading.value = false
+
+    const pendingAvatars = accounts.value.filter((acc) => !acc.avatarLoaded)
+    if (pendingAvatars.length > 0) {
+      void loadAvatarsWithLimit(pendingAvatars, signal, 4)
     }
+    void diagPromise
   } catch (e) {
     console.error('Failed to fetch accounts', e)
-  } finally {
     pageLoading.value = false
   }
 }
 
 const NO_AVATAR_CACHE_KEY = 'tg-no-avatar-cache'
+let noAvatarCacheMem: Set<string> | null = null
 
 const getNoAvatarCache = (): Set<string> => {
+  if (noAvatarCacheMem) return noAvatarCacheMem
   try {
     const raw = sessionStorage.getItem(NO_AVATAR_CACHE_KEY)
     const parsed = raw ? JSON.parse(raw) : []
-    return new Set(Array.isArray(parsed) ? parsed : [])
+    noAvatarCacheMem = new Set(Array.isArray(parsed) ? parsed : [])
   } catch {
-    return new Set()
+    noAvatarCacheMem = new Set()
   }
+  return noAvatarCacheMem
 }
 
 const markNoAvatar = (accountName: string) => {
   try {
     const set = getNoAvatarCache()
+    if (set.has(accountName)) return
     set.add(accountName)
     sessionStorage.setItem(NO_AVATAR_CACHE_KEY, JSON.stringify([...set]))
   } catch {}
+}
+
+const loadAvatarsWithLimit = async (items: any[], signal: AbortSignal, concurrency = 4) => {
+  let cursor = 0
+  const worker = async () => {
+    while (cursor < items.length && !signal.aborted) {
+      const target = items[cursor++]
+      if (target) {
+        await loadAvatar(target, signal)
+      }
+    }
+  }
+  const workerCount = Math.min(concurrency, items.length)
+  await Promise.all(Array.from({ length: workerCount }, () => worker()))
 }
 
 const loadAvatar = async (acc: any, signal?: AbortSignal) => {
@@ -289,8 +367,9 @@ const applyCheckResultsToList = (results?: Array<{ account_name: string; ok: boo
     if (!r) continue
     if (r.ok) {
       acc.status = 'active'
-      acc.statusLabel = locale.value === 'zh' ? '正常' : 'Active'
-      acc.message = ''
+      acc.statusKind = 'active'
+      acc.customStatusLabel = ''
+      acc.rawMessage = ''
       if (acc.raw) {
         acc.raw.status = 'connected'
         acc.raw.status_message = ''
@@ -298,13 +377,12 @@ const applyCheckResultsToList = (results?: Array<{ account_name: string; ok: boo
       }
     } else {
       acc.status = 'error'
-      acc.statusLabel = r.needs_relogin || r.status === 'invalid'
-        ? t('accounts.loginExpired')
-        : (locale.value === 'zh' ? '异常' : 'Error')
-      acc.message = r.message || acc.statusLabel
+      acc.statusKind = r.needs_relogin || r.status === 'invalid' ? 'expired' : 'error'
+      acc.customStatusLabel = ''
+      acc.rawMessage = r.message || ''
       if (acc.raw) {
         acc.raw.status = r.status || 'error'
-        acc.raw.status_message = acc.message
+        acc.raw.status_message = r.message || ''
         acc.raw.needs_relogin = Boolean(r.needs_relogin)
       }
     }
@@ -454,14 +532,10 @@ const goTasks = (name: string) => {
         </div>
         <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
           <button
-            v-for="sf in [
-              { id: 'all', zh: '全部', en: 'All', count: accounts.length },
-              { id: 'active', zh: '正常', en: 'Active', count: accounts.length - errorAccountsCount },
-              { id: 'error', zh: '异常', en: 'Error', count: errorAccountsCount },
-            ]"
+            v-for="sf in statusFilterTabs"
             :key="sf.id"
             type="button"
-            @click="statusFilter = sf.id as any"
+            @click="statusFilter = sf.id"
             class="relative h-8 px-2.5 text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             :class="
               statusFilter === sf.id
@@ -550,6 +624,8 @@ const goTasks = (name: string) => {
                 v-if="acc.avatarUrl" 
                 :src="acc.avatarUrl" 
                 :alt="acc.name"
+                loading="lazy"
+                decoding="async"
                 class="w-full h-full object-cover"
               />
               <span v-else>{{ acc.name.substring(0, 2) }}</span>
@@ -580,17 +656,17 @@ const goTasks = (name: string) => {
                   'bg-rose-400': acc.status === 'error'
                 }"
               ></span>
-              <span>{{ acc.statusLabel || (acc.status === 'active' ? (locale === 'zh' ? '正常' : 'Active') : (locale === 'zh' ? '异常' : 'Error')) }}</span>
+              <span>{{ getAccountStatusLabel(acc) }}</span>
             </span>
           </div>
         </div>
 
         <!-- Explicit Error Detail Banner (shown immediately when check fails or session expires) -->
         <div
-          v-if="acc.status === 'error' && acc.message"
+          v-if="acc.status === 'error' && getAccountErrorMessage(acc)"
           class="mb-3 px-2.5 py-1.5 rounded bg-rose-500/[0.08] border border-rose-500/20 flex items-center justify-between gap-2 text-[11px] text-rose-300"
         >
-          <span class="truncate font-mono" :title="acc.message">{{ acc.message }}</span>
+          <span class="truncate font-mono" :title="getAccountErrorMessage(acc)">{{ getAccountErrorMessage(acc) }}</span>
           <button
             v-if="acc.raw?.needs_relogin"
             type="button"
@@ -629,11 +705,11 @@ const goTasks = (name: string) => {
           </span>
           <span
             v-if="diagnosticsMap[acc.name].warnings?.length"
-            :title="diagnosticsMap[acc.name].warnings.join(' · ')"
+            :title="diagnosticsMap[acc.name].warnings.map(localizeDiagnosticWarning).join(' · ')"
             class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/12 text-amber-300 font-sans"
           >
             <AlertTriangle class="w-2.5 h-2.5 shrink-0" />
-            <span class="truncate max-w-[110px]">{{ diagnosticsMap[acc.name].warnings[0] }}</span>
+            <span class="truncate max-w-[110px]">{{ localizeDiagnosticWarning(diagnosticsMap[acc.name].warnings[0]) }}</span>
           </span>
         </div>
 
@@ -657,7 +733,7 @@ const goTasks = (name: string) => {
           <div class="flex items-center justify-between gap-1.5">
             <button @click="openVarsModal(acc)" class="tg-dock-btn inline-flex items-center gap-1 h-7 px-2 text-[11px] rounded" :title="locale === 'zh' ? '配置账号自定义变量 ({var.键名})' : 'Account Custom Variables'">
               <SlidersHorizontal class="w-3 h-3" />
-              <span>{{ locale === 'zh' ? '变量' : 'Vars' }}{{ Object.keys(acc.raw?.vars || {}).length > 0 ? ` (${Object.keys(acc.raw?.vars || {}).length})` : '' }}</span>
+              <span>{{ locale === 'zh' ? '变量' : 'Vars' }}{{ acc.varsCount > 0 ? ` (${acc.varsCount})` : '' }}</span>
             </button>
             <div class="flex items-center gap-0.5">
               <button @click="openEdit(acc.raw)" class="tg-dock-btn w-7 h-7 inline-flex items-center justify-center rounded" :title="t('accounts.edit')" :aria-label="t('accounts.edit')">

@@ -41,7 +41,8 @@ from backend.core.database import (  # noqa: E402
     get_session_local,
     init_engine,
 )
-from backend.core.logging_utils import install_log_redaction  # noqa: E402
+from backend.core.logging_utils import install_log_redaction, redact_sensitive_text  # noqa: E402
+from backend.core.rate_limit import _is_trusted_proxy_peer  # noqa: E402
 from backend.scheduler import (  # noqa: E402
     init_scheduler,
     shutdown_scheduler,
@@ -183,6 +184,60 @@ app = FastAPI(
 app.state.ready = False
 
 
+_SENSITIVE_VALIDATION_KEYS = frozenset(
+    {
+        "password",
+        "old_password",
+        "new_password",
+        "totp_code",
+        "totp_secret",
+        "emergency_key",
+        "token",
+        "access_token",
+        "api_key",
+        "secret",
+        "webhook_secret",
+        "session_string",
+        "proxy",
+        "authorization",
+        "cookie",
+    }
+)
+
+
+def _sanitize_validation_errors(errors: list) -> list[dict]:
+    """Strip sensitive inputs and non-serializable context from 422 validation errors."""
+    sanitized: list[dict] = []
+    for err in errors[:50]:
+        if not isinstance(err, dict):
+            continue
+        loc = err.get("loc") or ()
+        loc_lower = {str(part).lower() for part in loc}
+        item: dict = {
+            "type": str(err.get("type") or "value_error"),
+            "loc": list(loc),
+            "msg": redact_sensitive_text(str(err.get("msg") or "Invalid input"))[:300],
+        }
+        if "input" in err and not (loc_lower & _SENSITIVE_VALIDATION_KEYS):
+            raw_in = err["input"]
+            if isinstance(raw_in, (int, float, bool)) or raw_in is None:
+                item["input"] = raw_in
+            elif isinstance(raw_in, str):
+                item["input"] = redact_sensitive_text(raw_in)[:120]
+        ctx = err.get("ctx")
+        if isinstance(ctx, dict):
+            safe_ctx = {}
+            for ck, cv in ctx.items():
+                if isinstance(cv, (int, float, bool)) or cv is None:
+                    safe_ctx[str(ck)] = cv
+                elif isinstance(cv, str):
+                    safe_ctx[str(ck)] = redact_sensitive_text(cv)[:160]
+            if safe_ctx:
+                item["ctx"] = safe_ctx
+        sanitized.append(item)
+    return sanitized
+
+
 @app.exception_handler(RequestValidationError)
 async def _validation_exception_handler(request: Request, exc: RequestValidationError):
     if isinstance(exc.__cause__, _RequestTooLargeError) or isinstance(
@@ -191,7 +246,7 @@ async def _validation_exception_handler(request: Request, exc: RequestValidation
         raise _RequestTooLargeError()
     return JSONResponse(
         status_code=422,
-        content={"detail": exc.errors()},
+        content={"detail": _sanitize_validation_errors(list(exc.errors()))},
     )
 
 
@@ -213,16 +268,94 @@ async def _unhandled_exception_handler(request: Request, exc: Exception):
         headers={"X-Request-ID": req_id},
     )
 
-app.add_middleware(GZipMiddleware, minimum_size=500)
+
+class _SelectiveGZipMiddleware:
+    """GZip compression middleware that strictly bypasses SSE and streaming responses."""
+
+    _EXCLUDED_CONTENT_TYPES = frozenset(
+        {
+            "text/event-stream",
+            "application/gzip",
+            "application/x-gzip",
+            "application/zip",
+            "application/octet-stream",
+            "image/png",
+            "image/jpeg",
+            "image/gif",
+            "image/webp",
+            "image/avif",
+            "font/woff",
+            "font/woff2",
+        }
+    )
+
+    def __init__(self, asgi_app, minimum_size: int = 500, compresslevel: int = 6):
+        self.app = asgi_app
+        try:
+            self._gzip = GZipMiddleware(
+                asgi_app,
+                minimum_size=minimum_size,
+                compresslevel=compresslevel,
+                exclude_content_types=tuple(self._EXCLUDED_CONTENT_TYPES),
+            )
+        except TypeError:
+            self._gzip = GZipMiddleware(
+                asgi_app,
+                minimum_size=minimum_size,
+                compresslevel=compresslevel,
+            )
+
+    @staticmethod
+    def _should_bypass_request(scope) -> bool:
+        path = (scope.get("path") or "").lower()
+        if (
+            path == "/api/events"
+            or path.startswith("/api/events/")
+            or path.endswith("/stream")
+            or path.endswith("/sse")
+        ):
+            return True
+        for k, v in scope.get("headers") or ():
+            if k.lower() == b"accept" and b"text/event-stream" in v.lower():
+                return True
+        return False
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or self._should_bypass_request(scope):
+            await self.app(scope, receive, send)
+            return
+        await self._gzip(scope, receive, send)
 
 
+app.add_middleware(_SelectiveGZipMiddleware, minimum_size=500, compresslevel=6)
+
+_cors_origins = settings.cors_allow_origins
+_cors_has_wildcard = any(origin == "*" for origin in _cors_origins)
+if _cors_has_wildcard:
+    logging.getLogger("backend.security").warning(
+        "Wildcard CORS origin '*' detected; disabling allow_credentials for safety"
+    )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_allow_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_cors_origins,
+    allow_credentials=not _cors_has_wildcard,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=[
+        "Authorization",
+        "Content-Type",
+        "X-API-Key",
+        "X-Request-ID",
+        "Mcp-Session-Id",
+        "Accept",
+        "Origin",
+    ],
+    expose_headers=[
+        "X-Request-ID",
+        "Mcp-Session-Id",
+        "Content-Disposition",
+        "Retry-After",
+    ],
 )
 
 
@@ -263,6 +396,7 @@ class _SecurityHeadersMiddleware:
         is_api = path_str.startswith("/api/") or path_str == "/mcp"
         incoming_req_id = ""
         content_length: int | None = None
+        invalid_content_length = False
         forwarded_proto = ""
         for k, v in scope.get("headers") or ():
             kl = k.lower()
@@ -275,9 +409,15 @@ class _SecurityHeadersMiddleware:
                     pass
             elif kl == b"content-length":
                 try:
-                    content_length = int(v.decode("ascii", errors="ignore").strip())
+                    parsed_len = int(v.decode("ascii", errors="ignore").strip())
+                    if parsed_len < 0 or (
+                        content_length is not None and content_length != parsed_len
+                    ):
+                        invalid_content_length = True
+                    else:
+                        content_length = parsed_len
                 except ValueError:
-                    content_length = None
+                    invalid_content_length = True
             elif kl == b"x-forwarded-proto":
                 forwarded_proto = v.decode("ascii", errors="ignore").split(",")[0].strip().lower()
 
@@ -285,13 +425,10 @@ class _SecurityHeadersMiddleware:
         scope.setdefault("state", {})["request_id"] = req_id
         req_id_bytes = req_id.encode("ascii")
 
-        trust_proxy = os.getenv("APP_TRUST_PROXY_HEADERS", "").strip().lower() in (
-            "1",
-            "true",
-            "yes",
-        )
+        client_info = scope.get("client")
+        peer_host = str(client_info[0]) if isinstance(client_info, (tuple, list)) and client_info else ""
         is_https = (scope.get("scheme") == "https") or (
-            trust_proxy and forwarded_proto == "https"
+            forwarded_proto == "https" and _is_trusted_proxy_peer(peer_host)
         )
 
         async def _send_with_headers(message):
@@ -309,6 +446,14 @@ class _SecurityHeadersMiddleware:
                     headers.append((b"cache-control", b"no-store, private"))
                 message = {**message, "headers": headers}
             await send(message)
+
+        if invalid_content_length:
+            resp = JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={"detail": "Invalid Content-Length header", "request_id": req_id},
+            )
+            await resp(scope, receive, _send_with_headers)
+            return
 
         if content_length is not None and content_length > self._MAX_REQUEST_BODY_BYTES:
             resp = JSONResponse(
@@ -422,26 +567,34 @@ async def serve_spa(full_path: str):
     SPA fallback: 对于所有非 API 路由，返回 index.html
     这样刷新页面时不会 404
     """
+    if "\x00" in full_path or "\\" in full_path:
+        return Response(content="Not Found", status_code=status.HTTP_404_NOT_FOUND)
     cleaned_path = full_path.lstrip("/")
     if cleaned_path == "api" or cleaned_path.startswith("api/"):
         return JSONResponse({"detail": "Not Found"}, status_code=status.HTTP_404_NOT_FOUND)
+    if any(seg == ".." for seg in cleaned_path.split("/")):
+        return Response(content="Not Found", status_code=status.HTTP_404_NOT_FOUND)
 
     # 检查是否是静态文件请求（严格防御路径穿越）
     if web_dir.exists():
         try:
             resolved_web = web_dir.resolve()
-            file_path = (web_dir / full_path).resolve()
+            file_path = (resolved_web / cleaned_path).resolve()
             if file_path.is_relative_to(resolved_web) and file_path.is_file():
                 resp = FileResponse(file_path)
-                if file_path.name in ("sw.js", "registerSW.js", "index.html"):
+                rel_parts = file_path.relative_to(resolved_web).parts
+                if file_path.name in ("sw.js", "registerSW.js", "index.html") or file_path.suffix.lower() == ".html":
                     resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-                elif "assets" in file_path.relative_to(resolved_web).parts:
+                elif rel_parts and rel_parts[0] == "assets":
                     resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
                 return resp
 
-            html_path = (web_dir / f"{full_path}.html").resolve()
-            if html_path.is_relative_to(resolved_web) and html_path.is_file():
-                return FileResponse(html_path)
+            if cleaned_path:
+                html_path = (resolved_web / f"{cleaned_path}.html").resolve()
+                if html_path.is_relative_to(resolved_web) and html_path.is_file():
+                    resp = FileResponse(html_path)
+                    resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+                    return resp
 
             index_path = resolved_web / "index.html"
             if index_path.exists() and index_path.is_file():
@@ -452,22 +605,21 @@ async def serve_spa(full_path: str):
             pass
 
     # 如果 index.html 也不存在，开发模式下重定向到前端开发服务器，生产环境返回 404
-    if os.getenv("FRONTEND_DEV_SERVER_URL"):
-        normalized_path = full_path if full_path.startswith("/") else f"/{full_path}"
-        if not normalized_path:
-            normalized_path = "/"
-
-        parsed_frontend = urlsplit(frontend_dev_url)
-        redirect_target = urlunsplit(
-            (
-                parsed_frontend.scheme,
-                parsed_frontend.netloc,
-                normalized_path,
-                "",
-                "",
+    dev_server = (os.getenv("FRONTEND_DEV_SERVER_URL") or "").strip()
+    if dev_server:
+        normalized_path = "/" + cleaned_path.lstrip("/\\")
+        parsed_frontend = urlsplit(dev_server)
+        if parsed_frontend.scheme in ("http", "https") and parsed_frontend.netloc:
+            redirect_target = urlunsplit(
+                (
+                    parsed_frontend.scheme,
+                    parsed_frontend.netloc,
+                    normalized_path,
+                    "",
+                    "",
+                )
             )
-        )
-        return RedirectResponse(url=redirect_target, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+            return RedirectResponse(url=redirect_target, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
 
     return Response(content="Not Found", status_code=status.HTTP_404_NOT_FOUND)
 

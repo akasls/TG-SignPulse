@@ -28,7 +28,18 @@ class TelegramControlBotService:
         self._task: Optional[asyncio.Task] = None
         self._signature: Optional[tuple[str, str, str]] = None
         self._offset: int = 0
-        self._lock = asyncio.Lock()
+        self._lock: Optional[asyncio.Lock] = None
+        self._lock_loop: Optional[asyncio.AbstractEventLoop] = None
+
+    def _get_lock(self) -> asyncio.Lock:
+        try:
+            current_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            current_loop = None
+        if self._lock is None or (current_loop is not None and self._lock_loop is not current_loop):
+            self._lock = asyncio.Lock()
+            self._lock_loop = current_loop
+        return self._lock
 
     def is_running(self) -> bool:
         return self._task is not None and not self._task.done()
@@ -144,23 +155,30 @@ class TelegramControlBotService:
                     return f"启动失败：{redact_sensitive_text(str(exc))}"
 
             next_enabled = cmd == "/resume"
-            svc.update_workflow(wf_id, enabled=next_enabled)
+            try:
+                svc.update_workflow(wf_id, enabled=next_enabled)
+            except Exception as exc:
+                return f"操作失败：{redact_sensitive_text(str(exc))}"
             try:
                 from backend.scheduler import sync_jobs
 
                 await sync_jobs()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("ControlBot sync_jobs after %s failed: %s", cmd, exc)
             return f"任务「{wf_name}」已{'恢复启用 ✅' if next_enabled else '暂停 ⏸'}"
 
         return "未识别的命令，发送 /help 查看可用指令。"
 
     async def process_update(self, update: Dict[str, Any], *, bot_token: str, allowed_chat_id: str) -> bool:
         """Process a single Telegram getUpdates payload; strictly rejects non-whitelisted chat_ids."""
+        if not isinstance(update, dict):
+            return False
         msg = update.get("message") or update.get("edited_message")
         if not isinstance(msg, dict):
             return False
-        chat = msg.get("chat") or {}
+        chat = msg.get("chat")
+        if not isinstance(chat, dict):
+            return False
         chat_id = str(chat.get("id") or "").strip()
         if not chat_id or chat_id != str(allowed_chat_id).strip():
             logger.debug("ControlBot ignored message from unauthorized chat_id=%s", chat_id)
@@ -168,13 +186,22 @@ class TelegramControlBotService:
         text = str(msg.get("text") or "").strip()
         if not text.startswith("/"):
             return False
-        reply = await self.handle_command(text)
+        try:
+            reply = await self.handle_command(text)
+        except Exception as exc:
+            logger.warning("ControlBot handle_command failed: %s", redact_sensitive_text(str(exc)))
+            reply = f"指令执行异常：{redact_sensitive_text(str(exc))}"
         if reply:
+            raw_thread = msg.get("message_thread_id")
+            try:
+                thread_id = int(raw_thread) if raw_thread is not None and str(raw_thread).strip() != "" else None
+            except (TypeError, ValueError):
+                thread_id = None
             await send_telegram_bot_message(
                 bot_token=bot_token,
                 chat_id=chat_id,
                 text=reply,
-                message_thread_id=msg.get("message_thread_id"),
+                message_thread_id=thread_id,
             )
         return True
 
@@ -200,10 +227,16 @@ class TelegramControlBotService:
                     )
                     if drain.status_code == 200:
                         ddata = drain.json()
-                        if ddata.get("ok") and isinstance(ddata.get("result"), list) and ddata["result"]:
+                        if (
+                            isinstance(ddata, dict)
+                            and ddata.get("ok")
+                            and isinstance(ddata.get("result"), list)
+                            and ddata["result"]
+                            and isinstance(ddata["result"][-1], dict)
+                        ):
                             self._offset = int(ddata["result"][-1].get("update_id") or 0) + 1
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("ControlBot initial drain skipped: %s", redact_sensitive_text(str(exc)))
 
             while True:
                 try:
@@ -216,24 +249,46 @@ class TelegramControlBotService:
                         },
                     )
                     if resp.status_code == 200:
+                        try:
+                            data = resp.json()
+                        except Exception as exc:
+                            consecutive_errors += 1
+                            logger.warning(
+                                "ControlBot getUpdates returned non-JSON payload: %s",
+                                redact_sensitive_text(str(exc)),
+                            )
+                            await asyncio.sleep(min(30.0, 5.0 * (2 ** min(consecutive_errors - 1, 3))))
+                            continue
+                        if not isinstance(data, dict) or not data.get("ok") or not isinstance(data.get("result"), list):
+                            consecutive_errors += 1
+                            desc = redact_sensitive_text(
+                                str(data.get("description") if isinstance(data, dict) else "malformed payload")
+                            )
+                            logger.warning("ControlBot getUpdates returned error payload: %s", desc)
+                            await asyncio.sleep(min(30.0, 5.0 * (2 ** min(consecutive_errors - 1, 3))))
+                            continue
+
                         consecutive_errors = 0
-                        data = resp.json()
-                        if data.get("ok") and isinstance(data.get("result"), list):
-                            for upd in data["result"]:
+                        for upd in data["result"]:
+                            if not isinstance(upd, dict):
+                                continue
+                            try:
                                 upd_id = int(upd.get("update_id") or 0)
-                                if upd_id >= self._offset:
-                                    self._offset = upd_id + 1
-                                try:
-                                    await self.process_update(
-                                        upd,
-                                        bot_token=bot_token,
-                                        allowed_chat_id=allowed_chat_id,
-                                    )
-                                except Exception as exc:
-                                    logger.warning(
-                                        "ControlBot command error: %s",
-                                        redact_sensitive_text(str(exc)),
-                                    )
+                            except (TypeError, ValueError):
+                                continue
+                            if upd_id >= self._offset:
+                                self._offset = upd_id + 1
+                            try:
+                                await self.process_update(
+                                    upd,
+                                    bot_token=bot_token,
+                                    allowed_chat_id=allowed_chat_id,
+                                )
+                            except Exception as exc:
+                                logger.warning(
+                                    "ControlBot command error: %s",
+                                    redact_sensitive_text(str(exc)),
+                                )
                     else:
                         consecutive_errors += 1
                         logger.warning("ControlBot getUpdates returned HTTP %d", resp.status_code)
@@ -279,7 +334,7 @@ class TelegramControlBotService:
             except Exception:
                 proxy_url = None
 
-        async with self._lock:
+        async with self._get_lock():
             if not enabled or not token or not chat_id:
                 await self._stop_unlocked()
                 return
@@ -301,7 +356,7 @@ class TelegramControlBotService:
             logger.info("Telegram Control Bot started (whitelisted chat_id=%s)", chat_id)
 
     async def stop(self) -> None:
-        async with self._lock:
+        async with self._get_lock():
             await self._stop_unlocked()
 
 

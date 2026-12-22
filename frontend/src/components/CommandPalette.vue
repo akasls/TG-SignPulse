@@ -135,13 +135,14 @@ const allItems = computed<PaletteItem[]>(() => {
         if (!token) return
         try {
           const res = await releaseRuntimeResources(token)
+          const isZh = locale.value === 'zh'
           toast.success(
-            zh
+            isZh
               ? `已释放内存（${res.before_rss_mb}MB → ${res.after_rss_mb}MB）`
               : `Released RAM (${res.before_rss_mb}MB → ${res.after_rss_mb}MB)`
           )
         } catch (e: any) {
-          toast.error(e?.message || '释放失败')
+          toast.error(e?.message || (locale.value === 'zh' ? '释放失败' : 'Failed to release memory'))
         }
       },
     },

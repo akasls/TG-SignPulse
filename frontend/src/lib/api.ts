@@ -5,12 +5,14 @@ const API_BASE = import.meta.env.VITE_API_BASE || "/api";
 
 // Coalesce concurrent identical GET requests and keep a tiny 3s read cache for
 // static metadata routes (auto-cleared on any mutating request) for snappy tab switches.
-const inFlightGetRequests = new Map<string, Promise<any>>();
+const inFlightGetRequests = new Map<string, { promise: Promise<any>; waiters: number }>();
 const shortReadCache = new Map<string, { exp: number; data: any }>();
 let cacheVersion = 0;
 const CACHEABLE_READ_PATHS = new Set([
   "/accounts",
+  "/accounts/diagnostics",
   "/workflows",
+  "/workflows/templates",
   "/config/settings",
   "/config/telegram",
   "/config/ai",
@@ -24,6 +26,9 @@ const LONG_TIMEOUT_MS = 120_000;
 export function clearReadCache(): void {
   cacheVersion += 1;
   shortReadCache.clear();
+  // Drop pre-mutation in-flight GET entries so subsequent post-mutation GETs
+  // never coalesce onto stale pre-mutation responses.
+  inFlightGetRequests.clear();
 }
 
 function resolveRequestTimeoutMs(path: string): number {
@@ -166,7 +171,8 @@ async function request<T>(
     return executeRequest<T>(path, options, token);
   }
   const key = `${path}::${token || ""}`;
-  if (CACHEABLE_READ_PATHS.has(path)) {
+  const isCacheable = CACHEABLE_READ_PATHS.has(path);
+  if (isCacheable) {
     const cached = shortReadCache.get(key);
     if (cached && cached.exp > Date.now()) {
       return structuredClone(cached.data) as T;
@@ -174,12 +180,14 @@ async function request<T>(
   }
   const existing = inFlightGetRequests.get(key);
   if (existing) {
-    return existing.then((data) => structuredClone(data)) as Promise<T>;
+    existing.waiters += 1;
+    return existing.promise.then((data) => structuredClone(data)) as Promise<T>;
   }
   const requestCacheVersion = cacheVersion;
+  const entry = { promise: null as unknown as Promise<any>, waiters: 1 };
   const promise = executeRequest<T>(path, options, token)
     .then((data) => {
-      if (CACHEABLE_READ_PATHS.has(path) && requestCacheVersion === cacheVersion) {
+      if (isCacheable && requestCacheVersion === cacheVersion) {
         if (shortReadCache.size >= SHORT_READ_MAX_ENTRIES) {
           const oldestKey = shortReadCache.keys().next().value;
           if (oldestKey !== undefined) {
@@ -191,10 +199,17 @@ async function request<T>(
       return data;
     })
     .finally(() => {
-      inFlightGetRequests.delete(key);
+      if (inFlightGetRequests.get(key) === entry) {
+        inFlightGetRequests.delete(key);
+      }
     });
-  inFlightGetRequests.set(key, promise);
-  return promise.then((data) => structuredClone(data)) as Promise<T>;
+  entry.promise = promise;
+  inFlightGetRequests.set(key, entry);
+  // Avoid cloning overhead on single-caller uncached GET responses while keeping
+  // cached or shared coalesced payloads isolated against caller mutation.
+  return promise.then((data) =>
+    isCacheable || entry.waiters > 1 ? structuredClone(data) : data
+  ) as Promise<T>;
 }
 
 // ============ 认证 ============
@@ -945,6 +960,7 @@ export const getLoginAuditLogs = (
     limit?: number;
     offset?: number;
     date?: string;
+    signal?: AbortSignal;
   }
 ) => {
   const params = new URLSearchParams();
@@ -952,7 +968,11 @@ export const getLoginAuditLogs = (
   if (options?.offset) params.append("offset", String(options.offset));
   if (options?.date) params.append("date", options.date);
   const query = params.toString();
-  return request<LoginAuditLog[]>(`/logs/login${query ? `?${query}` : ""}`, {}, token);
+  return request<LoginAuditLog[]>(
+    `/logs/login${query ? `?${query}` : ""}`,
+    options?.signal ? { signal: options.signal } : {},
+    token
+  );
 };
 
 export const clearLoginAuditLogs = (token: string) =>
@@ -976,6 +996,7 @@ export const getTaskHistoryLogs = (
     offset?: number;
     account_name?: string;
     date?: string;
+    signal?: AbortSignal;
   }
 ) => {
   const params = new URLSearchParams();
@@ -984,7 +1005,11 @@ export const getTaskHistoryLogs = (
   if (options?.account_name) params.append("account_name", options.account_name);
   if (options?.date) params.append("date", options.date);
   const query = params.toString();
-  return request<TaskHistoryLog[]>(`/logs/tasks${query ? `?${query}` : ""}`, {}, token);
+  return request<TaskHistoryLog[]>(
+    `/logs/tasks${query ? `?${query}` : ""}`,
+    options?.signal ? { signal: options.signal } : {},
+    token
+  );
 };
 
 export const getTaskHistoryLogDetail = (
@@ -993,13 +1018,18 @@ export const getTaskHistoryLogDetail = (
     account_name: string;
     task_name: string;
     created_at: string;
+    signal?: AbortSignal;
   }
 ) => {
   const params = new URLSearchParams();
   params.append("account_name", options.account_name);
   params.append("task_name", options.task_name);
   params.append("created_at", options.created_at);
-  return request<TaskHistoryLogDetail>(`/logs/tasks/item?${params.toString()}`, {}, token);
+  return request<TaskHistoryLogDetail>(
+    `/logs/tasks/item?${params.toString()}`,
+    options.signal ? { signal: options.signal } : {},
+    token
+  );
 };
 
 export const clearTaskHistoryLogs = (token: string) =>
@@ -1061,11 +1091,19 @@ export interface PointsLedgerItem {
   recent_points: LedgerPointItem[];
 }
 
-export const getPointsLedger = (token: string, accountName?: string) => {
+export const getPointsLedger = (
+  token: string,
+  accountName?: string,
+  signal?: AbortSignal
+) => {
   const params = new URLSearchParams();
   if (accountName) params.append("account_name", accountName);
   const q = params.toString();
-  return request<PointsLedgerItem[]>(`/logs/ledger${q ? `?${q}` : ""}`, {}, token);
+  return request<PointsLedgerItem[]>(
+    `/logs/ledger${q ? `?${q}` : ""}`,
+    signal ? { signal } : {},
+    token
+  );
 };
 
 export const exportPointsLedgerCsv = async (token: string, accountName?: string): Promise<Blob> => {
@@ -1335,6 +1373,7 @@ export interface WorkflowStep {
 export interface WorkflowLastRun {
   run_id?: string;
   state: string;
+  queue_position?: number | null;
   success?: boolean | null;
   total_accounts: number;
   success_count: number;
@@ -1381,6 +1420,7 @@ export interface WorkflowItem {
   created_at: string;
   updated_at: string;
   is_running: boolean;
+  queue_position?: number | null;
   last_run?: WorkflowLastRun | null;
 }
 
@@ -1420,7 +1460,8 @@ export interface WorkflowRunStatus {
   workflow_id: string;
   workflow_name?: string;
   run_id: string;
-  state: "idle" | "running" | "finished" | "cancelled" | string;
+  state: "idle" | "queued" | "running" | "finished" | "cancelled" | string;
+  queue_position?: number | null;
   success?: boolean | null;
   total_accounts: number;
   success_count: number;

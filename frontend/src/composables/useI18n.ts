@@ -1,10 +1,27 @@
 import { ref } from 'vue'
 
-const _initialLocale =
-  typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function'
-    ? localStorage.getItem('tg-signer-locale') || 'zh'
-    : 'zh'
-const locale = ref(_initialLocale)
+export type Locale = 'zh' | 'en'
+
+const STORAGE_KEY = 'tg-signer-locale'
+
+const readInitialLocale = (): Locale => {
+  if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY)
+      if (saved === 'en' || saved === 'zh') return saved
+    } catch {}
+  }
+  return 'zh'
+}
+
+const syncDocumentLang = (lang: Locale) => {
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en'
+  }
+}
+
+const locale = ref<Locale>(readInitialLocale())
+syncDocumentLang(locale.value)
 
 const messages: Record<string, Record<string, string>> = {
   zh: {
@@ -972,14 +989,26 @@ const messages: Record<string, Record<string, string>> = {
 }
 
 export function useI18n() {
-  const toggleLanguage = () => {
-    locale.value = locale.value === 'zh' ? 'en' : 'zh'
-    localStorage.setItem('tg-signer-locale', locale.value)
+  const setLocale = (next: Locale) => {
+    const normalized: Locale = next === 'en' ? 'en' : 'zh'
+    locale.value = normalized
+    if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+      try {
+        localStorage.setItem(STORAGE_KEY, normalized)
+      } catch {}
+    }
+    syncDocumentLang(normalized)
   }
+
+  const toggleLocale = () => {
+    setLocale(locale.value === 'zh' ? 'en' : 'zh')
+  }
+
+  const toggleLanguage = toggleLocale
 
   function t(key: string): string {
     return messages[locale.value]?.[key] || messages['zh']?.[key] || key
   }
 
-  return { locale, toggleLanguage, t }
+  return { locale, setLocale, toggleLocale, toggleLanguage, t }
 }

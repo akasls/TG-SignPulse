@@ -15,6 +15,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from backend.core.config import get_settings
+from backend.core.logging_utils import redact_sensitive_text
 from backend.utils.account_locks import get_account_lock
 from backend.utils.memory import trim_memory
 from backend.utils.names import validate_storage_name
@@ -116,6 +117,52 @@ class TelegramService:
                 store.pop(old_key, None)
                 store[next_key] = next_value
 
+    @staticmethod
+    def _release_session_lock(session_data: Dict[str, Any]) -> None:
+        """Release a pending login session's account lock at most once."""
+        if not isinstance(session_data, dict) or session_data.get("lock_released"):
+            return
+        session_data["lock_released"] = True
+        lock = session_data.get("lock")
+        if lock is not None and lock.locked():
+            try:
+                lock.release()
+            except RuntimeError:
+                pass
+
+    @staticmethod
+    def _extract_downloaded_bytes(buf: Any) -> Optional[bytes]:
+        if buf is None:
+            return None
+        if isinstance(buf, (bytes, bytearray)):
+            return bytes(buf)
+        if hasattr(buf, "getvalue"):
+            return bytes(buf.getvalue())
+        if hasattr(buf, "seek") and hasattr(buf, "read"):
+            buf.seek(0)
+            return buf.read()
+        return None
+
+    def _resolve_session_mode_args(self, account_name: str) -> tuple[Optional[str], bool, bool]:
+        """Return (session_string, in_memory, missing_required_string)."""
+        session_mode = get_session_mode()
+        if session_mode == "string":
+            session_string = get_account_session_string(
+                account_name
+            ) or load_session_string_file(self.session_dir, account_name)
+            if not session_string:
+                return None, True, True
+            return session_string, True, False
+
+        # In file mode, support imported .session_string accounts when no .session file exists
+        if not (self.session_dir / f"{account_name}.session").exists():
+            session_string = get_account_session_string(
+                account_name
+            ) or load_session_string_file(self.session_dir, account_name)
+            if session_string:
+                return session_string, True, False
+        return None, False, False
+
     async def reap_expired_login_sessions(
         self, *, ttl_seconds: float = _LOGIN_SESSION_TTL_SECONDS
     ) -> int:
@@ -127,19 +174,16 @@ class TelegramService:
             created_at = float(value.get("created_at") or 0.0)
             if created_at and (now - created_at) < ttl_seconds:
                 continue
-            _login_sessions.pop(key, None)
-            old_client = value.get("client")
-            old_lock = value.get("lock")
+            popped = _login_sessions.pop(key, None)
+            if popped is None:
+                continue
+            old_client = popped.get("client")
             if old_client is not None:
                 try:
                     await old_client.disconnect()
                 except Exception:
                     pass
-            if old_lock is not None and old_lock.locked():
-                try:
-                    old_lock.release()
-                except RuntimeError:
-                    pass
+            self._release_session_lock(popped)
             reaped += 1
 
         for login_id, value in list(_qr_login_sessions.items()):
@@ -152,7 +196,9 @@ class TelegramService:
                 try:
                     await self._cleanup_qr_login(login_id, preserve_session=False)
                 except Exception:
-                    _qr_login_sessions.pop(login_id, None)
+                    popped = _qr_login_sessions.pop(login_id, None)
+                    if popped:
+                        self._release_session_lock(popped)
                 reaped += 1
 
         if reaped:
@@ -285,7 +331,7 @@ class TelegramService:
                     )
 
             self._accounts_cache = sorted(accounts, key=lambda x: x["name"])
-            return self._accounts_cache
+            return [dict(acc) for acc in self._accounts_cache]
         except Exception:
             return []
 
@@ -418,16 +464,9 @@ class TelegramService:
         except Exception:
             proxy_dict = None
 
-        session_mode = get_session_mode()
-        session_string = None
-        in_memory = False
-        if session_mode == "string":
-            session_string = get_account_session_string(
-                account_name
-            ) or load_session_string_file(self.session_dir, account_name)
-            if not session_string:
-                return None
-            in_memory = True
+        session_string, in_memory, missing_str = self._resolve_session_mode_args(account_name)
+        if missing_str:
+            return None
 
         try:
             client = get_client(
@@ -451,10 +490,7 @@ class TelegramService:
                         client.download_media(me.photo.small_file_id, in_memory=True),
                         timeout=15,
                     )
-                    if photo_bytes:
-                        photo_bytes.seek(0)
-                        return photo_bytes.read()
-                    return None
+                    return self._extract_downloaded_bytes(photo_bytes)
         except Exception as e:
             logger.debug("Failed to download avatar for %s: %s", account_name, e)
             return None
@@ -489,16 +525,9 @@ class TelegramService:
         except Exception:
             proxy_dict = None
 
-        session_mode = get_session_mode()
-        session_string = None
-        in_memory = False
-        if session_mode == "string":
-            session_string = get_account_session_string(
-                account_name
-            ) or load_session_string_file(self.session_dir, account_name)
-            if not session_string:
-                return None
-            in_memory = True
+        session_string, in_memory, missing_str = self._resolve_session_mode_args(account_name)
+        if missing_str:
+            return None
 
         try:
             client = get_client(
@@ -525,10 +554,7 @@ class TelegramService:
                         ),
                         timeout=15,
                     )
-                    if photo_bytes:
-                        photo_bytes.seek(0)
-                        return photo_bytes.read()
-                    return None
+                    return self._extract_downloaded_bytes(photo_bytes)
         except Exception as e:
             logger.debug(
                 "Failed to download chat avatar for %s/%s: %s",
@@ -585,31 +611,24 @@ class TelegramService:
         except Exception:
             proxy_dict = None
 
-        session_mode = get_session_mode()
-        session_string = None
-        in_memory = False
-        if session_mode == "string":
-            session_string = get_account_session_string(
-                account_name
-            ) or load_session_string_file(self.session_dir, account_name)
-            if not session_string:
-                set_account_status(
-                    account_name,
-                    status="invalid",
-                    message="session_string 不存在或已失效",
-                    code="ACCOUNT_SESSION_INVALID",
-                    needs_relogin=True,
-                )
-                return {
-                    "account_name": account_name,
-                    "ok": False,
-                    "status": "invalid",
-                    "message": "session_string 不存在或已失效",
-                    "code": "ACCOUNT_SESSION_INVALID",
-                    "checked_at": checked_at,
-                    "needs_relogin": True,
-                }
-            in_memory = True
+        session_string, in_memory, missing_str = self._resolve_session_mode_args(account_name)
+        if missing_str:
+            set_account_status(
+                account_name,
+                status="invalid",
+                message="session_string 不存在或已失效",
+                code="ACCOUNT_SESSION_INVALID",
+                needs_relogin=True,
+            )
+            return {
+                "account_name": account_name,
+                "ok": False,
+                "status": "invalid",
+                "message": "session_string 不存在或已失效",
+                "code": "ACCOUNT_SESSION_INVALID",
+                "checked_at": checked_at,
+                "needs_relogin": True,
+            }
 
         timeout_seconds = max(1.0, min(float(timeout_seconds or 8.0), 20.0))
 
@@ -849,6 +868,25 @@ class TelegramService:
         account_name = self._normalize_account_name(account_name)
         from tg_signer.core import close_client_by_name
 
+        # 清理同账号可能残留的待验证登录/扫码会话
+        for key, value in list(_login_sessions.items()):
+            if isinstance(value, dict) and value.get("account_name") == account_name:
+                popped = _login_sessions.pop(key, None)
+                if popped:
+                    old_client = popped.get("client")
+                    if old_client is not None:
+                        try:
+                            await old_client.disconnect()
+                        except Exception:
+                            pass
+                    self._release_session_lock(popped)
+        for qr_id, qr_val in list(_qr_login_sessions.items()):
+            if isinstance(qr_val, dict) and qr_val.get("account_name") == account_name:
+                try:
+                    await self._cleanup_qr_login(qr_id, preserve_session=False)
+                except Exception:
+                    pass
+
         # 尝试关闭 active client
         try:
             await close_client_by_name(account_name, workdir=self.session_dir)
@@ -1043,34 +1081,29 @@ class TelegramService:
         # 0. 先回收已过期的待验证短信登录会话，防止废弃连接与账号锁常驻内存
         await self.reap_expired_login_sessions()
 
-        # 1. 清理全局 _login_sessions 中可能存在的残留连接
-        # _login_sessions key 格式: f"{account_name}_{phone_number}"
-        keys_to_remove = []
-        for key, value in _login_sessions.items():
-            if key.startswith(f"{account_name}_"):
-                old_client = value.get("client")
-                old_lock = value.get("lock")
-                if old_lock and old_lock.locked():
-                    old_lock.release()
+        # 1. 清理全局 _login_sessions 中同账号可能存在的残留连接（精确按 account_name 匹配，避免 acc 误杀 acc_2）
+        for key, value in list(_login_sessions.items()):
+            if isinstance(value, dict) and value.get("account_name") == account_name:
+                popped = _login_sessions.pop(key, None)
+                if popped is None:
+                    continue
+                old_client = popped.get("client")
                 if old_client:
                     try:
                         await old_client.disconnect()
                     except Exception:
                         pass
-                keys_to_remove.append(key)
-
-        for key in keys_to_remove:
-            _login_sessions.pop(key, None)
+                self._release_session_lock(popped)
 
         if len(_login_sessions) >= _MAX_PENDING_LOGIN_SESSIONS:
             raise ValueError("当前待验证登录会话过多，请稍后再试")
 
         # 获取账号锁，避免与任务并发写 session
         await account_lock.acquire()
+        lock_state = {"lock": account_lock, "lock_released": False}
 
         def _release_account_lock() -> None:
-            if account_lock.locked():
-                account_lock.release()
+            self._release_session_lock(lock_state)
 
         # 2. 确保没有后台任务占用
         try:
@@ -1164,21 +1197,16 @@ class TelegramService:
                 sent_code = await client.send_code(phone_number)
 
             session_key = f"{account_name}_{phone_number}"
+            lock_state["lock_released"] = True
             _login_sessions[session_key] = {
                 "client": client,
                 "phone_code_hash": sent_code.phone_code_hash,
                 "phone_number": phone_number,
                 "lock": account_lock,
+                "lock_released": False,
                 "account_name": account_name,
                 "created_at": time.monotonic(),
             }
-
-            # 保持连接，避免 session 变化导致验证码失效 (PhoneCodeExpired)
-            # 断开连接会导致服务端重新分配 Session ID，从而使之前的 hash 失效
-            # try:
-            #     await client.disconnect()
-            # except Exception:
-            #     pass
 
             return {
                 "phone_code_hash": sent_code.phone_code_hash,
@@ -1201,9 +1229,11 @@ class TelegramService:
             _release_account_lock()
             raise ValueError(f"请求过于频繁，请等待 {e.value} 秒后重试")
         except Exception as e:
-            import traceback
-
-            traceback.print_exc()
+            logger.warning(
+                "start_login failed for %s: %s",
+                account_name,
+                redact_sensitive_text(str(e)),
+            )
             try:
                 await client.disconnect()
             except Exception:
@@ -1267,8 +1297,7 @@ class TelegramService:
         account_lock = session_data.get("lock")
 
         def _release_account_lock() -> None:
-            if account_lock and account_lock.locked():
-                account_lock.release()
+            self._release_session_lock(session_data)
 
         async def _persist_session_string() -> None:
             if session_mode != "string":
@@ -1301,6 +1330,7 @@ class TelegramService:
 
         if account_lock and not account_lock.locked():
             await account_lock.acquire()
+            session_data["lock_released"] = False
 
         try:
             async with global_semaphore:
@@ -1330,6 +1360,7 @@ class TelegramService:
                     # 断开连接并清理
                     await client.disconnect()
                     _login_sessions.pop(session_key, None)
+                    self._accounts_cache = None
                     _release_account_lock()
 
                     return {
@@ -1362,6 +1393,7 @@ class TelegramService:
                         # 断开连接并清理
                         await client.disconnect()
                         _login_sessions.pop(session_key, None)
+                        self._accounts_cache = None
                         _release_account_lock()
 
                         return {
@@ -1560,9 +1592,7 @@ class TelegramService:
                                     aux_file.unlink()
                         except Exception:
                             pass
-        lock = data.get("lock")
-        if lock and lock.locked():
-            lock.release()
+        self._release_session_lock(data)
         trim_memory()
 
     def _extend_qr_expires(self, data: Dict[str, Any], min_seconds: int = 300) -> None:
@@ -1606,16 +1636,22 @@ class TelegramService:
         session_mode = get_session_mode()
         global_semaphore = get_global_semaphore()
 
+        # 0. 先回收已过期的待验证登录会话，并在加锁/清理旧会话文件前检查上限
+        await self.reap_expired_login_sessions()
+
         # 清理同账号残留的扫码会话
         for key, value in list(_qr_login_sessions.items()):
             if value.get("account_name") == account_name:
                 await self._cleanup_qr_login(key)
 
+        if len(_qr_login_sessions) >= _MAX_PENDING_LOGIN_SESSIONS:
+            raise ValueError("当前待扫码登录会话过多，请稍后再试")
+
         await account_lock.acquire()
+        qr_lock_state = {"lock": account_lock, "lock_released": False}
 
         def _release_account_lock() -> None:
-            if account_lock.locked():
-                account_lock.release()
+            self._release_session_lock(qr_lock_state)
 
         # 清理后台客户端
         try:
@@ -1707,11 +1743,6 @@ class TelegramService:
                 token_bytes
             ).decode("utf-8")
 
-            if len(_qr_login_sessions) >= _MAX_PENDING_LOGIN_SESSIONS:
-                await self.reap_expired_login_sessions()
-                if len(_qr_login_sessions) >= _MAX_PENDING_LOGIN_SESSIONS:
-                    raise ValueError("当前待扫码登录会话过多，请稍后再试")
-
             login_id = secrets.token_urlsafe(16)
 
             session_data = {
@@ -1725,11 +1756,13 @@ class TelegramService:
                 "status": "waiting_scan",
                 "scan_seen": False,
                 "lock": account_lock,
+                "lock_released": False,
                 "migrate_dc_id": getattr(result, "dc_id", None),
                 "api_id": api_id,
                 "api_hash": api_hash,
                 "handler": None,
             }
+            qr_lock_state["lock_released"] = True
             _qr_login_sessions[login_id] = session_data
             self._log_qr_state(login_id, "waiting_scan", session_data)
 
@@ -1784,7 +1817,9 @@ class TelegramService:
 
         except FloodWait as e:
             if "login_id" in locals():
-                _qr_login_sessions.pop(login_id, None)
+                popped = _qr_login_sessions.pop(login_id, None)
+                if popped:
+                    self._release_session_lock(popped)
             try:
                 await client.disconnect()
             except Exception:
@@ -1793,7 +1828,9 @@ class TelegramService:
             raise ValueError(f"请求过于频繁，请等待 {e.value} 秒后重试")
         except Exception as e:
             if "login_id" in locals():
-                _qr_login_sessions.pop(login_id, None)
+                popped = _qr_login_sessions.pop(login_id, None)
+                if popped:
+                    self._release_session_lock(popped)
             try:
                 await client.disconnect()
             except Exception:
@@ -2144,6 +2181,7 @@ class TelegramService:
         account_lock = data.get("lock")
         if account_lock and not account_lock.locked():
             await account_lock.acquire()
+            data["lock_released"] = False
 
         global_semaphore = get_global_semaphore()
 

@@ -214,11 +214,11 @@ const displayValue = computed(() => {
       >
         <!-- Month navigation -->
         <div class="flex items-center justify-between mb-2">
-          <button type="button" @click="prevMonth" aria-label="Previous month" title="Previous month" class="p-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-md transition-colors">
+          <button type="button" @click="prevMonth" :aria-label="locale === 'zh' ? '上个月' : 'Previous month'" :title="locale === 'zh' ? '上个月' : 'Previous month'" class="p-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-md transition-colors">
             <ChevronLeft class="w-4 h-4" />
           </button>
           <span class="text-xs font-semibold text-[var(--tg-text)]">{{ monthLabel }}</span>
-          <button type="button" @click="nextMonth" aria-label="Next month" title="Next month" class="p-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-md transition-colors">
+          <button type="button" @click="nextMonth" :aria-label="locale === 'zh' ? '下个月' : 'Next month'" :title="locale === 'zh' ? '下个月' : 'Next month'" class="p-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-md transition-colors">
             <ChevronRight class="w-4 h-4" />
           </button>
         </div>

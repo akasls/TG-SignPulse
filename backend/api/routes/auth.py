@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import hmac
 import logging
 import os
-import secrets
 from datetime import timedelta
 from typing import Optional
 
@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from backend.core import auth as auth_core
 from backend.core.auth import (
     authenticate_user,
+    clear_totp_replay_state,
     consume_totp_recovery_code,
     create_access_token,
     encrypt_totp_secret,
@@ -143,7 +144,30 @@ def login(
         )
     used_recovery_code = False
     if user.totp_secret:
-        totp_ok = bool(payload.totp_code and verify_totp(user.totp_secret, payload.totp_code))
+        totp_user_key = f"user:{user.id}"
+        try:
+            rate_limiter.check_blocked(
+                scope="auth.login.totp",
+                key=totp_user_key,
+                detail=LOGIN_RATE_LIMIT_DETAIL,
+            )
+        except HTTPException:
+            _append_login_log(
+                db,
+                username=user.username,
+                request=request,
+                success=False,
+                detail="TOTP_RATE_LIMITED",
+            )
+            raise
+        totp_ok = bool(
+            payload.totp_code
+            and verify_totp(
+                user.totp_secret,
+                payload.totp_code,
+                replay_key=f"login:{user.id}",
+            )
+        )
         if not totp_ok and payload.totp_code:
             recovered, next_hashes = consume_totp_recovery_code(
                 user.totp_recovery_codes, payload.totp_code
@@ -153,6 +177,25 @@ def login(
                 used_recovery_code = True
                 user.totp_recovery_codes = next_hashes
         if not totp_ok:
+            if payload.totp_code:
+                try:
+                    rate_limiter.hit(
+                        scope="auth.login.totp",
+                        key=totp_user_key,
+                        max_attempts=6,
+                        window_seconds=600,
+                        block_seconds=900,
+                        detail=LOGIN_RATE_LIMIT_DETAIL,
+                    )
+                except HTTPException:
+                    _append_login_log(
+                        db,
+                        username=user.username,
+                        request=request,
+                        success=False,
+                        detail="TOTP_RATE_LIMITED",
+                    )
+                    raise
             _append_login_log(
                 db,
                 username=user.username,
@@ -164,6 +207,7 @@ def login(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="TOTP_REQUIRED_OR_INVALID",
             )
+        rate_limiter.reset("auth.login.totp", totp_user_key)
         dirty_user = used_recovery_code
         if not is_encrypted_secret(user.totp_secret):
             user.totp_secret = encrypt_totp_secret(user.totp_secret)
@@ -269,7 +313,7 @@ def reset_totp(
         )
 
     provided_emergency_key = (request.emergency_key or "").strip()
-    if not provided_emergency_key or not secrets.compare_digest(
+    if not provided_emergency_key or not hmac.compare_digest(
         provided_emergency_key, configured_emergency_key
     ):
         raise HTTPException(
@@ -277,13 +321,8 @@ def reset_totp(
             detail="应急重置密钥无效",
         )
 
-    user = db.query(User).filter(User.username == request.username).first()
+    user = authenticate_user(db, request.username, request.password)
     if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="用户名或密码错误"
-        )
-
-    if not verify_password(request.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="用户名或密码错误"
         )
@@ -292,6 +331,8 @@ def reset_totp(
     user.totp_secret = None
     user.totp_recovery_codes = None
     db.commit()
+    clear_totp_replay_state(user.id)
+    revoke_all_user_tokens(user.username)
     try:
         from backend.api.routes.user import clear_pending_totp_secret
 
@@ -299,6 +340,7 @@ def reset_totp(
     except Exception:
         pass
     rate_limiter.reset("auth.reset_totp", reset_key)
+    rate_limiter.reset("auth.login.totp", f"user:{user.id}")
 
     if not had_totp_enabled:
         return ResetTOTPResponse(

@@ -25,45 +25,164 @@ async def _sync_all_runtime() -> None:
         pass
 
 
-def sanitize_workflow(wf: Dict[str, Any]) -> Dict[str, Any]:
-    """Return a copy of a workflow dict safe for external AI agents."""
-    clean = copy.deepcopy(wf)
-    clean.pop("webhook_secret", None)
-    steps = clean.get("steps")
-    if isinstance(steps, list):
-        for step in steps:
-            if not isinstance(step, dict):
+_DROP_SECRET_KEYS = frozenset(
+    {
+        "webhook_secret",
+        "session_string",
+        "password_hash",
+        "totp_secret",
+        "totp_recovery_codes",
+    }
+)
+_REDACT_EXACT_KEYS = frozenset(
+    {
+        "password",
+        "passwd",
+        "secret",
+        "api_key",
+        "apikey",
+        "access_token",
+        "refresh_token",
+        "bot_token",
+        "auth_token",
+        "bearer_token",
+        "private_key",
+        "cookie",
+        "cookies",
+        "authorization",
+        "proxy_authorization",
+        "x-api-key",
+        "credential",
+        "credentials",
+        "emergency_key",
+    }
+)
+_REDACT_SUFFIX_KEYS = (
+    "_secret",
+    "_password",
+    "_passwd",
+    "_token",
+    "_api_key",
+    "_apikey",
+    "_private_key",
+    "_cookie",
+    "_cookies",
+)
+_SENSITIVE_HEADER_MARKERS = (
+    "auth",
+    "token",
+    "secret",
+    "key",
+    "cookie",
+    "passwd",
+    "password",
+    "session",
+)
+
+_MAX_WF_NAME_LEN = 120
+_MAX_WF_DESC_LEN = 2000
+_MAX_WF_STEPS = 100
+_MAX_WF_EDGES = 200
+_MAX_WF_ACCOUNTS = 200
+_MAX_WF_TARGETS = 50
+
+
+def _is_sensitive_key(key: str) -> bool:
+    kl = str(key or "").strip().lower()
+    if not kl:
+        return False
+    if kl in _REDACT_EXACT_KEYS:
+        return True
+    return kl.endswith(_REDACT_SUFFIX_KEYS)
+
+
+def _redact_headers_dict(headers: Dict[str, Any]) -> Dict[str, Any]:
+    redacted: Dict[str, Any] = {}
+    for k, v in headers.items():
+        kl = str(k or "").lower()
+        if any(marker in kl for marker in _SENSITIVE_HEADER_MARKERS):
+            redacted[k] = "[REDACTED]"
+        else:
+            redacted[k] = redact_sensitive_text(str(v))
+    return redacted
+
+
+def redact_agent_payload(obj: Any, *, _depth: int = 0) -> Any:
+    """Recursively scrub secrets and sensitive fields from any response returned to AI agents."""
+    if _depth > 16:
+        return "[TRUNCATED]"
+    if isinstance(obj, str):
+        return redact_sensitive_text(obj)
+    if isinstance(obj, list):
+        return [redact_agent_payload(item, _depth=_depth + 1) for item in obj]
+    if isinstance(obj, dict):
+        out: Dict[str, Any] = {}
+        for k, v in obj.items():
+            kl = str(k or "").strip().lower()
+            if kl in _DROP_SECRET_KEYS:
                 continue
-            for field in ("url", "body", "text", "payload", "params"):
-                if isinstance(step.get(field), str):
-                    step[field] = redact_sensitive_text(step[field])
-            headers = step.get("headers")
-            if isinstance(headers, dict):
-                redacted_headers: Dict[str, Any] = {}
-                for k, v in headers.items():
-                    kl = str(k or "").lower()
-                    if any(s in kl for s in ("auth", "token", "secret", "key", "cookie")):
-                        redacted_headers[k] = "[REDACTED]"
-                    else:
-                        redacted_headers[k] = redact_sensitive_text(str(v))
-                step["headers"] = redacted_headers
-            elif isinstance(headers, str):
-                step["headers"] = redact_sensitive_text(headers)
-    return clean
+            if kl == "headers" and isinstance(v, dict):
+                out[k] = _redact_headers_dict(v)
+            elif _is_sensitive_key(kl):
+                if v is None or v == "":
+                    out[k] = v
+                else:
+                    out[k] = "[REDACTED]"
+            else:
+                out[k] = redact_agent_payload(v, _depth=_depth + 1)
+        return out
+    return obj
+
+
+def _validate_workflow_mutation_bounds(payload: Dict[str, Any], *, is_create: bool) -> None:
+    if not isinstance(payload, dict):
+        raise ValueError("工作流配置必须为对象字典")
+    if "name" in payload and payload["name"] is not None:
+        name_str = str(payload["name"]).strip()
+        if len(name_str) > _MAX_WF_NAME_LEN:
+            raise ValueError(f"工作流名称长度不能超过 {_MAX_WF_NAME_LEN} 个字符")
+    if "description" in payload and payload["description"] is not None:
+        if len(str(payload["description"])) > _MAX_WF_DESC_LEN:
+            raise ValueError(f"工作流描述长度不能超过 {_MAX_WF_DESC_LEN} 个字符")
+    if "steps" in payload and payload["steps"] is not None:
+        steps = payload["steps"]
+        if not isinstance(steps, list):
+            raise ValueError("steps 必须为数组")
+        if len(steps) > _MAX_WF_STEPS:
+            raise ValueError(f"工作流步骤数不能超过 {_MAX_WF_STEPS}")
+        if not all(isinstance(s, dict) for s in steps):
+            raise ValueError("steps 数组元素必须为对象")
+    elif is_create:
+        raise ValueError("创建工作流必须提供 steps 步骤数组")
+    if "edges" in payload and payload["edges"] is not None:
+        edges = payload["edges"]
+        if not isinstance(edges, list) or len(edges) > _MAX_WF_EDGES:
+            raise ValueError(f"工作流连线数不能超过 {_MAX_WF_EDGES}")
+    if "account_names" in payload and payload["account_names"] is not None:
+        accs = payload["account_names"]
+        if not isinstance(accs, list) or len(accs) > _MAX_WF_ACCOUNTS:
+            raise ValueError(f"account_names 数量不能超过 {_MAX_WF_ACCOUNTS}")
+        if not all(isinstance(a, str) and len(a.strip()) <= 64 for a in accs):
+            raise ValueError("account_names 元素必须为不超过 64 字符的字符串")
+    if "target_bots" in payload and payload["target_bots"] is not None:
+        targets = payload["target_bots"]
+        if not isinstance(targets, list) or len(targets) > _MAX_WF_TARGETS:
+            raise ValueError(f"target_bots 数量不能超过 {_MAX_WF_TARGETS}")
+
+
+def sanitize_workflow(wf: Dict[str, Any]) -> Dict[str, Any]:
+    """Return a deep-sanitized copy of a workflow dict safe for external AI agents."""
+    clean = copy.deepcopy(wf)
+    if isinstance(clean.get("last_run"), dict):
+        clean["last_run"] = _sanitize_run_status(clean["last_run"])
+    return redact_agent_payload(clean)
 
 
 def _sanitize_run_status(st: Dict[str, Any]) -> Dict[str, Any]:
     clean = copy.deepcopy(st)
     if isinstance(clean.get("logs"), list):
         clean["logs"] = [redact_sensitive_text(str(line)) for line in clean["logs"][-120:]]
-    if isinstance(clean.get("account_results"), list):
-        for item in clean["account_results"]:
-            if isinstance(item, dict):
-                if item.get("error"):
-                    item["error"] = redact_sensitive_text(str(item["error"]))
-                if item.get("extracted"):
-                    item["extracted"] = redact_sensitive_text(str(item["extracted"]))
-    return clean
+    return redact_agent_payload(clean)
 
 
 def resolve_workflow(identifier: str) -> Dict[str, Any]:
@@ -282,14 +401,7 @@ def op_get_workflow_history(identifier: str, limit: int = 10) -> Dict[str, Any]:
         item = copy.deepcopy(r)
         if isinstance(item.get("logs"), list):
             item["logs"] = [redact_sensitive_text(str(x)) for x in item["logs"][-40:]]
-        if isinstance(item.get("account_results"), list):
-            for acc_res in item["account_results"]:
-                if isinstance(acc_res, dict):
-                    if acc_res.get("error"):
-                        acc_res["error"] = redact_sensitive_text(str(acc_res["error"]))
-                    if acc_res.get("extracted"):
-                        acc_res["extracted"] = redact_sensitive_text(str(acc_res["extracted"]))
-        sanitized_rows.append(item)
+        sanitized_rows.append(redact_agent_payload(item))
     return {
         "workflow_id": wf_id,
         "workflow_name": wf.get("name"),
@@ -377,10 +489,11 @@ def op_get_points_ledger(
     limit: int = 50,
 ) -> List[Dict[str, Any]]:
     safe_limit = max(1, min(int(limit or 50), 200))
-    return get_workflow_service().get_extracted_ledger(
+    rows = get_workflow_service().get_extracted_ledger(
         account_name=account_name or None,
         limit=safe_limit,
     )
+    return redact_agent_payload(rows)
 
 
 async def op_run_workflow(
@@ -463,19 +576,21 @@ def op_diagnose_workflow(
             wf_id,
             sample_reply=sample_reply,
         )
-    return result
+    return redact_agent_payload(result)
 
 
 def op_validate_workflow(identifier: str) -> Dict[str, Any]:
     wf = resolve_workflow(identifier)
     wf_id = str(wf["id"])
     health = get_workflow_service().validate_workflow_health(wf_id)
-    return {
-        "workflow_id": wf_id,
-        "workflow_name": wf.get("name"),
-        "ok": bool((health or {}).get("ok", False)),
-        "checks": (health or {}).get("checks") or [],
-    }
+    return redact_agent_payload(
+        {
+            "workflow_id": wf_id,
+            "workflow_name": wf.get("name"),
+            "ok": bool((health or {}).get("ok", False)),
+            "checks": (health or {}).get("checks") or [],
+        }
+    )
 
 
 def op_dry_run_workflow(
@@ -491,14 +606,17 @@ def op_dry_run_workflow(
         sample_reply=sample_reply,
         account_name=account_name,
     )
-    return {
-        "workflow_id": wf_id,
-        "workflow_name": wf.get("name"),
-        "dry_run": sim,
-    }
+    return redact_agent_payload(
+        {
+            "workflow_id": wf_id,
+            "workflow_name": wf.get("name"),
+            "dry_run": sim,
+        }
+    )
 
 
 async def op_create_workflow(payload: Dict[str, Any]) -> Dict[str, Any]:
+    _validate_workflow_mutation_bounds(payload, is_create=True)
     svc = get_workflow_service()
     created = svc.create_workflow(
         name=str(payload.get("name") or "").strip(),
@@ -533,6 +651,7 @@ async def op_create_workflow(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 async def op_update_workflow(identifier: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    _validate_workflow_mutation_bounds(payload, is_create=False)
     wf = resolve_workflow(identifier)
     wf_id = str(wf["id"])
     allowed_fields = {

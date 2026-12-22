@@ -412,7 +412,18 @@ const regexQuickPresets = [
   { labelZh: '兑换码/口令', labelEn: 'Code', pattern: '(?:兑换码|口令|卡密)[:：\\s]*([A-Za-z0-9_-]+)' },
 ]
 
-const checkResultSampleText = ref('签到成功！今日获得积分：18.5，当前余额 240.00，流量 5.2GB')
+const DEFAULT_SAMPLE_ZH = '签到成功！今日获得积分：18.5，当前余额 240.00，流量 5.2GB'
+const DEFAULT_SAMPLE_EN = 'Check-in succeeded! Earned 18.5 points, balance 240.00, traffic 5.2GB'
+const checkResultSampleText = ref(locale.value === 'zh' ? DEFAULT_SAMPLE_ZH : DEFAULT_SAMPLE_EN)
+
+watch(locale, (nextLoc) => {
+  if (
+    checkResultSampleText.value === DEFAULT_SAMPLE_ZH ||
+    checkResultSampleText.value === DEFAULT_SAMPLE_EN
+  ) {
+    checkResultSampleText.value = nextLoc === 'zh' ? DEFAULT_SAMPLE_ZH : DEFAULT_SAMPLE_EN
+  }
+})
 
 const checkResultLivePreview = computed(() => {
   const node = selectedNode.value
@@ -628,7 +639,8 @@ const handleAutoProbeBot = async () => {
       autoStartTarget.value = true
     }
     if (!name.value.trim() && res.chat_title) {
-      name.value = `${res.chat_title} 自动签到`
+      name.value =
+        locale.value === 'zh' ? `${res.chat_title} 自动签到` : `${res.chat_title} Auto Check-in`
     }
     isDirty.value = true
     selectedNodeId.value = laidOut[0]?.id || 'trigger'
@@ -742,7 +754,7 @@ const contextMenu = ref<null | { x: number; y: number; nodeId: string | null }>(
 const copiedNodeSnapshot = ref<WorkflowStep | null>(null)
 
 const starterScenarios = computed<StarterScenario[]>(() =>
-  getStarterScenarios(triggerMode.value, category.value).slice(0, 4)
+  getStarterScenarios(triggerMode.value, category.value, locale.value).slice(0, 4)
 )
 
 const applyStarterScenario = (scenario: StarterScenario) => {
@@ -1648,7 +1660,7 @@ const quickAppendStep = (type: WorkflowStepType) => {
   const ordered = getOrderedNodes()
   const lastId = ordered.length > 0 ? ordered[ordered.length - 1].id : 'trigger'
   const src = getNodeBox(lastId)
-  const created = createDefaultNode(type, src.x + COL_GAP, src.y)
+  const created = createDefaultNode(type, src.x + COL_GAP, src.y, locale.value)
   nodes.value.push(created)
   edges.value.push({ id: `e_${lastId}_${created.id}`, source: lastId, target: created.id })
   selectedNodeId.value = created.id
@@ -1659,7 +1671,7 @@ const quickAppendStep = (type: WorkflowStepType) => {
 const mobileInsertAt = (index: number, type: WorkflowStepType) => {
   pushUndoSnapshot()
   const list = [...getOrderedNodes()]
-  const created = createDefaultNode(type, 40 + (index + 1) * COL_GAP, 140)
+  const created = createDefaultNode(type, 40 + (index + 1) * COL_GAP, 140, locale.value)
   list.splice(index, 0, created)
   rebuildOrderAndLayout(list)
   selectedNodeId.value = created.id
@@ -1672,7 +1684,7 @@ const mobileAppendBranch = (sourceId: string, branch: 'true' | 'false', type: Wo
   pushUndoSnapshot()
   const src = getNodeBox(sourceId)
   const yDelta = branch === 'true' ? -68 : 68
-  const created = createDefaultNode(type, src.x + COL_GAP, Math.max(56, src.y + yDelta))
+  const created = createDefaultNode(type, src.x + COL_GAP, Math.max(56, src.y + yDelta), locale.value)
   nodes.value.push(created)
   syncConditionBranchEdge(condNode, branch, created.id)
   selectedNodeId.value = created.id
@@ -1724,7 +1736,7 @@ const selectNodeTypeFromPicker = (type: WorkflowStepType) => {
   if (ctx.mode === 'append') {
     const src = getNodeBox(ctx.sourceId)
     const yDelta = ctx.branch === 'true' ? -68 : ctx.branch === 'false' ? 68 : 0
-    const created = createDefaultNode(type, src.x + COL_GAP, Math.max(56, src.y + yDelta))
+    const created = createDefaultNode(type, src.x + COL_GAP, Math.max(56, src.y + yDelta), locale.value)
     nodes.value.push(created)
     const srcNode = nodes.value.find((n) => n.id === ctx.sourceId)
     if (srcNode?.type === 'condition' && (ctx.branch === 'true' || ctx.branch === 'false')) {
@@ -1736,7 +1748,7 @@ const selectNodeTypeFromPicker = (type: WorkflowStepType) => {
   } else {
     const src = getNodeBox(ctx.sourceId)
     const yDelta = ctx.branch === 'true' ? -68 : ctx.branch === 'false' ? 68 : 0
-    const created = createDefaultNode(type, src.x + COL_GAP, Math.max(56, src.y + yDelta))
+    const created = createDefaultNode(type, src.x + COL_GAP, Math.max(56, src.y + yDelta), locale.value)
     nodes.value.push(created)
     const downstream = new Set<string>()
     const queue = [ctx.targetId]
@@ -1834,14 +1846,17 @@ const duplicateNode = (node: WorkflowStep) => {
 }
 
 const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolean } => {
+  const zh = locale.value === 'zh'
   switch (node.type) {
     case 'smart_checkin': {
       const hint = (node.action_hint || '').trim()
       const caps = [
-        node.auto_verify !== false ? '自动过验证' : '',
-        node.auto_join !== false ? '自动加群' : '',
+        node.auto_verify !== false ? (zh ? '自动过验证' : 'Auto-verify') : '',
+        node.auto_join !== false ? (zh ? '自动加群' : 'Auto-join') : '',
       ].filter(Boolean)
-      const head = hint ? `签到「${hint}」` : '全自动识别签到'
+      const head = hint
+        ? (zh ? `签到「${hint}」` : `Check-in "${hint}"`)
+        : (zh ? '全自动识别签到' : 'Auto-detect check-in')
       return {
         text: caps.length ? `${head} · ${caps.join('/')}` : head,
         needsConfig: false,
@@ -1854,8 +1869,14 @@ const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolea
       return { text: short, needsConfig: false }
     }
     case 'auto_join_required': {
-      const parts = [node.auto_verify_group !== false ? '自动加群 + 过验证' : '自动加群']
-      if (node.verify_button_text?.trim()) parts.push(`点「${node.verify_button_text.trim()}」`)
+      const parts = [
+        node.auto_verify_group !== false
+          ? (zh ? '自动加群 + 过验证' : 'Auto-join + Verify')
+          : (zh ? '自动加群' : 'Auto-join'),
+      ]
+      if (node.verify_button_text?.trim()) {
+        parts.push(zh ? `点「${node.verify_button_text.trim()}」` : `Click "${node.verify_button_text.trim()}"`)
+      }
       return { text: parts.join(' · '), needsConfig: false }
     }
     case 'join_chat': {
@@ -1868,22 +1889,24 @@ const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolea
         return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
       }
       const parts: string[] = []
-      if (autoMode) parts.push('自动提取回复中的群')
+      if (autoMode) parts.push(zh ? '自动提取回复中的群' : 'Auto-extract chats')
       if (lines.length === 1) parts.push(lines[0].replace(/^https?:\/\/t\.me\//i, ''))
-      else if (lines.length > 1) parts.push(`${lines.length} 个群/频道`)
-      if (node.auto_verify_group !== false) parts.push('过验证')
+      else if (lines.length > 1) parts.push(zh ? `${lines.length} 个群/频道` : `${lines.length} chats`)
+      if (node.auto_verify_group !== false) parts.push(zh ? '过验证' : 'Verify')
       return { text: parts.join(' · '), needsConfig: false }
     }
     case 'verify_group': {
       return {
-        text: node.use_ai !== false ? '按钮 / 算术 / AI / 小程序' : '按钮 / 算术 / 小程序',
+        text: node.use_ai !== false
+          ? (zh ? '按钮 / 算术 / AI / 小程序' : 'Button / Math / AI / MiniApp')
+          : (zh ? '按钮 / 算术 / 小程序' : 'Button / Math / MiniApp'),
         needsConfig: false,
       }
     }
     case 'click_button': {
       const btn = (node.button_text || '').trim()
       if (!btn) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
-      return { text: `点击「${btn}」`, needsConfig: false }
+      return { text: zh ? `点击「${btn}」` : `Click "${btn}"`, needsConfig: false }
     }
     case 'send_message': {
       const txt = (node.text || '').trim()
@@ -1894,28 +1917,38 @@ const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolea
       const ok = (node.success_keywords || '').trim()
       const fail = (node.failure_keywords || '').trim()
       if (!ok && !fail) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
-      if (ok) return { text: `包含: ${ok}`, needsConfig: false }
-      return { text: `不含: ${fail}`, needsConfig: false }
+      if (ok) return { text: zh ? `包含: ${ok}` : `Match: ${ok}`, needsConfig: false }
+      return { text: zh ? `不含: ${fail}` : `Exclude: ${fail}`, needsConfig: false }
     }
     case 'forward_message': {
       const tgt = (node.target_chat || '').trim()
       if (!tgt) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
-      const modeLabel = node.mode === 'copy' ? '复制至' : '转发至'
-      return { text: `${modeLabel} ${tgt === 'me' ? '收藏夹(me)' : tgt}`, needsConfig: false }
+      const modeLabel = node.mode === 'copy'
+        ? (zh ? '复制至' : 'Copy to')
+        : (zh ? '转发至' : 'Forward to')
+      const targetLabel = tgt === 'me' ? (zh ? '收藏夹(me)' : 'Saved Messages (me)') : tgt
+      return { text: `${modeLabel} ${targetLabel}`, needsConfig: false }
     }
     case 'push_notify': {
-      const title = (node.title || '').trim() || '系统通知'
+      const title = (node.title || '').trim() || (zh ? '系统通知' : 'System Alert')
       return { text: `[${node.channel || 'default'}] ${title}`, needsConfig: false }
     }
     case 'reply_message': {
       const txt = (node.text || '').trim()
       if (!txt) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
-      return { text: `${node.quote_trigger !== false ? '引用回复' : '跟发'}: ${txt}`, needsConfig: false }
+      const prefix = node.quote_trigger !== false
+        ? (zh ? '引用回复' : 'Quote reply')
+        : (zh ? '跟发' : 'Reply')
+      return { text: `${prefix}: ${txt}`, needsConfig: false }
     }
     case 'ai_reply': {
       const prompt = (node.prompt || '').trim()
       if (!prompt) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
-      const act = node.action === 'reply' ? '回复' : node.action === 'forward' ? '转发' : '推送'
+      const act = node.action === 'reply'
+        ? (zh ? '回复' : 'Reply')
+        : node.action === 'forward'
+          ? (zh ? '转发' : 'Forward')
+          : (zh ? '推送' : 'Push')
       return { text: `AI ${act} · ${prompt}`, needsConfig: false }
     }
     case 'condition': {
@@ -1925,18 +1958,25 @@ const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolea
       const fId = (node.false_step_id || '').trim()
       if (tId || fId) {
         const parts: string[] = []
-        if (tId) parts.push(`是→#${String(nodeStepIndex.value[tId] || '?').padStart(2, '0')}`)
-        if (fId) parts.push(`否→#${String(nodeStepIndex.value[fId] || '?').padStart(2, '0')}`)
+        if (tId) parts.push(`${zh ? '是' : 'T'}→#${String(nodeStepIndex.value[tId] || '?').padStart(2, '0')}`)
+        if (fId) parts.push(`${zh ? '否' : 'F'}→#${String(nodeStepIndex.value[fId] || '?').padStart(2, '0')}`)
         return { text: `${kws} (${parts.join(' / ')})`, needsConfig: false }
       }
-      const act = node.on_match === 'continue' ? '命中才继续' : '命中即跳过'
+      const act = node.on_match === 'continue'
+        ? (zh ? '命中才继续' : 'Continue on match')
+        : (zh ? '命中即跳过' : 'Stop on match')
       return { text: `${act}: ${kws}`, needsConfig: false }
     }
     case 'switch_target': {
       const tgt = (node.target || '').trim()
       if (!tgt) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
       const label = formatTargetChip(tgt)
-      return { text: node.auto_start ? `切到 ${label} + /start` : `切到 ${label}`, needsConfig: false }
+      return {
+        text: node.auto_start
+          ? (zh ? `切到 ${label} + /start` : `Switch to ${label} + /start`)
+          : (zh ? `切到 ${label}` : `Switch to ${label}`),
+        needsConfig: false,
+      }
     }
     case 'http_request': {
       const u = (node.url || '').trim()
@@ -1948,19 +1988,29 @@ const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolea
       const lbl = (node.button_text || '').trim().split(/[,，\n]/)[0].trim()
       const confirm = (node.confirm_button_text || '').trim().split(/[,，\n]/)[0].trim()
       const url = (node.webapp_url || '').trim()
-      if (lbl && confirm) return { text: `验证「${lbl}」→「${confirm}」`, needsConfig: false }
-      if (lbl) return { text: `验证「${lbl}」`, needsConfig: false }
-      if (confirm) return { text: `过小程序验证 →「${confirm}」`, needsConfig: false }
+      if (lbl && confirm) {
+        return {
+          text: zh ? `验证「${lbl}」→「${confirm}」` : `Verify "${lbl}" → "${confirm}"`,
+          needsConfig: false,
+        }
+      }
+      if (lbl) return { text: zh ? `验证「${lbl}」` : `Verify "${lbl}"`, needsConfig: false }
+      if (confirm) {
+        return {
+          text: zh ? `过小程序验证 →「${confirm}」` : `Mini App Verify → "${confirm}"`,
+          needsConfig: false,
+        }
+      }
       if (url) return { text: url.replace(/^https?:\/\//i, '').slice(0, 26), needsConfig: false }
       return {
-        text: locale.value === 'zh'
+        text: zh
           ? (node.optional ? '自动过验证 → 点确认（可跳过）' : '自动过验证 → 点确认')
-          : 'Auto Verify -> Confirm',
+          : (node.optional ? 'Auto Verify → Confirm (optional)' : 'Auto Verify → Confirm'),
         needsConfig: false,
       }
     }
     case 'wait':
-      return { text: `等 ${node.seconds || '2'} 秒`, needsConfig: false }
+      return { text: zh ? `等 ${node.seconds || '2'} 秒` : `Wait ${node.seconds || '2'}s`, needsConfig: false }
   }
 }
 
@@ -1969,7 +2019,10 @@ const triggerTargetDisplay = computed(() => {
     const kws = monitorConfig.value.keywords.trim()
     if (!kws) return locale.value === 'zh' ? '点击设置监控关键词' : 'Click to set monitor keywords'
     const first = kws.split(/[\n,，]+/).map((s) => s.trim()).filter(Boolean)
-    return first.length > 1 ? `监控: ${first[0]} 等 ${first.length} 词` : `监控: ${first[0]}`
+    if (locale.value === 'zh') {
+      return first.length > 1 ? `监控: ${first[0]} 等 ${first.length} 词` : `监控: ${first[0]}`
+    }
+    return first.length > 1 ? `Monitor: ${first[0]} +${first.length - 1}` : `Monitor: ${first[0]}`
   }
   if (targetBots.value.length > 1) {
     const first = formatTargetChip(targetBots.value[0])
@@ -2082,9 +2135,13 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
   }
 
   if (!name.value.trim()) {
+    const zh = locale.value === 'zh'
+    const timeStamp = new Date().toLocaleTimeString('en-GB', { hour12: false })
     if (triggerMode.value === 'monitor') {
       const firstKw = monitorConfig.value.keywords.split(/[\n,，]+/).map((s) => s.trim()).filter(Boolean)[0] || ''
-      name.value = firstKw ? `监控_${firstKw.slice(0, 16)}` : `监控_${new Date().toLocaleTimeString('en-GB', { hour12: false })}`
+      name.value = firstKw
+        ? `${zh ? '监控' : 'Monitor'}_${firstKw.slice(0, 16)}`
+        : `${zh ? '监控' : 'Monitor'}_${timeStamp}`
     } else {
       const rawTarget = (targetBots.value[0] || targetBot.value || '').trim()
       if (rawTarget) {
@@ -2092,13 +2149,13 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
         if (cleaned) {
           name.value =
             targetBots.value.length > 1
-              ? `${cleaned} 等${targetBots.value.length}目标`
-              : `${cleaned} 任务`
+              ? (zh ? `${cleaned} 等${targetBots.value.length}目标` : `${cleaned} +${targetBots.value.length - 1}`)
+              : (zh ? `${cleaned} 任务` : `${cleaned} Workflow`)
         } else {
-          name.value = `任务_${new Date().toLocaleTimeString('en-GB', { hour12: false })}`
+          name.value = `${zh ? '任务' : 'Workflow'}_${timeStamp}`
         }
       } else {
-        name.value = `任务_${new Date().toLocaleTimeString('en-GB', { hour12: false })}`
+        name.value = `${zh ? '任务' : 'Workflow'}_${timeStamp}`
       }
     }
   }
@@ -2456,7 +2513,7 @@ watch(
               type="button"
               @pointerdown="startConnect('trigger', $event)"
               class="absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-[var(--tg-surface)] border-2 border-emerald-500 hover:scale-125 transition-transform cursor-crosshair"
-              title="拖拽连线"
+              :title="locale === 'zh' ? '拖拽连线' : 'Drag to connect'"
             />
           </div>
 
@@ -2520,7 +2577,7 @@ watch(
                     {{ t(`workflows.step.${node.type}`) }}
                   </div>
                   <div class="text-[10px] font-mono text-[var(--tg-muted)] mt-0.5 flex items-center gap-1.5">
-                    <span>{{ getMeta(node.type).badge }}</span>
+                    <span>{{ locale === 'zh' ? getMeta(node.type).badge : getMeta(node.type).badgeEn }}</span>
                     <span
                       v-if="nodeTargetBadge(node)"
                       class="text-emerald-400 truncate max-w-[78px]"
@@ -2605,7 +2662,7 @@ watch(
               "
             >
               <Clock class="w-2.5 h-2.5" />
-              <span>{{ node.delay_after ? `延迟 ${node.delay_after}s` : '+ 延迟' }}</span>
+              <span>{{ node.delay_after ? (locale === 'zh' ? `延迟 ${node.delay_after}s` : `Delay ${node.delay_after}s`) : (locale === 'zh' ? '+ 延迟' : '+ Delay') }}</span>
             </button>
 
             <!-- Right Output Port(s): Dual True/False Ports for Condition, Single Port for Regular Nodes -->
@@ -2628,7 +2685,7 @@ watch(
               type="button"
               @pointerdown="startConnect(node.id, $event)"
               class="absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-[var(--tg-surface)] border-2 border-emerald-500/80 hover:border-emerald-500 hover:bg-emerald-500 hover:scale-125 transition-all cursor-crosshair"
-              title="拖拽连线到下一步"
+              :title="locale === 'zh' ? '拖拽连线到下一步' : 'Drag to connect to next step'"
             />
           </div>
 

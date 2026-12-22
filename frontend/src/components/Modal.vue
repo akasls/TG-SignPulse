@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { watch, onUnmounted } from 'vue'
 import { X } from 'lucide-vue-next'
+import { useI18n } from '../composables/useI18n'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   title: string
@@ -68,8 +71,8 @@ onUnmounted(() => {
             <button
               type="button"
               @click="$emit('close')"
-              aria-label="关闭"
-              title="关闭"
+              :aria-label="t('common.close')"
+              :title="t('common.close')"
               class="w-7 h-7 rounded flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors shrink-0"
             >
               <X class="w-4 h-4" />

@@ -10,6 +10,7 @@ import {
   Sun,
   Moon,
   User,
+  Languages,
 } from 'lucide-vue-next'
 import { useI18n } from '../composables/useI18n'
 import { useTheme } from '../composables/useTheme'
@@ -21,30 +22,47 @@ import AsyncChunkFallback from '../components/AsyncChunkFallback.vue'
 const CommandPalette = defineAsyncComponent(() => import('../components/CommandPalette.vue'))
 const ShortcutsHelpModal = defineAsyncComponent(() => import('../components/ShortcutsHelpModal.vue'))
 
+const sectionLoaders: Record<string, () => Promise<any>> = {
+  accounts: () => import('./Accounts.vue'),
+  settings: () => import('./Settings.vue'),
+  logs: () => import('./Logs.vue'),
+  profile: () => import('./Profile.vue'),
+}
+const prefetchedSections = new Set<string>()
+const prefetchSection = (section: string) => {
+  if (prefetchedSections.has(section)) return
+  const loader = sectionLoaders[section]
+  if (!loader) return
+  prefetchedSections.add(section)
+  loader().catch(() => {
+    prefetchedSections.delete(section)
+  })
+}
+
 const AccountsView = defineAsyncComponent({
-  loader: () => import('./Accounts.vue'),
+  loader: sectionLoaders.accounts,
   loadingComponent: AsyncChunkFallback,
   delay: 120,
 })
 const SettingsView = defineAsyncComponent({
-  loader: () => import('./Settings.vue'),
+  loader: sectionLoaders.settings,
   loadingComponent: AsyncChunkFallback,
   delay: 120,
 })
 const LogsView = defineAsyncComponent({
-  loader: () => import('./Logs.vue'),
+  loader: sectionLoaders.logs,
   loadingComponent: AsyncChunkFallback,
   delay: 120,
 })
 const ProfileView = defineAsyncComponent({
-  loader: () => import('./Profile.vue'),
+  loader: sectionLoaders.profile,
   loadingComponent: AsyncChunkFallback,
   delay: 120,
 })
 
 const route = useRoute()
 const router = useRouter()
-const { locale } = useI18n()
+const { locale, toggleLocale } = useI18n()
 const { isDark, toggleTheme } = useTheme()
 
 const GITHUB_REPO_URL = 'https://github.com/akasls/TG-SignPulse'
@@ -119,9 +137,20 @@ const handleAccountsUpdatedEvent = () => {
   refreshRuntimeCounts(true)
 }
 
+const stopRuntimePoll = () => {
+  if (runtimePollTimer) {
+    clearTimeout(runtimePollTimer)
+    runtimePollTimer = null
+  }
+}
+
 const handleVisibilityChange = () => {
   if (document.visibilityState === 'visible') {
-    refreshRuntimeCounts(false)
+    refreshRuntimeCounts(false).finally(() => {
+      scheduleNextRuntimePoll()
+    })
+  } else {
+    stopRuntimePoll()
   }
 }
 
@@ -148,16 +177,13 @@ let unmounted = false
 
 const scheduleNextRuntimePoll = () => {
   if (unmounted) return
-  if (runtimePollTimer) {
-    clearTimeout(runtimePollTimer)
-    runtimePollTimer = null
-  }
+  stopRuntimePoll()
+  if (document.visibilityState !== 'visible') return
   const delayMs = 25_000
   runtimePollTimer = setTimeout(async () => {
-    if (unmounted) return
-    if (document.visibilityState === 'visible') {
-      await refreshRuntimeCounts(false)
-    }
+    runtimePollTimer = null
+    if (unmounted || document.visibilityState !== 'visible') return
+    await refreshRuntimeCounts(false)
     scheduleNextRuntimePoll()
   }, delayMs)
 }
@@ -177,10 +203,7 @@ onUnmounted(() => {
   window.removeEventListener('keydown', handleGlobalShortcutKey)
   window.removeEventListener('tg-accounts-updated', handleAccountsUpdatedEvent)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
-  if (runtimePollTimer) {
-    clearTimeout(runtimePollTimer)
-    runtimePollTimer = null
-  }
+  stopRuntimePoll()
 })
 </script>
 
@@ -205,11 +228,13 @@ onUnmounted(() => {
           </button>
 
           <!-- Desktop Top Navigation: Flush bottom-indicator tabs -->
-          <nav class="hidden md:flex items-center gap-1 h-full" aria-label="Main Navigation">
+          <nav class="hidden md:flex items-center gap-1 h-full" :aria-label="locale === 'zh' ? '主导航' : 'Main Navigation'">
             <button
               v-for="item in navItems"
               :key="item.id"
               type="button"
+              @mouseenter="prefetchSection(item.id)"
+              @focus="prefetchSection(item.id)"
               @click="navigateToSection(item.id)"
               class="relative h-full px-3 text-[13px] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
               :class="
@@ -238,8 +263,18 @@ onUnmounted(() => {
           </nav>
         </div>
 
-        <!-- Top-Right Utility Icons: Theme Switch + GitHub Repo + Profile (Desktop & Mobile) -->
+        <!-- Top-Right Utility Icons: Language + Theme Switch + GitHub Repo + Profile (Desktop & Mobile) -->
         <div class="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            @click="toggleLocale"
+            class="tg-dock-btn h-8 px-2 rounded-md inline-flex items-center justify-center gap-1 cursor-pointer"
+            :title="locale === 'zh' ? 'Switch to English' : '切换为中文'"
+            :aria-label="locale === 'zh' ? 'Switch to English' : '切换为中文'"
+          >
+            <Languages class="w-4 h-4 shrink-0" />
+            <span class="text-[11px] font-mono font-medium leading-none">{{ locale === 'zh' ? '中' : 'EN' }}</span>
+          </button>
           <button
             type="button"
             @click="toggleTheme"
@@ -269,6 +304,8 @@ onUnmounted(() => {
           <span class="w-px h-4 bg-[var(--tg-border)] mx-1"></span>
           <button
             type="button"
+            @mouseenter="prefetchSection('profile')"
+            @focus="prefetchSection('profile')"
             @click="navigateToSection('profile')"
             class="w-8 h-8 rounded-md inline-flex items-center justify-center border transition-colors cursor-pointer"
             :class="
@@ -334,7 +371,7 @@ onUnmounted(() => {
     <!-- ==================== MOBILE FIXED BOTTOM BAR (< md, pinned outside scrollable main) ==================== -->
     <nav
       class="md:hidden shrink-0 z-40 pb-safe bg-[var(--tg-header-bg)] backdrop-blur-md border-t border-[var(--tg-border)]"
-      aria-label="Mobile Navigation"
+      :aria-label="locale === 'zh' ? '移动端导航' : 'Mobile Navigation'"
     >
       <div class="h-14 grid grid-cols-4 items-stretch">
         <button

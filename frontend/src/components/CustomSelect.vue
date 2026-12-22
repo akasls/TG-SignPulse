@@ -1,6 +1,9 @@
 ﻿<script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, onUnmounted } from 'vue'
 import { ChevronDown, Check } from 'lucide-vue-next'
+import { useI18n } from '../composables/useI18n'
+
+const { t } = useI18n()
 
 export interface SelectOption {
   label: string
@@ -22,13 +25,11 @@ const props = withDefaults(
     emptyText?: string
   }>(),
   {
-    placeholder: '请选择',
     disabled: false,
     className: '',
     triggerClass: '',
     panelClass: '',
     size: 'md',
-    emptyText: '无选项',
   }
 )
 
@@ -46,9 +47,12 @@ const panelStyle = ref<Record<string, string>>({})
 
 const normalizedValue = computed(() => (props.modelValue ?? ''))
 
+const resolvedPlaceholder = computed(() => props.placeholder || t('multiSelect.placeholder'))
+const resolvedEmptyText = computed(() => props.emptyText || t('multiSelect.noOptions'))
+
 const selectedLabel = computed(() => {
   const opt = props.options.find((o) => o.value === normalizedValue.value)
-  return opt ? opt.label : props.placeholder || '请选择'
+  return opt ? opt.label : resolvedPlaceholder.value
 })
 
 const hasSelection = computed(() =>
@@ -318,7 +322,7 @@ onUnmounted(() => {
             />
           </button>
           <div v-if="!options.length" class="px-3 py-2 text-xs text-[var(--tg-muted)] text-center">
-            {{ emptyText }}
+            {{ resolvedEmptyText }}
           </div>
         </div>
       </Transition>

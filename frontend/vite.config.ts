@@ -33,13 +33,21 @@ export default defineConfig({
     })
   ],
   build: {
+    target: 'es2022',
+    cssCodeSplit: true,
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('node_modules/vue') || id.includes('node_modules/pinia') || id.includes('node_modules/@vue')) {
+          const normalized = id.replace(/\\/g, '/')
+          if (
+            normalized.includes('node_modules/vue/') ||
+            normalized.includes('node_modules/vue-router/') ||
+            normalized.includes('node_modules/pinia/') ||
+            normalized.includes('node_modules/@vue/')
+          ) {
             return 'vue-vendor'
           }
-          if (id.includes('node_modules/lucide-vue-next')) {
+          if (normalized.includes('node_modules/lucide-vue-next/')) {
             return 'lucide-icons'
           }
         },

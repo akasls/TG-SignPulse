@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from functools import lru_cache
 import csv
 import io
 from typing import Optional
@@ -195,6 +196,8 @@ def get_task_logs(
         limit = 500
     if offset < 0:
         offset = 0
+    if offset >= 1000:
+        return []
 
     fetch_limit = min(offset + limit, 1000)
     history = get_sign_task_service().get_filtered_history_logs(
@@ -390,6 +393,13 @@ def delete_task_log(
     return DeleteLogResponse(success=True, message="Task log deleted")
 
 
+@lru_cache(maxsize=8)
+def _cached_zoneinfo(tz_name: str):
+    from zoneinfo import ZoneInfo
+
+    return ZoneInfo(tz_name)
+
+
 @router.get("/stats/daily", response_model=list[DailyLogStatItem])
 def get_daily_task_stats(
     days: int = 7,
@@ -399,10 +409,9 @@ def get_daily_task_stats(
     del current_user
     safe_days = max(3, min(int(days or 7), 30))
     try:
-        from zoneinfo import ZoneInfo
         from backend.core.config import get_settings
 
-        app_tz = ZoneInfo(get_settings().timezone)
+        app_tz = _cached_zoneinfo(get_settings().timezone)
         today = datetime.now(app_tz).date()
     except Exception:
         app_tz = None
@@ -473,9 +482,10 @@ def get_points_ledger(
     del current_user
     from backend.services.workflows import get_workflow_service
 
+    safe_limit = max(1, min(int(limit or 200), 500))
     rows = get_workflow_service().get_extracted_ledger(
         account_name=account_name,
-        limit=limit,
+        limit=safe_limit,
     )
     return [PointsLedgerItem(**r) for r in rows]
 

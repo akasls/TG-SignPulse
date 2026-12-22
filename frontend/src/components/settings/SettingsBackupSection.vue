@@ -62,6 +62,18 @@ const formatBytes = (bytes: number) => {
   return `${(bytes / 1024).toFixed(1)} KB`
 }
 
+const storageCategoryLabel = (cat: { key: string; label: string }) => {
+  if (locale.value === 'zh') return cat.label
+  const enMap: Record<string, string> = {
+    sessions: 'Account Sessions',
+    logs_history: 'Logs & History',
+    backups: 'Snapshots & Backups',
+    cache: 'Avatars & Cache',
+    configs_db: 'Database & Configs',
+  }
+  return enMap[cat.key] || cat.label
+}
+
 const storageBarColor = (key: string) => {
   switch (key) {
     case 'sessions':
@@ -549,7 +561,7 @@ onMounted(() => {
           v-for="cat in storageStats.categories"
           :key="cat.key"
           v-show="cat.bytes > 0"
-          :title="`${cat.label}: ${formatBytes(cat.bytes)} (${cat.file_count})`"
+          :title="`${storageCategoryLabel(cat)}: ${formatBytes(cat.bytes)} (${cat.file_count})`"
           :class="storageBarColor(cat.key)"
           :style="{ width: `${Math.max(2, (cat.bytes / Math.max(storageStats.total_bytes, 1)) * 100)}%` }"
           class="h-full transition-all"
@@ -564,7 +576,7 @@ onMounted(() => {
         >
           <div class="flex items-center gap-1.5 text-[11px] text-[var(--tg-muted)]">
             <span class="w-2 h-2 rounded-full shrink-0" :class="storageBarColor(cat.key)" />
-            <span class="truncate">{{ cat.label }}</span>
+            <span class="truncate">{{ storageCategoryLabel(cat) }}</span>
           </div>
           <div class="text-xs font-semibold font-mono text-[var(--tg-text)]">
             {{ formatBytes(cat.bytes) }}

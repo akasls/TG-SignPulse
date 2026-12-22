@@ -105,13 +105,19 @@ class InMemoryRateLimiter:
             self._persist_blocks_locked(now)
 
     _MAX_ATTEMPT_BUCKETS = 10_000
+    _MAX_BLOCKED_BUCKETS = 10_000
     _MIN_PRUNE_INTERVAL = 30.0
 
     def _prune_expired_locked(self, now: float) -> None:
-        if now - self._last_prune < self._MIN_PRUNE_INTERVAL:
-            return
-        if now - self._last_prune < 300 and len(self._attempts) < 500:
-            return
+        over_capacity = (
+            len(self._attempts) > self._MAX_ATTEMPT_BUCKETS
+            or len(self._blocked_until) > self._MAX_BLOCKED_BUCKETS
+        )
+        if not over_capacity:
+            if now - self._last_prune < self._MIN_PRUNE_INTERVAL:
+                return
+            if now - self._last_prune < 300 and len(self._attempts) < 500:
+                return
         self._last_prune = now
 
         stale_cutoff = now - 3600
@@ -122,7 +128,7 @@ class InMemoryRateLimiter:
         for b in expired_buckets:
             self._attempts.pop(b, None)
 
-        # Hard memory ceiling: evict oldest buckets if under high-cardinality spray
+        # Hard memory ceiling: evict oldest buckets immediately under high-cardinality spray
         if len(self._attempts) > self._MAX_ATTEMPT_BUCKETS:
             overflow = len(self._attempts) - self._MAX_ATTEMPT_BUCKETS
             oldest = sorted(
@@ -138,6 +144,16 @@ class InMemoryRateLimiter:
         ]
         for b in expired_blocks:
             self._blocked_until.pop(b, None)
+
+        if len(self._blocked_until) > self._MAX_BLOCKED_BUCKETS:
+            overflow_blocks = len(self._blocked_until) - self._MAX_BLOCKED_BUCKETS
+            soonest_blocks = sorted(
+                self._blocked_until.items(),
+                key=lambda kv: kv[1],
+            )[:overflow_blocks]
+            for b, _ in soonest_blocks:
+                self._blocked_until.pop(b, None)
+
         if expired_blocks:
             self._persist_blocks_locked(now)
 
@@ -182,6 +198,17 @@ class InMemoryRateLimiter:
                     headers={"Retry-After": str(retry_after)},
                 )
 
+            if bucket not in self._attempts and len(self._attempts) >= self._MAX_ATTEMPT_BUCKETS:
+                self._prune_expired_locked(now)
+                if len(self._attempts) >= self._MAX_ATTEMPT_BUCKETS:
+                    overflow = len(self._attempts) - self._MAX_ATTEMPT_BUCKETS + 1
+                    oldest = sorted(
+                        self._attempts.items(),
+                        key=lambda kv: kv[1][-1] if kv[1] else 0.0,
+                    )[:overflow]
+                    for b, _ in oldest:
+                        self._attempts.pop(b, None)
+
             attempts = self._attempts.setdefault(bucket, deque())
             cutoff = now - max(window_seconds, 1)
             while attempts and attempts[0] <= cutoff:
@@ -202,14 +229,26 @@ class InMemoryRateLimiter:
             )
 
 
-def _is_valid_ip(val: str) -> bool:
+def _normalize_ip(val: str) -> Optional[str]:
+    """Parse and canonicalize IPv4/IPv6 (unwrapping IPv4-mapped IPv6 like ::ffff:127.0.0.1)."""
     if not val:
-        return False
+        return None
+    cleaned = val.strip()
+    if cleaned.startswith("[") and cleaned.endswith("]"):
+        cleaned = cleaned[1:-1]
+    if "%" in cleaned:
+        cleaned = cleaned.split("%", 1)[0]
     try:
-        ipaddress.ip_address(val)
-        return True
+        addr = ipaddress.ip_address(cleaned)
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+            addr = addr.ipv4_mapped
+        return str(addr)
     except ValueError:
-        return False
+        return None
+
+
+def _is_valid_ip(val: str) -> bool:
+    return _normalize_ip(val) is not None
 
 
 _TRUSTED_PROXY_NETWORKS = (
@@ -220,11 +259,15 @@ _TRUSTED_PROXY_NETWORKS = (
     ipaddress.ip_network("::1/128"),
     ipaddress.ip_network("fc00::/7"),
 )
+_MAX_FORWARDED_HOPS = 32
 
 
 def _is_trusted_proxy_ip(ip_str: str) -> bool:
+    canonical = _normalize_ip(ip_str)
+    if not canonical:
+        return False
     try:
-        addr = ipaddress.ip_address(ip_str)
+        addr = ipaddress.ip_address(canonical)
         return any(addr in net for net in _TRUSTED_PROXY_NETWORKS)
     except ValueError:
         return False
@@ -245,22 +288,27 @@ def get_client_identifier(request: Request) -> str:
     if _is_trusted_proxy_peer(direct_host):
         forwarded_for = request.headers.get("x-forwarded-for", "")
         if forwarded_for:
-            # Parse right-to-left: reverse proxies append the true client IP on the right,
-            # preventing attackers from spoofing the leftmost entry.
-            hops = [part.strip() for part in forwarded_for.split(",") if part.strip()]
-            valid_hops = [h for h in hops if _is_valid_ip(h)]
+            # Parse right-to-left (bounded to last 32 hops): reverse proxies append the true client IP
+            # on the right, preventing attackers from spoofing the leftmost entry.
+            raw_hops = [part.strip() for part in forwarded_for.split(",") if part.strip()]
+            valid_hops = []
+            for hop in raw_hops[-_MAX_FORWARDED_HOPS:]:
+                norm = _normalize_ip(hop)
+                if norm:
+                    valid_hops.append(norm)
             for hop in reversed(valid_hops):
                 if not _is_trusted_proxy_ip(hop):
                     return hop
             if valid_hops:
                 return valid_hops[-1]
 
-        real_ip = request.headers.get("x-real-ip", "").strip()
-        if _is_valid_ip(real_ip):
+        real_ip = _normalize_ip(request.headers.get("x-real-ip", ""))
+        if real_ip:
             return real_ip
 
-    if _is_valid_ip(direct_host):
-        return direct_host
+    normalized_direct = _normalize_ip(direct_host)
+    if normalized_direct:
+        return normalized_direct
     return "unknown"
 
 

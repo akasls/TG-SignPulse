@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 from typing import AsyncGenerator, Optional, Set
+from weakref import WeakKeyDictionary
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
@@ -15,13 +16,26 @@ from backend.models.task_log import TaskLog
 router = APIRouter()
 
 _LOG_SUBSCRIBERS: Set[asyncio.Event] = set()
+_SUBSCRIBER_LOOPS: "WeakKeyDictionary[asyncio.Event, asyncio.AbstractEventLoop]" = WeakKeyDictionary()
 _MAX_LOG_SUBSCRIBERS = 64
 _HEARTBEAT_INTERVAL_SECONDS = 15.0
 
 
 def notify_task_log_event() -> None:
-    """Wake all active SSE log stream subscribers immediately when a TaskLog changes."""
+    """Wake all active SSE log stream subscribers immediately (thread-safe)."""
+    try:
+        running_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        running_loop = None
+
     for event in list(_LOG_SUBSCRIBERS):
+        target_loop = _SUBSCRIBER_LOOPS.get(event)
+        if target_loop is not None and not target_loop.is_closed() and target_loop is not running_loop:
+            try:
+                target_loop.call_soon_threadsafe(event.set)
+                continue
+            except RuntimeError:
+                pass
         event.set()
 
 
@@ -29,8 +43,15 @@ def _fetch_logs_since(last_id: int) -> list[dict]:
     session_local = get_session_local()
     db = session_local()
     try:
-        logs = (
-            db.query(TaskLog)
+        # Select only the projected columns needed by SSE (skipping potentially large TaskLog.output)
+        rows = (
+            db.query(
+                TaskLog.id,
+                TaskLog.task_id,
+                TaskLog.status,
+                TaskLog.started_at,
+                TaskLog.finished_at,
+            )
             .filter(TaskLog.id > last_id)
             .order_by(TaskLog.id.asc())
             .limit(100)
@@ -38,13 +59,13 @@ def _fetch_logs_since(last_id: int) -> list[dict]:
         )
         return [
             {
-                "id": log.id,
-                "task_id": log.task_id,
-                "status": log.status,
-                "started_at": log.started_at.isoformat(),
-                "finished_at": log.finished_at.isoformat() if log.finished_at else None,
+                "id": row[0],
+                "task_id": row[1],
+                "status": row[2],
+                "started_at": row[3].isoformat(),
+                "finished_at": row[4].isoformat() if row[4] else None,
             }
-            for log in logs
+            for row in rows
         ]
     finally:
         db.close()
@@ -72,6 +93,7 @@ async def _logs_event_stream(
         last_id = await asyncio.to_thread(_fetch_latest_log_id)
 
     wake_event = asyncio.Event()
+    _SUBSCRIBER_LOOPS[wake_event] = asyncio.get_running_loop()
     _LOG_SUBSCRIBERS.add(wake_event)
     last_heartbeat = time.monotonic()
     # Check once immediately when caller explicitly passes since_id
@@ -113,12 +135,13 @@ async def _logs_event_stream(
         return
     finally:
         _LOG_SUBSCRIBERS.discard(wake_event)
+        _SUBSCRIBER_LOOPS.pop(wake_event, None)
 
 
 @router.get("/logs")
 async def logs_events(
     request: Request,
-    since_id: Optional[int] = Query(None),
+    since_id: Optional[int] = Query(None, ge=0),
     current_user=Depends(get_current_user),
 ):
     if len(_LOG_SUBSCRIBERS) >= _MAX_LOG_SUBSCRIBERS:

@@ -323,7 +323,7 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
             <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '屏蔽关键词' : 'Exclude Keywords' }}</label>
             <input
               v-model="monitorConfig.exclude_keywords"
-              placeholder="广告, 已结束"
+              :placeholder="locale === 'zh' ? '广告, 已结束' : 'ads, ended'"
               class="w-full h-8 px-2 text-xs rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
             />
           </div>

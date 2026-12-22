@@ -57,23 +57,36 @@ def is_within_quiet_hours(quiet_hours: Any, now_dt: Optional[datetime] = None) -
 logger = logging.getLogger("backend.push_notifications")
 
 _http_client: Optional[httpx.AsyncClient] = None
+_http_client_loop: Optional[asyncio.AbstractEventLoop] = None
 
 
 def _get_http_client() -> httpx.AsyncClient:
-    global _http_client
+    global _http_client, _http_client_loop
+    try:
+        current_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        current_loop = None
+    if _http_client_loop is not None and (
+        _http_client_loop.is_closed()
+        or (current_loop is not None and _http_client_loop is not current_loop)
+    ):
+        _http_client = None
+        _http_client_loop = None
     if _http_client is None or _http_client.is_closed:
         _http_client = httpx.AsyncClient(
-            timeout=10,
+            timeout=httpx.Timeout(10.0, connect=5.0),
             limits=httpx.Limits(max_keepalive_connections=20, max_connections=50),
             follow_redirects=False,
         )
+        _http_client_loop = current_loop
     return _http_client
 
 
 async def close_http_client() -> None:
-    global _http_client
+    global _http_client, _http_client_loop
     client = _http_client
     _http_client = None
+    _http_client_loop = None
     if client is not None and not client.is_closed:
         await client.aclose()
 
@@ -81,10 +94,31 @@ async def close_http_client() -> None:
 _PUSH_RESPONSE_MAX_BYTES = 65536
 _PUSH_RETRY_DELAYS = (0.8, 2.0)
 _RETRYABLE_HTTP_STATUS = frozenset({429, 500, 502, 503, 504})
+_ALERT_COOLDOWN_MAX_ENTRIES = 500
 
 
 class _TransientPushError(RuntimeError):
     """Internal marker for retryable HTTP 429/5xx push responses."""
+
+    def __init__(self, message: str, *, retry_after: Optional[float] = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def _extract_retry_after_seconds(response: Any) -> Optional[float]:
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return None
+    raw = headers.get("retry-after") or headers.get("Retry-After")
+    if not raw:
+        return None
+    try:
+        val = float(str(raw).strip())
+        if val > 0:
+            return min(val, 5.0)
+    except (TypeError, ValueError):
+        return None
+    return None
 
 
 def _is_retryable_push_exc(exc: Exception) -> bool:
@@ -107,6 +141,12 @@ async def _run_with_push_retry(op):
                     raise RuntimeError(str(exc)) from exc
                 raise
             delay = _PUSH_RETRY_DELAYS[attempt]
+            if isinstance(exc, _TransientPushError) and exc.retry_after is not None:
+                delay = max(delay, min(exc.retry_after, 5.0))
+            elif isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
+                ra = _extract_retry_after_seconds(exc.response)
+                if ra is not None:
+                    delay = max(delay, ra)
             if delay > 0:
                 await asyncio.sleep(delay)
 
@@ -154,7 +194,9 @@ async def _bounded_push_request(
                     if total >= _PUSH_RESPONSE_MAX_BYTES:
                         break
                 if response.status_code >= 400:
-                    body_preview = b"".join(chunks[:2]).decode("utf-8", errors="replace")[:200]
+                    body_preview = redact_sensitive_text(
+                        b"".join(chunks[:2]).decode("utf-8", errors="replace")[:200]
+                    )
                     raise httpx.HTTPStatusError(
                         f"Push endpoint returned HTTP {response.status_code}: {body_preview}",
                         request=response.request,
@@ -210,11 +252,26 @@ async def send_telegram_bot_message(
             json=payload,
         )
         if response.status_code >= 400:
-            err_preview = redact_sensitive_text((response.text or "")[:200])
+            err_preview = redact_sensitive_text((getattr(response, "text", "") or "")[:200])
             msg = f"Telegram Bot API returned HTTP {response.status_code}: {err_preview}"
             if int(response.status_code) in _RETRYABLE_HTTP_STATUS:
-                raise _TransientPushError(msg)
+                raise _TransientPushError(
+                    msg, retry_after=_extract_retry_after_seconds(response)
+                )
             raise RuntimeError(msg)
+
+        # Validate structured JSON response on real httpx responses (catches captive-portal HTML / ok=false)
+        json_fn = getattr(response, "json", None)
+        if callable(json_fn):
+            try:
+                data = json_fn()
+            except Exception as exc:
+                if isinstance(response, httpx.Response):
+                    raise RuntimeError("Telegram Bot API returned non-JSON response") from exc
+                return
+            if isinstance(data, dict) and data.get("ok") is False:
+                desc = redact_sensitive_text(str(data.get("description") or "unknown error")[:200])
+                raise RuntimeError(f"Telegram Bot API error: {desc}")
 
     await _run_with_push_retry(_send)
 
@@ -237,8 +294,8 @@ async def answer_telegram_callback_query(
             f"https://api.telegram.org/bot{clean_token}/answerCallbackQuery",
             json=payload,
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("answerCallbackQuery failed: %s", redact_sensitive_text(str(exc)))
 
 
 async def clear_telegram_message_reply_markup(
@@ -256,8 +313,8 @@ async def clear_telegram_message_reply_markup(
             f"https://api.telegram.org/bot{clean_token}/editMessageReplyMarkup",
             json={"chat_id": chat_id, "message_id": int(message_id), "reply_markup": {"inline_keyboard": []}},
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("editMessageReplyMarkup failed: %s", redact_sensitive_text(str(exc)))
 
 
 async def send_keyword_push(settings: Dict[str, Any], payload: Dict[str, Any]) -> None:
@@ -460,7 +517,11 @@ async def send_system_notification(
         )
         return False
 
-    cooldown_mins = max(0, min(int(settings.get("notify_cooldown_minutes") or 0), 1440))
+    try:
+        raw_cd = int(settings.get("notify_cooldown_minutes") or 0)
+    except (TypeError, ValueError):
+        raw_cd = 0
+    cooldown_mins = max(0, min(raw_cd, 1440))
     now_ts = time.monotonic()
     if dedupe_key and cooldown_mins > 0:
         last_ts = _ALERT_COOLDOWN_CACHE.get(dedupe_key)
@@ -470,10 +531,18 @@ async def send_system_notification(
 
     def _record_cooldown() -> None:
         if dedupe_key and cooldown_mins > 0:
-            _ALERT_COOLDOWN_CACHE[dedupe_key] = time.monotonic()
-            if len(_ALERT_COOLDOWN_CACHE) > 500:
-                cutoff = time.monotonic() - 86400
+            now_rec = time.monotonic()
+            _ALERT_COOLDOWN_CACHE[dedupe_key] = now_rec
+            if len(_ALERT_COOLDOWN_CACHE) > _ALERT_COOLDOWN_MAX_ENTRIES:
+                cutoff = now_rec - 86400
                 for k in [k for k, ts in _ALERT_COOLDOWN_CACHE.items() if ts < cutoff]:
+                    _ALERT_COOLDOWN_CACHE.pop(k, None)
+            if len(_ALERT_COOLDOWN_CACHE) > _ALERT_COOLDOWN_MAX_ENTRIES:
+                excess = len(_ALERT_COOLDOWN_CACHE) - _ALERT_COOLDOWN_MAX_ENTRIES
+                oldest_keys = sorted(
+                    _ALERT_COOLDOWN_CACHE.items(), key=lambda item: item[1]
+                )[:excess]
+                for k, _ in oldest_keys:
                     _ALERT_COOLDOWN_CACHE.pop(k, None)
 
     prefix = str(settings.get("notify_title_prefix") or "").strip()[:40]
@@ -618,16 +687,16 @@ async def send_daily_digest(
         entries.extend(
             get_sign_task_service().get_filtered_history_logs(date=target_date, limit=500)
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Daily digest failed to read sign task logs: %s", exc)
     try:
         from backend.services.workflows import get_workflow_service
 
         entries.extend(
             get_workflow_service().get_unified_history_logs(date=target_date, limit=500)
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Daily digest failed to read workflow logs: %s", exc)
 
     total = len(entries)
     success_items = [e for e in entries if bool(e.get("success"))]

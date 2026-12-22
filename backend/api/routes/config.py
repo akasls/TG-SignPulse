@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import threading
 import time
 from typing import Any, Optional
 
@@ -142,14 +145,17 @@ async def import_sign_task(
 ):
     try:
         service = get_config_service()
-        if not is_writable_dir(service.signs_dir):
+        if not await asyncio.to_thread(is_writable_dir, service.signs_dir):
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=f"Data directory is not writable: {service.signs_dir}",
             )
 
-        success = service.import_sign_task(
-            request.config_json, request.task_name, request.account_name
+        success = await asyncio.to_thread(
+            service.import_sign_task,
+            request.config_json,
+            request.task_name,
+            request.account_name,
         )
         if not success:
             raise HTTPException(
@@ -208,8 +214,10 @@ async def import_all_configs(
     request: ImportAllRequest, current_user: User = Depends(get_current_user)
 ):
     try:
-        result = get_config_service().import_all_configs(
-            request.config_json, request.overwrite
+        result = await asyncio.to_thread(
+            get_config_service().import_all_configs,
+            request.config_json,
+            request.overwrite,
         )
 
         message_parts = []
@@ -268,8 +276,10 @@ async def delete_sign_task(
     current_user: User = Depends(get_current_user),
 ):
     try:
-        success = get_config_service().delete_sign_config(
-            task_name, account_name=account_name
+        success = await asyncio.to_thread(
+            get_config_service().delete_sign_config,
+            task_name,
+            account_name=account_name,
         )
         if not success:
             raise HTTPException(
@@ -697,7 +707,7 @@ async def save_global_settings(
         if "web_chat_idle_ttl_seconds" in fields_set and request.web_chat_idle_ttl_seconds is not None:
             settings["web_chat_idle_ttl_seconds"] = max(15, min(int(request.web_chat_idle_ttl_seconds), 1800))
 
-        get_config_service().save_global_settings(settings)
+        await asyncio.to_thread(get_config_service().save_global_settings, settings)
         if fields_set & {
             "control_bot_enabled",
             "telegram_bot_token",
@@ -750,7 +760,7 @@ async def detect_telegram_bot_chat_id(
         "自动获取 Chat ID 过于频繁，请稍后再试",
     )
 
-    saved = dict(get_config_service().get_global_settings())
+    saved = dict(await asyncio.to_thread(get_config_service().get_global_settings))
     token = str(
         (request.telegram_bot_token if request and request.telegram_bot_token else None)
         or saved.get("telegram_bot_token")
@@ -890,7 +900,7 @@ async def test_captcha_provider(
             resolve_captcha_config,
         )
 
-        merged = dict(get_config_service().get_global_settings())
+        merged = dict(await asyncio.to_thread(get_config_service().get_global_settings))
         if request is not None:
             if request.captcha_provider is not None:
                 merged["captcha_provider"] = request.captcha_provider
@@ -938,7 +948,7 @@ async def test_push_notification(
     try:
         from backend.services.push_notifications import send_test_notification
 
-        merged = dict(get_config_service().get_global_settings())
+        merged = dict(await asyncio.to_thread(get_config_service().get_global_settings))
         if request is not None:
             for key in (
                 "notify_channel",
@@ -1097,114 +1107,145 @@ def _collect_runtime_status() -> RuntimeStatusResponse:
     )
 
 
-_STORAGE_STATS_CACHE: tuple[float, Optional[StorageStatsResponse]] = (0.0, None)
+_STORAGE_STATS_CACHE: tuple[str, float, Optional[StorageStatsResponse]] = ("", 0.0, None)
 _STORAGE_STATS_TTL_SECONDS = 30.0
+_STORAGE_STATS_LOCK = threading.Lock()
+
+
+def _iter_files_fast(root: str, max_files: int):
+    """Iterative os.scandir traversal yielding (dir_parts_lower, name_lower, size_bytes)."""
+    stack: list[tuple[str, tuple[str, ...]]] = [(root, ())]
+    yielded = 0
+    while stack and yielded < max_files:
+        cur_dir, rel_parts = stack.pop()
+        try:
+            with os.scandir(cur_dir) as it:
+                for entry in it:
+                    if yielded >= max_files:
+                        break
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, (*rel_parts, entry.name.lower())))
+                        elif entry.is_file(follow_symlinks=False):
+                            st = entry.stat(follow_symlinks=False)
+                            yielded += 1
+                            yield rel_parts, entry.name.lower(), int(st.st_size)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
 
 
 def _collect_storage_stats(*, force: bool = False) -> StorageStatsResponse:
-    """Scan active workdir & sessions dir with bounded traversal and short TTL cache."""
+    """Scan active workdir & sessions dir with bounded os.scandir traversal and workdir-keyed TTL cache."""
     global _STORAGE_STATS_CACHE
     from pathlib import Path
 
-    now_mono = time.monotonic()
-    cached_ts, cached_val = _STORAGE_STATS_CACHE
-    if not force and cached_val is not None and (now_mono - cached_ts) < _STORAGE_STATS_TTL_SECONDS:
-        return cached_val
-
     cfg_svc = get_config_service()
     workdir = Path(cfg_svc.workdir)
-    roots: list[Path] = []
-    seen_roots: set[str] = set()
-    for cand in [workdir, workdir.parent / "sessions"]:
-        try:
-            r = cand.resolve()
-            key = str(r).lower()
-            if r.exists() and r.is_dir() and key not in seen_roots:
-                if any(str(r).lower().startswith(existing + "\\") or str(r).lower().startswith(existing + "/") for existing in seen_roots):
-                    continue
-                seen_roots.add(key)
-                roots.append(r)
-        except Exception:
-            continue
+    cache_key = str(workdir)
 
-    buckets: dict[str, dict[str, int]] = {
-        "sessions": {"bytes": 0, "count": 0},
-        "logs_history": {"bytes": 0, "count": 0},
-        "backups": {"bytes": 0, "count": 0},
-        "cache": {"bytes": 0, "count": 0},
-        "configs_db": {"bytes": 0, "count": 0},
-    }
-    labels = {
-        "sessions": "账号 Session",
-        "logs_history": "执行日志与历史",
-        "backups": "配置快照备份",
-        "cache": "头像与临时缓存",
-        "configs_db": "数据库与配置",
-    }
+    with _STORAGE_STATS_LOCK:
+        now_mono = time.monotonic()
+        cached_key, cached_ts, cached_val = _STORAGE_STATS_CACHE
+        if (
+            not force
+            and cached_val is not None
+            and cached_key == cache_key
+            and (now_mono - cached_ts) < _STORAGE_STATS_TTL_SECONDS
+        ):
+            return cached_val
 
-    total_bytes = 0
-    file_count = 0
-    reclaimable = 0
-    max_files = 4000
-
-    for root in roots:
-        for path in root.rglob("*"):
-            if file_count >= max_files:
-                break
+        roots: list[Path] = []
+        seen_roots: set[str] = set()
+        for cand in [workdir, workdir.parent / "sessions"]:
             try:
-                if not path.is_file():
-                    continue
-                size = int(path.stat().st_size)
-                rel_parts = [p.lower() for p in path.relative_to(root).parts[:-1]]
-            except (OSError, ValueError):
+                r = cand.resolve()
+                key = str(r).lower()
+                if r.exists() and r.is_dir() and key not in seen_roots:
+                    if any(
+                        str(r).lower().startswith(existing + "\\")
+                        or str(r).lower().startswith(existing + "/")
+                        for existing in seen_roots
+                    ):
+                        continue
+                    seen_roots.add(key)
+                    roots.append(r)
+            except Exception:
                 continue
 
-            total_bytes += size
-            file_count += 1
-            name_low = path.name.lower()
+        buckets: dict[str, dict[str, int]] = {
+            "sessions": {"bytes": 0, "count": 0},
+            "logs_history": {"bytes": 0, "count": 0},
+            "backups": {"bytes": 0, "count": 0},
+            "cache": {"bytes": 0, "count": 0},
+            "configs_db": {"bytes": 0, "count": 0},
+        }
+        labels = {
+            "sessions": "账号 Session",
+            "logs_history": "执行日志与历史",
+            "backups": "配置快照备份",
+            "cache": "头像与临时缓存",
+            "configs_db": "数据库与配置",
+        }
 
-            if name_low.endswith((".session", ".session-journal", ".session-wal", ".session-shm", ".session_string")):
-                cat = "sessions"
-            elif "backups" in rel_parts:
-                cat = "backups"
-            elif (
-                any(d in ("avatars", "avatar_cache", "cache") for d in rel_parts)
-                or name_low.endswith((".tmp", ".bak"))
-            ):
-                cat = "cache"
-                reclaimable += size
-            elif (
-                "history" in rel_parts
-                or name_low.endswith(".log")
-                or "record" in name_low
-                or "history" in name_low
-            ):
-                cat = "logs_history"
-            else:
-                cat = "configs_db"
+        total_bytes = 0
+        file_count = 0
+        reclaimable = 0
+        max_files = 4000
 
-            buckets[cat]["bytes"] += size
-            buckets[cat]["count"] += 1
+        for root in roots:
+            remaining = max_files - file_count
+            if remaining <= 0:
+                break
+            for rel_parts, name_low, size in _iter_files_fast(str(root), remaining):
+                total_bytes += size
+                file_count += 1
 
-    categories = [
-        StorageCategoryStat(
-            key=k,
-            label=labels[k],
-            bytes=buckets[k]["bytes"],
-            file_count=buckets[k]["count"],
+                if name_low.endswith(
+                    (".session", ".session-journal", ".session-wal", ".session-shm", ".session_string")
+                ):
+                    cat = "sessions"
+                elif "backups" in rel_parts:
+                    cat = "backups"
+                elif (
+                    any(d in ("avatars", "avatar_cache", "cache") for d in rel_parts)
+                    or name_low.endswith((".tmp", ".bak"))
+                ):
+                    cat = "cache"
+                    reclaimable += size
+                elif (
+                    "history" in rel_parts
+                    or name_low.endswith(".log")
+                    or "record" in name_low
+                    or "history" in name_low
+                ):
+                    cat = "logs_history"
+                else:
+                    cat = "configs_db"
+
+                buckets[cat]["bytes"] += size
+                buckets[cat]["count"] += 1
+
+        categories = [
+            StorageCategoryStat(
+                key=k,
+                label=labels[k],
+                bytes=buckets[k]["bytes"],
+                file_count=buckets[k]["count"],
+            )
+            for k in ("sessions", "logs_history", "backups", "cache", "configs_db")
+        ]
+        res = StorageStatsResponse(
+            workdir=str(workdir),
+            total_bytes=total_bytes,
+            total_mb=round(total_bytes / (1024.0 * 1024.0), 2),
+            file_count=file_count,
+            reclaimable_bytes=reclaimable,
+            categories=categories,
         )
-        for k in ("sessions", "logs_history", "backups", "cache", "configs_db")
-    ]
-    res = StorageStatsResponse(
-        workdir=str(workdir),
-        total_bytes=total_bytes,
-        total_mb=round(total_bytes / (1024.0 * 1024.0), 2),
-        file_count=file_count,
-        reclaimable_bytes=reclaimable,
-        categories=categories,
-    )
-    _STORAGE_STATS_CACHE = (now_mono, res)
-    return res
+        _STORAGE_STATS_CACHE = (cache_key, time.monotonic(), res)
+        return res
 
 
 @router.get("/storage-stats", response_model=StorageStatsResponse)
@@ -1233,23 +1274,36 @@ def run_storage_cleanup(
 
     # 1. Clear safe cache/stale-tmp files strictly inside relative cache dirs (never touch sessions, db, or configs)
     if req.clear_cache and workdir.exists():
-        for path in list(workdir.rglob("*")):
+        stack: list[tuple[str, tuple[str, ...]]] = [(str(workdir), ())]
+        while stack:
+            cur_dir, rel_parts = stack.pop()
             try:
-                if not path.is_file():
-                    continue
-                rel_parts = [p.lower() for p in path.relative_to(workdir).parts[:-1]]
-                name_low = path.name.lower()
-                if name_low.endswith(
-                    (".session", ".session_string", ".db", ".sqlite", ".sqlite3", ".json")
-                ) or name_low.startswith(".app_"):
-                    continue
-                in_cache_dir = any(d in ("avatars", "avatar_cache", "cache") for d in rel_parts)
-                is_stale_tmp = name_low.endswith((".tmp", ".bak")) and path.stat().st_mtime < stale_tmp_cutoff
-                if in_cache_dir or is_stale_tmp:
-                    path.unlink()
-                    removed_files += 1
-            except (OSError, ValueError):
+                with os.scandir(cur_dir) as it:
+                    entries = list(it)
+            except OSError:
                 continue
+            for entry in entries:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append((entry.path, (*rel_parts, entry.name.lower())))
+                        continue
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+                    name_low = entry.name.lower()
+                    if name_low.endswith(
+                        (".session", ".session_string", ".db", ".sqlite", ".sqlite3", ".json")
+                    ) or name_low.startswith(".app_"):
+                        continue
+                    in_cache_dir = any(d in ("avatars", "avatar_cache", "cache") for d in rel_parts)
+                    is_stale_tmp = (
+                        name_low.endswith((".tmp", ".bak"))
+                        and entry.stat(follow_symlinks=False).st_mtime < stale_tmp_cutoff
+                    )
+                    if in_cache_dir or is_stale_tmp:
+                        os.unlink(entry.path)
+                        removed_files += 1
+                except OSError:
+                    continue
 
     # 2. Optionally prune workflow history entries older than trim_history_days
     if req.trim_history_days is not None:
@@ -1333,10 +1387,10 @@ async def release_runtime_resources(current_user: User = Depends(get_current_use
     try:
         from backend.utils.memory import trim_memory
 
-        trim_memory()
+        await asyncio.to_thread(trim_memory)
     except Exception:
         pass
-    after_status = _collect_runtime_status()
+    after_status = await asyncio.to_thread(_collect_runtime_status)
     return RuntimeReleaseResponse(
         ok=True,
         before_rss_mb=before,
@@ -1368,7 +1422,7 @@ async def test_proxy_connectivity(
 
     raw_proxy = (
         (request.proxy if request and request.proxy is not None else None)
-        or get_config_service().get_global_settings().get("global_proxy")
+        or (await asyncio.to_thread(get_config_service().get_global_settings)).get("global_proxy")
         or ""
     ).strip()
     if not raw_proxy:
@@ -1427,7 +1481,7 @@ async def trigger_daily_digest(current_user: User = Depends(get_current_user)):
     try:
         from backend.services.push_notifications import send_daily_digest
 
-        settings = get_config_service().get_global_settings()
+        settings = await asyncio.to_thread(get_config_service().get_global_settings)
         res = await send_daily_digest(settings, force=True)
         return AIConfigSaveResponse(
             success=True,
@@ -1586,7 +1640,9 @@ async def restore_config_backup(
 ):
     del current_user
     try:
-        result = get_config_service().restore_config_snapshot(snapshot_id)
+        result = await asyncio.to_thread(
+            get_config_service().restore_config_snapshot, snapshot_id
+        )
         from backend.scheduler import sync_jobs
 
         _clear_sign_task_cache()

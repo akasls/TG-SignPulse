@@ -461,7 +461,7 @@ const handleLogout = async (allSessions = false) => {
             <p class="text-xs text-[var(--tg-muted)]">{{ t('profile.totpScanHint') }}</p>
             <div class="flex flex-col sm:flex-row sm:items-center gap-3">
               <div v-if="totpQrUrl" class="p-2 rounded-md bg-white border border-[var(--tg-border)] shrink-0 self-start">
-                <img :src="totpQrUrl" alt="TOTP QR Code" class="w-28 h-28" />
+                <img :src="totpQrUrl" :alt="locale === 'zh' ? '两步验证二维码' : 'TOTP QR Code'" class="w-28 h-28" />
               </div>
               <div v-if="totpSecret" class="flex-1 min-w-0 p-3 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)]">
                 <p class="text-[10px] text-[var(--tg-muted)] mb-1">{{ t('profile.manualEntry') }}</p>

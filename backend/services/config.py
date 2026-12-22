@@ -33,6 +33,26 @@ from tg_signer.utils import atomic_write_json
 settings = get_settings()
 logger = logging.getLogger("backend.config")
 
+_GLOBAL_SECRET_FIELDS = (
+    "telegram_bot_token",
+    "notify_bark_url",
+    "notify_webhook_url",
+    "global_proxy",
+    "captcha_api_key",
+    "captcha_proxy",
+)
+_MASKED_SECRET_RE = re.compile(r"(?:\*{3,}|•{3,}|●{3,})")
+
+
+def is_masked_secret_placeholder(value: Any) -> bool:
+    """Detect masked secret placeholders (e.g. '***', '****', 'sk-1****abcd', 'https://u:***@h')."""
+    if not isinstance(value, str):
+        return False
+    cleaned = value.strip()
+    if not cleaned:
+        return False
+    return bool(_MASKED_SECRET_RE.search(cleaned))
+
 
 class ConfigService:
     """配置管理服务类"""
@@ -289,7 +309,7 @@ class ConfigService:
             data = json.loads(json_str)
 
             # 验证数据格式
-            if "config" not in data:
+            if not isinstance(data, dict) or not isinstance(data.get("config"), dict):
                 return False
 
             # 确定任务名称
@@ -298,7 +318,7 @@ class ConfigService:
                 field_name="task_name",
             )
 
-            config = data["config"]
+            config = dict(data["config"])
             if account_name:
                 account_name = validate_storage_name(
                     account_name, field_name="account_name"
@@ -308,7 +328,7 @@ class ConfigService:
             # 保存配置
             return self.save_sign_config(final_task_name, config)
 
-        except (json.JSONDecodeError, KeyError):
+        except (json.JSONDecodeError, KeyError, TypeError):
             return False
 
     def export_all_configs(self, include_secrets: bool = False) -> str:
@@ -602,52 +622,66 @@ class ConfigService:
             # 导入设置 (新增)
             settings_data = data.get("settings", {})
 
-            # 导入全局设置（若导入文件为脱敏导出，空密钥字段不覆盖现有有效凭据）
+            # 导入全局设置（若导入文件为脱敏导出或包含掩码占位符，绝不覆盖现有有效凭据）
             if isinstance(settings_data, dict) and isinstance(settings_data.get("global"), dict):
                 try:
                     existing_global = self.get_global_settings() or {}
                     merged_global = dict(settings_data["global"])
                     # Never allow imported backup JSON to hijack local filesystem data_dir
                     merged_global.pop("data_dir", None)
-                    for secret_key in (
-                        "telegram_bot_token",
-                        "notify_bark_url",
-                        "notify_webhook_url",
-                        "global_proxy",
-                        "captcha_api_key",
-                        "captcha_proxy",
-                    ):
-                        if not str(merged_global.get(secret_key) or "").strip() and str(
-                            existing_global.get(secret_key) or ""
-                        ).strip():
-                            merged_global[secret_key] = existing_global[secret_key]
+                    for secret_key in _GLOBAL_SECRET_FIELDS:
+                        incoming_val = merged_global.get(secret_key)
+                        incoming_str = str(incoming_val or "").strip()
+                        existing_str = str(existing_global.get(secret_key) or "").strip()
+                        if (not incoming_str or is_masked_secret_placeholder(incoming_str)):
+                            if existing_str:
+                                merged_global[secret_key] = existing_global[secret_key]
+                            elif is_masked_secret_placeholder(incoming_str):
+                                merged_global[secret_key] = None
                     self.save_global_settings(merged_global)
                     result["settings_imported"] += 1
                 except Exception as e:
                     result["errors"].append(f"Failed to import global settings: {e}")
 
-            # 导入 AI 配置
-            if "ai" in settings_data and settings_data["ai"]:
+            # 导入 AI 配置（跳过空密钥或掩码占位符，防止破坏现有已加密密钥）
+            if isinstance(settings_data, dict) and isinstance(settings_data.get("ai"), dict):
                 try:
                     ai_conf = settings_data["ai"]
-                    # 注意：如果 masking 处理过 api_key (e.g. ****)，这里需要处理吗？
-                    # 当前 export_ai_config 直接读取文件，应该包含完整 key（文件里是明文）。前端展示才 mask。
-                    # 所以这里导出的是完整 key，可以直接导入。
-                    if ai_conf.get("api_key"):
-                        self.save_ai_config(ai_conf["api_key"], ai_conf.get("base_url"), ai_conf.get("model"))
+                    raw_ai_key = str(ai_conf.get("api_key") or "").strip()
+                    existing_ai = self.get_ai_config() or {}
+                    if raw_ai_key and not is_masked_secret_placeholder(raw_ai_key):
+                        self.save_ai_config(raw_ai_key, ai_conf.get("base_url"), ai_conf.get("model"))
+                        result["settings_imported"] += 1
+                    elif existing_ai.get("api_key") and (
+                        ai_conf.get("base_url") is not None or ai_conf.get("model") is not None
+                    ):
+                        self.save_ai_config(
+                            existing_ai["api_key"],
+                            ai_conf.get("base_url", existing_ai.get("base_url")),
+                            ai_conf.get("model", existing_ai.get("model")),
+                        )
                         result["settings_imported"] += 1
                 except Exception as e:
                     result["errors"].append(f"Failed to import AI config: {e}")
 
-            # 导入 Telegram 配置
-            if "telegram" in settings_data:
+            # 导入 Telegram 配置（拒绝掩码占位符覆盖真实 api_hash）
+            if isinstance(settings_data, dict) and isinstance(settings_data.get("telegram"), dict):
                 try:
                     tg_conf = settings_data["telegram"]
-                    if tg_conf.get("is_custom") and tg_conf.get("api_id") and tg_conf.get("api_hash"):
-                         self.save_telegram_config(str(tg_conf["api_id"]), tg_conf["api_hash"])
-                         result["settings_imported"] += 1
+                    raw_tg_id = str(tg_conf.get("api_id") or "").strip()
+                    raw_tg_hash = str(tg_conf.get("api_hash") or "").strip()
+                    if (
+                        tg_conf.get("is_custom")
+                        and raw_tg_id
+                        and raw_tg_hash
+                        and not is_masked_secret_placeholder(raw_tg_hash)
+                    ):
+                        self.save_telegram_config(raw_tg_id, raw_tg_hash)
+                        result["settings_imported"] += 1
                 except Exception as e:
                     result["errors"].append(f"Failed to import Telegram config: {e}")
+
+            self._invalidate_config_caches()
 
             # 关键修复：清除 SignTaskService 缓存，否则前端刷新也看不到新任务
             try:
@@ -685,42 +719,40 @@ class ConfigService:
             配置字典，如果不存在则返回 None
         """
         config_file = self._get_ai_config_file()
-        sig = self._file_cache_sig(config_file)
         with self._cache_lock:
+            sig = self._file_cache_sig(config_file)
             if self._ai_config_cache is not None and self._ai_config_cache[0] == sig:
                 cached = self._ai_config_cache[1]
                 return dict(cached) if isinstance(cached, dict) else None
 
-        if not config_file.exists():
-            with self._cache_lock:
+            if not config_file.exists():
                 self._ai_config_cache = (sig, None)
-            return None
-
-        try:
-            with open(config_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if not isinstance(data, dict):
                 return None
-            raw_key = data.get("api_key")
-            if isinstance(raw_key, str) and raw_key:
-                if is_encrypted_secret(raw_key):
-                    decrypted = decrypt_secret(raw_key)
-                    data["api_key"] = decrypted or ""
-                else:
-                    # Transparently migrate legacy plaintext AI API key to encrypted at-rest storage
-                    migrated = dict(data)
-                    migrated["api_key"] = encrypt_secret(raw_key)
-                    try:
-                        atomic_write_json(config_file, migrated, indent=2)
-                        chmod_private(config_file)
-                    except OSError:
-                        pass
-            final_sig = self._file_cache_sig(config_file)
-            with self._cache_lock:
+
+            try:
+                with open(config_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if not isinstance(data, dict):
+                    return None
+                raw_key = data.get("api_key")
+                if isinstance(raw_key, str) and raw_key:
+                    if is_encrypted_secret(raw_key):
+                        decrypted = decrypt_secret(raw_key)
+                        data["api_key"] = decrypted or ""
+                    else:
+                        # Transparently migrate legacy plaintext AI API key to encrypted at-rest storage
+                        migrated = dict(data)
+                        migrated["api_key"] = encrypt_secret(raw_key)
+                        try:
+                            atomic_write_json(config_file, migrated, indent=2)
+                            chmod_private(config_file)
+                        except OSError:
+                            pass
+                final_sig = self._file_cache_sig(config_file)
                 self._ai_config_cache = (final_sig, dict(data))
-            return data
-        except (json.JSONDecodeError, OSError):
-            return None
+                return data
+            except (json.JSONDecodeError, OSError):
+                return None
 
     def save_ai_config(
         self,
@@ -739,12 +771,6 @@ class ConfigService:
         Returns:
             是否成功保存
         """
-        existing = self.get_ai_config() or {}
-        normalized_api_key = (api_key or "").strip()
-        final_api_key = normalized_api_key or existing.get("api_key", "")
-        if not final_api_key:
-            raise ValueError("API Key 不能为空")
-
         clean_base_url = str(base_url or "").strip() or None
         if clean_base_url:
             from backend.utils.url_safety import is_safe_outbound_url
@@ -752,20 +778,29 @@ class ConfigService:
             if not is_safe_outbound_url(clean_base_url):
                 raise ValueError("AI Base URL 地址不安全或格式无效")
 
-        config = {"api_key": encrypt_secret(final_api_key)}
-        config["base_url"] = clean_base_url
-        config["model"] = model if model else None
+        with self._cache_lock:
+            existing = self.get_ai_config() or {}
+            normalized_api_key = (api_key or "").strip()
+            if not normalized_api_key or is_masked_secret_placeholder(normalized_api_key):
+                final_api_key = str(existing.get("api_key") or "").strip()
+            else:
+                final_api_key = normalized_api_key
+            if not final_api_key:
+                raise ValueError("API Key 不能为空")
 
-        config_file = self._get_ai_config_file()
+            config = {"api_key": encrypt_secret(final_api_key)}
+            config["base_url"] = clean_base_url
+            config["model"] = str(model).strip() if model and str(model).strip() else None
 
-        try:
-            atomic_write_json(config_file, config, indent=2)
-            chmod_private(config_file)
-            with self._cache_lock:
+            config_file = self._get_ai_config_file()
+
+            try:
+                atomic_write_json(config_file, config, indent=2)
+                chmod_private(config_file)
                 self._ai_config_cache = None
-            return True
-        except OSError:
-            return False
+                return True
+            except OSError:
+                return False
 
     def delete_ai_config(self) -> bool:
         """
@@ -776,18 +811,17 @@ class ConfigService:
         """
         config_file = self._get_ai_config_file()
 
-        if not config_file.exists():
-            with self._cache_lock:
+        with self._cache_lock:
+            if not config_file.exists():
                 self._ai_config_cache = None
-            return True
+                return True
 
-        try:
-            config_file.unlink()
-            with self._cache_lock:
+            try:
+                config_file.unlink()
                 self._ai_config_cache = None
-            return True
-        except OSError:
-            return False
+                return True
+            except OSError:
+                return False
 
     async def test_ai_connection(self) -> Dict:
         """
@@ -868,71 +902,62 @@ class ConfigService:
         """
         config_file = self._get_global_settings_file()
 
-        override_data_dir = load_data_dir_override()
-        override_str = str(override_data_dir) if override_data_dir else None
-        cache_sig = (*self._file_cache_sig(config_file), override_str)
         with self._cache_lock:
+            override_data_dir = load_data_dir_override()
+            override_str = str(override_data_dir) if override_data_dir else None
+            cache_sig = (*self._file_cache_sig(config_file), override_str)
             if (
                 self._global_settings_cache is not None
                 and self._global_settings_cache[0] == cache_sig
             ):
                 return self._copy_settings_dict(self._global_settings_cache[1])
 
-        default_settings = {
-            "sign_interval": None,  # None 表示使用随机 1-120 秒
-            "log_retention_days": 7,
-            "data_dir": override_str,
-            "global_proxy": None,
-            "tg_global_concurrency": 1,
-            "web_chat_dialog_limit": 25,
-            "web_chat_message_limit": 20,
-            "web_chat_idle_ttl_seconds": 90,
-            "telegram_bot_notify_enabled": False,
-            "telegram_bot_login_notify_enabled": False,
-            "telegram_bot_task_failure_enabled": True,
-            "telegram_bot_token": None,
-            "telegram_bot_chat_id": None,
-            "telegram_bot_message_thread_id": None,
-            "captcha_provider": "",
-            "captcha_api_key": None,
-            "captcha_proxy": None,
-            "captcha_base_url": None,
-            "notify_channel": "telegram",
-            "notify_channels": [],
-            "notify_bark_url": None,
-            "notify_webhook_url": None,
-            "notify_webhook_preset": "custom",
-            "notify_cooldown_minutes": 0,
-            "notify_quiet_hours": "",
-            "notify_title_prefix": "",
-            "control_bot_enabled": False,
-            "daily_digest_enabled": False,
-            "daily_digest_time": "22:00",
-            "account_health_check_enabled": False,
-            "account_health_check_time": "07:30",
-        }
+            default_settings = {
+                "sign_interval": None,  # None 表示使用随机 1-120 秒
+                "log_retention_days": 7,
+                "data_dir": override_str,
+                "global_proxy": None,
+                "tg_global_concurrency": 1,
+                "web_chat_dialog_limit": 25,
+                "web_chat_message_limit": 20,
+                "web_chat_idle_ttl_seconds": 90,
+                "telegram_bot_notify_enabled": False,
+                "telegram_bot_login_notify_enabled": False,
+                "telegram_bot_task_failure_enabled": True,
+                "telegram_bot_token": None,
+                "telegram_bot_chat_id": None,
+                "telegram_bot_message_thread_id": None,
+                "captcha_provider": "",
+                "captcha_api_key": None,
+                "captcha_proxy": None,
+                "captcha_base_url": None,
+                "notify_channel": "telegram",
+                "notify_channels": [],
+                "notify_bark_url": None,
+                "notify_webhook_url": None,
+                "notify_webhook_preset": "custom",
+                "notify_cooldown_minutes": 0,
+                "notify_quiet_hours": "",
+                "notify_title_prefix": "",
+                "control_bot_enabled": False,
+                "daily_digest_enabled": False,
+                "daily_digest_time": "22:00",
+                "account_health_check_enabled": False,
+                "account_health_check_time": "07:30",
+            }
 
-        if not config_file.exists():
-            with self._cache_lock:
+            if not config_file.exists():
                 self._global_settings_cache = (cache_sig, self._copy_settings_dict(default_settings))
-            return default_settings
+                return default_settings
 
-        try:
-            with open(config_file, "r", encoding="utf-8") as f:
-                settings = json.load(f)
+            try:
+                with open(config_file, "r", encoding="utf-8") as f:
+                    settings = json.load(f)
                 if not isinstance(settings, dict):
                     return default_settings
                 # Transparently decrypt sensitive global settings and migrate legacy plaintext
-                secret_fields = (
-                    "telegram_bot_token",
-                    "notify_bark_url",
-                    "notify_webhook_url",
-                    "global_proxy",
-                    "captcha_api_key",
-                    "captcha_proxy",
-                )
                 needs_migration = False
-                for field in secret_fields:
+                for field in _GLOBAL_SECRET_FIELDS:
                     val = settings.get(field)
                     if isinstance(val, str) and val.strip():
                         if is_encrypted_secret(val):
@@ -941,7 +966,7 @@ class ConfigService:
                             needs_migration = True
                 if needs_migration:
                     migrated = dict(settings)
-                    for field in secret_fields:
+                    for field in _GLOBAL_SECRET_FIELDS:
                         val = migrated.get(field)
                         if isinstance(val, str) and val.strip():
                             migrated[field] = encrypt_secret(val)
@@ -955,11 +980,10 @@ class ConfigService:
                     if key not in settings:
                         settings[key] = value
                 final_sig = (*self._file_cache_sig(config_file), override_str)
-                with self._cache_lock:
-                    self._global_settings_cache = (final_sig, self._copy_settings_dict(settings))
+                self._global_settings_cache = (final_sig, self._copy_settings_dict(settings))
                 return settings
-        except (json.JSONDecodeError, OSError):
-            return default_settings
+            except (json.JSONDecodeError, OSError):
+                return default_settings
 
     def save_global_settings(self, settings: Dict) -> bool:
         """
@@ -971,44 +995,49 @@ class ConfigService:
         Returns:
             是否成功保存
         """
+        if not isinstance(settings, dict):
+            raise ValueError("settings must be a dictionary")
+
         config_file = self._get_global_settings_file()
-        merged = dict(self.get_global_settings())
-        merged.update(settings)
+        with self._cache_lock:
+            existing = dict(self.get_global_settings())
+            merged = dict(existing)
+            for key, val in settings.items():
+                if key in _GLOBAL_SECRET_FIELDS and is_masked_secret_placeholder(val):
+                    # Preserve existing real secret rather than overwriting with masked placeholder
+                    if str(existing.get(key) or "").strip():
+                        merged[key] = existing[key]
+                    else:
+                        merged[key] = None
+                else:
+                    merged[key] = val
 
-        data_dir_value = merged.get("data_dir")
-        if isinstance(data_dir_value, str):
-            data_dir_value = data_dir_value.strip()
-        if data_dir_value:
-            resolved = Path(str(data_dir_value)).expanduser()
-            resolved.mkdir(parents=True, exist_ok=True)
-            if not is_writable_dir(resolved):
-                raise ValueError(f"数据路径不可写: {resolved}")
-            save_data_dir_override(resolved)
-            merged["data_dir"] = str(resolved)
-        elif data_dir_value is None or data_dir_value == "":
-            clear_data_dir_override()
-            merged["data_dir"] = None
+            data_dir_value = merged.get("data_dir")
+            if isinstance(data_dir_value, str):
+                data_dir_value = data_dir_value.strip()
+            if data_dir_value:
+                resolved = Path(str(data_dir_value)).expanduser()
+                resolved.mkdir(parents=True, exist_ok=True)
+                if not is_writable_dir(resolved):
+                    raise ValueError(f"数据路径不可写: {resolved}")
+                save_data_dir_override(resolved)
+                merged["data_dir"] = str(resolved)
+            elif data_dir_value is None or data_dir_value == "":
+                clear_data_dir_override()
+                merged["data_dir"] = None
 
-        to_persist = dict(merged)
-        for field in (
-            "telegram_bot_token",
-            "notify_bark_url",
-            "notify_webhook_url",
-            "global_proxy",
-            "captcha_api_key",
-            "captcha_proxy",
-        ):
-            val = to_persist.get(field)
-            if isinstance(val, str) and val.strip():
-                to_persist[field] = encrypt_secret(val.strip())
+            to_persist = dict(merged)
+            for field in _GLOBAL_SECRET_FIELDS:
+                val = to_persist.get(field)
+                if isinstance(val, str) and val.strip():
+                    to_persist[field] = encrypt_secret(val.strip())
 
-        try:
-            atomic_write_json(config_file, to_persist, indent=2)
-            chmod_private(config_file)
-            with self._cache_lock:
+            try:
+                atomic_write_json(config_file, to_persist, indent=2)
+                chmod_private(config_file)
                 self._global_settings_cache = None
-        except OSError:
-            return False
+            except OSError:
+                return False
 
         # Apply concurrency change at runtime
         concurrency_val = merged.get("tg_global_concurrency")
@@ -1048,14 +1077,6 @@ class ConfigService:
             配置字典，包含 api_id, api_hash, is_custom (是否为自定义配置)
         """
         config_file = self._get_telegram_config_file()
-        sig = self._file_cache_sig(config_file)
-        with self._cache_lock:
-            if (
-                self._telegram_config_cache is not None
-                and self._telegram_config_cache[0] == sig
-            ):
-                return dict(self._telegram_config_cache[1])
-
         # 默认配置
         default_config = {
             "api_id": self.DEFAULT_TG_API_ID,
@@ -1063,14 +1084,21 @@ class ConfigService:
             "is_custom": False,
         }
 
-        if not config_file.exists():
-            with self._cache_lock:
-                self._telegram_config_cache = (sig, dict(default_config))
-            return default_config
+        with self._cache_lock:
+            sig = self._file_cache_sig(config_file)
+            if (
+                self._telegram_config_cache is not None
+                and self._telegram_config_cache[0] == sig
+            ):
+                return dict(self._telegram_config_cache[1])
 
-        try:
-            with open(config_file, "r", encoding="utf-8") as f:
-                config = json.load(f)
+            if not config_file.exists():
+                self._telegram_config_cache = (sig, dict(default_config))
+                return default_config
+
+            try:
+                with open(config_file, "r", encoding="utf-8") as f:
+                    config = json.load(f)
                 if not isinstance(config, dict):
                     return default_config
                 raw_hash = config.get("api_hash")
@@ -1089,13 +1117,11 @@ class ConfigService:
                 if config.get("api_id") and config.get("api_hash"):
                     config["is_custom"] = True
                     final_sig = self._file_cache_sig(config_file)
-                    with self._cache_lock:
-                        self._telegram_config_cache = (final_sig, dict(config))
+                    self._telegram_config_cache = (final_sig, dict(config))
                     return config
-                else:
-                    return default_config
-        except (json.JSONDecodeError, OSError):
-            return default_config
+                return default_config
+            except (json.JSONDecodeError, OSError):
+                return default_config
 
     def save_telegram_config(self, api_id: str, api_hash: str) -> bool:
         """
@@ -1108,21 +1134,35 @@ class ConfigService:
         Returns:
             是否成功保存
         """
-        config = {
-            "api_id": api_id,
-            "api_hash": encrypt_secret(api_hash),
-        }
+        clean_id = str(api_id or "").strip()
+        if not clean_id:
+            raise ValueError("Telegram API ID 不能为空")
 
-        config_file = self._get_telegram_config_file()
+        with self._cache_lock:
+            raw_hash = str(api_hash or "").strip()
+            if not raw_hash or is_masked_secret_placeholder(raw_hash):
+                existing = self.get_telegram_config()
+                if existing.get("is_custom") and existing.get("api_hash"):
+                    final_hash = str(existing["api_hash"]).strip()
+                else:
+                    raise ValueError("Telegram API Hash 不能为空或掩码占位符")
+            else:
+                final_hash = raw_hash
 
-        try:
-            atomic_write_json(config_file, config, indent=2)
-            chmod_private(config_file)
-            with self._cache_lock:
+            config = {
+                "api_id": clean_id,
+                "api_hash": encrypt_secret(final_hash),
+            }
+
+            config_file = self._get_telegram_config_file()
+
+            try:
+                atomic_write_json(config_file, config, indent=2)
+                chmod_private(config_file)
                 self._telegram_config_cache = None
-            return True
-        except OSError:
-            return False
+                return True
+            except OSError:
+                return False
 
     def reset_telegram_config(self) -> bool:
         """
@@ -1133,18 +1173,17 @@ class ConfigService:
         """
         config_file = self._get_telegram_config_file()
 
-        if not config_file.exists():
-            with self._cache_lock:
+        with self._cache_lock:
+            if not config_file.exists():
                 self._telegram_config_cache = None
-            return True
+                return True
 
-        try:
-            config_file.unlink()
-            with self._cache_lock:
+            try:
+                config_file.unlink()
                 self._telegram_config_cache = None
-            return True
-        except OSError:
-            return False
+                return True
+            except OSError:
+                return False
 
     # ============ 配置快照与一键回滚 ============
 
@@ -1285,10 +1324,13 @@ class ConfigService:
 
 # 创建全局实例
 _config_service: Optional[ConfigService] = None
+_config_service_lock = threading.Lock()
 
 
 def get_config_service() -> ConfigService:
     global _config_service
     if _config_service is None:
-        _config_service = ConfigService()
+        with _config_service_lock:
+            if _config_service is None:
+                _config_service = ConfigService()
     return _config_service

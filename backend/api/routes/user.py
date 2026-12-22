@@ -12,12 +12,14 @@ from sqlalchemy.orm import Session
 
 import pyotp
 from backend.core.auth import (
+    clear_totp_replay_state,
     count_totp_recovery_codes,
     create_access_token,
     decrypt_totp_secret,
     encrypt_totp_secret,
     generate_totp_recovery_codes,
     get_current_user,
+    revoke_all_user_tokens,
     verify_totp,
 )
 from backend.core.database import get_db
@@ -41,6 +43,7 @@ _FALLBACK_PNG = (
 from threading import Lock
 
 _PENDING_TOTP_TTL_SECONDS = 10 * 60
+_MAX_PENDING_TOTP = 1024
 _pending_totp_lock = Lock()
 
 
@@ -68,6 +71,13 @@ def _cleanup_expired_pending_totp_secrets(now: Optional[float] = None) -> None:
 def _set_pending_totp_secret(user_id: int, secret: str) -> None:
     _cleanup_expired_pending_totp_secrets()
     with _pending_totp_lock:
+        if len(_pending_totp_secrets) >= _MAX_PENDING_TOTP and user_id not in _pending_totp_secrets:
+            overflow = len(_pending_totp_secrets) - _MAX_PENDING_TOTP + 1
+            oldest = sorted(
+                _pending_totp_secrets.items(), key=lambda kv: kv[1].created_at
+            )[:overflow]
+            for uid, _ in oldest:
+                _pending_totp_secrets.pop(uid, None)
         _pending_totp_secrets[user_id] = PendingTOTPSecret(
             secret=secret,
             created_at=time.monotonic(),
@@ -186,6 +196,7 @@ def change_password(
     current_user.password_hash = hash_password(request.new_password)
     db.commit()
     rate_limiter.reset("user.password", limit_key)
+    revoke_all_user_tokens(current_user.username)
 
     from backend.services.users import remove_bootstrap_password_file
 
@@ -243,9 +254,11 @@ def change_username(
             detail="该用户名已被使用",
         )
 
+    old_username = current_user.username
     current_user.username = new_username
     db.commit()
     rate_limiter.reset("user.username", limit_key)
+    revoke_all_user_tokens(old_username)
 
     new_token = create_access_token(
         data={"sub": new_username},
@@ -342,7 +355,11 @@ def enable_totp(
             detail="2FA 设置已过期，请重新执行 setup",
         )
 
-    if not verify_totp(pending_secret, request.totp_code):
+    if not verify_totp(
+        pending_secret,
+        request.totp_code,
+        replay_key=f"enable:{current_user.id}",
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="验证码错误",
@@ -353,6 +370,7 @@ def enable_totp(
     current_user.totp_recovery_codes = recovery_hashes_json
     db.commit()
     clear_pending_totp_secret(current_user.id)
+    clear_totp_replay_state(current_user.id)
     rate_limiter.reset("user.totp.enable", limit_key)
 
     return EnableTOTPResponse(
@@ -390,7 +408,11 @@ def disable_totp(
             detail="2FA 未启用",
         )
 
-    if not verify_totp(current_user.totp_secret, request.totp_code):
+    if not verify_totp(
+        current_user.totp_secret,
+        request.totp_code,
+        replay_key=f"disable:{current_user.id}",
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="验证码错误",
@@ -400,6 +422,7 @@ def disable_totp(
     current_user.totp_recovery_codes = None
     db.commit()
     clear_pending_totp_secret(current_user.id)
+    clear_totp_replay_state(current_user.id)
     rate_limiter.reset("user.totp.disable", limit_key)
     return DisableTOTPResponse(success=True, message="两步验证已关闭")
 
@@ -432,6 +455,7 @@ def reset_totp(
     current_user.totp_recovery_codes = None
     db.commit()
     clear_pending_totp_secret(current_user.id)
+    clear_totp_replay_state(current_user.id)
     rate_limiter.reset("user.totp.reset", limit_key)
     return DisableTOTPResponse(success=True, message="两步验证已重置")
 

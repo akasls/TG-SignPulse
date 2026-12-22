@@ -40,11 +40,19 @@ _revocation_lock = Lock()
 _revocation_loaded = False
 _revoked_jtis: Dict[str, float] = {}
 _user_revoked_before: Dict[str, float] = {}
+_MAX_REVOKED_JTIS = 10_000
+_JWT_DECODE_OPTIONS = {"require_exp": True, "verify_exp": True}
 
 # Short-lived single-use opaque WebSocket auth tickets (30s TTL, in-memory)
 _ws_ticket_lock = Lock()
 _ws_tickets: Dict[str, Tuple[str, float]] = {}
 _WS_TICKET_TTL_SECONDS = 30.0
+_MAX_WS_TICKETS = 2048
+
+# Monotonic TOTP replay-prevention store: replay_key -> (last_accepted_step, expires_monotonic)
+_totp_replay_lock = Lock()
+_totp_last_used_step: Dict[str, Tuple[int, float]] = {}
+_MAX_TOTP_REPLAY_ENTRIES = 4096
 
 
 def _revocation_file_path() -> Path:
@@ -84,6 +92,11 @@ def _save_revocations_locked() -> None:
     expired = [jti for jti, exp_f in _revoked_jtis.items() if exp_f <= now]
     for jti in expired:
         _revoked_jtis.pop(jti, None)
+    if len(_revoked_jtis) > _MAX_REVOKED_JTIS:
+        overflow = len(_revoked_jtis) - _MAX_REVOKED_JTIS
+        soonest = sorted(_revoked_jtis.items(), key=lambda kv: kv[1])[:overflow]
+        for jti, _ in soonest:
+            _revoked_jtis.pop(jti, None)
     try:
         path = _revocation_file_path()
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -97,10 +110,26 @@ def _save_revocations_locked() -> None:
         pass
 
 
+def _decode_jwt(token: str) -> dict:
+    """Decode and strictly validate an HS256 JWT with mandatory expiration."""
+    payload = jwt.decode(
+        token,
+        get_settings().secret_key,
+        algorithms=["HS256"],
+        options=_JWT_DECODE_OPTIONS,
+    )
+    if not isinstance(payload, dict):
+        raise JWTError("Invalid JWT payload")
+    exp_val = payload.get("exp")
+    if not isinstance(exp_val, (int, float)):
+        raise JWTError("Missing or invalid exp claim")
+    return payload
+
+
 def revoke_token(token: str) -> bool:
     """Immediately revoke a specific JWT by its jti until its natural expiry."""
     try:
-        payload = jwt.decode(token, get_settings().secret_key, algorithms=["HS256"])
+        payload = _decode_jwt(token)
     except JWTError:
         return False
     jti = str(payload.get("jti") or "").strip()
@@ -125,7 +154,9 @@ def revoke_all_user_tokens(username: str) -> None:
         return
     with _revocation_lock:
         _load_revocations_locked()
-        _user_revoked_before[uname] = time.time()
+        now = time.time()
+        prev = _user_revoked_before.get(uname, 0.0)
+        _user_revoked_before[uname] = max(now, prev)
         _save_revocations_locked()
 
 
@@ -141,7 +172,7 @@ def is_token_revoked(payload: dict) -> bool:
             _revoked_jtis.pop(jti, None)
         if username and username in _user_revoked_before:
             revoked_before = _user_revoked_before[username]
-            if not isinstance(iat, (int, float)) or float(iat) < revoked_before:
+            if not isinstance(iat, (int, float)) or float(iat) <= revoked_before:
                 return True
     return False
 
@@ -154,6 +185,11 @@ def issue_ws_ticket(username: str) -> str:
         expired = [k for k, (_, exp) in _ws_tickets.items() if exp <= now]
         for k in expired:
             _ws_tickets.pop(k, None)
+        if len(_ws_tickets) >= _MAX_WS_TICKETS:
+            overflow = len(_ws_tickets) - _MAX_WS_TICKETS + 1
+            oldest = sorted(_ws_tickets.items(), key=lambda kv: kv[1][1])[:overflow]
+            for k, _ in oldest:
+                _ws_tickets.pop(k, None)
         _ws_tickets[ticket] = (username, now + _WS_TICKET_TTL_SECONDS)
     return ticket
 
@@ -191,10 +227,18 @@ def create_access_token(
     expire = utc_now() + (
         expires_delta or timedelta(hours=cur_settings.access_token_expire_hours)
     )
+    issued_at = time.time()
+    sub = str(to_encode.get("sub") or "").strip()
+    if sub:
+        with _revocation_lock:
+            _load_revocations_locked()
+            revoked_before = _user_revoked_before.get(sub)
+            if revoked_before is not None and issued_at <= revoked_before:
+                issued_at = revoked_before + 0.001
     to_encode.update(
         {
             "exp": expire,
-            "iat": time.time(),
+            "iat": issued_at,
             "jti": secrets.token_hex(12),
         }
     )
@@ -273,26 +317,72 @@ def consume_totp_recovery_code(
     return False, stored_json
 
 
-def verify_totp(secret: str, code: str) -> bool:
+def clear_totp_replay_state(user_id: object) -> None:
+    """Clear TOTP replay tracking entries for a user (e.g. after 2FA reset or disable)."""
+    uid = str(user_id)
+    prefixes = (f"login:{uid}", f"enable:{uid}", f"disable:{uid}")
+    with _totp_replay_lock:
+        for key in prefixes:
+            _totp_last_used_step.pop(key, None)
+
+
+def verify_totp(secret: str, code: str, *, replay_key: Optional[str] = None) -> bool:
+    """Verify a TOTP code using constant-time comparison with optional monotonic replay protection."""
     try:
         if not isinstance(code, str):
             return False
-        code = code.strip().replace(" ", "")
-        if not code:
+        cleaned_code = code.strip().replace(" ", "")
+        if not cleaned_code or not cleaned_code.isdigit():
             return False
         plain_secret = decrypt_totp_secret(secret)
         if not plain_secret:
             return False
         totp = pyotp.TOTP(plain_secret)
+        if len(cleaned_code) != totp.digits:
+            return False
         raw_window = os.getenv("APP_TOTP_VALID_WINDOW")
         raw_window = raw_window.strip() if isinstance(raw_window, str) else ""
         try:
             valid_window = int(raw_window) if raw_window else 1
         except ValueError:
             valid_window = 1
-        if valid_window < 0:
-            valid_window = 0
-        return totp.verify(code, valid_window=valid_window)
+        valid_window = max(0, min(valid_window, 2))
+
+        interval = max(int(getattr(totp, "interval", 30) or 30), 1)
+        now_ts = time.time()
+        base_step = int(now_ts // interval)
+        matched_step: Optional[int] = None
+        for offset in range(-valid_window, valid_window + 1):
+            candidate_step = base_step + offset
+            expected_code = totp.at(candidate_step * interval)
+            if hmac.compare_digest(expected_code, cleaned_code) and matched_step is None:
+                matched_step = candidate_step
+
+        if matched_step is None:
+            return False
+
+        if replay_key:
+            now_mono = time.monotonic()
+            ttl = float(interval * (valid_window + 2))
+            with _totp_replay_lock:
+                expired = [
+                    k for k, (_, exp) in _totp_last_used_step.items() if exp <= now_mono
+                ]
+                for k in expired:
+                    _totp_last_used_step.pop(k, None)
+                prev = _totp_last_used_step.get(replay_key)
+                if prev is not None and matched_step <= prev[0]:
+                    return False
+                if len(_totp_last_used_step) >= _MAX_TOTP_REPLAY_ENTRIES:
+                    overflow = len(_totp_last_used_step) - _MAX_TOTP_REPLAY_ENTRIES + 1
+                    oldest = sorted(
+                        _totp_last_used_step.items(), key=lambda kv: kv[1][1]
+                    )[:overflow]
+                    for k, _ in oldest:
+                        _totp_last_used_step.pop(k, None)
+                _totp_last_used_step[replay_key] = (matched_step, now_mono + ttl)
+
+        return True
     except Exception:
         return False
 
@@ -320,9 +410,10 @@ def get_current_user(
         headers={"WWW-Authenticate": "Bearer"},
     )
     try:
-        payload = jwt.decode(token, get_settings().secret_key, algorithms=["HS256"])
-        username: str = payload.get("sub")  # type: ignore[assignment]
-        if username is None or is_token_revoked(payload):
+        payload = _decode_jwt(token)
+        raw_sub = payload.get("sub")
+        username = raw_sub.strip() if isinstance(raw_sub, str) else ""
+        if not username or is_token_revoked(payload):
             raise credentials_exception
     except JWTError:
         raise credentials_exception
@@ -330,7 +421,7 @@ def get_current_user(
     if user is None:
         raise credentials_exception
     token_pfp = payload.get("pfp")
-    if token_pfp is not None and not secrets.compare_digest(
+    if token_pfp is not None and not hmac.compare_digest(
         str(token_pfp), compute_password_fingerprint(user.password_hash)
     ):
         raise credentials_exception
@@ -356,9 +447,10 @@ def get_current_user_optional(
 def verify_token(token: str, db: Session) -> Optional[User]:
     """验证 Token 并返回用户对象"""
     try:
-        payload = jwt.decode(token, get_settings().secret_key, algorithms=["HS256"])
-        username: str = payload.get("sub")  # type: ignore[assignment]
-        if username is None or is_token_revoked(payload):
+        payload = _decode_jwt(token)
+        raw_sub = payload.get("sub")
+        username = raw_sub.strip() if isinstance(raw_sub, str) else ""
+        if not username or is_token_revoked(payload):
             return None
     except JWTError:
         return None
@@ -366,7 +458,7 @@ def verify_token(token: str, db: Session) -> Optional[User]:
     if user is None:
         return None
     token_pfp = payload.get("pfp")
-    if token_pfp is not None and not secrets.compare_digest(
+    if token_pfp is not None and not hmac.compare_digest(
         str(token_pfp), compute_password_fingerprint(user.password_hash)
     ):
         return None

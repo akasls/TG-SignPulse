@@ -19,10 +19,11 @@ import json
 import os
 import time
 from typing import Any, Dict, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 
+from backend.core.logging_utils import redact_sensitive_text
 from backend.utils.url_safety import is_safe_outbound_url, is_safe_outbound_url_async
 
 SUPPORTED_PROVIDERS = ("capsolver", "2captcha", "capmonster", "captcharun", "yescaptcha")
@@ -140,21 +141,36 @@ def _parse_json_response(resp: httpx.Response) -> Dict[str, Any]:
             raise CaptchaSolveError(
                 _extract_error_message(data, f"打码平台返回错误 HTTP {resp.status_code}")
             )
-        resp.raise_for_status()
+        preview = redact_sensitive_text((getattr(resp, "text", "") or "").strip()[:160])
+        suffix = f": {preview}" if preview else ""
+        raise CaptchaSolveError(f"打码平台返回错误 HTTP {resp.status_code}{suffix}")
     if not isinstance(data, dict):
         raise CaptchaSolveError("打码平台返回了无法解析的响应")
     return data
 
 
 _MAX_RESPONSE_BYTES = 256 * 1024
+_CAPTCHA_RETRY_DELAYS = (0.5, 1.5)
+_RETRYABLE_CAPTCHA_HTTP_STATUS = frozenset({429, 500, 502, 503, 504})
 _http_client: Optional[httpx.AsyncClient] = None
+_http_client_loop: Optional[asyncio.AbstractEventLoop] = None
 
 
 def _get_http_client() -> httpx.AsyncClient:
-    global _http_client
+    global _http_client, _http_client_loop
+    try:
+        current_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        current_loop = None
+    if _http_client_loop is not None and (
+        _http_client_loop.is_closed()
+        or (current_loop is not None and _http_client_loop is not current_loop)
+    ):
+        _http_client = None
+        _http_client_loop = None
     if _http_client is None or _http_client.is_closed:
         _http_client = httpx.AsyncClient(
-            timeout=20.0,
+            timeout=httpx.Timeout(20.0, connect=10.0),
             limits=httpx.Limits(
                 max_keepalive_connections=10,
                 max_connections=20,
@@ -162,13 +178,15 @@ def _get_http_client() -> httpx.AsyncClient:
             ),
             follow_redirects=False,
         )
+        _http_client_loop = current_loop
     return _http_client
 
 
 async def close_http_client() -> None:
-    global _http_client
+    global _http_client, _http_client_loop
     client = _http_client
     _http_client = None
+    _http_client_loop = None
     if client is not None and not client.is_closed:
         await client.aclose()
 
@@ -176,6 +194,7 @@ async def close_http_client() -> None:
 def _parse_json_bytes(
     status_code: int, raw_body: bytes, response: Optional[httpx.Response] = None
 ) -> Dict[str, Any]:
+    del response
     data: Any = None
     if raw_body:
         try:
@@ -187,9 +206,11 @@ def _parse_json_bytes(
             raise CaptchaSolveError(
                 _extract_error_message(data, f"打码平台返回错误 HTTP {status_code}")
             )
-        if response is not None:
-            response.raise_for_status()
-        raise CaptchaSolveError(f"打码平台返回错误 HTTP {status_code}")
+        preview = redact_sensitive_text(
+            raw_body[:200].decode("utf-8", errors="replace").strip()
+        )
+        suffix = f": {preview}" if preview else ""
+        raise CaptchaSolveError(f"打码平台返回错误 HTTP {status_code}{suffix}")
     if not isinstance(data, dict):
         raise CaptchaSolveError("打码平台返回了无法解析的响应")
     return data
@@ -205,23 +226,57 @@ async def _request_json(
 ) -> Dict[str, Any]:
     if not await is_safe_outbound_url_async(url):
         raise CaptchaSolveError("打码平台 API 地址不安全，已拦截请求")
-    client = _get_http_client()
-    req_kwargs: Dict[str, Any] = {"timeout": timeout}
-    if headers:
-        req_kwargs["headers"] = headers
-    if payload is not None:
-        req_kwargs["json"] = payload
-    async with client.stream(method, url, **req_kwargs) as resp:
-        chunks: list[bytes] = []
-        total = 0
-        async for chunk in resp.aiter_bytes():
-            if not chunk:
-                continue
-            total += len(chunk)
-            if total > _MAX_RESPONSE_BYTES:
-                raise CaptchaSolveError("打码平台返回响应体过大，已中止读取")
-            chunks.append(chunk)
-        return _parse_json_bytes(resp.status_code, b"".join(chunks), resp)
+    budget = max(1.0, float(timeout))
+    deadline = time.monotonic() + budget
+    attempts = 1 + len(_CAPTCHA_RETRY_DELAYS)
+
+    for attempt in range(attempts):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.05:
+            raise CaptchaSolveError("打码平台请求超时")
+        client = _get_http_client()
+        req_kwargs: Dict[str, Any] = {"timeout": min(budget, max(1.0, remaining))}
+        if headers:
+            req_kwargs["headers"] = headers
+        if payload is not None:
+            req_kwargs["json"] = payload
+        try:
+            async with client.stream(method, url, **req_kwargs) as resp:
+                chunks: list[bytes] = []
+                total = 0
+                async for chunk in resp.aiter_bytes():
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > _MAX_RESPONSE_BYTES:
+                        raise CaptchaSolveError("打码平台返回响应体过大，已中止读取")
+                    chunks.append(chunk)
+                raw_body = b"".join(chunks)
+                if (
+                    int(resp.status_code) in _RETRYABLE_CAPTCHA_HTTP_STATUS
+                    and attempt < attempts - 1
+                ):
+                    sleep_for = min(_CAPTCHA_RETRY_DELAYS[attempt], max(0.0, deadline - time.monotonic() - 0.2))
+                    if sleep_for > 0:
+                        await asyncio.sleep(sleep_for)
+                        continue
+                return _parse_json_bytes(resp.status_code, raw_body, resp)
+        except CaptchaSolveError:
+            raise
+        except (httpx.TimeoutException, httpx.NetworkError) as exc:
+            if attempt < attempts - 1:
+                sleep_for = min(_CAPTCHA_RETRY_DELAYS[attempt], max(0.0, deadline - time.monotonic() - 0.2))
+                if sleep_for > 0:
+                    await asyncio.sleep(sleep_for)
+                    continue
+            raise CaptchaSolveError(
+                f"打码平台网络请求失败: {redact_sensitive_text(str(exc) or type(exc).__name__)}"
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise CaptchaSolveError(
+                f"打码平台 HTTP 请求异常: {redact_sensitive_text(str(exc) or type(exc).__name__)}"
+            ) from exc
+    raise CaptchaSolveError("打码平台请求失败")
 
 
 async def _post_json(
@@ -387,12 +442,18 @@ async def _run_task(
         raise CaptchaSolveError("打码平台未返回 taskId")
 
     deadline = time.monotonic() + max(5.0, float(timeout))
-    while time.monotonic() < deadline:
-        await asyncio.sleep(max(0.2, float(poll_interval)))
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        await asyncio.sleep(min(max(0.2, float(poll_interval)), remaining))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         res = await _post_json(
             f"{base}/getTaskResult",
             {"clientKey": api_key, "taskId": task_id},
-            timeout=15.0,
+            timeout=min(15.0, max(1.0, remaining)),
         )
         status = str(res.get("status") or "").strip().lower()
         if status == "ready":
@@ -442,12 +503,19 @@ async def _run_captcharun_task(
             _extract_error_message(create, "Captcha.run 未返回 taskId")
         )
 
+    encoded_task_id = quote(task_id, safe="")
     deadline = time.monotonic() + max(5.0, float(timeout))
-    while time.monotonic() < deadline:
-        await asyncio.sleep(max(0.2, float(poll_interval)))
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        await asyncio.sleep(min(max(0.2, float(poll_interval)), remaining))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         res = await _get_json(
-            f"{base}/v2/tasks/{task_id}",
-            timeout=15.0,
+            f"{base}/v2/tasks/{encoded_task_id}",
+            timeout=min(15.0, max(1.0, remaining)),
             headers=headers,
         )
         status = str(res.get("status") or "").strip().lower()
