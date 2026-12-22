@@ -20,7 +20,6 @@ import os
 import re
 import time
 import uuid
-from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock
@@ -32,28 +31,28 @@ from backend.utils.memory import trim_memory
 from backend.utils.names import validate_storage_name
 from backend.utils.proxy import build_proxy_dict
 from backend.utils.telegram_links import (
-    button_text_matches,
-    extract_bot_start_links_from_message,
+    button_text_matches,  # noqa: F401
+    extract_bot_start_links_from_message,  # noqa: F401
     extract_join_targets_from_message,
     extract_webapp_buttons_from_message,
-    find_direct_verify_button,
+    find_direct_verify_button,  # noqa: F401
     is_verification_message,
-    message_mentions_user,
+    message_mentions_user,  # noqa: F401
     parse_bot_url,
     parse_delay_seconds,
     parse_join_targets_text,
-    solve_simple_math_expression,
+    solve_simple_math_expression,  # noqa: F401
 )
 from backend.utils.tg_session import (
     get_account_proxy,
     get_account_session_string,
-    get_account_vars,
+    get_account_vars,  # noqa: F401
     get_accounts_by_tag,
     get_global_semaphore,
     get_session_mode,
     list_account_names,
     load_session_string_file,
-    set_account_status,
+    set_account_status,  # noqa: F401
 )
 from backend.services.workflow_modules.diagnostics import (
     diagnose_workflow_failures_data,
@@ -67,16 +66,18 @@ from backend.services.workflow_modules.history_index import (
     index_workflow_run_entry,
     prune_indexed_workflow_history,
     query_indexed_workflow_history,
+    rebuild_workflow_history_index,
 )
+from backend.services.workflow_modules.history_cache import BoundedLRUCache
 from backend.services.workflow_modules.resilience import (
     detect_workflow_cycle,
-    extract_flood_wait_seconds,
-    has_explicit_branches,
-    is_fatal_auth_error,
-    resolve_condition_branch_target,
-    resolve_next_cursor,
+    extract_flood_wait_seconds,  # noqa: F401
+    has_explicit_branches,  # noqa: F401
+    is_fatal_auth_error,  # noqa: F401
+    resolve_condition_branch_target,  # noqa: F401
+    resolve_next_cursor,  # noqa: F401
 )
-from backend.services.workflow_modules.templates import get_builtin_templates
+from backend.services.workflow_modules.templates import get_builtin_templates  # noqa: F401
 from backend.services.workflow_modules.triggers import (
     compute_next_run_display,
     generate_webhook_secret,
@@ -85,9 +86,9 @@ from backend.services.workflow_modules.triggers import (
 )
 from backend.utils.time import utc_now_iso
 from backend.utils.url_safety import (
-    extract_json_path,
+    extract_json_path,  # noqa: F401
     is_safe_outbound_url,
-    safe_fetch_bounded,
+    safe_fetch_bounded,  # noqa: F401
     sanitize_var_name,
     validate_safe_regex,
 )
@@ -837,8 +838,12 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         # Lightweight mtime+size LRU caches to eliminate redundant JSON disk I/O on list/poll hot paths
         self._store_cache_sig: Optional[tuple[str, int, int]] = None
         self._store_cache_data: Optional[Dict[str, Any]] = None
-        self._latest_history_cache: OrderedDict[str, tuple[str, int, int, Optional[Dict[str, Any]]]] = OrderedDict()
-        self._history_entries_cache: OrderedDict[str, tuple[str, int, int, List[Dict[str, Any]]]] = OrderedDict()
+        self._latest_history_cache: BoundedLRUCache[str, tuple[str, int, int, Optional[Dict[str, Any]]]] = BoundedLRUCache(
+            self._max_latest_history_cache
+        )
+        self._history_entries_cache: BoundedLRUCache[str, tuple[str, int, int, List[Dict[str, Any]]]] = BoundedLRUCache(
+            self._max_history_entries_cache
+        )
         self._ensured_dirs: set[str] = set()
         self._fast_cancelled_run_ids: set[str] = set()
         self._history_lock = Lock()
@@ -928,11 +933,10 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         size: int,
         summary: Optional[Dict[str, Any]],
     ) -> None:
-        self._latest_history_cache[workflow_id] = (path_str, mtime_ns, size, summary)
-        self._latest_history_cache.move_to_end(workflow_id)
         max_cap = max(1, int(getattr(self, "_max_latest_history_cache", 256)))
-        while len(self._latest_history_cache) > max_cap:
-            self._latest_history_cache.popitem(last=False)
+        self._latest_history_cache.put(
+            workflow_id, (path_str, mtime_ns, size, summary), max_size=max_cap
+        )
 
     def _put_history_entries_cache_unlocked(
         self,
@@ -942,11 +946,10 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         size: int,
         entries: List[Dict[str, Any]],
     ) -> None:
-        self._history_entries_cache[workflow_id] = (path_str, mtime_ns, size, entries)
-        self._history_entries_cache.move_to_end(workflow_id)
         max_cap = max(1, int(getattr(self, "_max_history_entries_cache", 64)))
-        while len(self._history_entries_cache) > max_cap:
-            self._history_entries_cache.popitem(last=False)
+        self._history_entries_cache.put(
+            workflow_id, (path_str, mtime_ns, size, entries), max_size=max_cap
+        )
 
     def _scan_history_stats(self) -> Dict[str, tuple[str, int, int]]:
         """Single-pass directory scan of history/*.json to avoid N per-workflow stat/mkdir bursts."""
@@ -2960,6 +2963,13 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             pass
         return removed
 
+    def rebuild_history_index(self) -> int:
+        """Rebuild the SQLite workflow_run_history index from on-disk history/*.json files."""
+        return rebuild_workflow_history_index(
+            self._history_dir(ensure=False),
+            self._workflow_name_map(),
+        )
+
     def clear_all_history_logs(self) -> int:
         """Delete all saved workflow run history files, SQLite index rows, and in-memory caches."""
         removed = 0
@@ -3509,11 +3519,38 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             self._run_scheduler_limit = limit
         return self._run_scheduler_sem
 
+    @staticmethod
+    def _emit_workflow_event(run_state: Dict[str, Any]) -> None:
+        try:
+            from backend.api.routes.events import notify_workflow_event
+
+            notify_workflow_event(
+                {
+                    "type": "workflow_status",
+                    "workflow_id": str(run_state.get("workflow_id") or ""),
+                    "run_id": str(run_state.get("run_id") or ""),
+                    "state": str(run_state.get("state") or "idle"),
+                    "queue_position": int(run_state.get("queue_position") or 0),
+                    "success": run_state.get("success"),
+                    "total_accounts": int(run_state.get("total_accounts") or 0),
+                    "success_count": int(run_state.get("success_count") or 0),
+                    "failed_count": int(run_state.get("failed_count") or 0),
+                    "started_at": run_state.get("started_at"),
+                    "finished_at": run_state.get("finished_at"),
+                    "duration_ms": run_state.get("duration_ms"),
+                }
+            )
+        except Exception as exc:
+            logger.debug("Failed to emit workflow SSE event: %s", exc)
+
     def _recompute_queue_positions(self) -> None:
         for idx, wf_id in enumerate(self._run_queue_order, start=1):
             st = self._active_runs.get(wf_id)
             if st and st.get("state") == "queued":
+                prev_pos = int(st.get("queue_position") or 0)
                 st["queue_position"] = idx
+                if prev_pos != idx:
+                    self._emit_workflow_event(st)
 
     def _prune_finished_runs(self) -> None:
         finished = [
@@ -3629,6 +3666,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             ],
         }
         self._active_runs[safe_id] = run_state
+        self._emit_workflow_event(run_state)
 
         async def _runner() -> None:
             def _append_log(line: str) -> None:
@@ -3734,6 +3772,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                     run_state["queue_position"] = 0
                     started_mono_exec = time.monotonic()
                     run_state["started_at"] = utc_now_iso()
+                    self._emit_workflow_event(run_state)
                     _append_log(
                         f"开始执行工作流「{workflow['name']}」，共 {len(accounts)} 个账号，{len(enabled_steps)} 个启用节点"
                         + (f"（并发度 {min(concurrency, len(accounts))}）" if concurrency > 1 and len(accounts) > 1 else "")
@@ -3819,6 +3858,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                     except (Exception, asyncio.CancelledError) as hist_exc:
                         logger.warning("Async workflow history save failed for %s: %s", safe_id, hist_exc)
                     run_state["state"] = final_state
+                    self._emit_workflow_event(run_state)
                 if self._active_tasks.get(safe_id) is current_task:
                     self._active_tasks.pop(safe_id, None)
                 # Shrink in-memory logs once persisted & evict oldest finished entries to bound RAM
@@ -3839,8 +3879,8 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                             from backend.scheduler import sync_jobs
 
                             await sync_jobs()
-                        except Exception:
-                            pass
+                        except Exception as sync_exc:
+                            logger.debug("Scheduler sync after circuit breaker pause failed: %s", sync_exc)
                 if not fast_cancelled and run_state["failed_count"] > 0 and run_state["state"] != "cancelled":
                     try:
                         from backend.services.config import get_config_service
@@ -3962,6 +4002,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             logs.append(f"[{ts}] {msg}")
         if len(logs) > 200:
             run_state["logs"] = logs[-200:]
+        self._emit_workflow_event(run_state)
         self._prune_finished_runs()
 
     async def stop_workflow_run(self, workflow_id: str) -> Dict[str, Any]:

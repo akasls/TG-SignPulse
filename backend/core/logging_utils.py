@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any
 
 _REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     # Bearer JWT or opaque tokens
@@ -22,6 +21,12 @@ _REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"((?:https?|socks5h?|socks4)://[^/\s:@]+:)[^@\s/]+(@)", re.IGNORECASE), r"\1[REDACTED]\2"),
     # Webhook secret path segments (/api/workflows/webhook/<wf_id>/<secret>)
     (re.compile(r"(/api/workflows/webhook/[^/\s]+/)[A-Za-z0-9\-_]{12,}"), r"\1[REDACTED_SECRET]"),
+    # Telegram Mini App signed initData / tgWebAppData
+    (re.compile(r"((?:tgWebAppData|initData)=)[^&#\s\"']+", re.IGNORECASE), r"\1[REDACTED_INIT_DATA]"),
+    # CAPTCHA / API key query parameters
+    (re.compile(r"([?&](?:key|api_key|apikey|clientKey)=)[^&#\s\"']+", re.IGNORECASE), r"\1[REDACTED]"),
+    # JSON clientKey / apiKey / api_key fields
+    (re.compile(r'("(?:clientKey|apiKey|api_key)"\s*:\s*")[^"]+(")', re.IGNORECASE), r"\1[REDACTED]\2"),
 )
 
 

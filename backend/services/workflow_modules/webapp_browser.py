@@ -30,7 +30,7 @@ from backend.services.captcha_solver import (
     solve_turnstile,
 )
 from backend.utils.url_safety import (
-    is_safe_outbound_url,
+    is_safe_outbound_url,  # noqa: F401
     is_safe_outbound_url_async,
     is_safe_proxy_host_async,
     safe_fetch_bounded,

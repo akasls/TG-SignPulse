@@ -15,6 +15,7 @@ import {
 import { useI18n } from '../composables/useI18n'
 import { useTheme } from '../composables/useTheme'
 import { getRuntimeStatus } from '../lib/api'
+import { subscribeWorkflowEvents, type WorkflowStatusEvent } from '../lib/events'
 import BrandLogo from '../components/BrandLogo.vue'
 import Tasks from './Tasks.vue'
 import AsyncChunkFallback from '../components/AsyncChunkFallback.vue'
@@ -174,12 +175,20 @@ const handleGlobalShortcutKey = (e: KeyboardEvent) => {
 }
 
 let unmounted = false
+let unsubscribeWorkflowSse: (() => void) | null = null
+let runtimeSseConnected = false
+
+const handleWorkflowSseEvent = (evt: WorkflowStatusEvent) => {
+  if (evt.state === 'finished' || evt.state === 'cancelled') {
+    refreshRuntimeCounts(false)
+  }
+}
 
 const scheduleNextRuntimePoll = () => {
   if (unmounted) return
   stopRuntimePoll()
   if (document.visibilityState !== 'visible') return
-  const delayMs = 25_000
+  const delayMs = runtimeSseConnected ? 60_000 : 25_000
   runtimePollTimer = setTimeout(async () => {
     runtimePollTimer = null
     if (unmounted || document.visibilityState !== 'visible') return
@@ -193,6 +202,16 @@ onMounted(() => {
   window.addEventListener('keydown', handleGlobalShortcutKey)
   window.addEventListener('tg-accounts-updated', handleAccountsUpdatedEvent)
   document.addEventListener('visibilitychange', handleVisibilityChange)
+  const token = getAuthToken()
+  if (token) {
+    unsubscribeWorkflowSse = subscribeWorkflowEvents(
+      token,
+      handleWorkflowSseEvent,
+      (connected) => {
+        runtimeSseConnected = connected
+      },
+    )
+  }
   refreshRuntimeCounts(true).finally(() => {
     scheduleNextRuntimePoll()
   })
@@ -200,6 +219,10 @@ onMounted(() => {
 
 onUnmounted(() => {
   unmounted = true
+  if (unsubscribeWorkflowSse) {
+    unsubscribeWorkflowSse()
+    unsubscribeWorkflowSse = null
+  }
   window.removeEventListener('keydown', handleGlobalShortcutKey)
   window.removeEventListener('tg-accounts-updated', handleAccountsUpdatedEvent)
   document.removeEventListener('visibilitychange', handleVisibilityChange)

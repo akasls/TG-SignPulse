@@ -16,6 +16,8 @@ RUN npm run build
 # ==========================================
 FROM python:3.12-slim-bookworm AS backend-builder
 
+ARG INSTALL_BROWSER=false
+
 WORKDIR /build
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -30,16 +32,23 @@ COPY tools/ ./tools/
 
 RUN python -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir --upgrade pip wheel \
-    && /opt/venv/bin/pip install --no-cache-dir ".[speedup]"
+    && if [ "$INSTALL_BROWSER" = "true" ]; then \
+         /opt/venv/bin/pip install --no-cache-dir ".[speedup,browser]"; \
+       else \
+         /opt/venv/bin/pip install --no-cache-dir ".[speedup]"; \
+       fi
 
 # ==========================================
 # Stage 3: Minimal Production Runtime (Non-Root, Graceful SIGTERM)
 # ==========================================
 FROM python:3.12-slim-bookworm
 
+ARG INSTALL_BROWSER=false
+
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PATH="/opt/venv/bin:$PATH" \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
     APP_DATA_DIR=/data \
     TZ=Asia/Shanghai \
     PORT=8080
@@ -56,6 +65,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && chown -R appuser:appuser /app /data /web
 
 COPY --from=backend-builder --chown=appuser:appuser /opt/venv /opt/venv
+RUN if [ "$INSTALL_BROWSER" = "true" ]; then \
+      mkdir -p /opt/pw-browsers \
+      && /opt/venv/bin/playwright install --with-deps chromium \
+      && chown -R appuser:appuser /opt/pw-browsers \
+      && rm -rf /var/lib/apt/lists/*; \
+    fi
 COPY --chown=appuser:appuser backend/ ./backend/
 COPY --chown=appuser:appuser tg_signer/ ./tg_signer/
 COPY --chown=appuser:appuser tools/ ./tools/
@@ -71,4 +86,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
   CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.getenv(\"PORT\", \"8080\")}/readyz').read()"
 
 # Use exec so uvicorn becomes PID 1 and handles SIGTERM gracefully (flushing scheduler & Telegram clients)
-CMD ["sh", "-c", "PROXY_FLAG=''; case \"${APP_TRUST_PROXY_HEADERS:-false}\" in 1|true|TRUE|yes|YES) PROXY_FLAG='--proxy-headers';; esac; exec uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8080} ${PROXY_FLAG}"]
+CMD ["sh", "-c", "PROXY_ARGS=''; case \"${APP_TRUST_PROXY_HEADERS:-false}\" in 1|true|TRUE|yes|YES) F_IPS=\"${FORWARDED_ALLOW_IPS:-127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}\"; PROXY_ARGS=\"--proxy-headers --forwarded-allow-ips=${F_IPS}\";; esac; exec uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8080} ${PROXY_ARGS}"]

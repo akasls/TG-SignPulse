@@ -10,11 +10,7 @@ from urllib.parse import urlparse
 import httpx
 
 from backend.core.logging_utils import redact_sensitive_text
-from backend.services.push_notifications import (
-    answer_telegram_callback_query,
-    clear_telegram_message_reply_markup,
-    send_telegram_bot_message,
-)
+from backend.services.push_notifications import send_telegram_bot_message
 from backend.utils.url_safety import is_safe_proxy_host_async
 from tg_signer.async_utils import create_logged_task
 

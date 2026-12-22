@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
-from typing import AsyncGenerator, Optional, Set
+from typing import Any, AsyncGenerator, Dict, Optional, Set
 from weakref import WeakKeyDictionary
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -13,12 +14,56 @@ from backend.core.auth import get_current_user
 from backend.core.database import get_session_local
 from backend.models.task_log import TaskLog
 
+logger = logging.getLogger("backend.events")
+
 router = APIRouter()
+workflow_router = APIRouter()
 
 _LOG_SUBSCRIBERS: Set[asyncio.Event] = set()
 _SUBSCRIBER_LOOPS: "WeakKeyDictionary[asyncio.Event, asyncio.AbstractEventLoop]" = WeakKeyDictionary()
 _MAX_LOG_SUBSCRIBERS = 64
+
+_WORKFLOW_SUBSCRIBERS: Set[asyncio.Queue[Dict[str, Any]]] = set()
+_WORKFLOW_SUBSCRIBER_LOOPS: "WeakKeyDictionary[asyncio.Queue[Dict[str, Any]], asyncio.AbstractEventLoop]" = (
+    WeakKeyDictionary()
+)
+_MAX_WORKFLOW_SUBSCRIBERS = 64
+_WORKFLOW_QUEUE_MAXSIZE = 64
+
 _HEARTBEAT_INTERVAL_SECONDS = 15.0
+
+
+def _enqueue_workflow_event(queue: asyncio.Queue[Dict[str, Any]], payload: Dict[str, Any]) -> None:
+    if queue.full():
+        try:
+            queue.get_nowait()
+        except asyncio.QueueEmpty:
+            pass
+    try:
+        queue.put_nowait(payload)
+    except asyncio.QueueFull:
+        logger.debug("Dropped workflow SSE event because subscriber queue remained full")
+
+
+def notify_workflow_event(payload: Dict[str, Any]) -> None:
+    """Broadcast a workflow status snapshot to all active SSE subscribers (thread-safe, bounded)."""
+    if not _WORKFLOW_SUBSCRIBERS:
+        return
+    try:
+        running_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        running_loop = None
+
+    snapshot = dict(payload)
+    for queue in list(_WORKFLOW_SUBSCRIBERS):
+        target_loop = _WORKFLOW_SUBSCRIBER_LOOPS.get(queue)
+        if target_loop is not None and not target_loop.is_closed() and target_loop is not running_loop:
+            try:
+                target_loop.call_soon_threadsafe(_enqueue_workflow_event, queue, snapshot)
+                continue
+            except RuntimeError as exc:
+                logger.debug("Workflow SSE loop notification skipped: %s", exc)
+        _enqueue_workflow_event(queue, snapshot)
 
 
 def notify_task_log_event() -> None:
@@ -34,8 +79,8 @@ def notify_task_log_event() -> None:
             try:
                 target_loop.call_soon_threadsafe(event.set)
                 continue
-            except RuntimeError:
-                pass
+            except RuntimeError as exc:
+                logger.debug("Task log SSE loop wake skipped: %s", exc)
         event.set()
 
 
@@ -150,12 +195,63 @@ async def logs_events(
             detail="实时日志订阅连接数已达上限，请稍后重试",
         )
 
-    async def event_generator():
-        async for chunk in _logs_event_stream(request, current_user, since_id=since_id):
-            yield chunk
+    return StreamingResponse(
+        _logs_event_stream(request, current_user, since_id=since_id),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+async def _workflow_event_stream(
+    request: Request,
+    current_user,
+) -> AsyncGenerator[bytes, None]:
+    del current_user
+    queue: asyncio.Queue[Dict[str, Any]] = asyncio.Queue(maxsize=_WORKFLOW_QUEUE_MAXSIZE)
+    _WORKFLOW_SUBSCRIBER_LOOPS[queue] = asyncio.get_running_loop()
+    _WORKFLOW_SUBSCRIBERS.add(queue)
+    try:
+        yield b": connected\n\n"
+        while True:
+            if await request.is_disconnected():
+                break
+            try:
+                payload = await asyncio.wait_for(
+                    queue.get(), timeout=_HEARTBEAT_INTERVAL_SECONDS
+                )
+            except asyncio.TimeoutError:
+                if await request.is_disconnected():
+                    break
+                yield b": keep-alive\n\n"
+                continue
+            if await request.is_disconnected():
+                break
+            data = f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+            yield data.encode("utf-8")
+    except asyncio.CancelledError:
+        return
+    finally:
+        _WORKFLOW_SUBSCRIBERS.discard(queue)
+        _WORKFLOW_SUBSCRIBER_LOOPS.pop(queue, None)
+
+
+@workflow_router.get("/workflows")
+async def workflow_events(
+    request: Request,
+    current_user=Depends(get_current_user),
+):
+    if len(_WORKFLOW_SUBSCRIBERS) >= _MAX_WORKFLOW_SUBSCRIBERS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="实时工作流订阅连接数已达上限，请稍后重试",
+        )
 
     return StreamingResponse(
-        event_generator(),
+        _workflow_event_stream(request, current_user),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache, no-transform",

@@ -3,7 +3,6 @@ from __future__ import annotations
 import hmac
 import logging
 import os
-from datetime import timedelta
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
@@ -30,7 +29,6 @@ from backend.core.rate_limit import (
     get_client_identifier,
     get_rate_limiter,
 )
-from backend.core.security import verify_password
 from backend.models.login_log import LoginLog
 from backend.models.user import User
 from backend.schemas.auth import LoginRequest, TokenResponse, UserOut

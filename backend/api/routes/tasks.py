@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
+
+logger = logging.getLogger("backend.tasks")
 
 from fastapi import (
     APIRouter,
@@ -176,7 +179,7 @@ async def task_logs_ws(
     except WebSocketDisconnect:
         pass
     except Exception as e:
-        print(f"WS Error for Task {task_id}: {e}")
+        logger.warning("WS Error for Task %s: %s", task_id, e)
     finally:
         try:
             await websocket.close()

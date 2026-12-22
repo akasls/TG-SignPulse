@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import sys
-from typing import Optional
 
 
 def reset_totp_cmd(username: str) -> bool:

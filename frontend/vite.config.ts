@@ -47,9 +47,6 @@ export default defineConfig({
           ) {
             return 'vue-vendor'
           }
-          if (normalized.includes('node_modules/lucide-vue-next/')) {
-            return 'lucide-icons'
-          }
         },
       },
     },

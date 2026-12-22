@@ -17,10 +17,8 @@ from fastapi import (
     status,
 )
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
 
 from backend.core.auth import authenticate_websocket, get_current_user
-from backend.core.database import get_db
 from backend.core.logging_utils import redact_sensitive_text
 from backend.core.rate_limit import compose_rate_limit_key, get_rate_limiter
 from backend.services.workflows import (

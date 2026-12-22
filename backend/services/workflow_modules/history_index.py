@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("backend.workflows.history_index")
@@ -246,3 +248,81 @@ def delete_indexed_workflow_history_entry(
     except Exception as exc:
         logger.debug("SQLite workflow history single delete skipped: %s", exc)
         return 0
+
+
+def rebuild_workflow_history_index(
+    history_dir: Path,
+    name_map: Optional[Dict[str, str]] = None,
+) -> int:
+    """Clear and rebuild workflow_run_history from on-disk history/*.json in one transaction."""
+    try:
+        from backend.core.database import get_session_local
+        from backend.models.workflow_history import WorkflowRunHistory
+
+        session_factory = get_session_local()
+    except Exception as exc:
+        logger.warning("SQLite workflow history rebuild skipped (DB unavailable): %s", exc)
+        return 0
+
+    names = name_map or {}
+    rows_written = 0
+    try:
+        with session_factory() as db:
+            db.query(WorkflowRunHistory).delete(synchronize_session=False)
+            if history_dir.exists() and history_dir.is_dir():
+                for path in sorted(history_dir.glob("*.json")):
+                    wf_id = path.stem[:64]
+                    wf_name = str(names.get(wf_id) or wf_id)[:128]
+                    try:
+                        entries = json.loads(path.read_text(encoding="utf-8"))
+                    except Exception as exc:
+                        logger.debug("Skipping unreadable workflow history file %s: %s", path.name, exc)
+                        continue
+                    if not isinstance(entries, list):
+                        continue
+                    for entry in entries:
+                        if not isinstance(entry, dict):
+                            continue
+                        run_id = str(entry.get("run_id") or "")[:32]
+                        state = str(entry.get("state") or "finished")[:32]
+                        entry_ts = entry.get("finished_at") or entry.get("started_at")
+                        account_results = entry.get("account_results") or []
+                        if account_results:
+                            for item in account_results:
+                                if not isinstance(item, dict):
+                                    continue
+                                item_ts = _parse_entry_utc_naive(item.get("finished_at") or entry_ts)
+                                db.add(
+                                    WorkflowRunHistory(
+                                        run_id=run_id,
+                                        workflow_id=wf_id,
+                                        workflow_name=wf_name,
+                                        account_name=str(item.get("account_name") or "")[:128],
+                                        state=state,
+                                        success=(item.get("status") == "success"),
+                                        extracted=str(item.get("extracted") or "")[:1000] or None,
+                                        error_message=str(item.get("error") or "")[:1000] or None,
+                                        created_at=item_ts,
+                                    )
+                                )
+                                rows_written += 1
+                        else:
+                            db.add(
+                                WorkflowRunHistory(
+                                    run_id=run_id,
+                                    workflow_id=wf_id,
+                                    workflow_name=wf_name,
+                                    account_name="*",
+                                    state=state,
+                                    success=bool(entry.get("success", False)),
+                                    extracted=None,
+                                    error_message=None,
+                                    created_at=_parse_entry_utc_naive(entry_ts),
+                                )
+                            )
+                            rows_written += 1
+            db.commit()
+    except Exception as exc:
+        logger.warning("SQLite workflow history index rebuild failed: %s", exc)
+        return 0
+    return rows_written

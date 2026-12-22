@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import sqlite3
+import time
 import uuid
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -424,6 +425,9 @@ class _SecurityHeadersMiddleware:
         req_id = incoming_req_id or uuid.uuid4().hex[:12]
         scope.setdefault("state", {})["request_id"] = req_id
         req_id_bytes = req_id.encode("ascii")
+        method_str = str(scope.get("method") or "GET")
+        start_mono = time.monotonic()
+        response_status_code = 0
 
         client_info = scope.get("client")
         peer_host = str(client_info[0]) if isinstance(client_info, (tuple, list)) and client_info else ""
@@ -468,11 +472,12 @@ class _SecurityHeadersMiddleware:
         too_large = False
 
         async def _tracking_send(message):
-            nonlocal response_started
+            nonlocal response_started, response_status_code
             if too_large:
                 return
             if message["type"] == "http.response.start":
                 response_started = True
+                response_status_code = int(message.get("status") or 0)
             await _send_with_headers(message)
 
         async def _bounded_receive():
@@ -496,6 +501,25 @@ class _SecurityHeadersMiddleware:
                 content={"detail": "Request body too large (max 4 MiB)", "request_id": req_id},
             )
             await resp(scope, receive, _send_with_headers)
+        elif (
+            response_started
+            and response_status_code != 101
+            and not path_str.startswith("/api/events")
+        ):
+            try:
+                threshold_ms = float(os.getenv("APP_SLOW_REQUEST_MS", "2500") or "2500")
+            except ValueError:
+                threshold_ms = 2500.0
+            elapsed_ms = (time.monotonic() - start_mono) * 1000.0
+            if threshold_ms >= 0 and elapsed_ms >= threshold_ms:
+                logging.getLogger("backend.perf").warning(
+                    "Slow request %s %s -> %s in %.1fms [req_id=%s]",
+                    method_str,
+                    path_str,
+                    response_status_code,
+                    elapsed_ms,
+                    req_id,
+                )
 
 
 app.add_middleware(_SecurityHeadersMiddleware)

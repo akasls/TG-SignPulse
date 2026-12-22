@@ -25,9 +25,68 @@ services:
       APP_SECRET_KEY: ${APP_SECRET_KEY:-}
       APP_CORS_ALLOW_ORIGINS: ${APP_CORS_ALLOW_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
       APP_TRUST_PROXY_HEADERS: ${APP_TRUST_PROXY_HEADERS:-false}
-      APP_BLOCK_PRIVATE_WEBHOOKS: ${APP_BLOCK_PRIVATE_WEBHOOKS:-false}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      APP_BLOCK_PRIVATE_WEBHOOKS: ${APP_BLOCK_PRIVATE_WEBHOOKS:-true}
+      WORKFLOW_MAX_CONCURRENT_RUNS: ${WORKFLOW_MAX_CONCURRENT_RUNS:-2}
+      WEBAPP_BROWSER_CONCURRENCY: ${WEBAPP_BROWSER_CONCURRENCY:-1}
       APP_EMERGENCY_RESET_KEY: ${APP_EMERGENCY_RESET_KEY:-}
     mem_limit: 512m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.getenv(\"PORT\", \"8080\")}/readyz').read()",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  # Optional Playwright/Chromium variant for Mini App explicit-render CAPTCHA callbacks.
+  # Enable with: docker compose --profile browser up -d tg-signpulse-browser
+  tg-signpulse-browser:
+    profiles: ["browser"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        INSTALL_BROWSER: "true"
+    image: ghcr.io/akasls/tg-signpulse:browser
+    container_name: tg-signpulse-browser
+    restart: unless-stopped
+    stop_grace_period: 20s
+    shm_size: 256m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,noexec,nosuid
+    ports:
+      - "${PORT:-8080}:${PORT:-8080}"
+    volumes:
+      - ./data:/data
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      PORT: ${PORT:-8080}
+      APP_DATA_DIR: /data
+      APP_SECRET_KEY: ${APP_SECRET_KEY:-}
+      APP_CORS_ALLOW_ORIGINS: ${APP_CORS_ALLOW_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
+      APP_TRUST_PROXY_HEADERS: ${APP_TRUST_PROXY_HEADERS:-false}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      APP_BLOCK_PRIVATE_WEBHOOKS: ${APP_BLOCK_PRIVATE_WEBHOOKS:-true}
+      WORKFLOW_MAX_CONCURRENT_RUNS: ${WORKFLOW_MAX_CONCURRENT_RUNS:-2}
+      WEBAPP_BROWSER_CONCURRENCY: ${WEBAPP_BROWSER_CONCURRENCY:-1}
+      APP_EMERGENCY_RESET_KEY: ${APP_EMERGENCY_RESET_KEY:-}
+    mem_limit: 1g
     logging:
       driver: "json-file"
       options:

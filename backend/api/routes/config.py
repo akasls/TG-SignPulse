@@ -1795,9 +1795,120 @@ def restore_sqlite_db_backup(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    try:
+        from backend.services.workflows import get_workflow_service
+
+        get_workflow_service().rebuild_history_index()
+    except Exception as exc:
+        import logging
+
+        logging.getLogger("backend.config").warning(
+            "Workflow history index rebuild after DB restore failed: %s", exc
+        )
     return SqliteBackupRestoreResponse(
         success=True,
         restored=str(res.get("restored") or filename),
         safety_backup=res.get("safety_backup"),
         items=[SqliteBackupItem(**it) for it in list_sqlite_backups()],
+    )
+
+
+@router.post("/db-backups/rebuild-index")
+def rebuild_workflow_history_index_route(current_user: User = Depends(get_current_user)):
+    del current_user
+    from backend.services.workflows import get_workflow_service
+
+    indexed_rows = get_workflow_service().rebuild_history_index()
+    return {"success": True, "indexed_rows": indexed_rows}
+
+
+def _build_disaster_backup_zip_bytes() -> tuple[str, bytes]:
+    import io
+    import json
+    import sqlite3
+    import tempfile
+    import zipfile
+    from datetime import datetime, timezone
+    from pathlib import Path
+
+    from backend.core.config import get_settings
+    from tg_signer import __version__
+
+    settings = get_settings()
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    filename = f"tg-signpulse-backup-{stamp}.zip"
+    included: list[str] = []
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        # 1. Consistent SQLite online backup (never raw-copy live WAL db)
+        db_path = Path(settings.resolve_db_path())
+        if db_path.exists() and db_path.is_file():
+            with tempfile.NamedTemporaryFile(suffix=".sqlite3", delete=False) as tmp:
+                tmp_path = Path(tmp.name)
+            try:
+                src = sqlite3.connect(str(db_path))
+                dst = sqlite3.connect(str(tmp_path))
+                try:
+                    src.backup(dst)
+                finally:
+                    dst.close()
+                    src.close()
+                zf.write(tmp_path, arcname="db.sqlite")
+                included.append("db.sqlite")
+            finally:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+        # 2. Workflows definition file (if present)
+        wf_path = Path(settings.resolve_workdir()) / "workflows" / "workflows.json"
+        if wf_path.exists() and wf_path.is_file():
+            zf.write(wf_path, arcname="workflows.json")
+            included.append("workflows.json")
+
+        # 3. Redacted configuration export (zero plaintext secrets or sessions)
+        config_json = get_config_service().export_all_configs(include_secrets=False)
+        zf.writestr("config_export.json", config_json)
+        included.append("config_export.json")
+
+        # 4. Manifest metadata
+        manifest = {
+            "version": __version__,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "files": included,
+            "redacted": True,
+            "excludes_sessions": True,
+        }
+        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+        included.append("manifest.json")
+
+    return filename, buf.getvalue()
+
+
+@router.get("/disaster-backup/download")
+async def download_disaster_backup(
+    http_request: Request,
+    current_user: User = Depends(get_current_user),
+):
+    from fastapi.responses import Response
+
+    from backend.core.rate_limit import compose_rate_limit_key, get_rate_limiter
+
+    get_rate_limiter().hit(
+        scope="config.disaster_backup",
+        key=compose_rate_limit_key(http_request, str(current_user.id)),
+        max_attempts=6,
+        window_seconds=300,
+        block_seconds=300,
+        detail="灾备包导出过于频繁，请稍后再试",
+    )
+    filename, zip_bytes = await asyncio.to_thread(_build_disaster_backup_zip_bytes)
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store, private",
+        },
     )

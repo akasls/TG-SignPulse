@@ -15,7 +15,6 @@ from backend.core.auth import (
     clear_totp_replay_state,
     count_totp_recovery_codes,
     create_access_token,
-    decrypt_totp_secret,
     encrypt_totp_secret,
     generate_totp_recovery_codes,
     get_current_user,

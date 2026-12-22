@@ -25,7 +25,7 @@ except ImportError:  # pragma: no cover - pydantic v1 compatibility
 _PYDANTIC_V2 = hasattr(BaseModel, "model_validate")
 
 try:
-    from pyrogram.types import Chat, Message
+    from pyrogram.types import Chat, Message  # noqa: F401
 except Exception:  # pragma: no cover - import fallback for unsupported runtimes
     class Chat:  # type: ignore[no-redef]
         pass

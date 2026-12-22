@@ -39,7 +39,7 @@ jobs:
       - name: Static syntax & fatal lint check
         run: |
           python -m compileall -q backend tg_signer
-          ruff check --select E9,F63,F7,F82 backend tg_signer
+          ruff check --select E9,F63,F7,F82,F401 backend tg_signer
 
       - name: Run full pytest suite
         run: pytest tests -q --tb=short

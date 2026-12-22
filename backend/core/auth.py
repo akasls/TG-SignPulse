@@ -25,7 +25,6 @@ from backend.utils.secret_box import (
     chmod_private,
     decrypt_secret,
     encrypt_secret,
-    is_encrypted_secret,
 )
 from backend.utils.time import utc_now
 from jose import JWTError, jwt

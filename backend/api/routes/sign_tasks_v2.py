@@ -25,10 +25,8 @@ except ImportError:  # pragma: no cover - pydantic v1 compatibility
     from pydantic import BaseModel, Field, validator
     ConfigDict = None  # type: ignore[assignment]
     field_validator = None
-from sqlalchemy.orm import Session
 
 from backend.core.auth import authenticate_websocket, get_current_user
-from backend.core.database import get_db
 from backend.services.sign_tasks import get_sign_task_service
 from backend.utils.names import validate_storage_name
 
@@ -568,7 +566,6 @@ async def get_chat_avatar(
     other available accounts.
     """
     import time
-    from pathlib import Path
 
     from fastapi.responses import FileResponse, Response
 

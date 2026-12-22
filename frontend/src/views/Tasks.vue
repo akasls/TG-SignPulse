@@ -53,6 +53,7 @@ import {
   type WorkflowDryRunResult,
   type TaskHistoryLog,
 } from '../lib/api'
+import { subscribeWorkflowEvents, type WorkflowStatusEvent } from '../lib/events'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
@@ -1309,6 +1310,8 @@ let overviewFastPollTimer: ReturnType<typeof setInterval> | null = null
 let loadAllInFlight: Promise<void> | null = null
 let loadAllPending = false
 let loadAllSeq = 0
+let unsubscribeWorkflowSse: (() => void) | null = null
+const sseConnected = ref(false)
 
 const stopOverviewFastPoll = () => {
   if (overviewFastPollTimer) {
@@ -1318,8 +1321,13 @@ const stopOverviewFastPoll = () => {
 }
 
 const scheduleOverviewFastPoll = () => {
+  if (sseConnected.value) return
   if (overviewFastPollTimer) return
   overviewFastPollTimer = setInterval(async () => {
+    if (sseConnected.value) {
+      stopOverviewFastPoll()
+      return
+    }
     if (document.visibilityState !== 'visible' || viewMode.value !== 'overview') return
     if (loadAllInFlight) return
     await loadAll(false, { isPoll: true })
@@ -1327,6 +1335,58 @@ const scheduleOverviewFastPoll = () => {
       stopOverviewFastPoll()
     }
   }, 1800)
+}
+
+const handleWorkflowSseEvent = (evt: WorkflowStatusEvent) => {
+  const wfId = evt.workflow_id
+  if (!wfId) return
+  const idx = workflows.value.findIndex((w) => w.id === wfId)
+  if (idx === -1) {
+    void loadAll(false, { isPoll: true })
+    return
+  }
+  const active = evt.state === 'running' || evt.state === 'queued'
+  const wasActive = Boolean(prevActiveSnapshot.value[wfId])
+  const wf = workflows.value[idx]
+  const nextList = workflows.value.slice()
+  nextList[idx] = {
+    ...wf,
+    is_running: active,
+    queue_position: evt.state === 'queued' ? Number(evt.queue_position || 0) : 0,
+    last_run: {
+      run_id: evt.run_id || wf.last_run?.run_id,
+      state: evt.state,
+      queue_position: evt.state === 'queued' ? Number(evt.queue_position || 0) : 0,
+      success: evt.success ?? wf.last_run?.success,
+      total_accounts: evt.total_accounts ?? wf.last_run?.total_accounts ?? 0,
+      success_count: evt.success_count ?? wf.last_run?.success_count ?? 0,
+      failed_count: evt.failed_count ?? wf.last_run?.failed_count ?? 0,
+      started_at: evt.started_at ?? wf.last_run?.started_at,
+      finished_at: evt.finished_at ?? wf.last_run?.finished_at,
+      duration_ms: evt.duration_ms ?? wf.last_run?.duration_ms,
+    },
+  }
+  workflows.value = nextList
+  prevActiveSnapshot.value = { ...prevActiveSnapshot.value, [wfId]: active }
+  const nextOptimistic = { ...optimisticRunState.value }
+  if (active) {
+    nextOptimistic[wfId] = {
+      state: evt.state === 'queued' ? 'queued' : 'running',
+      queue_position: Number(evt.queue_position || 0),
+      ts: Date.now(),
+    }
+  } else {
+    delete nextOptimistic[wfId]
+  }
+  optimisticRunState.value = nextOptimistic
+
+  if (wasActive && !active) {
+    if (viewMode.value === 'overview') {
+      notifyOverviewRunDone(wfId, evt.state, evt.success)
+    }
+    window.dispatchEvent(new CustomEvent('tg-accounts-updated'))
+    void loadAll(false, { isPoll: true })
+  }
 }
 
 const loadAll = async (autoSelectFirst = false, options?: { isPoll?: boolean }): Promise<void> => {
@@ -1463,8 +1523,24 @@ onMounted(async () => {
   window.addEventListener('tg-tasks-show-list', handleShowListEvent)
   document.addEventListener('visibilitychange', handleOverviewVisibility)
   document.addEventListener('pointerdown', handleDocumentPointerDown)
+  const token = getAuthToken()
+  if (token) {
+    unsubscribeWorkflowSse = subscribeWorkflowEvents(
+      token,
+      handleWorkflowSseEvent,
+      (connected) => {
+        sseConnected.value = connected
+        if (connected) {
+          stopOverviewFastPoll()
+        } else if (activeWorkflowCount.value > 0) {
+          scheduleOverviewFastPoll()
+        }
+      },
+    )
+  }
   await loadAll(false)
   overviewRefreshTimer = setInterval(() => {
+    if (sseConnected.value) return
     if (document.visibilityState === 'visible' && viewMode.value === 'overview' && !props.activeOverlay && !isDebugging.value) {
       loadAll(false, { isPoll: true })
     }
@@ -1482,6 +1558,10 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  if (unsubscribeWorkflowSse) {
+    unsubscribeWorkflowSse()
+    unsubscribeWorkflowSse = null
+  }
   window.removeEventListener('keydown', handleTasksKeydown)
   window.removeEventListener('tg-tasks-show-list', handleShowListEvent)
   document.removeEventListener('visibilitychange', handleOverviewVisibility)
