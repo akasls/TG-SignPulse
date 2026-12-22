@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Dict, Optional
+import time
+from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 import httpx
 
 from backend.core.logging_utils import redact_sensitive_text
-from backend.services.push_notifications import send_telegram_bot_message
+from backend.services.push_notifications import (
+    answer_telegram_callback_query,
+    send_telegram_bot_message,
+)
 from backend.utils.url_safety import is_safe_proxy_host_async
 from tg_signer.async_utils import create_logged_task
 
@@ -26,6 +30,7 @@ class TelegramControlBotService:
         self._offset: int = 0
         self._lock: Optional[asyncio.Lock] = None
         self._lock_loop: Optional[asyncio.AbstractEventLoop] = None
+        self._pending_heal_proposals: Dict[str, tuple[float, List[Dict[str, Any]]]] = {}
 
     def _get_lock(self) -> asyncio.Lock:
         try:
@@ -41,9 +46,13 @@ class TelegramControlBotService:
         return self._task is not None and not self._task.done()
 
     async def handle_command(self, text: str) -> str:
+        reply, _markup = await self.handle_command_rich(text)
+        return reply
+
+    async def handle_command_rich(self, text: str) -> tuple[str, Optional[Dict[str, Any]]]:
         raw = str(text or "").strip()
         if not raw:
-            return ""
+            return "", None
         parts = raw.split(maxsplit=1)
         cmd = parts[0].split("@", 1)[0].lower()
         arg = parts[1].strip() if len(parts) > 1 else ""
@@ -57,7 +66,13 @@ class TelegramControlBotService:
                 "/run <任务名或ID> - 立即运行指定工作流\n"
                 "/pause <任务名或ID> - 暂停指定工作流\n"
                 "/resume <任务名或ID> - 恢复启用指定工作流\n"
-                "/ram - 立即释放空闲会话与内存"
+                "/loot - 查看最新未使用战利品/卡密并一键标已用\n"
+                "/catchup - 立即扫描并补跑今日漏签任务\n"
+                "/hygiene - 查看临时加群状态并一键清理到期群\n"
+                "/heal <任务名或ID> - 生成 AI 自愈修复方案并一键应用\n"
+                "/spambot [账号名] - 查看或探测 @SpamBot 双向状态\n"
+                "/ram - 立即释放空闲会话与内存",
+                None,
             )
 
         if cmd == "/status":
@@ -71,7 +86,8 @@ class TelegramControlBotService:
                 f"• 磁盘占用: {st.storage_mb} MB\n"
                 f"• 已运行: {up_m} 分钟\n"
                 f"• 定时排程: {st.scheduled_jobs} · 实时监控: {st.active_monitor_workflows}\n"
-                f"• 异常任务: {st.failed_workflows_count} · 失效账号: {st.expired_accounts_count}"
+                f"• 异常任务: {st.failed_workflows_count} · 失效账号: {st.expired_accounts_count}",
+                None,
             )
 
         if cmd == "/brief":
@@ -90,14 +106,14 @@ class TelegramControlBotService:
                 lines.append("• 异常任务: " + ", ".join(str(w.get("name")) for w in failed[:5]))
             if expired:
                 lines.append("• 需重登账号: " + ", ".join(expired[:5]))
-            return "\n".join(lines)
+            return "\n".join(lines), None
 
         if cmd == "/tasks":
             from backend.services.workflows import get_workflow_service
 
             wfs = get_workflow_service().list_workflows()
             if not wfs:
-                return "当前暂无工作流任务。"
+                return "当前暂无工作流任务。", None
             lines = [f"共 {len(wfs)} 条自动化任务："]
             for wf in wfs[:25]:
                 flag = "✅" if wf.get("enabled", True) else "⏸"
@@ -105,7 +121,82 @@ class TelegramControlBotService:
                 lines.append(f"{flag}{pin} {wf.get('name')} ({wf.get('trigger_mode')}) [{wf.get('id')}]")
             if len(wfs) > 25:
                 lines.append(f"... 其余 {len(wfs) - 25} 条未展示")
-            return "\n".join(lines)
+            return "\n".join(lines), None
+
+        if cmd == "/loot":
+            from backend.core.database import get_session_local
+            from backend.services.loot_vault import list_loot_items
+
+            db = get_session_local()()
+            try:
+                res = list_loot_items(db, status="unused", limit=8)
+            finally:
+                db.close()
+            items = res.get("items") or []
+            summary = res.get("summary") or {}
+            if not items:
+                return f"战利品库暂无未使用条目（总计 {summary.get('total', 0)} 项）。", None
+            lines = [f"🎁 未使用战利品/卡密（共 {summary.get('unused', len(items))} 项，展示前 {len(items)} 项）："]
+            kb_rows: List[List[Dict[str, str]]] = []
+            for it in items:
+                val_prev = str(it.get("value") or "")
+                if len(val_prev) > 40:
+                    val_prev = val_prev[:37] + "..."
+                lines.append(f"#{it['id']} [{it.get('category')}] {val_prev} ({it.get('account_name') or '-'})")
+                kb_rows.append([{"text": f"✅ 标已用 #{it['id']}", "callback_data": f"cb:loot_used:{it['id']}"}])
+            return "\n".join(lines), {"inline_keyboard": kb_rows}
+
+        if cmd == "/catchup":
+            from backend.services.workflow_modules.catchup import run_daily_catchup_sweep
+
+            res = await run_daily_catchup_sweep()
+            return (
+                f"漏签补跑检查完成：\n"
+                f"• 待补跑任务: {res.get('checked', 0)}\n"
+                f"• 已触发补跑: {res.get('triggered', 0)}",
+                None,
+            )
+
+        if cmd == "/hygiene":
+            from backend.core.database import get_session_local
+            from backend.services.ephemeral_joins import list_ephemeral_joins
+
+            db = get_session_local()()
+            try:
+                res = list_ephemeral_joins(db, limit=1)
+            finally:
+                db.close()
+            sm = res.get("summary") or {}
+            markup = (
+                {"inline_keyboard": [[{"text": "🧹 清理到期群", "callback_data": "cb:hygiene_clean"}]]}
+                if int(sm.get("due") or 0) > 0
+                else None
+            )
+            return (
+                f"临时加群清理概况：\n"
+                f"• 追踪中: {sm.get('active', 0)} · 待退群到期: {sm.get('due', 0)}\n"
+                f"• 已退群: {sm.get('left', 0)} · 已保留: {sm.get('kept', 0)}",
+                markup,
+            )
+
+        if cmd == "/spambot":
+            from backend.utils.tg_session import get_account_profile, list_account_names
+
+            if arg:
+                from backend.services.anti_ban import check_account_spambot
+
+                res = await check_account_spambot(arg)
+                return f"@SpamBot 探测 [{res['account_name']}]: {res['status']}\n{res['message']}", None
+            accs = list_account_names()
+            if not accs:
+                return "暂无已配置账号。", None
+            lines = ["@SpamBot 账号双向状态："]
+            for a in accs[:20]:
+                prof = get_account_profile(a)
+                st = prof.get("spambot_status") or "未检测"
+                lines.append(f"• {a}: {st}")
+            lines.append("提示：发送 /spambot <账号名> 立即实测。")
+            return "\n".join(lines), None
 
         if cmd == "/ram":
             from backend.api.routes.config import _get_process_rss_mb
@@ -119,11 +210,11 @@ class TelegramControlBotService:
                 pass
             trim_memory()
             after = _get_process_rss_mb()
-            return f"已释放空闲资源：{before} MB → {after} MB"
+            return f"已释放空闲资源：{before} MB → {after} MB", None
 
-        if cmd in ("/run", "/pause", "/resume"):
+        if cmd in ("/run", "/pause", "/resume", "/heal"):
             if not arg:
-                return f"用法：{cmd} <任务名或ID>"
+                return f"用法：{cmd} <任务名或ID>", None
             from backend.services.workflows import get_workflow_service
 
             svc = get_workflow_service()
@@ -139,36 +230,148 @@ class TelegramControlBotService:
                     None,
                 )
             if not matched:
-                return f"未找到匹配的任务：{arg}"
+                return f"未找到匹配的任务：{arg}", None
             wf_id = str(matched["id"])
             wf_name = str(matched.get("name") or wf_id)
+
+            if cmd == "/heal":
+                from backend.services.workflow_modules.self_heal import generate_heal_proposal
+
+                prop = await generate_heal_proposal(svc, wf_id)
+                changes = prop.get("changes") or []
+                lines = [
+                    f"🔧 自愈诊断「{wf_name}」({prop.get('mode')})",
+                    str(prop.get("summary") or ""),
+                ]
+                markup = None
+                if changes:
+                    now_mono = time.monotonic()
+                    # Bound cache to 20 entries and prune expired proposals (>15m)
+                    expired = [k for k, (ts, _) in self._pending_heal_proposals.items() if (now_mono - ts) > 900.0]
+                    for ek in expired:
+                        self._pending_heal_proposals.pop(ek, None)
+                    while len(self._pending_heal_proposals) >= 20:
+                        self._pending_heal_proposals.pop(next(iter(self._pending_heal_proposals)), None)
+                    self._pending_heal_proposals[wf_id] = (now_mono, list(prop.get("proposed_steps") or []))
+                    for ch in changes[:5]:
+                        lines.append(f"• {ch.get('step_type')}.{ch.get('field')}: {ch.get('before')} → {ch.get('after')}")
+                    markup = {
+                        "inline_keyboard": [
+                            [{"text": "🔧 一键应用自愈", "callback_data": f"cb:heal_apply:{wf_id}"}]
+                        ]
+                    }
+                return "\n".join(lines), markup
 
             if cmd == "/run":
                 try:
                     await svc.start_workflow_run(wf_id)
-                    return f"已启动任务「{wf_name}」({wf_id})"
+                    return f"已启动任务「{wf_name}」({wf_id})", None
                 except Exception as exc:
-                    return f"启动失败：{redact_sensitive_text(str(exc))}"
+                    return f"启动失败：{redact_sensitive_text(str(exc))}", None
 
             next_enabled = cmd == "/resume"
             try:
                 svc.update_workflow(wf_id, enabled=next_enabled)
             except Exception as exc:
-                return f"操作失败：{redact_sensitive_text(str(exc))}"
+                return f"操作失败：{redact_sensitive_text(str(exc))}", None
             try:
                 from backend.scheduler import sync_jobs
 
                 await sync_jobs()
             except Exception as exc:
                 logger.warning("ControlBot sync_jobs after %s failed: %s", cmd, exc)
-            return f"任务「{wf_name}」已{'恢复启用 ✅' if next_enabled else '暂停 ⏸'}"
+            return f"任务「{wf_name}」已{'恢复启用 ✅' if next_enabled else '暂停 ⏸'}", None
 
-        return "未识别的命令，发送 /help 查看可用指令。"
+        return "未识别的命令，发送 /help 查看可用指令。", None
+
+    async def _handle_callback_query(
+        self, cbq: Dict[str, Any], *, bot_token: str, allowed_chat_id: str
+    ) -> bool:
+        cbq_id = str(cbq.get("id") or "").strip()
+        cb_msg = cbq.get("message") or {}
+        cb_chat = cb_msg.get("chat") or {}
+        chat_id = str(cb_chat.get("id") or "").strip()
+        if not chat_id or chat_id != str(allowed_chat_id).strip():
+            logger.debug("ControlBot ignored callback from unauthorized chat_id=%s", chat_id)
+            return False
+        data = str(cbq.get("data") or "").strip()
+        reply = ""
+        toast = "已处理"
+
+        try:
+            if data.startswith("cb:loot_used:"):
+                item_id = int(data.split(":", 2)[2])
+                from backend.core.database import get_session_local
+                from backend.services.loot_vault import update_loot_item
+
+                db = get_session_local()()
+                try:
+                    upd = update_loot_item(db, item_id, status="used")
+                finally:
+                    db.close()
+                if upd is not None:
+                    toast = f"#{item_id} 已标已用"
+                    reply = f"✅ 战利品 #{item_id} 已标记为已使用。"
+                else:
+                    toast = "记录不存在"
+                    reply = f"未找到战利品 #{item_id}。"
+            elif data == "cb:hygiene_clean":
+                from backend.services.ephemeral_joins import cleanup_due_ephemeral_joins
+
+                res = await cleanup_due_ephemeral_joins()
+                toast = f"已退群 {res.get('left', 0)}"
+                reply = f"🧹 临时群清理完成：检查 {res.get('checked', 0)}，已退 {res.get('left', 0)}，失败 {res.get('failed', 0)}。"
+            elif data.startswith("cb:heal_apply:"):
+                wf_id = data.split(":", 2)[2].strip()
+                cached = self._pending_heal_proposals.pop(wf_id, None)
+                if not cached or (time.monotonic() - cached[0]) > 900.0:
+                    toast = "方案已过期"
+                    reply = f"自愈方案已过期，请重新发送 /heal {wf_id}。"
+                else:
+                    from backend.services.workflow_modules.self_heal import apply_heal_proposal
+                    from backend.services.workflows import get_workflow_service
+
+                    apply_heal_proposal(get_workflow_service(), wf_id, cached[1])
+                    try:
+                        from backend.scheduler import sync_jobs
+
+                        await sync_jobs()
+                    except Exception:
+                        pass
+                    toast = "已应用修复"
+                    reply = f"🔧 已应用工作流 {wf_id} 的自愈修复并重置失败计数。"
+            else:
+                return False
+        except Exception as exc:
+            toast = "执行失败"
+            reply = f"操作失败：{redact_sensitive_text(str(exc))}"
+
+        if cbq_id:
+            try:
+                await answer_telegram_callback_query(
+                    bot_token=bot_token,
+                    callback_query_id=cbq_id,
+                    text=toast,
+                )
+            except Exception:
+                pass
+        if reply:
+            await send_telegram_bot_message(
+                bot_token=bot_token,
+                chat_id=chat_id,
+                text=reply,
+            )
+        return True
 
     async def process_update(self, update: Dict[str, Any], *, bot_token: str, allowed_chat_id: str) -> bool:
         """Process a single Telegram getUpdates payload; strictly rejects non-whitelisted chat_ids."""
         if not isinstance(update, dict):
             return False
+        cbq = update.get("callback_query")
+        if isinstance(cbq, dict):
+            return await self._handle_callback_query(
+                cbq, bot_token=bot_token, allowed_chat_id=allowed_chat_id
+            )
         msg = update.get("message") or update.get("edited_message")
         if not isinstance(msg, dict):
             return False
@@ -182,8 +385,9 @@ class TelegramControlBotService:
         text = str(msg.get("text") or "").strip()
         if not text.startswith("/"):
             return False
+        markup: Optional[Dict[str, Any]] = None
         try:
-            reply = await self.handle_command(text)
+            reply, markup = await self.handle_command_rich(text)
         except Exception as exc:
             logger.warning("ControlBot handle_command failed: %s", redact_sensitive_text(str(exc)))
             reply = f"指令执行异常：{redact_sensitive_text(str(exc))}"
@@ -193,12 +397,15 @@ class TelegramControlBotService:
                 thread_id = int(raw_thread) if raw_thread is not None and str(raw_thread).strip() != "" else None
             except (TypeError, ValueError):
                 thread_id = None
-            await send_telegram_bot_message(
-                bot_token=bot_token,
-                chat_id=chat_id,
-                text=reply,
-                message_thread_id=thread_id,
-            )
+            send_kwargs: Dict[str, Any] = {
+                "bot_token": bot_token,
+                "chat_id": chat_id,
+                "text": reply,
+                "message_thread_id": thread_id,
+            }
+            if markup is not None:
+                send_kwargs["reply_markup"] = markup
+            await send_telegram_bot_message(**send_kwargs)
         return True
 
     async def _poll_loop(

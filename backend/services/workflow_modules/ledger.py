@@ -35,6 +35,11 @@ def build_extracted_ledger(
         str(w.get("id") or ""): str(w.get("name") or w.get("id") or "")
         for w in workflows
     }
+    wf_enabled_map = {
+        str(w.get("id") or ""): bool(w.get("enabled", True))
+        for w in workflows
+    }
+    now_date = datetime.now().date()
     rows: List[Dict[str, Any]] = []
 
     for wf_id, wf_name in wf_name_map.items():
@@ -112,6 +117,43 @@ def build_extracted_ledger(
                 )
 
             last_updated = samples[-1]["time"]
+            success_rate = round((success_runs / total_runs) * 100.0, 1) if total_runs > 0 else 0.0
+            consec_failures = 0
+            for s in reversed(samples):
+                if s["status"] == "success":
+                    break
+                consec_failures += 1
+
+            days_since_last_success: Optional[int] = None
+            if success_dates:
+                try:
+                    last_ok_date = datetime.strptime(success_dates[-1], "%Y-%m-%d").date()
+                    days_since_last_success = max(0, (now_date - last_ok_date).days)
+                except ValueError:
+                    days_since_last_success = None
+
+            numeric_vals = [
+                p["num"] for p in recent_points if p.get("num") is not None
+            ]
+            avg_daily_delta: Optional[float] = None
+            if len(numeric_vals) >= 2:
+                step_deltas = [
+                    numeric_vals[i] - numeric_vals[i - 1]
+                    for i in range(1, len(numeric_vals))
+                ]
+                avg_daily_delta = round(sum(step_deltas) / len(step_deltas), 4)
+
+            if (
+                consec_failures >= 3
+                or (days_since_last_success is not None and days_since_last_success >= 7)
+                or (total_runs >= 5 and success_runs == 0)
+            ):
+                health_status = "zombie"
+            elif len(numeric_vals) >= 5 and max(numeric_vals[-5:]) == min(numeric_vals[-5:]):
+                health_status = "stagnant"
+            else:
+                health_status = "healthy"
+
             rows.append(
                 {
                     "account_name": acc,
@@ -126,6 +168,12 @@ def build_extracted_ledger(
                     "total_runs": total_runs,
                     "streak_days": streak,
                     "last_updated": last_updated,
+                    "success_rate": success_rate,
+                    "consecutive_failures": consec_failures,
+                    "avg_daily_delta": avg_daily_delta,
+                    "days_since_last_success": days_since_last_success,
+                    "health_status": health_status,
+                    "workflow_enabled": wf_enabled_map.get(wf_id, True),
                     "recent_points": recent_points,
                 }
             )

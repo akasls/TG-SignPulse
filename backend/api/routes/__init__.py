@@ -3,10 +3,14 @@ from fastapi import APIRouter
 from backend.api.routes import (
     accounts,
     agent,
+    alpha,
     auth,
     config,
     events,
+    hygiene,
     logs,
+    loot,
+    proxies,
     sign_tasks_v2,
     tasks,
     user,
@@ -23,6 +27,10 @@ router.include_router(sign_tasks_v2.router, prefix="/sign-tasks", tags=["sign-ta
 router.include_router(workflows.router, prefix="/workflows", tags=["workflows"])
 router.include_router(web_chat.router, prefix="/web-chat", tags=["web-chat"])
 router.include_router(logs.router, prefix="/logs", tags=["logs"])
+router.include_router(loot.router, prefix="/loot", tags=["loot"])
+router.include_router(alpha.router, prefix="/alpha", tags=["alpha"])
+router.include_router(hygiene.router, prefix="/hygiene", tags=["hygiene"])
+router.include_router(proxies.router, prefix="/proxies", tags=["proxies"])
 router.include_router(config.router, prefix="/config", tags=["config"])
 router.include_router(events.workflow_router, prefix="/events", tags=["events"])
 router.include_router(agent.router, prefix="/agent", tags=["agent"])

@@ -71,6 +71,12 @@ class WorkflowCreate(BaseModel):
     category: Optional[str] = Field(None, description="scheduled | monitor | workflow")
     account_names: List[str] = Field(default_factory=lambda: ["*"], description="Target accounts or ['*']")
     account_interval: str = Field("2-5", description="Delay between accounts (seconds or min-max)")
+    shuffle_accounts: bool = Field(False, description="Shuffle multi-account execution order per run")
+    referral_mode: str = Field("off", description="Multi-account mutual-help mode: off | star | ring")
+    referral_var: str = Field("ref_link", max_length=32, description="Account variable holding referral code/link")
+    auto_reschedule_cooldown: bool = Field(False, description="Auto-reschedule once after parsed Bot cooldown")
+    snipe_enabled: bool = Field(False, description="Pre-warm connection 5s early for exact second launch")
+    snipe_time: str = Field("", max_length=12, description="Optional HH:MM:SS precision snipe time")
     target_bot: str = Field("", description="Default target bot/chat URL or @username")
     target_bots: Optional[List[str]] = Field(default=None, description="Multiple target bots/chats for batch execution")
     target_interval: str = Field("2-5", description="Delay between targets when multiple targets are configured")
@@ -100,6 +106,12 @@ class WorkflowUpdate(BaseModel):
     category: Optional[str] = None
     account_names: Optional[List[str]] = None
     account_interval: Optional[str] = None
+    shuffle_accounts: Optional[bool] = None
+    referral_mode: Optional[str] = None
+    referral_var: Optional[str] = Field(default=None, max_length=32)
+    auto_reschedule_cooldown: Optional[bool] = None
+    snipe_enabled: Optional[bool] = None
+    snipe_time: Optional[str] = Field(default=None, max_length=12)
     target_bot: Optional[str] = None
     target_bots: Optional[List[str]] = None
     target_interval: Optional[str] = None
@@ -205,6 +217,12 @@ class AutoFixWorkflowRequest(BaseModel):
 class ImportWorkflowsBatchRequest(BaseModel):
     workflows: List[Dict[str, Any]] = Field(..., min_length=1, max_length=100)
     conflict_mode: str = Field("rename", description="rename | skip | overwrite")
+
+
+class ImportRecipeRequest(BaseModel):
+    recipe: str = Field(..., min_length=10, max_length=32768)
+    name: Optional[str] = Field(default=None, max_length=100)
+    enabled: bool = False
 
 
 @router.get("")
@@ -414,6 +432,34 @@ async def import_workflows_batch(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.post("/import-recipe", status_code=status.HTTP_201_CREATED)
+async def import_workflow_recipe(
+    payload: ImportRecipeRequest,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    from backend.services.workflow_modules.recipes import decode_workflow_recipe
+
+    try:
+        wf_dict = decode_workflow_recipe(payload.recipe)
+        if payload.name and payload.name.strip():
+            wf_dict["name"] = payload.name.strip()[:100]
+        wf_dict["enabled"] = bool(payload.enabled)
+        res = await asyncio.to_thread(
+            get_workflow_service().import_workflows_batch,
+            [wf_dict],
+            conflict_mode="rename",
+        )
+        if not res.get("created_ids"):
+            detail = "; ".join(res.get("errors") or []) or "导入分享口令失败"
+            raise ValueError(detail)
+        created = get_workflow_service().get_workflow(res["created_ids"][0])
+        await _sync_all_runtime()
+        return created
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.post("/batch-action")
 async def batch_workflow_action(
     payload: WorkflowBatchActionRequest,
@@ -468,6 +514,12 @@ async def create_workflow(
             category=payload.category,
             account_names=payload.account_names,
             account_interval=payload.account_interval,
+            shuffle_accounts=payload.shuffle_accounts,
+            referral_mode=payload.referral_mode,
+            referral_var=payload.referral_var,
+            auto_reschedule_cooldown=payload.auto_reschedule_cooldown,
+            snipe_enabled=payload.snipe_enabled,
+            snipe_time=payload.snipe_time,
             target_bot=payload.target_bot,
             target_bots=payload.target_bots,
             target_interval=payload.target_interval,
@@ -530,6 +582,12 @@ async def update_workflow(
             category=payload.category,
             account_names=payload.account_names,
             account_interval=payload.account_interval,
+            shuffle_accounts=payload.shuffle_accounts,
+            referral_mode=payload.referral_mode,
+            referral_var=payload.referral_var,
+            auto_reschedule_cooldown=payload.auto_reschedule_cooldown,
+            snipe_enabled=payload.snipe_enabled,
+            snipe_time=payload.snipe_time,
             target_bot=payload.target_bot,
             target_bots=payload.target_bots,
             target_interval=payload.target_interval,
@@ -649,6 +707,78 @@ def export_single_workflow(
         return data
     except HTTPException:
         raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/{workflow_id}/recipe")
+def export_workflow_recipe(
+    workflow_id: str,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    from backend.services.workflow_modules.recipes import encode_workflow_recipe
+
+    try:
+        wf = get_workflow_service().get_workflow(workflow_id)
+        if not wf:
+            raise HTTPException(status_code=404, detail="工作流不存在")
+        return encode_workflow_recipe(wf)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class ApplyHealRequest(BaseModel):
+    steps: List[Dict[str, Any]] = Field(..., min_length=1)
+
+
+@router.get("/{workflow_id}/heal-snapshot")
+def get_workflow_heal_snapshot(
+    workflow_id: str,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    wf = get_workflow_service().get_workflow(workflow_id)
+    if not wf:
+        raise HTTPException(status_code=404, detail="工作流不存在")
+    return {
+        "workflow_id": workflow_id,
+        "consecutive_failures": int(wf.get("consecutive_failures") or 0),
+        "snapshot": wf.get("last_failure_snapshot"),
+    }
+
+
+@router.post("/{workflow_id}/heal/propose")
+async def propose_workflow_heal(
+    workflow_id: str,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    from backend.services.workflow_modules.self_heal import generate_heal_proposal
+
+    try:
+        return await generate_heal_proposal(get_workflow_service(), workflow_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/{workflow_id}/heal/apply")
+async def apply_workflow_heal(
+    workflow_id: str,
+    payload: ApplyHealRequest,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    from backend.services.workflow_modules.self_heal import apply_heal_proposal
+
+    try:
+        updated = await asyncio.to_thread(
+            apply_heal_proposal, get_workflow_service(), workflow_id, payload.steps
+        )
+        await _sync_all_runtime()
+        return updated
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

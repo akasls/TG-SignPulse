@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import random
@@ -18,7 +19,6 @@ from backend.utils.account_locks import get_account_lock
 from backend.utils.memory import trim_memory
 from backend.utils.proxy import build_proxy_dict
 from backend.utils.tg_session import (
-    get_account_proxy,
     get_account_session_string,
     get_session_mode,
     load_session_string_file,
@@ -79,6 +79,7 @@ DEFAULT_CONTINUE_TIMEOUT = 25
 DEFAULT_HISTORY_LIMIT = 10
 _MAX_WF_COOLDOWNS = 2000
 _WF_COOLDOWN_TTL_SECONDS = 86400.0
+_MAX_WF_DEDUP_ENTRIES = 4000
 _MAX_SKIP_LOG_ENTRIES = 1000
 _SKIP_LOG_TTL_SECONDS = 3600.0
 _MAX_REGEX_CACHE_ENTRIES = 256
@@ -453,12 +454,17 @@ class KeywordMonitorService:
         self._workflow_rules: list[dict[str, Any]] = []
         self._active_workflow_ids: set[str] = set()
         self._wf_cooldowns: dict[tuple[str, int], float] = {}
+        self._wf_dedup_cache: dict[tuple[str, str], float] = {}
+        self._wf_event_dispatch_cache: dict[tuple[str, str], float] = {}
+        self._wf_rr_cursor: dict[str, int] = {}
+        self._wf_rr_daily_used: dict[tuple[str, str], set[str]] = {}
         self._active_key = ""
         self._lock = asyncio.Lock()
         self._task_logs: dict[tuple[str, str], list[str]] = {}
         self._task_status: dict[tuple[str, str], dict[str, Any]] = {}
         self._skip_log_times: dict[tuple[str, str, str], float] = {}
         self._compiled_regex_cache: dict[tuple[str, int], Optional[re.Pattern[str]]] = {}
+        self._alpha_radar_cfg: Dict[str, Any] = {}
         self._ai_tools: Optional[Any] = None
         self._ai_cfg_signature: Optional[tuple[str, str, str]] = None
 
@@ -528,6 +534,26 @@ class KeywordMonitorService:
                 return True
         return False
 
+    def _build_workflow_dedup_fingerprint(
+        self, mon: Dict[str, Any], text: str, matched: Dict[str, str]
+    ) -> str:
+        dedup_regex = str(mon.get("dedup_regex") or "").strip()
+        if dedup_regex:
+            flags = 0 if bool(mon.get("case_sensitive", False)) else re.IGNORECASE
+            compiled = self._get_compiled_regex(dedup_regex, flags)
+            if compiled is not None:
+                m = compiled.search(text[:_MAX_REGEX_SCAN_TEXT_LEN])
+                if m:
+                    val = _regex_keyword_value(m).lower()
+                    if val:
+                        return f"re:{val[:160]}"
+        group1 = str(matched.get("group1") or "").strip()
+        keyword = str(matched.get("keyword") or "").strip()
+        if group1 and group1 != keyword:
+            return f"g1:{group1.lower()[:160]}"
+        normalized = re.sub(r"\s+", " ", text).strip().lower()
+        return f"txt:{hashlib.sha256(normalized.encode('utf-8')).hexdigest()[:24]}"
+
     async def _on_workflow_message(
         self, account_name: str, client: Any, message: Message
     ) -> None:
@@ -545,6 +571,33 @@ class KeywordMonitorService:
         from_user = getattr(message, "from_user", None)
         is_self = bool(getattr(message, "outgoing", False) or getattr(from_user, "is_self", False))
         is_bot = bool(getattr(from_user, "is_bot", False))
+
+        if not is_self:
+            try:
+                acfg = self._alpha_radar_cfg
+                if acfg.get("enabled") and self._chat_matches_listen_targets(
+                    chat, str(acfg.get("chats") or "")
+                ):
+                    from backend.services.alpha_radar import ingest_alpha_message
+
+                    chat_title = str(
+                        getattr(chat, "title", None)
+                        or getattr(chat, "username", None)
+                        or chat_id
+                        or ""
+                    )
+                    asyncio.create_task(
+                        ingest_alpha_message(
+                            text=text,
+                            source_chat=chat_title,
+                            source_url=str(getattr(message, "link", None) or ""),
+                            min_score=int(acfg.get("min_score") or 5),
+                            push_min_score=int(acfg.get("push_min_score") or 8),
+                            ai_tools=self._ai_tools,
+                        )
+                    )
+            except Exception as alpha_exc:
+                logger.debug("Alpha radar ingest skipped: %s", alpha_exc)
 
         matching_items = [
             item for item in self._workflow_rules if item["account_name"] == account_name
@@ -589,6 +642,137 @@ class KeywordMonitorService:
                         ttl_seconds=_WF_COOLDOWN_TTL_SECONDS,
                         now=now,
                     )
+                try:
+                    dedup_mins = max(0, min(int(mon.get("dedup_window_minutes", 0) or 0), 10080))
+                except (TypeError, ValueError):
+                    dedup_mins = 0
+                if dedup_mins > 0:
+                    dedup_ttl = float(dedup_mins) * 60.0
+                    fp = self._build_workflow_dedup_fingerprint(mon, text, matched)
+                    dedup_key = (wf_id, fp)
+                    last_dedup_ts = self._wf_dedup_cache.get(dedup_key)
+                    if last_dedup_ts is not None and (now - last_dedup_ts) < dedup_ttl:
+                        logger.debug("Monitor workflow %s dedup hit across chats: %s", wf_id, fp[:40])
+                        continue
+                    self._wf_dedup_cache[dedup_key] = now
+                    _prune_timestamp_cache(
+                        self._wf_dedup_cache,
+                        max_entries=_MAX_WF_DEDUP_ENTRIES,
+                        ttl_seconds=max(dedup_ttl, 3600.0),
+                        now=now,
+                    )
+
+                dispatch_mode = str(mon.get("dispatch_mode") or "all").strip().lower()
+                if dispatch_mode in ("race", "round_robin"):
+                    ev_fp = self._build_workflow_dedup_fingerprint(mon, text, matched)
+                    ev_key = (wf_id, ev_fp)
+                    ev_ttl = max(30.0, float(dedup_mins) * 60.0)
+                    last_ev_ts = self._wf_event_dispatch_cache.get(ev_key)
+                    if last_ev_ts is not None and (now - last_ev_ts) < ev_ttl:
+                        continue
+                    self._wf_event_dispatch_cache[ev_key] = now
+                    _prune_timestamp_cache(
+                        self._wf_event_dispatch_cache,
+                        max_entries=_MAX_WF_DEDUP_ENTRIES,
+                        ttl_seconds=max(ev_ttl, 3600.0),
+                        now=now,
+                    )
+
+                    pool_entries: list[tuple[str, Any]] = [(account_name, client)]
+                    seen_accs = {account_name}
+                    for ref_acc, ref_client, _ref_h in self._handler_refs:
+                        if ref_acc in seen_accs:
+                            continue
+                        if any(
+                            r["workflow_id"] == wf_id and r["account_name"] == ref_acc
+                            for r in self._workflow_rules
+                        ):
+                            pool_entries.append((ref_acc, ref_client))
+                            seen_accs.add(ref_acc)
+
+                    if dispatch_mode == "race":
+                        try:
+                            max_racers = max(1, min(int(mon.get("race_max_accounts", 3) or 3), 10))
+                        except (TypeError, ValueError):
+                            max_racers = 3
+                        racers = pool_entries[:max_racers]
+                        if len(racers) == 1:
+                            await wf_service.execute_monitor_trigger(
+                                wf_id,
+                                account_name=racers[0][0],
+                                client=racers[0][1],
+                                message=message,
+                                match_info=matched,
+                            )
+                        else:
+                            tasks = [
+                                asyncio.create_task(
+                                    wf_service.execute_monitor_trigger(
+                                        wf_id,
+                                        account_name=r_acc,
+                                        client=r_cli,
+                                        message=message,
+                                        match_info=matched,
+                                    )
+                                )
+                                for r_acc, r_cli in racers
+                            ]
+                            pending = set(tasks)
+                            while pending:
+                                done, pending = await asyncio.wait(
+                                    pending, return_when=asyncio.FIRST_COMPLETED
+                                )
+                                won = False
+                                for dt in done:
+                                    try:
+                                        res = dt.result()
+                                        if isinstance(res, dict) and res.get("ok"):
+                                            won = True
+                                    except Exception:
+                                        pass
+                                if won and pending:
+                                    for pt in pending:
+                                        pt.cancel()
+                                    await asyncio.gather(*pending, return_exceptions=True)
+                                    break
+                        continue
+
+                    # round_robin dispatch
+                    from datetime import datetime as _dt
+
+                    today_str = _dt.now().strftime("%Y-%m-%d")
+                    rr_used_key = (wf_id, today_str)
+                    rr_used = self._wf_rr_daily_used.setdefault(rr_used_key, set())
+                    once_per_day = bool(mon.get("rr_once_per_day", False))
+                    # Bound daily tracking keys
+                    if len(self._wf_rr_daily_used) > 200:
+                        stale_keys = [k for k in self._wf_rr_daily_used if k[1] != today_str]
+                        for sk in stale_keys:
+                            self._wf_rr_daily_used.pop(sk, None)
+
+                    chosen: Optional[tuple[str, Any]] = None
+                    start_idx = self._wf_rr_cursor.get(wf_id, 0) % len(pool_entries)
+                    for offset in range(len(pool_entries)):
+                        cand_idx = (start_idx + offset) % len(pool_entries)
+                        cand_acc, cand_cli = pool_entries[cand_idx]
+                        if once_per_day and cand_acc in rr_used:
+                            continue
+                        chosen = (cand_acc, cand_cli)
+                        self._wf_rr_cursor[wf_id] = (cand_idx + 1) % len(pool_entries)
+                        break
+                    if chosen is None:
+                        logger.debug("Monitor workflow %s round_robin: all accounts used today", wf_id)
+                        continue
+                    rr_used.add(chosen[0])
+                    await wf_service.execute_monitor_trigger(
+                        wf_id,
+                        account_name=chosen[0],
+                        client=chosen[1],
+                        message=message,
+                        match_info=matched,
+                    )
+                    continue
+
                 await wf_service.execute_monitor_trigger(
                     wf_id,
                     account_name=account_name,
@@ -1904,7 +2088,25 @@ class KeywordMonitorService:
 
             rules = self._load_rules()
             wf_rules = self._load_workflow_rules()
-            key = f"{self._rules_key(rules)}###{self._workflow_rules_signature(wf_rules)}"
+            global_settings = get_config_service().get_global_settings()
+            alpha_enabled = bool(global_settings.get("alpha_radar_enabled"))
+            alpha_chats = str(global_settings.get("alpha_radar_chats") or "").strip()
+            try:
+                alpha_min_score = max(1, min(10, int(global_settings.get("alpha_radar_min_score") or 5)))
+            except (TypeError, ValueError):
+                alpha_min_score = 5
+            try:
+                alpha_push_min_score = max(1, min(10, int(global_settings.get("alpha_radar_push_min_score") or 8)))
+            except (TypeError, ValueError):
+                alpha_push_min_score = 8
+            alpha_active = bool(alpha_enabled and alpha_chats)
+            proxy_sig = (
+                str(global_settings.get("global_proxy") or "").strip(),
+                bool(global_settings.get("proxy_strict_no_direct", False)),
+                bool(global_settings.get("proxy_auto_failover", True)),
+            )
+            alpha_sig = (alpha_active, alpha_chats, alpha_min_score, alpha_push_min_score)
+            key = f"{self._rules_key(rules)}###{self._workflow_rules_signature(wf_rules)}###{alpha_sig!r}###{proxy_sig!r}"
             wf_accounts_connected = (
                 not wf_rules
                 or (
@@ -1920,9 +2122,13 @@ class KeywordMonitorService:
                     )
                 )
             )
+            alpha_ok = (not alpha_active) or any(
+                getattr(cli, "is_connected", False) for _, cli, _ in self._handler_refs
+            )
             if key == self._active_key and (
                 (not rules or self._handlers_are_active_for(rules))
                 and wf_accounts_connected
+                and alpha_ok
             ):
                 for rule in rules:
                     if not self._task_logs.get(
@@ -1938,12 +2144,33 @@ class KeywordMonitorService:
             await self._stop_unlocked()
             self._rules = rules
             self._workflow_rules = wf_rules
-            if not rules and not wf_rules:
+            self._alpha_radar_cfg = {
+                "enabled": alpha_active,
+                "chats": alpha_chats,
+                "min_score": alpha_min_score,
+                "push_min_score": alpha_push_min_score,
+            }
+
+            accounts = sorted(
+                {rule.account_name for rule in rules}
+                | {item["account_name"] for item in wf_rules}
+            )
+            if alpha_active and not accounts:
+                try:
+                    from backend.services.workflows import get_workflow_service
+
+                    discovered = sorted(get_workflow_service()._discover_all_accounts())
+                    if discovered:
+                        accounts = [discovered[0]]
+                except Exception as exc:
+                    logger.debug("Alpha radar standalone account discovery failed: %s", exc)
+
+            if not rules and not wf_rules and not (alpha_active and accounts):
+                self._alpha_radar_cfg = {}
                 self._active_key = key
                 return
 
             session_dir = settings.resolve_session_dir().resolve()
-            global_settings = get_config_service().get_global_settings()
             tg_config = get_config_service().get_telegram_config()
             api_id = os.getenv("TG_API_ID") or tg_config.get("api_id")
             api_hash = os.getenv("TG_API_HASH") or tg_config.get("api_hash")
@@ -1952,18 +2179,36 @@ class KeywordMonitorService:
             except (TypeError, ValueError):
                 api_id = None
 
-            accounts = sorted(
-                {rule.account_name for rule in rules}
-                | {item["account_name"] for item in wf_rules}
+            from backend.services.proxy_pool import (
+                ProxyCircuitBreakerError,
+                resolve_proxy_for_account,
             )
+
+            fallback_global = (global_settings.get("global_proxy") or "").strip() or None
             started_accounts: set[str] = set()
             for account_name in accounts:
                 account_rules = [rule for rule in rules if rule.account_name == account_name]
                 account_wf_rules = [item for item in wf_rules if item["account_name"] == account_name]
                 chat_ids = sorted({rule.chat_id for rule in account_rules})
-                proxy_value = get_account_proxy(account_name)
-                if not proxy_value:
-                    proxy_value = (global_settings.get("global_proxy") or "").strip() or None
+                try:
+                    proxy_value = resolve_proxy_for_account(
+                        account_name,
+                        fallback_global=fallback_global,
+                        settings=global_settings,
+                    )
+                except ProxyCircuitBreakerError as cb_exc:
+                    logger.warning(
+                        "Keyword monitor skipped %s due to proxy circuit breaker: %s",
+                        account_name,
+                        cb_exc,
+                    )
+                    for rule in account_rules:
+                        self._append_rule_log(
+                            rule,
+                            f"关键词后台监听启动跳过：{cb_exc}",
+                            active=False,
+                        )
+                    continue
                 proxy = build_proxy_dict(proxy_value) if proxy_value else None
 
                 session_mode = get_session_mode()
@@ -2036,7 +2281,7 @@ class KeywordMonitorService:
                     )
 
                     has_legacy = bool(account_rules)
-                    has_wf = bool(account_wf_rules)
+                    has_wf = bool(account_wf_rules) or alpha_active
 
                     async def handler(
                         client,
@@ -2127,7 +2372,12 @@ class KeywordMonitorService:
         self._workflow_rules = []
         self._active_workflow_ids = set()
         self._wf_cooldowns.clear()
+        self._wf_dedup_cache.clear()
+        self._wf_event_dispatch_cache.clear()
+        self._wf_rr_cursor.clear()
+        self._wf_rr_daily_used.clear()
         self._skip_log_times.clear()
+        self._alpha_radar_cfg = {}
         self._active_key = ""
         trim_memory()
 

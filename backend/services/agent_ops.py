@@ -700,3 +700,126 @@ async def op_delete_workflow(identifier: str) -> Dict[str, Any]:
         raise LookupError(f"未找到工作流：{identifier}")
     await _sync_all_runtime()
     return {"ok": True, "workflow_id": wf_id, "workflow_name": wf.get("name")}
+
+
+def op_list_loot_items(
+    *,
+    status: Optional[str] = None,
+    category: Optional[str] = None,
+    account_name: Optional[str] = None,
+    q: Optional[str] = None,
+    limit: int = 50,
+) -> Dict[str, Any]:
+    from backend.core.database import get_session_local
+    from backend.services.loot_vault import list_loot_items
+
+    safe_limit = max(1, min(int(limit or 50), 200))
+    db = get_session_local()()
+    try:
+        res = list_loot_items(
+            db,
+            status=status or None,
+            category=category or None,
+            account_name=account_name or None,
+            q=q or None,
+            limit=safe_limit,
+        )
+        return redact_agent_payload(res)
+    finally:
+        db.close()
+
+
+def op_list_ephemeral_joins(
+    *,
+    status: Optional[str] = None,
+    account_name: Optional[str] = None,
+    limit: int = 100,
+) -> Dict[str, Any]:
+    from backend.core.database import get_session_local
+    from backend.services.ephemeral_joins import list_ephemeral_joins
+
+    safe_limit = max(1, min(int(limit or 100), 200))
+    db = get_session_local()()
+    try:
+        res = list_ephemeral_joins(
+            db,
+            status=status or None,
+            account_name=account_name or None,
+            limit=safe_limit,
+        )
+        return redact_agent_payload(res)
+    finally:
+        db.close()
+
+
+async def op_cleanup_ephemeral_joins(*, account_name: Optional[str] = None) -> Dict[str, Any]:
+    from backend.services.ephemeral_joins import cleanup_due_ephemeral_joins
+
+    res = await cleanup_due_ephemeral_joins(account_name=account_name or None)
+    return redact_agent_payload(res)
+
+
+def op_list_proxy_pool() -> Dict[str, Any]:
+    from backend.core.database import get_session_local
+    from backend.services.proxy_pool import list_proxy_nodes
+
+    db = get_session_local()()
+    try:
+        return redact_agent_payload(list_proxy_nodes(db))
+    finally:
+        db.close()
+
+
+async def op_check_proxy_pool() -> Dict[str, Any]:
+    from backend.services.proxy_pool import check_all_proxies
+
+    return redact_agent_payload(await check_all_proxies())
+
+
+def op_list_alpha_drops(
+    *,
+    status: Optional[str] = None,
+    min_score: int = 0,
+    limit: int = 50,
+) -> Dict[str, Any]:
+    from backend.core.database import get_session_local
+    from backend.services.alpha_radar import list_alpha_drops
+
+    safe_limit = max(1, min(int(limit or 50), 200))
+    safe_min = max(0, min(int(min_score or 0), 10))
+    db = get_session_local()()
+    try:
+        items = list_alpha_drops(db, status=status or None, min_score=safe_min, limit=safe_limit)
+        return {"items": redact_agent_payload(items)}
+    finally:
+        db.close()
+
+
+async def op_propose_workflow_heal(identifier: str) -> Dict[str, Any]:
+    from backend.services.workflow_modules.self_heal import generate_heal_proposal
+
+    wf = resolve_workflow(identifier)
+    wf_id = str(wf["id"])
+    res = await generate_heal_proposal(get_workflow_service(), wf_id)
+    return redact_agent_payload(res)
+
+
+async def op_apply_workflow_heal(identifier: str, steps: List[Dict[str, Any]]) -> Dict[str, Any]:
+    import asyncio
+
+    from backend.services.workflow_modules.self_heal import apply_heal_proposal
+
+    if not isinstance(steps, list) or not steps:
+        raise ValueError("参数 `steps` 必须为非空步骤数组")
+    wf = resolve_workflow(identifier)
+    wf_id = str(wf["id"])
+    updated = await asyncio.to_thread(apply_heal_proposal, get_workflow_service(), wf_id, steps)
+    await _sync_all_runtime()
+    return sanitize_workflow(updated)
+
+
+async def op_trigger_daily_catchup() -> Dict[str, Any]:
+    from backend.services.workflow_modules.catchup import run_daily_catchup_sweep
+
+    res = await run_daily_catchup_sweep(get_workflow_service())
+    return redact_agent_payload(res)

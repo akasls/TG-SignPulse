@@ -944,6 +944,17 @@ class ConfigService:
                 "daily_digest_time": "22:00",
                 "account_health_check_enabled": False,
                 "account_health_check_time": "07:30",
+                "daily_catchup_enabled": False,
+                "daily_catchup_time": "21:30",
+                "proxy_strict_no_direct": False,
+                "proxy_auto_failover": True,
+                "spambot_check_enabled": False,
+                "humanize_typing": False,
+                "daily_account_action_budget": 0,
+                "alpha_radar_enabled": False,
+                "alpha_radar_chats": "",
+                "alpha_radar_min_score": 5,
+                "alpha_radar_push_min_score": 8,
             }
 
             if not config_file.exists():

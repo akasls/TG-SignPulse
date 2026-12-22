@@ -13,11 +13,13 @@ lightweight pure-API solver for pages with static sitekeys or Cloudflare 5s chal
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import sys
 import time
-from typing import Any, Callable, Dict, Optional
+from collections import deque
+from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlparse
 
 from backend.services.captcha_solver import (
@@ -30,10 +32,12 @@ from backend.services.captcha_solver import (
     solve_turnstile,
 )
 from backend.utils.url_safety import (
+    extract_json_path,
     is_safe_outbound_url,  # noqa: F401
     is_safe_outbound_url_async,
     is_safe_proxy_host_async,
     safe_fetch_bounded,
+    sanitize_var_name,
 )
 
 _BROWSER_SEMAPHORE: Optional[asyncio.Semaphore] = None
@@ -992,6 +996,115 @@ async def _try_post_click(
     return clicked
 
 
+async def _run_webapp_actions(
+    page: Any,
+    actions: List[Dict[str, Any]],
+    *,
+    api_responses: Optional[Any] = None,
+    log_fn: Callable[[str], None],
+) -> Dict[str, str]:
+    """Execute ordered post-verification Mini App actions (bounded to 10 steps)."""
+    extracted: Dict[str, str] = {}
+    if not actions:
+        return extracted
+    for idx, act in enumerate(actions[:10], start=1):
+        if not isinstance(act, dict):
+            continue
+        act_type = str(act.get("type") or "").strip().lower()
+        val = str(act.get("value") or "").strip()
+        json_path = str(act.get("json_path") or "").strip()
+        save_as = sanitize_var_name(act.get("save_as"), default="")
+        optional = bool(act.get("optional", True))
+        try:
+            if act_type == "wait":
+                try:
+                    sec = float(val or 1.0)
+                except ValueError:
+                    sec = 1.0
+                sec = max(0.1, min(sec, 15.0))
+                await asyncio.sleep(sec)
+                log_fn(f"小程序动作 {idx}: 等待 {sec:g}s")
+            elif act_type == "click_text":
+                if not val:
+                    continue
+                clicked = False
+                for strategy in (
+                    lambda v=val: page.get_by_role("button", name=v).first,
+                    lambda v=val: page.get_by_text(v, exact=False).first,
+                ):
+                    try:
+                        loc = strategy()
+                        if await loc.count():
+                            await loc.click(timeout=5000)
+                            clicked = True
+                            break
+                    except Exception:
+                        continue
+                if not clicked:
+                    raise RuntimeError(f"未找到文本按钮「{val}」")
+                log_fn(f"小程序动作 {idx}: 已点击「{val}」✓")
+                try:
+                    await page.wait_for_load_state("networkidle", timeout=3000)
+                except Exception:
+                    pass
+                await asyncio.sleep(0.4)
+            elif act_type == "click_selector":
+                if not val:
+                    continue
+                loc = page.locator(val).first
+                if not await loc.count():
+                    raise RuntimeError(f"未找到选择器 [{val}]")
+                await loc.click(timeout=5000)
+                log_fn(f"小程序动作 {idx}: 已点击选择器 [{val}] ✓")
+                try:
+                    await page.wait_for_load_state("networkidle", timeout=3000)
+                except Exception:
+                    pass
+                await asyncio.sleep(0.4)
+            elif act_type == "extract_text":
+                if val:
+                    loc = page.locator(val).first
+                    if not await loc.count():
+                        raise RuntimeError(f"未找到提取选择器 [{val}]")
+                    raw_txt = str(await loc.inner_text(timeout=4000) or "")
+                else:
+                    raw_txt = str(
+                        await page.evaluate(
+                            "() => (document.body && document.body.innerText) ? String(document.body.innerText) : ''"
+                        )
+                        or ""
+                    )
+                cleaned = re.sub(r"\s+", " ", raw_txt).strip()[:1000]
+                if save_as:
+                    extracted[save_as] = cleaned
+                    log_fn(f"小程序动作 {idx}: 已提取文本 {{{save_as}}} = {cleaned[:60]}")
+                else:
+                    log_fn(f"小程序动作 {idx}: 已提取文本 {cleaned[:60]}")
+            elif act_type == "extract_api_json":
+                found_val = ""
+                items = list(api_responses) if api_responses else []
+                for resp_url, resp_data in reversed(items):
+                    if val and val.lower() not in str(resp_url).lower():
+                        continue
+                    if json_path:
+                        found_val = str(extract_json_path(resp_data, json_path) or "").strip()
+                    else:
+                        found_val = json.dumps(resp_data, ensure_ascii=False)[:1000]
+                    if found_val:
+                        break
+                if not found_val:
+                    raise RuntimeError(f"未在接口响应中匹配到「{val or '*'}」{f' ({json_path})' if json_path else ''}")
+                if save_as:
+                    extracted[save_as] = found_val[:1000]
+                    log_fn(f"小程序动作 {idx}: 已提取 API JSON {{{save_as}}} = {found_val[:60]}")
+        except Exception as exc:
+            if optional:
+                log_fn(f"小程序可选动作 {idx} ({act_type}) 跳过: {exc}")
+            else:
+                raise RuntimeError(f"小程序动作 {idx} ({act_type}) 失败: {exc}") from exc
+    return extracted
+
+
 def _log_failure_diagnostics(
     log_fn: Callable[[str], None],
     *,
@@ -1043,10 +1156,11 @@ async def auto_pass_webapp_captcha(
     post_click_text: str = "",
     post_click_selector: str = "",
     initial_html: str = "",
+    actions: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Open the signed Mini App URL and auto-pass Turnstile / reCAPTCHA v2 / hCaptcha.
 
-    Returns a dict: ok, reason, token, cookies, cf_clearance, user_agent, final_url, page_text.
+    Returns a dict: ok, reason, token, cookies, cf_clearance, user_agent, final_url, page_text, extracted_vars.
     """
     result: Dict[str, Any] = {
         "ok": False,
@@ -1057,6 +1171,7 @@ async def auto_pass_webapp_captcha(
         "user_agent": "",
         "final_url": str(signed_url or ""),
         "page_text": "",
+        "extracted_vars": {},
     }
     url = str(signed_url or "").strip()
     if not url:
@@ -1143,6 +1258,14 @@ async def auto_pass_webapp_captcha(
                     page = await context.new_page()
 
                     net_discovered: Dict[str, str] = {"kind": "", "sitekey": ""}
+                    want_api_json = bool(
+                        actions
+                        and any(
+                            isinstance(a, dict) and str(a.get("type") or "").lower() == "extract_api_json"
+                            for a in actions
+                        )
+                    )
+                    captured_api_json: deque[tuple[str, Any]] = deque(maxlen=30)
                     cf_failed_errors: list[str] = []
                     page_errors: list[str] = []
                     turnstile_script_failed = False
@@ -1178,11 +1301,11 @@ async def auto_pass_webapp_captcha(
                                 return
                         except Exception:
                             pass
-                        if net_discovered.get("sitekey"):
+                        if net_discovered.get("sitekey") and not want_api_json:
                             return
                         try:
                             r_url = str(getattr(resp, "url", "") or "")
-                            if "challenges.cloudflare.com" in r_url:
+                            if not net_discovered.get("sitekey") and "challenges.cloudflare.com" in r_url:
                                 m_u = re.search(r"/(0x[0-9A-Za-z_-]{10,})(?:/|$|\?)", r_url)
                                 if m_u:
                                     net_discovered["kind"] = "turnstile"
@@ -1191,10 +1314,22 @@ async def auto_pass_webapp_captcha(
                             ctype = str((getattr(resp, "headers", None) or {}).get("content-type") or "").lower()
                             r_host = (urlparse(r_url).hostname or "").lower()
                             same_site = bool(page_root and (r_host == page_root or r_host.endswith(f".{page_root}")))
-                            if "json" not in ctype and not (same_site and ("javascript" in ctype or "html" in ctype)):
+                            need_captcha_scan = not net_discovered.get("sitekey") and (
+                                "json" in ctype or (same_site and ("javascript" in ctype or "html" in ctype))
+                            )
+                            need_api_capture = bool(want_api_json and "json" in ctype)
+                            if not need_captcha_scan and not need_api_capture:
                                 return
                             body_txt = await resp.text()
                             if not body_txt or len(body_txt) > 131072:
+                                return
+                            if need_api_capture and len(body_txt) <= 65536:
+                                try:
+                                    parsed_j = json.loads(body_txt)
+                                    captured_api_json.append((r_url.split("#", 1)[0], parsed_j))
+                                except Exception:
+                                    pass
+                            if net_discovered.get("sitekey"):
                                 return
                             found = _extract_static_captcha_from_html(body_txt)
                             if found.get("sitekey"):
@@ -1674,6 +1809,21 @@ async def auto_pass_webapp_captcha(
                             text=post_click_text,
                             log_fn=log_fn,
                         )
+
+                    if passed and actions:
+                        try:
+                            ext_vars = await _run_webapp_actions(
+                                page,
+                                actions,
+                                api_responses=captured_api_json,
+                                log_fn=log_fn,
+                            )
+                            if ext_vars:
+                                result["extracted_vars"] = ext_vars
+                        except Exception as act_exc:
+                            passed = False
+                            result["ok"] = False
+                            result["reason"] = str(act_exc)
 
                     if not passed:
                         if not result.get("reason"):

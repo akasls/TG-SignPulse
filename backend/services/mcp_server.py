@@ -17,6 +17,9 @@ from typing import Any, Dict, List, Optional, Tuple
 from backend.core.logging_utils import redact_sensitive_text
 from backend.services.agent_audit import record_agent_audit
 from backend.services.agent_ops import (
+    op_apply_workflow_heal,
+    op_check_proxy_pool,
+    op_cleanup_ephemeral_joins,
     op_create_workflow,
     op_delete_workflow,
     op_diagnose_workflow,
@@ -29,11 +32,17 @@ from backend.services.agent_ops import (
     op_get_workflow_history,
     op_get_workflow_run_status,
     op_list_accounts,
+    op_list_alpha_drops,
+    op_list_ephemeral_joins,
+    op_list_loot_items,
+    op_list_proxy_pool,
     op_list_workflows,
+    op_propose_workflow_heal,
     op_retry_failed_accounts,
     op_run_workflow,
     op_stop_workflow,
     op_toggle_workflow,
+    op_trigger_daily_catchup,
     op_update_workflow,
     op_validate_workflow,
 )
@@ -362,6 +371,120 @@ MCP_TOOLS: List[Dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    # ---- AUTOMATION PARITY (READ & WRITE) ----
+    {
+        "name": "list_loot_items",
+        "scope": "read",
+        "description": "查询战利品/卡密库列表及状态汇总（支持按状态、分类、账号、关键词过滤）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "status": {"type": "string", "enum": ["unused", "used", "expired"]},
+                "category": {"type": "string", "maxLength": 32},
+                "account_name": {"type": "string", "maxLength": 64},
+                "q": {"type": "string", "maxLength": 100},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_ephemeral_joins",
+        "scope": "read",
+        "description": "查询临时加群记录与到期退群汇总。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "status": {"type": "string", "enum": ["active", "due", "left", "kept", "failed"]},
+                "account_name": {"type": "string", "maxLength": 64},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 100},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_proxy_pool",
+        "scope": "read",
+        "description": "查看专属代理池节点健康状态摘要（已脱敏，绝不返回代理明文密码）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_alpha_drops",
+        "scope": "read",
+        "description": "查询 Alpha 线报发现雷达入库列表（支持按状态与最低评分过滤）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "status": {"type": "string", "enum": ["new", "drafted", "dismissed"]},
+                "min_score": {"type": "integer", "minimum": 0, "maximum": 10, "default": 0},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "propose_workflow_heal",
+        "scope": "read",
+        "description": "基于最近一次失败快照，为指定工作流生成自愈步骤修改建议（只读，不修改任务）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workflow": {"type": "string", "description": "工作流 ID 或名称"},
+            },
+            "required": ["workflow"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "apply_workflow_heal",
+        "scope": "write",
+        "description": "将自愈建议的新步骤应用到指定工作流并同步调度器（需要 write 权限密钥）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workflow": {"type": "string", "description": "工作流 ID 或名称"},
+                "steps": {"type": "array", "items": {"type": "object"}, "description": "新的工作流步骤数组"},
+            },
+            "required": ["workflow", "steps"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "cleanup_ephemeral_joins",
+        "scope": "write",
+        "description": "立即执行到期临时群组自动退群清理（需要 write 权限密钥）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "account_name": {"type": "string", "maxLength": 64},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "check_proxy_pool",
+        "scope": "write",
+        "description": "立即对代理池内所有启用节点执行连通性与延迟测活（需要 write 权限密钥）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "trigger_daily_catchup",
+        "scope": "write",
+        "description": "立即扫描并补跑今日漏签的定时工作流（需要 write 权限密钥）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+    },
 ]
 
 _TOOL_MAP: Dict[str, Dict[str, Any]] = {t["name"]: t for t in MCP_TOOLS}
@@ -555,6 +678,53 @@ async def _execute_tool(
             result = _tool_text_result(await op_update_workflow(str(args.get("workflow") or "")[:200], updates))
         elif name == "delete_workflow":
             result = _tool_text_result(await op_delete_workflow(str(args.get("workflow") or "")[:200]))
+        elif name == "list_loot_items":
+            result = _tool_text_result(
+                op_list_loot_items(
+                    status=str(args["status"])[:24] if args.get("status") else None,
+                    category=str(args["category"])[:32] if args.get("category") else None,
+                    account_name=str(args["account_name"])[:64] if args.get("account_name") else None,
+                    q=str(args["q"])[:100] if args.get("q") else None,
+                    limit=_parse_bounded_int(args.get("limit"), default=50, minimum=1, maximum=200, name="limit"),
+                )
+            )
+        elif name == "list_ephemeral_joins":
+            result = _tool_text_result(
+                op_list_ephemeral_joins(
+                    status=str(args["status"])[:24] if args.get("status") else None,
+                    account_name=str(args["account_name"])[:64] if args.get("account_name") else None,
+                    limit=_parse_bounded_int(args.get("limit"), default=100, minimum=1, maximum=200, name="limit"),
+                )
+            )
+        elif name == "list_proxy_pool":
+            result = _tool_text_result(op_list_proxy_pool())
+        elif name == "list_alpha_drops":
+            result = _tool_text_result(
+                op_list_alpha_drops(
+                    status=str(args["status"])[:24] if args.get("status") else None,
+                    min_score=_parse_bounded_int(args.get("min_score"), default=0, minimum=0, maximum=10, name="min_score"),
+                    limit=_parse_bounded_int(args.get("limit"), default=50, minimum=1, maximum=200, name="limit"),
+                )
+            )
+        elif name == "propose_workflow_heal":
+            result = _tool_text_result(await op_propose_workflow_heal(str(args.get("workflow") or "")[:200]))
+        elif name == "apply_workflow_heal":
+            steps_arg = args.get("steps")
+            if not isinstance(steps_arg, list) or not steps_arg:
+                raise ValueError("参数 `steps` 必须为非空步骤数组")
+            result = _tool_text_result(
+                await op_apply_workflow_heal(str(args.get("workflow") or "")[:200], steps_arg)
+            )
+        elif name == "cleanup_ephemeral_joins":
+            result = _tool_text_result(
+                await op_cleanup_ephemeral_joins(
+                    account_name=str(args["account_name"])[:64] if args.get("account_name") else None
+                )
+            )
+        elif name == "check_proxy_pool":
+            result = _tool_text_result(await op_check_proxy_pool())
+        elif name == "trigger_daily_catchup":
+            result = _tool_text_result(await op_trigger_daily_catchup())
 
         if result is not None:
             if should_audit:

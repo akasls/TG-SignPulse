@@ -78,6 +78,7 @@ _SAFE_REQ_ID_RE = re.compile(r"^[A-Za-z0-9._-]{4,64}$")
 async def lifespan(app_instance: FastAPI):
     ensure_data_dirs(settings)
     init_engine()
+    import backend.models  # noqa: F401
     Base.metadata.create_all(bind=get_engine())
     from backend.core.database import ensure_schema_migrations
 

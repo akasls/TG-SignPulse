@@ -918,3 +918,61 @@ async def solve_cloudflare_challenge(
         "token": str(solution.get("token") or "").strip(),
         "user_agent": str(solution.get("userAgent") or solution.get("ua") or "").strip(),
     }
+
+
+async def solve_image_to_text(
+    *,
+    provider: str,
+    api_key: str,
+    image_bytes: bytes,
+    base_url: str = "",
+    timeout: float = 45.0,
+    poll_interval: float = 2.0,
+) -> str:
+    """Solve an image CAPTCHA via third-party ImageToText API (all 5 providers)."""
+    norm_provider = normalize_provider(provider)
+    clean_key = str(api_key or "").strip()
+    if not norm_provider or not clean_key:
+        raise CaptchaSolveError("未配置打码平台或 API Key")
+    if not image_bytes:
+        return ""
+    b64_img = base64.b64encode(image_bytes).decode("ascii")
+    task = {"type": "ImageToTextTask", "body": b64_img}
+
+    solution = await _run_task(
+        norm_provider,
+        clean_key,
+        task,
+        base_url=base_url,
+        timeout=timeout,
+        poll_interval=poll_interval,
+    )
+    return str(solution.get("text") or solution.get("code") or "").strip()
+
+
+async def solve_image_captcha_from_settings(
+    image_bytes: bytes,
+    settings: Optional[Dict[str, Any]] = None,
+    *,
+    timeout: float = 45.0,
+) -> str:
+    """Best-effort ImageToText fallback using configured global CAPTCHA provider."""
+    if not image_bytes:
+        return ""
+    if settings is None:
+        try:
+            from backend.services.config import get_config_service
+
+            settings = get_config_service().get_global_settings()
+        except Exception:
+            settings = {}
+    cfg = resolve_captcha_config(settings)
+    if not cfg["provider"] or not cfg["api_key"]:
+        return ""
+    return await solve_image_to_text(
+        provider=cfg["provider"],
+        api_key=cfg["api_key"],
+        image_bytes=image_bytes,
+        base_url=cfg["base_url"],
+        timeout=timeout,
+    )

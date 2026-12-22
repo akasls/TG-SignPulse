@@ -25,6 +25,7 @@ defineProps<{
     varToken: string
   } | null
   conditionBranchTargetOptions: Array<{ value: string; label: string }>
+  availableWorkflows?: Array<{ id: string; name: string }>
   formatTargetChip: (raw: string) => string
 }>()
 
@@ -36,9 +37,22 @@ const emit = defineEmits<{
   (e: 'inspect-target'): void
   (e: 'clear-inspect-result'): void
   (e: 'open-chat-picker', field: string, opts: { multi?: boolean; allowMe?: boolean; title: string }): void
-  (e: 'append-var', field: 'text' | 'copy_prefix' | 'title' | 'body' | 'prompt', token: string): void
+  (e: 'append-var', field: 'text' | 'copy_prefix' | 'title' | 'body' | 'prompt' | 'value_template', token: string): void
   (e: 'sync-condition-branch', node: any, branch: 'true' | 'false', targetId: string): void
 }>()
+
+const addWebappAction = (node: any) => {
+  if (!Array.isArray(node.actions)) node.actions = []
+  if (node.actions.length >= 10) return
+  node.actions.push({ type: 'click_text', value: '', json_path: '', save_as: '', optional: true })
+  emit('mark-dirty')
+}
+
+const removeWebappAction = (node: any, idx: number) => {
+  if (!Array.isArray(node.actions)) return
+  node.actions.splice(idx, 1)
+  emit('mark-dirty')
+}
 
 const inspectTargetChoice = defineModel<string>('inspectTargetChoice', { required: true })
 const checkResultSampleText = defineModel<string>('checkResultSampleText', { required: true })
@@ -188,6 +202,33 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
               />
             </div>
           </div>
+          <div class="pt-2 border-t border-[var(--tg-border)] space-y-2">
+            <label class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer">
+              <input type="checkbox" v-model="selectedNode.save_to_vault" class="accent-emerald-500" />
+              <span>{{ locale === 'zh' ? '提取结果自动存入战利品/卡密库' : 'Save extracted result to Loot Vault' }}</span>
+            </label>
+            <div v-if="selectedNode.save_to_vault" class="grid grid-cols-2 gap-2">
+              <CustomSelect
+                v-model="selectedNode.vault_category"
+                size="xs"
+                :options="[
+                  { value: 'voucher', label: locale === 'zh' ? '卡券/兑换码' : 'Voucher' },
+                  { value: 'code', label: locale === 'zh' ? '激活码/CDK' : 'Code' },
+                  { value: 'link', label: locale === 'zh' ? '链接' : 'Link' },
+                  { value: 'reward', label: locale === 'zh' ? '奖励' : 'Reward' },
+                  { value: 'other', label: locale === 'zh' ? '其他' : 'Other' },
+                ]"
+              />
+              <input
+                v-model.number="selectedNode.vault_expire_days"
+                type="number"
+                min="0"
+                max="3650"
+                :placeholder="locale === 'zh' ? '有效天数(0永不过期)' : 'Expire days (0=never)'"
+                class="w-full h-7.5 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
+              />
+            </div>
+          </div>
         </div>
       </details>
     </template>
@@ -246,6 +287,11 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
           </div>
         </div>
       </div>
+
+      <label class="flex items-center gap-2 text-xs text-[var(--tg-muted)] cursor-pointer select-none">
+        <input type="checkbox" v-model="selectedNode.click_trigger_message" class="accent-emerald-500" />
+        <span>{{ locale === 'zh' ? '监控触发时优先直点原消息按钮（参与抽奖/领取）' : 'Prefer clicking trigger message button directly' }}</span>
+      </label>
 
       <label class="flex items-center gap-2 text-xs text-[var(--tg-muted)] cursor-pointer select-none">
         <input type="checkbox" v-model="selectedNode.optional" class="accent-emerald-500" />
@@ -482,6 +528,27 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
               class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
             />
           </div>
+          <div class="pt-1.5 border-t border-[var(--tg-border)] space-y-1.5">
+            <div class="space-y-1">
+              <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '临时群自动退群（天，0=不退）' : 'Auto-leave after (days, 0=keep)' }}</label>
+              <input
+                v-model.number="selectedNode.ephemeral_keep_days"
+                type="number"
+                min="0"
+                max="365"
+                placeholder="0"
+                class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
+              />
+            </div>
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" v-model="selectedNode.auto_mute" class="accent-emerald-500" />
+              <span>{{ locale === 'zh' ? '加群后自动静音' : 'Auto-mute after join' }}</span>
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" v-model="selectedNode.auto_archive" class="accent-emerald-500" />
+              <span>{{ locale === 'zh' ? '加群后自动归档' : 'Auto-archive after join' }}</span>
+            </label>
+          </div>
         </div>
       </details>
     </template>
@@ -577,6 +644,34 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
           placeholder="points"
           class="w-full h-9 px-2.5 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
         />
+      </div>
+
+      <div class="pt-1 space-y-2">
+        <label class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer">
+          <input type="checkbox" v-model="selectedNode.save_to_vault" class="accent-emerald-500" />
+          <span>{{ locale === 'zh' ? '提取结果自动存入战利品/卡密库' : 'Save extracted result to Loot Vault' }}</span>
+        </label>
+        <div v-if="selectedNode.save_to_vault" class="grid grid-cols-2 gap-2">
+          <CustomSelect
+            v-model="selectedNode.vault_category"
+            size="xs"
+            :options="[
+              { value: 'voucher', label: locale === 'zh' ? '卡券/兑换码' : 'Voucher' },
+              { value: 'code', label: locale === 'zh' ? '激活码/CDK' : 'Code' },
+              { value: 'link', label: locale === 'zh' ? '链接' : 'Link' },
+              { value: 'reward', label: locale === 'zh' ? '奖励' : 'Reward' },
+              { value: 'other', label: locale === 'zh' ? '其他' : 'Other' },
+            ]"
+          />
+          <input
+            v-model.number="selectedNode.vault_expire_days"
+            type="number"
+            min="0"
+            max="3650"
+            :placeholder="locale === 'zh' ? '有效天数(0永不过期)' : 'Expire days (0=never)'"
+            class="w-full h-7.5 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
+          />
+        </div>
       </div>
 
       <!-- Zero-Network Live Regex & Keyword Workbench -->
@@ -964,15 +1059,38 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
             { value: 'contains', label: locale === 'zh' ? '包含以下任意关键词' : 'Contains any keyword' },
             { value: 'not_contains', label: locale === 'zh' ? '不包含以下关键词' : 'Does not contain' },
             { value: 'regex', label: locale === 'zh' ? '匹配正则表达式' : 'Matches regex' },
+            { value: 'gte', label: locale === 'zh' ? '数值大于等于 (>=)' : 'Number >=' },
+            { value: 'gt', label: locale === 'zh' ? '数值大于 (>)' : 'Number >' },
+            { value: 'lte', label: locale === 'zh' ? '数值小于等于 (<=)' : 'Number <=' },
+            { value: 'lt', label: locale === 'zh' ? '数值小于 (<)' : 'Number <' },
+            { value: 'eq_num', label: locale === 'zh' ? '数值等于 (==)' : 'Number ==' },
           ]"
         />
       </div>
+      <div v-if="['gte', 'lte', 'gt', 'lt', 'eq_num'].includes(selectedNode.operator)" class="space-y-1.5">
+        <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '比较来源变量（留空取最近提取值）' : 'Left Value Template (optional)' }}</label>
+        <input
+          v-model="selectedNode.source_template"
+          placeholder="{var.points_total} / {extracted}"
+          class="w-full h-8 px-2.5 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
+        />
+      </div>
       <div class="space-y-1.5">
-        <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '判断关键词（逗号或换行分隔）' : 'Keywords' }}</label>
+        <label class="text-xs font-medium text-[var(--tg-muted)]">
+          {{
+            ['gte', 'lte', 'gt', 'lt', 'eq_num'].includes(selectedNode.operator)
+              ? (locale === 'zh' ? '比较阈值（数字或变量）' : 'Numeric Threshold')
+              : (locale === 'zh' ? '判断关键词（逗号或换行分隔）' : 'Keywords')
+          }}
+        </label>
         <textarea
           v-model="selectedNode.keywords"
           rows="2"
-          :placeholder="locale === 'zh' ? '例如：已签到, 已经签到, 明天再来' : 'e.g. already checked in'"
+          :placeholder="
+            ['gte', 'lte', 'gt', 'lt', 'eq_num'].includes(selectedNode.operator)
+              ? '100'
+              : (locale === 'zh' ? '例如：已签到, 已经签到, 明天再来' : 'e.g. already checked in')
+          "
           class="w-full p-2.5 text-xs rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
         ></textarea>
       </div>
@@ -1016,6 +1134,77 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
           ]"
         />
       </div>
+    </template>
+
+    <!-- 10.5 set_var (Persistent Account Variable) -->
+    <template v-else-if="selectedNode.type === 'set_var'">
+      <div class="space-y-1.5">
+        <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '变量名（引用为 {var.变量名}）' : 'Variable Name ({var.name})' }}</label>
+        <input
+          v-model="selectedNode.var_name"
+          placeholder="points_total"
+          class="w-full h-9 px-2.5 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
+        />
+      </div>
+      <div class="space-y-1.5">
+        <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '写入值模板（或累加增量）' : 'Value / Increment Template' }}</label>
+        <input
+          v-model="selectedNode.value_template"
+          placeholder="{extracted}"
+          class="w-full h-9 px-2.5 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
+        />
+        <div class="flex flex-wrap gap-1">
+          <button
+            v-for="chip in templateVarChips"
+            :key="`sv_${chip.token}`"
+            type="button"
+            @click="emit('append-var', 'value_template', chip.token)"
+            class="px-1.5 py-0.5 rounded-lg text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-emerald-500/60"
+          >
+            {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
+          </button>
+        </div>
+      </div>
+      <label class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer">
+        <input type="checkbox" v-model="selectedNode.persist_to_account" class="accent-emerald-500" />
+        <span>{{ locale === 'zh' ? '持久化保存到账号（跨天/跨任务保留）' : 'Persist to account (survives across runs)' }}</span>
+      </label>
+      <label class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer">
+        <input type="checkbox" v-model="selectedNode.increment" class="accent-emerald-500" />
+        <span>{{ locale === 'zh' ? '数值累加模式（原值 + 本次值）' : 'Numeric increment (existing + value)' }}</span>
+      </label>
+    </template>
+
+    <!-- 10.6 run_workflow (Chain Sub-Workflow) -->
+    <template v-else-if="selectedNode.type === 'run_workflow'">
+      <div class="space-y-1.5">
+        <label class="text-xs font-medium text-[var(--tg-muted)]">
+          {{ locale === 'zh' ? '目标子工作流' : 'Target Sub-Workflow' }}
+        </label>
+        <CustomSelect
+          :modelValue="selectedNode.target_workflow_id || ''"
+          @update:modelValue="selectedNode.target_workflow_id = String($event || '')"
+          size="xs"
+          :options="[
+            { value: '', label: locale === 'zh' ? '请选择子工作流...' : 'Select sub-workflow...' },
+            ...(availableWorkflows || []).map((w) => ({ value: w.id, label: w.name })),
+          ]"
+        />
+      </div>
+      <div class="space-y-1.5">
+        <label class="text-xs font-medium text-[var(--tg-muted)]">
+          {{ locale === 'zh' ? '透传变量（逗号分隔，* = 全部）' : 'Pass Variables (comma-separated, * = all)' }}
+        </label>
+        <input
+          v-model="selectedNode.pass_vars"
+          placeholder="*"
+          class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
+        />
+      </div>
+      <label class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer">
+        <input type="checkbox" v-model="selectedNode.wait_completion" class="accent-emerald-500" />
+        <span>{{ locale === 'zh' ? '同步等待子工作流完成（可回收提取值）' : 'Wait for sub-workflow completion' }}</span>
+      </label>
     </template>
 
     <!-- 11. switch_target -->
@@ -1155,6 +1344,69 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
               <input type="checkbox" v-model="selectedNode.fetch_page" class="accent-emerald-500" />
               <span>{{ locale === 'zh' ? '同时访问小程序首页检测状态' : 'Also fetch Mini App page (HTTP GET)' }}</span>
             </label>
+            <div class="pt-2 border-t border-[var(--tg-border)] space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-[11px] font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '过验证后多步动作序列' : 'Post-Verify Actions' }}</span>
+                <button
+                  type="button"
+                  @click="addWebappAction(selectedNode)"
+                  class="px-2 py-0.5 rounded text-[10px] tg-chip hover:border-emerald-500/60"
+                >
+                  + {{ locale === 'zh' ? '添加动作' : 'Add' }}
+                </button>
+              </div>
+              <div
+                v-for="(act, aIdx) in (selectedNode.actions || [])"
+                :key="`wa_act_${aIdx}`"
+                class="p-2 rounded border border-[var(--tg-border)] bg-[var(--tg-surface)] space-y-1.5"
+              >
+                <div class="flex items-center gap-1.5">
+                  <CustomSelect
+                    v-model="act.type"
+                    size="xs"
+                    className="flex-1"
+                    :options="[
+                      { value: 'click_text', label: locale === 'zh' ? '点击文字' : 'Click text' },
+                      { value: 'click_selector', label: locale === 'zh' ? '点击选择器' : 'Click selector' },
+                      { value: 'wait', label: locale === 'zh' ? '等待(秒)' : 'Wait (s)' },
+                      { value: 'extract_text', label: locale === 'zh' ? '提取文本' : 'Extract text' },
+                      { value: 'extract_api_json', label: locale === 'zh' ? '提取 API JSON' : 'Extract API JSON' },
+                    ]"
+                  />
+                  <button
+                    type="button"
+                    @click="removeWebappAction(selectedNode, Number(aIdx))"
+                    class="w-6 h-6 rounded inline-flex items-center justify-center text-[var(--tg-muted)] hover:text-rose-400"
+                    :aria-label="locale === 'zh' ? '删除动作' : 'Remove action'"
+                  >
+                    <X class="w-3 h-3" />
+                  </button>
+                </div>
+                <input
+                  v-model="act.value"
+                  :placeholder="act.type === 'wait' ? '2' : act.type === 'extract_api_json' ? '/api/checkin' : (locale === 'zh' ? '按钮文字 / CSS 选择器' : 'Text or selector')"
+                  class="w-full h-7 px-2 text-[11px] font-mono rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none"
+                />
+                <div v-if="act.type === 'extract_text' || act.type === 'extract_api_json'" class="grid grid-cols-2 gap-1.5">
+                  <input
+                    v-if="act.type === 'extract_api_json'"
+                    v-model="act.json_path"
+                    placeholder="data.code"
+                    class="w-full h-7 px-2 text-[11px] font-mono rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none"
+                  />
+                  <input
+                    v-model="act.save_as"
+                    :class="act.type === 'extract_text' ? 'col-span-2' : ''"
+                    placeholder="save_as var"
+                    class="w-full h-7 px-2 text-[11px] font-mono rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none"
+                  />
+                </div>
+              </div>
+              <label class="flex items-center gap-2 text-[11px] text-[var(--tg-text)] cursor-pointer pt-1">
+                <input type="checkbox" v-model="selectedNode.save_to_vault" class="accent-emerald-500" />
+                <span>{{ locale === 'zh' ? '提取结果存入战利品/卡密库' : 'Save extracted result to Loot Vault' }}</span>
+              </label>
+            </div>
             <p class="text-[10px] text-[var(--tg-muted)] leading-relaxed">
               {{ locale === 'zh'
                 ? '同时自动写入 {webapp.init_data} / {webapp.cookies} / {webapp.cf_clearance} / {webapp.user_agent} / {webapp.turnstile_token} / {webapp.page_text}，可供后续 Webhook 节点使用。'
@@ -1184,6 +1436,25 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
           :placeholder="t('workflows.field.verifyBtnPlaceholder')"
           class="w-full h-9 px-2.5 text-xs rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
         />
+      </div>
+      <div class="space-y-1.5 pt-2 border-t border-[var(--tg-border)] text-xs text-[var(--tg-text)]">
+        <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '临时群自动退群（天，0=不退）' : 'Auto-leave after (days, 0=keep)' }}</label>
+        <input
+          v-model.number="selectedNode.ephemeral_keep_days"
+          type="number"
+          min="0"
+          max="365"
+          placeholder="0"
+          class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
+        />
+        <label class="flex items-center gap-2 cursor-pointer">
+          <input type="checkbox" v-model="selectedNode.auto_mute" class="accent-emerald-500" />
+          <span>{{ locale === 'zh' ? '加群后自动静音' : 'Auto-mute after join' }}</span>
+        </label>
+        <label class="flex items-center gap-2 cursor-pointer">
+          <input type="checkbox" v-model="selectedNode.auto_archive" class="accent-emerald-500" />
+          <span>{{ locale === 'zh' ? '加群后自动归档' : 'Auto-archive after join' }}</span>
+        </label>
       </div>
     </template>
     <template v-else-if="selectedNode.type === 'wait'">

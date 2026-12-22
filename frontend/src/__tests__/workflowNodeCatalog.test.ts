@@ -29,4 +29,18 @@ describe('workflowNodeCatalog', () => {
     expect(cond.operator).toBe('contains')
     expect(cond.keywords).toBeTruthy()
   })
+
+  it('includes set_var node with persistent account defaults', () => {
+    const node = createDefaultNode('set_var', 200, 180)
+    expect(node.type).toBe('set_var')
+    expect(node.var_name).toBeTruthy()
+    expect(node.persist_to_account).toBe(true)
+  })
+
+  it('includes run_workflow node with sane chaining defaults', () => {
+    const node = createDefaultNode('run_workflow', 260, 180)
+    expect(node.type).toBe('run_workflow')
+    expect(node.pass_vars).toBe('*')
+    expect(node.wait_completion).toBe(true)
+  })
 })

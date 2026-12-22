@@ -107,6 +107,26 @@ def ensure_schema_migrations(engine: Optional[Engine] = None) -> None:
                     "workflow_run_history",
                     "CREATE INDEX IF NOT EXISTS ix_wf_hist_created_id ON workflow_run_history (created_at, id)",
                 ),
+                (
+                    "loot_items",
+                    "CREATE INDEX IF NOT EXISTS ix_loot_items_status_expires ON loot_items (status, expires_at)",
+                ),
+                (
+                    "ephemeral_joins",
+                    "CREATE INDEX IF NOT EXISTS ix_ephemeral_joins_status_leave ON ephemeral_joins (status, leave_after_at)",
+                ),
+                (
+                    "proxy_nodes",
+                    "CREATE INDEX IF NOT EXISTS ix_proxy_nodes_enabled_status ON proxy_nodes (enabled, status)",
+                ),
+                (
+                    "loot_redeem_rules",
+                    "CREATE INDEX IF NOT EXISTS ix_loot_redeem_rules_enabled ON loot_redeem_rules (enabled)",
+                ),
+                (
+                    "alpha_drops",
+                    "CREATE INDEX IF NOT EXISTS ix_alpha_drops_status_score ON alpha_drops (status, score)",
+                ),
             )
             for table_name, ddl in index_ddls:
                 if table_name in tables:

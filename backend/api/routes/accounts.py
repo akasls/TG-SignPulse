@@ -724,6 +724,21 @@ def check_account_exists(
     return {"exists": exists, "account_name": account_name}
 
 
+@router.post("/{account_name}/spambot-check")
+async def trigger_account_spambot_check(
+    account_name: str, current_user: User = Depends(get_current_user)
+):
+    """向 @SpamBot 探测账号双向限制状态并保存结果"""
+    del current_user
+    try:
+        account_name = validate_storage_name(account_name, field_name="account_name")
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    from backend.services.anti_ban import check_account_spambot
+
+    return await check_account_spambot(account_name)
+
+
 def _lookup_avatar_cache(
     avatar_cache_dir: Path, account_name: str, ttl_seconds: int = 604800
 ) -> tuple[str, Path, Path]:

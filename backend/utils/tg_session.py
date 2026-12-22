@@ -261,6 +261,9 @@ def get_account_profile(account_name: str) -> dict[str, Any]:
         "status_checked_at": entry.get("status_checked_at"),
         "needs_relogin": bool(entry.get("needs_relogin", False)),
         "invalid_notified_at": entry.get("invalid_notified_at"),
+        "spambot_status": entry.get("spambot_status"),
+        "spambot_message": entry.get("spambot_message"),
+        "spambot_checked_at": entry.get("spambot_checked_at"),
     }
 
 
@@ -268,6 +271,30 @@ def get_account_vars(account_name: str) -> dict[str, str]:
     profile = get_account_profile(account_name)
     raw = profile.get("vars")
     return dict(raw) if isinstance(raw, dict) else {}
+
+
+def update_account_var(account_name: str, key: str, value: str) -> dict[str, str]:
+    """Atomically upsert a single persistent account variable in accounts.json."""
+    clean_key = str(key or "").strip()
+    if not clean_key or not _ACCOUNT_VAR_KEY_RE.match(clean_key):
+        raise ValueError(f"无效的变量名: {key}")
+    clean_val = str(value if value is not None else "").strip()[:500]
+    with _ACCOUNT_STORE_LOCK:
+        data = _load_account_store_unlocked()
+        accounts = data.get("accounts")
+        if not isinstance(accounts, dict):
+            accounts = {}
+            data["accounts"] = accounts
+        entry = accounts.get(account_name)
+        if not isinstance(entry, dict):
+            entry = {}
+        cur_vars = normalize_account_vars(entry.get("vars"))
+        cur_vars[clean_key] = clean_val
+        entry["vars"] = normalize_account_vars(cur_vars)
+        entry["updated_at"] = utc_now_iso()
+        accounts[account_name] = entry
+        _save_account_store_unlocked(data)
+        return dict(entry["vars"])
 
 
 def get_account_proxy(account_name: str) -> Optional[str]:
@@ -374,6 +401,25 @@ def set_account_status(
             entry["invalid_notified_at"] = invalid_notified_at
         if status != "invalid":
             entry.pop("invalid_notified_at", None)
+        entry["updated_at"] = utc_now_iso()
+        accounts[account_name] = entry
+        _save_account_store_unlocked(data)
+
+
+def set_account_spambot_status(account_name: str, *, status: str, message: str = "") -> None:
+    """Persist @SpamBot restriction probe result in accounts.json."""
+    with _ACCOUNT_STORE_LOCK:
+        data = _load_account_store_unlocked()
+        accounts = data.get("accounts")
+        if not isinstance(accounts, dict):
+            accounts = {}
+            data["accounts"] = accounts
+        entry = accounts.get(account_name)
+        if not isinstance(entry, dict):
+            entry = {}
+        entry["spambot_status"] = str(status or "unknown").strip().lower()
+        entry["spambot_message"] = str(message or "").strip()[:240]
+        entry["spambot_checked_at"] = utc_now_iso()
         entry["updated_at"] = utc_now_iso()
         accounts[account_name] = entry
         _save_account_store_unlocked(data)

@@ -66,12 +66,18 @@ class TelegramService:
     @staticmethod
     def _account_status_payload(account_name: str) -> Dict[str, Any]:
         status = get_account_status(account_name)
+        from backend.utils.tg_session import get_account_profile
+
+        profile = get_account_profile(account_name)
         return {
             "status": status.get("status") or "connected",
             "status_message": status.get("message") or "",
             "status_code": status.get("code"),
             "status_checked_at": status.get("checked_at"),
             "needs_relogin": bool(status.get("needs_relogin", False)),
+            "spambot_status": profile.get("spambot_status"),
+            "spambot_message": profile.get("spambot_message") or "",
+            "spambot_checked_at": profile.get("spambot_checked_at"),
         }
 
     @staticmethod

@@ -87,6 +87,12 @@ class PointsLedgerItem(BaseModel):
     total_runs: int = 0
     streak_days: int = 0
     last_updated: str = ""
+    success_rate: float = 0.0
+    consecutive_failures: int = 0
+    avg_daily_delta: Optional[float] = None
+    days_since_last_success: Optional[int] = None
+    health_status: str = "healthy"
+    workflow_enabled: bool = True
     recent_points: list[LedgerPointItem] = []
 
 

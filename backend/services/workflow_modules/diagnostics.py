@@ -323,8 +323,29 @@ def validate_workflow_health_data(
                     "title": f"第 {idx} 步小程序链接不安全",
                     "detail": "小程序直连 URL 必须为合法 http(s) 地址，且禁止访问内网或云元数据地址。",
                 })
-            if s.get("captcha_auto_solve"):
+            if s.get("captcha_auto_solve") or bool(s.get("actions")):
                 needs_captcha_browser = True
+        elif st == "set_var":
+            if not str(s.get("var_name") or "").strip():
+                checks.append({
+                    "level": "error",
+                    "title": f"第 {idx} 步设置变量未填写变量名",
+                    "detail": "请填写合法的变量名（如 points_total）。",
+                })
+        elif st == "run_workflow":
+            target_wf_id = str(s.get("target_workflow_id") or "").strip()
+            if not target_wf_id:
+                checks.append({
+                    "level": "error",
+                    "title": f"第 {idx} 步子工作流未选择目标",
+                    "detail": "请选择要级联触发的子工作流。",
+                })
+            elif target_wf_id == str(wf.get("id") or ""):
+                checks.append({
+                    "level": "error",
+                    "title": f"第 {idx} 步子工作流指向自身",
+                    "detail": "不能递归触发当前工作流自身，请改选其他工作流。",
+                })
         elif st == "http_request":
             raw_url = str(s.get("url") or "").strip()
             if not raw_url:

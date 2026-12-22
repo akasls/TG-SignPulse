@@ -1,8 +1,8 @@
 ﻿<script setup lang="ts">
 import { getAuthToken } from '../lib/jwt'
-import { ref, onMounted, onUnmounted, watch, computed } from 'vue'
+import { ref, onMounted, onUnmounted, watch, computed, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Trash2, ArrowUpRight, Flame, Coins, FileText, ShieldCheck, Copy } from 'lucide-vue-next'
+import { Trash2, ArrowUpRight, Flame, Coins, FileText, ShieldCheck, Copy, Gift, PauseCircle, UserMinus, Radar } from 'lucide-vue-next'
 import { redactDiagnosticText } from '../lib/redact'
 import {
   getTaskHistoryLogs,
@@ -14,7 +14,10 @@ import {
   deleteLoginAuditLog,
   getPointsLedger,
   listAccounts,
+  updateWorkflow,
   type PointsLedgerItem,
+  type LootSummary,
+  type EphemeralJoinSummary,
 } from '../lib/api'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
@@ -22,6 +25,23 @@ import { useConfirm } from '../composables/useConfirm'
 import Modal from '../components/Modal.vue'
 import CustomSelect from '../components/CustomSelect.vue'
 import DatePicker from '../components/DatePicker.vue'
+import AsyncChunkFallback from '../components/AsyncChunkFallback.vue'
+
+const LogsVaultTab = defineAsyncComponent({
+  loader: () => import('../components/logs/LogsVaultTab.vue'),
+  loadingComponent: AsyncChunkFallback,
+  delay: 100,
+})
+const LogsHygieneTab = defineAsyncComponent({
+  loader: () => import('../components/logs/LogsHygieneTab.vue'),
+  loadingComponent: AsyncChunkFallback,
+  delay: 100,
+})
+const LogsAlphaTab = defineAsyncComponent({
+  loader: () => import('../components/logs/LogsAlphaTab.vue'),
+  loadingComponent: AsyncChunkFallback,
+  delay: 100,
+})
 
 const { locale, t } = useI18n()
 const route = useRoute()
@@ -37,7 +57,7 @@ const translateLoginDetail = (detail: string | null | undefined, success: boolea
   return detail
 }
 
-const activeTab = ref<'tasks' | 'ledger' | 'login'>('tasks')
+const activeTab = ref<'tasks' | 'ledger' | 'vault' | 'hygiene' | 'alpha' | 'login'>('tasks')
 
 const filterTask = ref('')
 const filterAccount = ref('')
@@ -50,6 +70,12 @@ const taskLogsOffset = ref(0)
 const hasMoreTaskLogs = ref(false)
 const loadingMoreTasks = ref(false)
 const ledgerItems = ref<PointsLedgerItem[]>([])
+const ledgerHealthFilter = ref<'all' | 'healthy' | 'stagnant' | 'zombie'>('all')
+const hygieneSummary = ref<EphemeralJoinSummary>({ total: 0, active: 0, due: 0, left: 0, kept: 0 })
+const lootSummary = ref<LootSummary>({ total: 0, unused: 0, used: 0, expired: 0, expiring_soon: 0 })
+const vaultTabRef = ref<{ refresh: (silent?: boolean) => Promise<void> } | null>(null)
+const hygieneTabRef = ref<{ refresh: (silent?: boolean) => Promise<void> } | null>(null)
+const alphaTabRef = ref<{ refresh: (silent?: boolean) => Promise<void> } | null>(null)
 const pageLoading = ref(true)
 const accountsList = ref<string[]>([])
 const selectedLog = ref<any>(null)
@@ -253,38 +279,76 @@ const loadLedger = async (signal?: AbortSignal, seq?: number) => {
 }
 
 const ledgerCards = computed(() =>
-  ledgerItems.value.map((item) => {
-    const pts = item.recent_points || []
-    let maxAbs = 1
-    for (const p of pts) {
-      const v = Math.abs(p.num ?? 1)
-      if (v > maxAbs) maxAbs = v
-    }
-    return {
-      ...item,
-      formattedLastUpdated: formatTime(item.last_updated),
-      bars: pts.map((pt) => ({
-        date: pt.date,
-        raw: pt.raw,
-        heightPct: Math.max(20, Math.round(((pt.num ?? 1) / maxAbs) * 100)),
-      })),
-    }
-  })
+  ledgerItems.value
+    .filter((item) => {
+      if (ledgerHealthFilter.value === 'all') return true
+      return (item.health_status || 'healthy') === ledgerHealthFilter.value
+    })
+    .map((item) => {
+      const pts = item.recent_points || []
+      let maxAbs = 1
+      for (const p of pts) {
+        const v = Math.abs(p.num ?? 1)
+        if (v > maxAbs) maxAbs = v
+      }
+      return {
+        ...item,
+        healthStatus: item.health_status || 'healthy',
+        formattedLastUpdated: formatTime(item.last_updated),
+        bars: pts.map((pt) => ({
+          date: pt.date,
+          raw: pt.raw,
+          heightPct: Math.max(20, Math.round(((pt.num ?? 1) / maxAbs) * 100)),
+        })),
+      }
+    })
 )
 
 const ledgerSummary = computed(() => {
   let totalSuccess = 0
   let maxStreak = 0
   let withValue = 0
+  let zombies = 0
   for (const row of ledgerItems.value) {
     totalSuccess += row.success_runs
     if (row.streak_days > maxStreak) maxStreak = row.streak_days
     if (row.latest_raw) withValue += 1
+    if (row.health_status === 'zombie') zombies += 1
   }
-  return { count: ledgerItems.value.length, totalSuccess, maxStreak, withValue }
+  return { count: ledgerItems.value.length, totalSuccess, maxStreak, withValue, zombies }
 })
 
+const handlePauseZombieWorkflow = async (item: PointsLedgerItem) => {
+  const token = getAuthToken()
+  if (!token) return
+  try {
+    await updateWorkflow(token, item.workflow_id, { enabled: false })
+    toast.success(locale.value === 'zh' ? `已暂停任务「${item.workflow_name}」` : `Paused "${item.workflow_name}"`)
+    await loadLedger()
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '暂停失败' : 'Failed to pause'))
+  }
+}
+
 const loadLogs = async (silent = false) => {
+  if (activeTab.value === 'vault') {
+    lastLogsRefreshAt = Date.now()
+    await vaultTabRef.value?.refresh(silent)
+    if (!silent) pageLoading.value = false
+    return
+  }
+  if (activeTab.value === 'hygiene') {
+    lastLogsRefreshAt = Date.now()
+    await hygieneTabRef.value?.refresh(silent)
+    if (!silent) pageLoading.value = false
+    return
+  }
+  if (activeTab.value === 'alpha') {
+    lastLogsRefreshAt = Date.now()
+    await alphaTabRef.value?.refresh(silent)
+    if (!silent) pageLoading.value = false
+    return
+  }
   if (silent && logsLoadingInFlight) return
   if (logsAbortController) {
     logsAbortController.abort()
@@ -424,7 +488,7 @@ const applyRouteQuery = () => {
   applyingRouteQuery = true
   try {
     const qTab = route.query.tab as string | undefined
-    if ((qTab === 'tasks' || qTab === 'ledger' || qTab === 'login') && activeTab.value !== qTab) {
+    if ((qTab === 'tasks' || qTab === 'ledger' || qTab === 'vault' || qTab === 'hygiene' || qTab === 'alpha' || qTab === 'login') && activeTab.value !== qTab) {
       activeTab.value = qTab
       changed = true
     }
@@ -559,6 +623,38 @@ onUnmounted(() => {
           </button>
           <button
             type="button"
+            @click="activeTab = 'vault'"
+            class="relative h-8 px-2.5 text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            :class="activeTab === 'vault' ? 'text-[var(--tg-text)] font-medium' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
+          >
+            <Gift class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'vault' ? 'text-emerald-400' : ''" />
+            <span>{{ t('logs.lootVault') }}</span>
+            <span v-if="lootSummary.unused > 0" class="font-mono tabular-nums text-[11px] opacity-65">{{ lootSummary.unused }}</span>
+            <span v-if="activeTab === 'vault'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
+          </button>
+          <button
+            type="button"
+            @click="activeTab = 'hygiene'"
+            class="relative h-8 px-2.5 text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            :class="activeTab === 'hygiene' ? 'text-[var(--tg-text)] font-medium' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
+          >
+            <UserMinus class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'hygiene' ? 'text-sky-400' : ''" />
+            <span>{{ t('logs.joinHygiene') }}</span>
+            <span v-if="hygieneSummary.due > 0" class="font-mono tabular-nums text-[11px] text-amber-400">{{ hygieneSummary.due }}</span>
+            <span v-if="activeTab === 'hygiene'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
+          </button>
+          <button
+            type="button"
+            @click="activeTab = 'alpha'"
+            class="relative h-8 px-2.5 text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            :class="activeTab === 'alpha' ? 'text-[var(--tg-text)] font-medium' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
+          >
+            <Radar class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'alpha' ? 'text-violet-400' : ''" />
+            <span>{{ t('logs.alphaRadar') }}</span>
+            <span v-if="activeTab === 'alpha'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
+          </button>
+          <button
+            type="button"
             @click="activeTab = 'login'"
             class="relative h-8 px-2.5 text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             :class="activeTab === 'login' ? 'text-[var(--tg-text)] font-medium' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
@@ -575,7 +671,7 @@ onUnmounted(() => {
             <CustomSelect v-model="filterAccount" size="xs" :options="accountOptions" />
           </div>
           <button
-            v-if="activeTab !== 'ledger'"
+            v-if="activeTab !== 'ledger' && activeTab !== 'vault' && activeTab !== 'hygiene' && activeTab !== 'alpha'"
             type="button"
             @click="handleClearLogs"
             :disabled="activeTab === 'tasks' ? logs.length === 0 : loginLogs.length === 0"
@@ -603,21 +699,44 @@ onUnmounted(() => {
       </div>
 
       <!-- Integrated Summary Row for Points Ledger -->
-      <div v-if="activeTab === 'ledger'" class="px-3.5 py-3 border-b border-[var(--tg-border)] grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-        <div class="px-3.5 py-2.5 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
-          <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '追踪账本项' : 'Tracked' }}</div>
-          <div class="text-base font-semibold font-mono tabular-nums text-[var(--tg-text)] mt-0.5">{{ ledgerSummary.count }}</div>
-        </div>
-        <div class="px-3.5 py-2.5 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
-          <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '累计成功打卡' : 'Success' }}</div>
-          <div class="text-base font-semibold font-mono tabular-nums text-emerald-400 mt-0.5">{{ ledgerSummary.totalSuccess }}</div>
-        </div>
-        <div class="px-3.5 py-2.5 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
-          <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '最高连签天数' : 'Best Streak' }}</div>
-          <div class="text-base font-semibold font-mono tabular-nums text-amber-400 flex items-center gap-1 mt-0.5">
-            <Flame class="w-3.5 h-3.5" />
-            <span>{{ ledgerSummary.maxStreak }} {{ locale === 'zh' ? '天' : 'd' }}</span>
+      <div v-if="activeTab === 'ledger'" class="px-3.5 py-3 border-b border-[var(--tg-border)] space-y-2.5">
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div class="px-3.5 py-2.5 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
+            <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '追踪账本项' : 'Tracked' }}</div>
+            <div class="text-base font-semibold font-mono tabular-nums text-[var(--tg-text)] mt-0.5">{{ ledgerSummary.count }}</div>
           </div>
+          <div class="px-3.5 py-2.5 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
+            <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '累计成功打卡' : 'Success' }}</div>
+            <div class="text-base font-semibold font-mono tabular-nums text-emerald-400 mt-0.5">{{ ledgerSummary.totalSuccess }}</div>
+          </div>
+          <div class="px-3.5 py-2.5 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
+            <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '最高连签天数' : 'Best Streak' }}</div>
+            <div class="text-base font-semibold font-mono tabular-nums text-amber-400 flex items-center gap-1 mt-0.5">
+              <Flame class="w-3.5 h-3.5" />
+              <span>{{ ledgerSummary.maxStreak }} {{ locale === 'zh' ? '天' : 'd' }}</span>
+            </div>
+          </div>
+          <div class="px-3.5 py-2.5 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
+            <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '僵尸/异常任务' : 'Zombie Bots' }}</div>
+            <div class="text-base font-semibold font-mono tabular-nums text-rose-400 mt-0.5">{{ ledgerSummary.zombies }}</div>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button
+            v-for="pill in ([
+              { id: 'all', label: locale === 'zh' ? '全部' : 'All' },
+              { id: 'healthy', label: locale === 'zh' ? '健康' : 'Healthy' },
+              { id: 'stagnant', label: locale === 'zh' ? '无增长' : 'Stagnant' },
+              { id: 'zombie', label: locale === 'zh' ? '僵尸/异常' : 'Zombie' },
+            ] as const)"
+            :key="pill.id"
+            type="button"
+            @click="ledgerHealthFilter = pill.id"
+            class="h-6 px-2.5 rounded-full text-[11px] border transition-colors"
+            :class="ledgerHealthFilter === pill.id ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300' : 'border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
+          >
+            {{ pill.label }}
+          </button>
         </div>
       </div>
 
@@ -751,7 +870,29 @@ onUnmounted(() => {
                   </span>
                 </div>
                 <div class="text-[11px] font-mono text-[var(--tg-muted)] mt-1">
-                  {{ locale === 'zh' ? '成功' : 'OK' }} {{ item.success_runs }}/{{ item.total_runs }} · {{ item.formattedLastUpdated }}
+                  {{ locale === 'zh' ? '成功' : 'OK' }} {{ item.success_runs }}/{{ item.total_runs }}
+                  <template v-if="item.success_rate !== undefined"> ({{ item.success_rate }}%)</template>
+                  · {{ item.formattedLastUpdated }}
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
+                  <span
+                    class="px-1.5 py-0.5 rounded text-[10px] font-medium"
+                    :class="item.healthStatus === 'zombie' ? 'bg-rose-500/15 text-rose-400' : item.healthStatus === 'stagnant' ? 'bg-amber-500/15 text-amber-300' : 'bg-emerald-500/12 text-emerald-400'"
+                  >
+                    {{ item.healthStatus === 'zombie' ? (locale === 'zh' ? '僵尸/异常' : 'Zombie') : item.healthStatus === 'stagnant' ? (locale === 'zh' ? '零增长' : 'Stagnant') : (locale === 'zh' ? '健康' : 'Healthy') }}
+                  </span>
+                  <span v-if="item.avg_daily_delta !== null && item.avg_daily_delta !== undefined" class="text-[10px] font-mono text-[var(--tg-muted)]">
+                    {{ locale === 'zh' ? '均值' : 'Avg' }} {{ item.avg_daily_delta > 0 ? `+${item.avg_daily_delta}` : item.avg_daily_delta }}
+                  </span>
+                  <button
+                    v-if="item.healthStatus === 'zombie' && item.workflow_enabled !== false"
+                    type="button"
+                    @click="handlePauseZombieWorkflow(item)"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 transition-colors"
+                  >
+                    <PauseCircle class="w-3 h-3" />
+                    <span>{{ locale === 'zh' ? '暂停任务' : 'Pause' }}</span>
+                  </button>
                 </div>
               </div>
               <span
@@ -792,7 +933,32 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- TAB 3: LOGIN AUDIT LOGS (Desktop table + Mobile stacked cards) -->
+      <!-- TAB 3: LOOT / VOUCHER VAULT (Lazy Chunk) -->
+      <LogsVaultTab
+        v-else-if="activeTab === 'vault'"
+        ref="vaultTabRef"
+        v-model:filterAccount="filterAccount"
+        :accountOptions="accountOptions"
+        :formatTime="formatTime"
+        @summary-change="(s) => (lootSummary = s)"
+      />
+
+      <!-- TAB 6: ALPHA / DROP DISCOVERY RADAR (Lazy Chunk) -->
+      <LogsAlphaTab
+        v-else-if="activeTab === 'alpha'"
+        ref="alphaTabRef"
+      />
+
+      <!-- TAB 5: EPHEMERAL JOIN HYGIENE (Lazy Chunk) -->
+      <LogsHygieneTab
+        v-else-if="activeTab === 'hygiene'"
+        ref="hygieneTabRef"
+        :filterAccount="filterAccount"
+        :formatTime="formatTime"
+        @summary-change="(s) => (hygieneSummary = s)"
+      />
+
+      <!-- TAB 4: LOGIN AUDIT LOGS (Desktop table + Mobile stacked cards) -->
       <div v-else>
         <div v-if="loginLogs.length === 0" class="px-6 py-16 text-center">
           <p class="text-sm text-[var(--tg-text)] font-medium">{{ locale === 'zh' ? '暂无登录审计记录' : 'No login audit logs yet' }}</p>

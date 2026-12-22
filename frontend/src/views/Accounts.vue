@@ -24,6 +24,7 @@ import {
   importAccountSessionString,
   getAccountsDiagnostics,
   updateAccountVars,
+  checkAccountSpambot,
   type AccountDiagnosticItem,
 } from '../lib/api'
 import { useI18n } from '../composables/useI18n'
@@ -97,6 +98,30 @@ const initialAccountName = ref('')
 const editingAccount = ref<any>(null)
 
 const checkingAccount = ref('')
+const checkingSpambot = ref('')
+
+const handleSpambotCheck = async (accountName: string) => {
+  const token = getAuthToken()
+  if (!token || checkingSpambot.value) return
+  checkingSpambot.value = accountName
+  try {
+    const res = await checkAccountSpambot(token, accountName)
+    const target = accounts.value.find((a) => a.name === accountName)
+    if (target?.raw) {
+      target.raw.spambot_status = res.status
+      target.raw.spambot_message = res.message
+    }
+    if (res.status === 'clean') {
+      toast.success(`@SpamBot [${accountName}]: ${locale.value === 'zh' ? '正常无限制' : 'Clean'}`)
+    } else {
+      toast.show(`@SpamBot [${accountName}] (${res.status}): ${res.message}`, 'info')
+    }
+  } catch (e: any) {
+    toast.error(e?.message || 'SpamBot check failed')
+  } finally {
+    checkingSpambot.value = ''
+  }
+}
 const batchChecking = ref(false)
 const searchQuery = ref('')
 const statusFilter = ref<'all' | 'active' | 'error'>('all')
@@ -711,15 +736,26 @@ const goTasks = (name: string) => {
             <AlertTriangle class="w-2.5 h-2.5 shrink-0" />
             <span class="truncate max-w-[110px]">{{ localizeDiagnosticWarning(diagnosticsMap[acc.name].warnings[0]) }}</span>
           </span>
+          <span
+            v-if="acc.raw?.spambot_status"
+            :title="acc.raw?.spambot_message || ''"
+            class="px-1.5 py-0.5 rounded border"
+            :class="acc.raw.spambot_status === 'clean' ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400' : acc.raw.spambot_status === 'limited' ? 'bg-amber-500/10 border-amber-500/20 text-amber-300' : acc.raw.spambot_status === 'banned' ? 'bg-rose-500/10 border-rose-500/20 text-rose-400' : 'bg-[var(--tg-subtle)] border-[var(--tg-border)] text-[var(--tg-muted)]'"
+          >
+            SpamBot: {{ acc.raw.spambot_status }}
+          </span>
         </div>
 
         <!-- Actions -->
         <div class="mt-auto pt-3 border-t border-[var(--tg-divider)] space-y-2">
-          <div class="grid grid-cols-3 gap-1.5">
+          <div class="grid grid-cols-4 gap-1.5">
             <button @click="handleCheck(acc.name)" :disabled="checkingAccount === acc.name" class="tg-btn-secondary flex items-center justify-center gap-1 h-7.5 px-1.5 rounded-md text-[11px] disabled:opacity-50" :title="t('accounts.checkStatus')">
               <svg v-if="checkingAccount === acc.name" class="animate-spin w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
               <Play v-else class="w-3 h-3 shrink-0 text-emerald-400" />
               <span>{{ t('accounts.check') }}</span>
+            </button>
+            <button @click="handleSpambotCheck(acc.name)" :disabled="checkingSpambot === acc.name" class="tg-btn-secondary flex items-center justify-center gap-1 h-7.5 px-1.5 rounded-md text-[11px] disabled:opacity-50" :title="locale === 'zh' ? '探测 @SpamBot 双向限制' : 'Check @SpamBot'">
+              <span>{{ checkingSpambot === acc.name ? '...' : (locale === 'zh' ? '双向' : 'Spam') }}</span>
             </button>
             <button @click="goTasks(acc.name)" class="tg-btn-secondary flex items-center justify-center gap-1 h-7.5 px-1.5 rounded-md text-[11px]" :title="t('accounts.viewTasks')">
               <Zap class="w-3 h-3 shrink-0 text-[var(--tg-muted)]" />

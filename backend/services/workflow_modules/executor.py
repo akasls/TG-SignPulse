@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -39,6 +40,7 @@ from backend.utils.tg_session import (
     get_account_vars,
     get_global_semaphore,
     set_account_status,
+    update_account_var,
 )
 from backend.utils.time import utc_now_iso
 from backend.utils.url_safety import (
@@ -105,6 +107,28 @@ def _format_step_elapsed(elapsed_sec: float) -> str:
     return f"{elapsed_sec:.2f}s" if elapsed_sec < 10 else f"{elapsed_sec:.1f}s"
 
 
+_NUMERIC_TOKEN_RE = re.compile(r"[-+]?\d+(?:,\d{3})*(?:\.\d+)?|[-+]?\d+(?:\.\d+)?")
+
+
+def _parse_numeric_value(raw: Any) -> Optional[float]:
+    text = str(raw if raw is not None else "").strip()
+    if not text:
+        return None
+    m = _NUMERIC_TOKEN_RE.search(text)
+    if not m:
+        return None
+    try:
+        return float(m.group(0).replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _format_numeric_value(val: float) -> str:
+    if abs(val - round(val)) < 1e-9:
+        return str(int(round(val)))
+    return f"{val:.4f}".rstrip("0").rstrip(".")
+
+
 def _wf_helpers():
     from backend.services.workflows import (
         _ANTI_BOT_CAPTCHA_MARKERS,
@@ -135,6 +159,8 @@ class WorkflowExecutorMixin:
         log_fn: Callable[[str], None],
         extra_vars: Optional[Dict[str, str]] = None,
         step_callback: Optional[Callable[[str, str], None]] = None,
+        _call_stack: Optional[List[str]] = None,
+        _reuse_client: Any = None,
     ) -> tuple[bool, str, int, str]:
         (
             _ANTI_BOT_CAPTCHA_MARKERS,
@@ -144,10 +170,26 @@ class WorkflowExecutorMixin:
             normalize_target_bots,
         ) = _wf_helpers()
         completed = 0
-        try:
-            client = self._build_client(account_name)
-        except Exception as exc:
-            return False, str(exc), 0, ""
+        if _reuse_client is not None:
+            client = _reuse_client
+        else:
+            try:
+                from backend.services.anti_ban import check_and_consume_daily_budget
+                from backend.services.config import get_config_service
+
+                budget = int(get_config_service().get_global_settings().get("daily_account_action_budget") or 0)
+                if budget > 0:
+                    allowed, cur_cnt = check_and_consume_daily_budget(account_name, budget)
+                    if not allowed:
+                        msg = f"账号 {account_name} 已达今日动作配额上限 ({cur_cnt}/{budget})，防风控自动跳过"
+                        log_fn(msg)
+                        return False, msg, 0, ""
+            except Exception:
+                pass
+            try:
+                client = self._build_client(account_name)
+            except Exception as exc:
+                return False, str(exc), 0, ""
 
         account_lock = get_account_lock(account_name)
         ctx: Dict[str, Any] = {
@@ -162,6 +204,7 @@ class WorkflowExecutorMixin:
             "account_name": account_name,
             "workflow_id": str((workflow or {}).get("id") or ""),
             "workflow_name": str((workflow or {}).get("name") or ""),
+            "call_stack": list(_call_stack) if _call_stack else ([str((workflow or {}).get("id") or "")] if (workflow or {}).get("id") else []),
         }
 
         try:
@@ -179,29 +222,35 @@ class WorkflowExecutorMixin:
                 )
 
             lock_acquired = False
-            lock_wait_t0: Optional[float] = None
-            if account_lock.locked():
-                lock_wait_t0 = time.monotonic()
-                log_fn(
-                    f"账号 {account_name} 正在执行其他任务，排队等待账号锁释放（上限 {lock_wait_timeout:g}s）..."
-                )
-            try:
-                async with asyncio.timeout(lock_wait_timeout):
-                    await account_lock.acquire()
-                lock_acquired = True
-            except TimeoutError:
-                msg = f"等待账号 {account_name} 执行锁超时（超过 {lock_wait_timeout:g}s），已跳过以防并发阻塞"
-                log_fn(msg)
-                return False, msg, completed, ""
+            if _reuse_client is None:
+                lock_wait_t0: Optional[float] = None
+                if account_lock.locked():
+                    lock_wait_t0 = time.monotonic()
+                    log_fn(
+                        f"账号 {account_name} 正在执行其他任务，排队等待账号锁释放（上限 {lock_wait_timeout:g}s）..."
+                    )
+                try:
+                    async with asyncio.timeout(lock_wait_timeout):
+                        await account_lock.acquire()
+                    lock_acquired = True
+                except TimeoutError:
+                    msg = f"等待账号 {account_name} 执行锁超时（超过 {lock_wait_timeout:g}s），已跳过以防并发阻塞"
+                    log_fn(msg)
+                    return False, msg, completed, ""
 
-            if lock_wait_t0 is not None:
-                waited = time.monotonic() - lock_wait_t0
-                if waited >= 0.05:
-                    log_fn(f"账号 {account_name} 已获取执行锁（等待 {_format_step_elapsed(waited)}），继续执行")
+                if lock_wait_t0 is not None:
+                    waited = time.monotonic() - lock_wait_t0
+                    if waited >= 0.05:
+                        log_fn(f"账号 {account_name} 已获取执行锁（等待 {_format_step_elapsed(waited)}），继续执行")
 
             try:
-                async with get_global_semaphore():
-                    async with asyncio.timeout(account_timeout), client:
+                async with contextlib.AsyncExitStack() as _exec_stack:
+                    if _reuse_client is None:
+                        await _exec_stack.enter_async_context(get_global_semaphore())
+                    await _exec_stack.enter_async_context(asyncio.timeout(account_timeout))
+                    if _reuse_client is None:
+                        await _exec_stack.enter_async_context(client)
+                    if True:
                         try:
                             if hasattr(client, "get_me"):
                                 ctx["me"] = await client.get_me()
@@ -286,6 +335,17 @@ class WorkflowExecutorMixin:
                                             if sent is not None:
                                                 ctx["last_sent_msg_id"] = getattr(sent, "id", 0) or 0
                                             await asyncio.sleep(2.0)
+
+                                snipe_raw = str((ctx.get("trigger_vars") or {}).get("_snipe_target_ts") or "").strip()
+                                if snipe_raw and t_idx == 1:
+                                    try:
+                                        wait_snipe = float(snipe_raw) - time.time()
+                                        if 0.05 < wait_snipe <= 15.0:
+                                            log_fn(f"精准卡点预热完成，倒计时 {wait_snipe:.2f}s 准点发射...")
+                                            await asyncio.sleep(wait_snipe)
+                                            log_fn("精准卡点预热完成，准点发射 ✓")
+                                    except (TypeError, ValueError):
+                                        pass
 
                                 step_index_by_id = {
                                     str(s.get("id") or ""): i for i, s in enumerate(steps) if s.get("id")
@@ -379,6 +439,7 @@ class WorkflowExecutorMixin:
                                             )
                                         else:
                                             if step_callback and step_id:
+                                                ctx["last_failed_step_id"] = step_id
                                                 try:
                                                     step_callback("failed", step_id)
                                                 except Exception:
@@ -451,6 +512,28 @@ class WorkflowExecutorMixin:
                 if lock_acquired:
                     account_lock.release()
             extracted_summary = " | ".join(ctx.get("extracted_values") or [])
+            if workflow and bool(workflow.get("auto_reschedule_cooldown", False)) and not ctx.get("cooldown_scheduled_at"):
+                sample_cd = " ".join(
+                    [
+                        str((ctx.get("trigger_vars") or {}).get("last_reply") or ""),
+                        str(ctx.get("last_callback_answer") or ""),
+                        extracted_summary,
+                    ]
+                )
+                try:
+                    from backend.services.workflow_modules.cooldown import (
+                        parse_cooldown_seconds,
+                        schedule_dynamic_cooldown_run,
+                    )
+
+                    cd_secs = parse_cooldown_seconds(sample_cd)
+                    if cd_secs and workflow.get("id"):
+                        run_at = schedule_dynamic_cooldown_run(str(workflow["id"]), account_name, cd_secs)
+                        if run_at:
+                            ctx["cooldown_scheduled_at"] = run_at
+                            log_fn(f"识别到动态冷却 {cd_secs}s，已自动预约下次运行: {run_at} ✓")
+                except Exception:
+                    pass
             return True, "", completed, extracted_summary
         except asyncio.CancelledError:
             raise
@@ -461,7 +544,40 @@ class WorkflowExecutorMixin:
             return False, msg, completed, extracted_summary
         except Exception as exc:
             extracted_summary = " | ".join(ctx.get("extracted_values") or [])
-            return False, str(exc) or type(exc).__name__, completed, extracted_summary
+            err_text = str(exc) or type(exc).__name__
+            if workflow and bool(workflow.get("auto_reschedule_cooldown", False)) and not ctx.get("cooldown_scheduled_at"):
+                try:
+                    from backend.services.workflow_modules.cooldown import (
+                        parse_cooldown_seconds,
+                        schedule_dynamic_cooldown_run,
+                    )
+
+                    cd_secs = parse_cooldown_seconds(
+                        f"{err_text} {(ctx.get('trigger_vars') or {}).get('last_reply', '')}"
+                    )
+                    if cd_secs and workflow.get("id"):
+                        run_at = schedule_dynamic_cooldown_run(str(workflow["id"]), account_name, cd_secs)
+                        if run_at:
+                            ctx["cooldown_scheduled_at"] = run_at
+                            log_fn(f"失败回复含冷却时间 {cd_secs}s，已自动预约下次运行: {run_at}")
+                except Exception:
+                    pass
+            if workflow and workflow.get("id") and hasattr(self, "save_failure_snapshot"):
+                try:
+                    from backend.services.workflow_modules.self_heal import capture_failure_snapshot
+
+                    snap = await capture_failure_snapshot(
+                        self,
+                        client,
+                        ctx,
+                        error_msg=err_text,
+                        failed_step_id=ctx.get("last_failed_step_id"),
+                    )
+                    if snap is not None:
+                        self.save_failure_snapshot(str(workflow["id"]), snap)
+                except Exception:
+                    pass
+            return False, err_text, completed, extracted_summary
 
     @staticmethod
     def _step_label(step: Dict[str, Any]) -> str:
@@ -487,6 +603,10 @@ class WorkflowExecutorMixin:
             return "验证结果"
         if t == "condition":
             return f"条件判断（{step.get('keywords', '')[:20]}）"
+        if t == "set_var":
+            return f"设置变量 {{{step.get('var_name', '')}}}"
+        if t == "run_workflow":
+            return f"调用子工作流 ({step.get('target_workflow_id', '')})"
         if t == "switch_target":
             return f"切换目标 -> {step.get('target', '')}"
         if t == "forward_message":
@@ -602,7 +722,15 @@ class WorkflowExecutorMixin:
             "trigger_message": message,
             "trigger_vars": trigger_vars,
             "me": None,
+            "account_name": account_name,
+            "workflow_id": str((wf or {}).get("id") or ""),
+            "workflow_name": str((wf or {}).get("name") or ""),
         }
+        try:
+            for vk, vv in get_account_vars(account_name).items():
+                trigger_vars.setdefault(f"var.{vk}", vv)
+        except Exception:
+            pass
 
         completed = 0
         ok = True
@@ -902,6 +1030,7 @@ class WorkflowExecutorMixin:
         captcha_auto_solve: bool = False,
         post_click_text: str = "",
         post_click_selector: str = "",
+        actions: Optional[List[Dict[str, Any]]] = None,
     ) -> bool:
         """
         Open Telegram Mini App via RequestWebView, extract tgWebAppData (initData) into template vars,
@@ -970,7 +1099,7 @@ class WorkflowExecutorMixin:
             if init_data:
                 log_fn(f"已提取小程序 initData → {{{prefix}_init_data}} / {{webapp.init_data}} ✓")
 
-        if not fetch_page and not captcha_auto_solve:
+        if not fetch_page and not captcha_auto_solve and not actions:
             log_fn("已获取小程序会话链接（按配置跳过页面加载）✓")
             return True
 
@@ -1036,12 +1165,17 @@ class WorkflowExecutorMixin:
 
         # When captcha_auto_solve is enabled, always run the headless browser so SPA Mini Apps
         # that mount Cloudflare Turnstile dynamically via JS are also solved properly.
-        if captcha_auto_solve:
+        need_browser = captcha_auto_solve or bool(actions)
+        if need_browser:
             if has_captcha_gate:
                 log_fn(
                     "检测到小程序包含第三方人机验证挑战（如 Turnstile/reCAPTCHA/hCaptcha）"
                 )
-            log_fn("已开启小程序自动过人机验证，正在调用打码平台求解...")
+            log_fn(
+                "已开启小程序自动过人机验证，正在调用打码平台求解..."
+                if captcha_auto_solve
+                else "正在内置浏览器中执行小程序多步动作..."
+            )
             auto_res: Dict[str, Any] = {"ok": False, "reason": "自动过 CF 验证未执行"}
             used_proxy = ""
             try:
@@ -1057,16 +1191,18 @@ class WorkflowExecutorMixin:
                 used_proxy = captcha_cfg.get("proxy", "")
                 auto_kwargs: Dict[str, Any] = {
                     "log_fn": log_fn,
-                    "captcha_provider": captcha_cfg.get("provider", ""),
-                    "captcha_api_key": captcha_cfg.get("api_key", ""),
+                    "captcha_provider": captcha_cfg.get("provider", "") if captcha_auto_solve else "",
+                    "captcha_api_key": captcha_cfg.get("api_key", "") if captcha_auto_solve else "",
                     "proxy": used_proxy,
                 }
-                optional_auto_kwargs = {
-                    "captcha_base_url": captcha_cfg.get("base_url", ""),
+                optional_auto_kwargs: Dict[str, Any] = {
+                    "captcha_base_url": captcha_cfg.get("base_url", "") if captcha_auto_solve else "",
                     "post_click_text": str(post_click_text or "").strip(),
                     "post_click_selector": str(post_click_selector or "").strip(),
                     "initial_html": str(body or ""),
                 }
+                if actions:
+                    optional_auto_kwargs["actions"] = actions
                 try:
                     import inspect
 
@@ -1094,6 +1230,7 @@ class WorkflowExecutorMixin:
                 ua_val = str(auto_res.get("user_agent") or "")
                 token_val = str(auto_res.get("token") or "")
                 page_text_val = str(auto_res.get("page_text") or "")
+                ext_vars = auto_res.get("extracted_vars") or {}
                 if ctx is not None:
                     tvars = ctx.setdefault("trigger_vars", {})
                     tvars["webapp.cookies"] = cookies_val
@@ -1108,6 +1245,16 @@ class WorkflowExecutorMixin:
                     tvars[f"{prefix}_turnstile_token"] = token_val
                     tvars[f"{prefix}_captcha_token"] = token_val
                     tvars[f"{prefix}_page_text"] = page_text_val
+                    if isinstance(ext_vars, dict):
+                        for ek, ev in ext_vars.items():
+                            clean_ek = sanitize_var_name(ek, default="")
+                            if clean_ek and ev is not None:
+                                ev_str = str(ev)
+                                tvars[clean_ek] = ev_str
+                                tvars[f"{prefix}.{clean_ek}"] = ev_str
+                                ctx.setdefault("extracted_values", []).append(ev_str)
+                        if ctx.get("extracted_values"):
+                            tvars["extracted"] = ", ".join(ctx["extracted_values"])
                     if page_text_val:
                         tvars["last_reply"] = page_text_val[:1000]
                     if used_proxy:
@@ -1264,15 +1411,16 @@ class WorkflowExecutorMixin:
         content = f"{getattr(msg, 'text', None) or ''}\n{getattr(msg, 'caption', None) or ''}".strip()
         clickable = self._collect_clickable_buttons(msg)
 
-        # 2. Image captcha (photo present) -> use AITools
+        # 2. Image captcha (photo present) -> AI Vision first, then third-party ImageToText fallback (NO manual takeover)
         if getattr(msg, "photo", None) is not None:
-            if not use_ai:
-                log_fn("检测到图片验证码，但未开启 AI 识别，跳过自动解题")
+            ai = self._get_ai_tools() if use_ai else None
+            has_ocr_fallback = bool(
+                hasattr(self, "_has_global_captcha_solver") and self._has_global_captcha_solver()
+            )
+            if ai is None and not has_ocr_fallback:
+                log_fn("检测到图片验证码，请配置 AI 识图模型或第三方打码平台即可自动通过")
                 return False
-            ai = self._get_ai_tools()
-            if ai is None:
-                log_fn("检测到图片验证码，请先在「系统设置 → AI 模型配置」配置支持识图的模型即可自动通过")
-                return False
+            img_bytes = b""
             try:
                 buf = await client.download_media(msg.photo.file_id, in_memory=True)
                 if buf is None:
@@ -1286,40 +1434,67 @@ class WorkflowExecutorMixin:
                         buf.close()
                     except Exception:
                         pass
-                if clickable:
-                    options = [(idx, label) for idx, (_, _, label) in enumerate(clickable, start=1)]
-                    log_fn("AI 正在识别图片验证码并匹配验证按钮...")
-                    chosen = await ai.choose_options_by_image(
-                        img_bytes,
-                        content or "Select the correct verification option",
-                        options,
-                        system_prompt=ai_prompt or None,
-                    )
-                    clicked_any = False
-                    for idx_choice in chosen or []:
-                        if 1 <= idx_choice <= len(clickable):
-                            kind, btn_obj, label = clickable[idx_choice - 1]
-                            log_fn(f"AI 选择验证选项: [{label}]")
-                            if kind == "inline":
-                                if await self._click_inline_callback(client, chat_id, msg, btn_obj, log_fn, ctx=ctx):
-                                    clicked_any = True
-                            else:
-                                await client.send_message(chat_id, label)
-                                clicked_any = True
-                    if clicked_any:
-                        return True
-                else:
-                    log_fn("AI 正在识别图片验证码文本...")
-                    ocr_text = (
-                        await ai.extract_text_by_image(img_bytes, system_prompt=ai_prompt or None)
-                    ).strip()
-                    if ocr_text:
-                        log_fn(f"AI 识别验证码结果: {ocr_text}，发送回复")
-                        await self._send_verification_reply(client, chat_id, msg, ocr_text, log_fn)
-                        return True
             except Exception as exc:
-                log_fn(f"AI 识别图片验证码失败: {exc}")
+                log_fn(f"下载验证码图片失败: {exc}")
                 return False
+
+            if ai is not None:
+                try:
+                    if clickable:
+                        options = [(idx, label) for idx, (_, _, label) in enumerate(clickable, start=1)]
+                        log_fn("AI 正在识别图片验证码并匹配验证按钮...")
+                        chosen = await ai.choose_options_by_image(
+                            img_bytes,
+                            content or "Select the correct verification option",
+                            options,
+                            system_prompt=ai_prompt or None,
+                        )
+                        clicked_any = False
+                        for idx_choice in chosen or []:
+                            if 1 <= idx_choice <= len(clickable):
+                                kind, btn_obj, label = clickable[idx_choice - 1]
+                                log_fn(f"AI 选择验证选项: [{label}]")
+                                if kind == "inline":
+                                    if await self._click_inline_callback(client, chat_id, msg, btn_obj, log_fn, ctx=ctx):
+                                        clicked_any = True
+                                else:
+                                    await client.send_message(chat_id, label)
+                                    clicked_any = True
+                        if clicked_any:
+                            return True
+                    else:
+                        log_fn("AI 正在识别图片验证码文本...")
+                        ocr_text = (
+                            await ai.extract_text_by_image(img_bytes, system_prompt=ai_prompt or None)
+                        ).strip()
+                        if ocr_text:
+                            log_fn(f"AI 识别验证码结果: {ocr_text}，发送回复")
+                            await self._send_verification_reply(client, chat_id, msg, ocr_text, log_fn)
+                            return True
+                except Exception as exc:
+                    log_fn(f"AI 识别图片验证码失败（尝试打码平台兜底）: {exc}")
+
+            if has_ocr_fallback and img_bytes:
+                try:
+                    from backend.services.captcha_solver import solve_image_captcha_from_settings
+
+                    log_fn("正在调用第三方打码平台 ImageToText 自动识别验证码图片...")
+                    solved_txt = (await solve_image_captcha_from_settings(img_bytes)).strip()
+                    if solved_txt:
+                        if clickable:
+                            for kind, btn_obj, label in clickable:
+                                if label.strip().lower() == solved_txt.lower() or button_text_matches(solved_txt, label):
+                                    log_fn(f"打码平台识别匹配按钮: [{label}]")
+                                    if kind == "inline":
+                                        return await self._click_inline_callback(client, chat_id, msg, btn_obj, log_fn, ctx=ctx)
+                                    await client.send_message(chat_id, label)
+                                    return True
+                        log_fn(f"打码平台识别验证码结果: {solved_txt}，发送回复")
+                        await self._send_verification_reply(client, chat_id, msg, solved_txt, log_fn)
+                        return True
+                except Exception as exc:
+                    log_fn(f"打码平台 ImageToText 识别失败: {exc}")
+            return False
 
         # 3. Direct math captcha (built-in safe solver, zero AI cost)
         math_ans = solve_simple_math_expression(content)
@@ -2038,6 +2213,20 @@ class WorkflowExecutorMixin:
                             log_fn(f"智能签到提取结果: {val} (已存入 {{{save_var}}})")
                         else:
                             log_fn(f"智能签到提取结果: {val}")
+                        if bool(step.get("save_to_vault", False)):
+                            from backend.services.loot_vault import record_loot_from_workflow
+
+                            record_loot_from_workflow(
+                                value=val,
+                                category=str(step.get("vault_category") or "voucher"),
+                                workflow_id=str(ctx.get("workflow_id") or ""),
+                                workflow_name=str(ctx.get("workflow_name") or ""),
+                                account_name=str(ctx.get("account_name") or ""),
+                                source_target=str(tv.get("target") or ""),
+                                note=raw_text[:200],
+                                expire_days=int(step.get("vault_expire_days") or 0),
+                            )
+                            log_fn("已存入战利品库 ✓")
             except re.error:
                 pass
 
@@ -2418,10 +2607,14 @@ class WorkflowExecutorMixin:
 
         if step_type == "condition":
             operator = str(step.get("operator") or "contains").strip().lower()
-            raw_kws = str(step.get("keywords") or "").strip()
+            tv = ctx.get("trigger_vars") or {}
+            raw_kws = _render_wf_template(str(step.get("keywords") or "").strip(), tv)
+            source_tpl = str(step.get("source_template") or "").strip()
+            rendered_source = _render_wf_template(source_tpl, tv).strip() if source_tpl else ""
             on_match = str(step.get("on_match") or "stop_success").strip().lower()
             sample_parts: List[str] = []
-            tv = ctx.get("trigger_vars") or {}
+            if rendered_source:
+                sample_parts.append(rendered_source)
             for tv_key in ("last_reply", "text", "http_body"):
                 val = tv.get(tv_key)
                 if val and str(val) not in sample_parts:
@@ -2442,10 +2635,27 @@ class WorkflowExecutorMixin:
                         if m_text:
                             sample_parts.append(m_text)
                             break
-            haystack = "\n".join(sample_parts)
+            haystack = rendered_source if rendered_source else "\n".join(sample_parts)
             haystack_lower = haystack.lower()
             matched = False
-            if operator == "regex":
+            if operator in ("gte", "lte", "gt", "lt", "eq_num"):
+                lhs_src = rendered_source or (str(ctx["extracted_values"][-1]) if ctx.get("extracted_values") else haystack)
+                lhs = _parse_numeric_value(lhs_src)
+                rhs = _parse_numeric_value(raw_kws)
+                if lhs is None or rhs is None:
+                    matched = False
+                    log_fn(f"数值条件无法解析数字（左值={lhs_src[:40]!r}, 阈值={raw_kws!r}），判定为 False")
+                elif operator == "gte":
+                    matched = lhs >= rhs
+                elif operator == "lte":
+                    matched = lhs <= rhs
+                elif operator == "gt":
+                    matched = lhs > rhs
+                elif operator == "lt":
+                    matched = lhs < rhs
+                else:
+                    matched = abs(lhs - rhs) < 1e-9
+            elif operator == "regex":
                 for pat in _split_lines_or_commas(raw_kws, split_commas=False):
                     try:
                         if re.search(pat, haystack, re.IGNORECASE):
@@ -2480,6 +2690,87 @@ class WorkflowExecutorMixin:
                 else:
                     ctx["stop_early"] = True
                     log_fn("条件不满足，已跳过后续步骤并结束 ✓")
+            return
+
+        if step_type == "set_var":
+            var_name = sanitize_var_name(step.get("var_name"), default="")
+            if not var_name:
+                raise ValueError("「设置变量」节点变量名无效")
+            tv = ctx.setdefault("trigger_vars", {})
+            raw_tpl = str(step.get("value_template") if step.get("value_template") is not None else "{extracted}")
+            rendered_val = _render_wf_template(raw_tpl, tv).strip()
+            if bool(step.get("increment", False)):
+                base_num = _parse_numeric_value(tv.get(f"var.{var_name}") or tv.get(var_name) or "0") or 0.0
+                delta_num = _parse_numeric_value(rendered_val)
+                if delta_num is None:
+                    delta_num = 0.0
+                final_val = _format_numeric_value(base_num + delta_num)
+            else:
+                final_val = rendered_val[:500]
+            tv[var_name] = final_val
+            tv[f"var.{var_name}"] = final_val
+            if bool(step.get("persist_to_account", True)) and ctx.get("account_name"):
+                update_account_var(str(ctx["account_name"]), var_name, final_val)
+                log_fn(f"已持久化账号变量 {{var.{var_name}}} = {final_val[:80]} ✓")
+            else:
+                log_fn(f"已设置流程变量 {{{var_name}}} = {final_val[:80]} ✓")
+            if _parse_numeric_value(final_val) is not None and not ctx.get("extracted_values"):
+                ctx.setdefault("extracted_values", []).append(f"{var_name}={final_val}")
+            return
+
+        if step_type == "run_workflow":
+            target_wf_id = str(step.get("target_workflow_id") or "").strip()
+            if not target_wf_id:
+                raise ValueError("「调用子工作流」节点缺少目标工作流 ID")
+            call_stack = list(ctx.get("call_stack") or [])
+            if target_wf_id in call_stack or len(call_stack) >= 3:
+                raise RuntimeError("检测到工作流循环调用或嵌套层级超过 3 层，已中止")
+            child_wf = self.get_workflow(target_wf_id) if hasattr(self, "get_workflow") else None
+            if not child_wf:
+                raise RuntimeError(f"目标子工作流 {target_wf_id} 不存在")
+
+            pass_spec = str(step.get("pass_vars") if step.get("pass_vars") is not None else "*").strip()
+            parent_vars = ctx.get("trigger_vars") or {}
+            child_vars: Dict[str, str] = {}
+            if not pass_spec or pass_spec == "*":
+                for k, v in parent_vars.items():
+                    if v is not None and str(v) != "":
+                        child_vars[str(k)] = str(v)
+            else:
+                for key_raw in _split_lines_or_commas(pass_spec):
+                    k = key_raw.strip()
+                    if k in parent_vars:
+                        child_vars[k] = str(parent_vars[k])
+
+            acc_name = str(ctx.get("account_name") or "")
+            if bool(step.get("wait_completion", True)):
+                child_steps = self._order_steps_from_graph(child_wf)
+                log_fn(f"正在同步执行子工作流「{child_wf.get('name') or target_wf_id}」...")
+                ok_c, err_c, _cnt_c, ext_c = await self._execute_for_account(
+                    account_name=acc_name,
+                    workflow=child_wf,
+                    steps=child_steps,
+                    log_fn=lambda m, cname=(child_wf.get("name") or target_wf_id): log_fn(f"[子:{cname}] {m}"),
+                    extra_vars=child_vars,
+                    _call_stack=call_stack + [target_wf_id],
+                    _reuse_client=client,
+                )
+                if ext_c:
+                    ctx.setdefault("extracted_values", []).append(ext_c)
+                    ctx.setdefault("trigger_vars", {})["extracted"] = ext_c
+                if not ok_c:
+                    raise RuntimeError(f"子工作流「{child_wf.get('name') or target_wf_id}」执行失败: {err_c}")
+                log_fn(f"子工作流「{child_wf.get('name') or target_wf_id}」执行完成 ✓")
+            else:
+                if hasattr(self, "is_workflow_running") and self.is_workflow_running(target_wf_id):
+                    log_fn(f"子工作流「{child_wf.get('name') or target_wf_id}」已在运行中，跳过异步重复触发")
+                else:
+                    await self.start_workflow_run(
+                        target_wf_id,
+                        account_names=[acc_name] if acc_name else None,
+                        extra_vars=child_vars,
+                    )
+                    log_fn(f"已异步触发子工作流「{child_wf.get('name') or target_wf_id}」✓")
             return
 
         if step_type == "start_bot":
@@ -2560,6 +2851,32 @@ class WorkflowExecutorMixin:
                         client, target.target, target.display, log_fn
                     )
                     joined_count += 1
+                    if join_status == "joined" and joined_chat_id is not None:
+                        auto_mute = bool(step.get("auto_mute", False))
+                        auto_archive = bool(step.get("auto_archive", False))
+                        keep_days = int(step.get("ephemeral_keep_days", 0) or 0)
+                        muted_ok = False
+                        archived_ok = False
+                        if auto_mute or auto_archive:
+                            from backend.services.ephemeral_joins import mute_and_archive_chat
+
+                            muted_ok, archived_ok = await mute_and_archive_chat(
+                                client, joined_chat_id, log_fn, mute=auto_mute, archive=auto_archive
+                            )
+                        if keep_days > 0:
+                            from backend.services.ephemeral_joins import record_ephemeral_join
+
+                            record_ephemeral_join(
+                                account_name=str(ctx.get("account_name") or ""),
+                                chat_id=joined_chat_id,
+                                chat_title=target.display,
+                                chat_username=str(getattr(target, "username", "") or ""),
+                                workflow_id=str(ctx.get("workflow_id") or ""),
+                                workflow_name=str(ctx.get("workflow_name") or ""),
+                                keep_days=keep_days,
+                                auto_muted=muted_ok,
+                                auto_archived=archived_ok,
+                            )
                     await self._post_join_verify_if_needed(
                         client,
                         join_status,
@@ -2649,6 +2966,32 @@ class WorkflowExecutorMixin:
                         join_status, joined_chat_id = await self._join_single_target(
                             client, item.target, item.display, log_fn
                         )
+                        if join_status == "joined" and joined_chat_id is not None:
+                            auto_mute = bool(step.get("auto_mute", False))
+                            auto_archive = bool(step.get("auto_archive", False))
+                            keep_days = int(step.get("ephemeral_keep_days", 0) or 0)
+                            muted_ok = False
+                            archived_ok = False
+                            if auto_mute or auto_archive:
+                                from backend.services.ephemeral_joins import mute_and_archive_chat
+
+                                muted_ok, archived_ok = await mute_and_archive_chat(
+                                    client, joined_chat_id, log_fn, mute=auto_mute, archive=auto_archive
+                                )
+                            if keep_days > 0:
+                                from backend.services.ephemeral_joins import record_ephemeral_join
+
+                                record_ephemeral_join(
+                                    account_name=str(ctx.get("account_name") or ""),
+                                    chat_id=joined_chat_id,
+                                    chat_title=item.display,
+                                    chat_username=str(getattr(item, "username", "") or ""),
+                                    workflow_id=str(ctx.get("workflow_id") or ""),
+                                    workflow_name=str(ctx.get("workflow_name") or ""),
+                                    keep_days=keep_days,
+                                    auto_muted=muted_ok,
+                                    auto_archived=archived_ok,
+                                )
                         await self._post_join_verify_if_needed(
                             client,
                             join_status,
@@ -2814,6 +3157,20 @@ class WorkflowExecutorMixin:
                                     log_fn(f"提取结果: {val} (已存入变量 {{{save_var}}})")
                                 else:
                                     log_fn(f"提取结果: {val}")
+                                if bool(step.get("save_to_vault", False)):
+                                    from backend.services.loot_vault import record_loot_from_workflow
+
+                                    record_loot_from_workflow(
+                                        value=val,
+                                        category=str(step.get("vault_category") or "voucher"),
+                                        workflow_id=str(ctx.get("workflow_id") or ""),
+                                        workflow_name=str(ctx.get("workflow_name") or ""),
+                                        account_name=str(ctx.get("account_name") or ""),
+                                        source_target=str(tv.get("target") or ""),
+                                        note=raw_text[:200],
+                                        expire_days=int(step.get("vault_expire_days") or 0),
+                                    )
+                                    log_fn("已存入战利品库 ✓")
                     except re.error:
                         pass
 
@@ -2864,6 +3221,17 @@ class WorkflowExecutorMixin:
                 trig_id = getattr(trigger_msg, "id", None)
                 if trig_id:
                     send_kwargs["reply_to_message_id"] = int(trig_id)
+            try:
+                from backend.services.anti_ban import maybe_humanize_typing
+                from backend.services.config import get_config_service
+
+                await maybe_humanize_typing(
+                    client,
+                    chat_id,
+                    enabled=bool(get_config_service().get_global_settings().get("humanize_typing", False)),
+                )
+            except Exception:
+                pass
             if send_kwargs:
                 try:
                     sent = await self._call_tg_with_flood_retry(
@@ -3043,6 +3411,17 @@ class WorkflowExecutorMixin:
                 if bool(step.get("quote_trigger", True)) and trigger_msg is not None
                 else 0
             )
+            try:
+                from backend.services.anti_ban import maybe_humanize_typing
+                from backend.services.config import get_config_service
+
+                await maybe_humanize_typing(
+                    client,
+                    chat_id,
+                    enabled=bool(get_config_service().get_global_settings().get("humanize_typing", False)),
+                )
+            except Exception:
+                pass
             if reply_id:
                 try:
                     sent = await self._call_tg_with_flood_retry(
@@ -3135,6 +3514,17 @@ class WorkflowExecutorMixin:
                     if bool(step.get("quote_trigger", True)) and trigger_msg is not None
                     else 0
                 )
+                try:
+                    from backend.services.anti_ban import maybe_humanize_typing
+                    from backend.services.config import get_config_service
+
+                    await maybe_humanize_typing(
+                        client,
+                        chat_id,
+                        enabled=bool(get_config_service().get_global_settings().get("humanize_typing", False)),
+                    )
+                except Exception:
+                    pass
                 if reply_id:
                     try:
                         await self._call_tg_with_flood_retry(
@@ -3316,6 +3706,21 @@ class WorkflowExecutorMixin:
                 str(step.get("post_click_text") or "").strip(), trigger_vars
             )
             post_click_selector = str(step.get("post_click_selector") or "").strip()
+            raw_actions = step.get("actions")
+            rendered_actions: List[Dict[str, Any]] = []
+            if isinstance(raw_actions, list):
+                for raw_act in raw_actions[:10]:
+                    if not isinstance(raw_act, dict):
+                        continue
+                    rendered_actions.append(
+                        {
+                            "type": str(raw_act.get("type") or "").strip().lower(),
+                            "value": _render_wf_template(str(raw_act.get("value") or "").strip(), trigger_vars),
+                            "json_path": str(raw_act.get("json_path") or "").strip(),
+                            "save_as": str(raw_act.get("save_as") or "").strip(),
+                            "optional": bool(raw_act.get("optional", True)),
+                        }
+                    )
 
             matched_msg = None
             matched_label = (button_candidates[0] if button_candidates else button_text) or "Mini App"
@@ -3366,9 +3771,31 @@ class WorkflowExecutorMixin:
                 captcha_auto_solve=captcha_auto,
                 post_click_text=post_click_text,
                 post_click_selector=post_click_selector,
+                actions=rendered_actions or None,
             )
             if not ok_web:
                 raise RuntimeError(f"打开小程序「{matched_label}」验证未通过")
+
+            if bool(step.get("save_to_vault", False)):
+                vault_val = ""
+                if ctx.get("extracted_values"):
+                    vault_val = str(ctx["extracted_values"][-1]).strip()
+                elif trigger_vars.get("webapp.page_text"):
+                    vault_val = str(trigger_vars["webapp.page_text"]).strip()[:300]
+                if vault_val:
+                    from backend.services.loot_vault import record_loot_from_workflow
+
+                    record_loot_from_workflow(
+                        value=vault_val,
+                        category=str(step.get("vault_category") or "voucher"),
+                        workflow_id=str(ctx.get("workflow_id") or ""),
+                        workflow_name=str(ctx.get("workflow_name") or ""),
+                        account_name=str(ctx.get("account_name") or ""),
+                        source_target=str(trigger_vars.get("target") or ""),
+                        note=matched_label,
+                        expire_days=int(step.get("vault_expire_days") or 0),
+                    )
+                    log_fn("已将小程序提取结果存入战利品库 ✓")
 
             # After Mini App verification succeeds, click the Bot's confirmation button
             # (auto-detecting common buttons like "✅ 已验证，继续" even when left blank).
@@ -3383,22 +3810,80 @@ class WorkflowExecutorMixin:
             return
 
         if step_type == "click_button":
+            button_text = str(step["button_text"])
+            candidates = _split_lines_or_commas(button_text) or [button_text]
+            wait_timeout = float(step.get("wait_timeout", 15) or 15)
+            optional = bool(step.get("optional", False))
+            trigger_msg = ctx.get("trigger_message")
+
+            clicked = False
+            if bool(step.get("click_trigger_message", False)) and trigger_msg is not None:
+                trig_chat = getattr(getattr(trigger_msg, "chat", None), "id", None) or ctx.get("current_chat_id")
+                reply_markup = getattr(trigger_msg, "reply_markup", None)
+                if reply_markup is not None:
+                    for row in getattr(reply_markup, "inline_keyboard", None) or []:
+                        for btn in row or []:
+                            label = str(getattr(btn, "text", "") or "").strip()
+                            if not label or not any(button_text_matches(kw, label) for kw in candidates):
+                                continue
+                            if getattr(btn, "callback_data", None) is not None:
+                                clicked = await self._click_inline_callback(
+                                    client, trig_chat, trigger_msg, btn, log_fn, ctx=ctx
+                                )
+                            elif getattr(getattr(btn, "web_app", None), "url", None):
+                                clicked = await self._try_webapp_verification(
+                                    client,
+                                    trig_chat,
+                                    trigger_msg,
+                                    label,
+                                    str(btn.web_app.url),
+                                    log_fn,
+                                    ctx=ctx,
+                                    captcha_auto_solve=self._has_global_captcha_solver(),
+                                )
+                            elif callable(getattr(trigger_msg, "click", None)):
+                                await trigger_msg.click(label)
+                                clicked = True
+                            if clicked:
+                                log_fn(f"已直点触发消息按钮 [{label}] ✓")
+                                break
+                        if clicked:
+                            break
+                    if not clicked:
+                        for row in getattr(reply_markup, "keyboard", None) or []:
+                            for btn in row or []:
+                                label = btn if isinstance(btn, str) else str(getattr(btn, "text", "") or "").strip()
+                                if label and any(button_text_matches(kw, label) for kw in candidates):
+                                    await self._call_tg_with_flood_retry(
+                                        lambda lbl=label, tc=trig_chat: client.send_message(tc, lbl),
+                                        log_fn,
+                                        f"点击触发消息菜单 [{label}]",
+                                    )
+                                    clicked = True
+                                    break
+                            if clicked:
+                                break
+                if clicked:
+                    await asyncio.sleep(0.5)
+                    return
+
             chat_id, _ = await self._resolve_step_chat(
                 client, step.get("target", ""), ctx, log_fn
             )
-            button_text = str(step["button_text"])
-            wait_timeout = float(step.get("wait_timeout", 15) or 15)
-            optional = bool(step.get("optional", False))
-
-            clicked = await self._click_button_in_chat(
-                client,
-                chat_id,
-                button_text,
-                wait_timeout=wait_timeout,
-                min_message_id=int(ctx.get("last_sent_msg_id") or 0),
-                log_fn=log_fn,
-                ctx=ctx,
-            )
+            min_msg_id = int(ctx.get("last_sent_msg_id") or 0)
+            for idx_c, cand in enumerate(candidates):
+                cand_timeout = wait_timeout if idx_c == 0 else min(wait_timeout, 3.0)
+                clicked = await self._click_button_in_chat(
+                    client,
+                    chat_id,
+                    cand,
+                    wait_timeout=cand_timeout,
+                    min_message_id=min_msg_id,
+                    log_fn=log_fn,
+                    ctx=ctx,
+                )
+                if clicked:
+                    break
             if not clicked:
                 if optional:
                     log_fn(f"未找到可选按钮「{button_text}」，已自动跳过")

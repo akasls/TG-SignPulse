@@ -93,7 +93,7 @@ uv.lock
 
 # Instance
 media/
-logs/
+/logs/
 data/
 data_test/
 

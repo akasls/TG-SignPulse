@@ -74,6 +74,7 @@ const toast = useToast()
 const props = defineProps<{
   workflow?: WorkflowItem | null
   initialCategory?: WorkflowCategory
+  availableWorkflows?: Array<{ id: string; name: string }>
   embedded?: boolean
   openAiOnMount?: boolean
   isRunning?: boolean
@@ -113,6 +114,12 @@ const accountTags = ref<string[]>([])
 const selectedAccounts = ref<string[]>([])
 const allAccountsMode = ref(true)
 const accountInterval = ref('2-5')
+const shuffleAccounts = ref(false)
+const referralMode = ref<'off' | 'star' | 'ring'>('off')
+const referralVar = ref('ref_link')
+const autoRescheduleCooldown = ref(false)
+const snipeEnabled = ref(false)
+const snipeTime = ref('')
 const triggerMode = ref<WorkflowTriggerMode>('manual')
 const scheduleTime = ref('08:00')
 const dailyTimesText = ref('')
@@ -168,7 +175,12 @@ const monitorConfig = ref<WorkflowMonitorConfig>({
   ignore_self: true,
   ignore_bots: false,
   cooldown_seconds: 3,
+  dedup_window_minutes: 0,
+  dedup_regex: '',
   quiet_hours: '',
+  dispatch_mode: 'all',
+  race_max_accounts: 3,
+  rr_once_per_day: false,
 })
 const saving = ref(false)
 const errorMsg = ref('')
@@ -371,6 +383,17 @@ const baseScheduledVarChips = [
 const templateVarChips = computed(() => {
   const base = isMonitorMode.value ? [...baseMonitorVarChips] : [...baseScheduledVarChips]
   const seen = new Set(base.map((b) => b.token))
+  if (referralMode.value !== 'off') {
+    for (const [tok, zh, en] of [
+      ['{referral_code}', '助力码', 'Referral Code'],
+      ['{referral_source}', '助力来源', 'Referral Source'],
+    ] as const) {
+      if (!seen.has(tok)) {
+        seen.add(tok)
+        base.push({ labelZh: zh, labelEn: en, token: tok })
+      }
+    }
+  }
   for (const n of nodes.value) {
     if (n.type === 'open_webapp') {
       if (n.captcha_auto_solve) {
@@ -580,7 +603,7 @@ const handleChatPicked = (values: string[]) => {
   isDirty.value = true
 }
 
-const appendVarToSelectedField = (field: 'text' | 'copy_prefix' | 'title' | 'body' | 'prompt', token: string) => {
+const appendVarToSelectedField = (field: 'text' | 'copy_prefix' | 'title' | 'body' | 'prompt' | 'value_template', token: string) => {
   if (!selectedNode.value) return
   const cur = String((selectedNode.value as any)[field] || '')
   ;(selectedNode.value as any)[field] = cur ? `${cur}${token}` : token
@@ -902,6 +925,8 @@ const nodePalette = computed<NodeMeta[]>(() => {
         'verify_group',
         'check_result',
         'smart_checkin',
+        'set_var',
+        'run_workflow',
       ]
     : [
         'smart_checkin',
@@ -910,6 +935,8 @@ const nodePalette = computed<NodeMeta[]>(() => {
         'open_webapp',
         'verify_group',
         'check_result',
+        'set_var',
+        'run_workflow',
         'condition',
         'join_chat',
         'push_notify',
@@ -1204,6 +1231,12 @@ const initCanvas = async () => {
     inspectTargetChoice.value = initialTargets[0] || ''
     autoStartTarget.value = Boolean(props.workflow.auto_start_target)
     accountInterval.value = props.workflow.account_interval || '2-5'
+    shuffleAccounts.value = Boolean(props.workflow.shuffle_accounts)
+    referralMode.value = props.workflow.referral_mode || 'off'
+    referralVar.value = props.workflow.referral_var || 'ref_link'
+    autoRescheduleCooldown.value = Boolean(props.workflow.auto_reschedule_cooldown)
+    snipeEnabled.value = Boolean(props.workflow.snipe_enabled)
+    snipeTime.value = props.workflow.snipe_time || ''
     triggerMode.value = props.workflow.trigger_mode || 'manual'
     category.value =
       props.workflow.category ||
@@ -1236,7 +1269,12 @@ const initCanvas = async () => {
       ignore_self: props.workflow.monitor_config?.ignore_self !== false,
       ignore_bots: Boolean(props.workflow.monitor_config?.ignore_bots),
       cooldown_seconds: props.workflow.monitor_config?.cooldown_seconds ?? 3,
+      dedup_window_minutes: props.workflow.monitor_config?.dedup_window_minutes ?? 0,
+      dedup_regex: props.workflow.monitor_config?.dedup_regex || '',
       quiet_hours: props.workflow.monitor_config?.quiet_hours || '',
+      dispatch_mode: props.workflow.monitor_config?.dispatch_mode || 'all',
+      race_max_accounts: props.workflow.monitor_config?.race_max_accounts ?? 3,
+      rr_once_per_day: Boolean(props.workflow.monitor_config?.rr_once_per_day),
     }
     const accs = props.workflow.account_names || ['*']
     if (accs.includes('*')) {
@@ -1387,6 +1425,12 @@ watch(
     selectedAccounts,
     allAccountsMode,
     accountInterval,
+    shuffleAccounts,
+    referralMode,
+    referralVar,
+    autoRescheduleCooldown,
+    snipeEnabled,
+    snipeTime,
     triggerMode,
     scheduleTime,
     dailyTimesText,
@@ -1967,6 +2011,18 @@ const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolea
         : (zh ? '命中即跳过' : 'Stop on match')
       return { text: `${act}: ${kws}`, needsConfig: false }
     }
+    case 'set_var': {
+      const vn = (node.var_name || '').trim()
+      if (!vn) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
+      const op = node.increment ? '+=' : '='
+      return { text: `${vn} ${op} ${node.value_template || '{extracted}'}`, needsConfig: false }
+    }
+    case 'run_workflow': {
+      const tid = (node.target_workflow_id || '').trim()
+      if (!tid) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
+      const match = (props.availableWorkflows || []).find((w) => w.id === tid)
+      return { text: `→ ${match ? match.name : tid}`, needsConfig: false }
+    }
     case 'switch_target': {
       const tgt = (node.target || '').trim()
       if (!tgt) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
@@ -2179,6 +2235,12 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
     auto_start_target: autoStartTarget.value,
     account_names: allAccountsMode.value ? ['*'] : selectedAccounts.value,
     account_interval: accountInterval.value.trim() || '2-5',
+    shuffle_accounts: shuffleAccounts.value,
+    referral_mode: referralMode.value,
+    referral_var: referralVar.value.trim() || 'ref_link',
+    auto_reschedule_cooldown: autoRescheduleCooldown.value,
+    snipe_enabled: snipeEnabled.value,
+    snipe_time: snipeTime.value.trim(),
     trigger_mode: triggerMode.value,
     schedule_time: scheduleTime.value || '08:00',
     daily_times: dailyTimesText.value.trim()
@@ -2966,6 +3028,12 @@ watch(
           v-model:retryFailedAfterMinutes="retryFailedAfterMinutes"
           v-model:maxConsecutiveFailures="maxConsecutiveFailures"
           v-model:accountInterval="accountInterval"
+          v-model:shuffleAccounts="shuffleAccounts"
+          v-model:referralMode="referralMode"
+          v-model:referralVar="referralVar"
+          v-model:autoRescheduleCooldown="autoRescheduleCooldown"
+          v-model:snipeEnabled="snipeEnabled"
+          v-model:snipeTime="snipeTime"
           v-model:webhookEnabled="webhookEnabled"
           @close="selectedNodeId = null"
           @select-trigger-mode="selectTriggerMode"
@@ -2993,6 +3061,7 @@ watch(
           :delayPresets="delayPresets"
           :checkResultLivePreview="checkResultLivePreview"
           :conditionBranchTargetOptions="conditionBranchTargetOptions"
+          :availableWorkflows="(availableWorkflows || []).filter((w) => w.id !== workflow?.id)"
           :formatTargetChip="formatTargetChip"
           v-model:inspectTargetChoice="inspectTargetChoice"
           v-model:checkResultSampleText="checkResultSampleText"

@@ -26,6 +26,9 @@ import {
   Pencil,
   Sparkles,
   MoreHorizontal,
+  Share2,
+  ClipboardPaste,
+  Wrench,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -37,6 +40,10 @@ import {
   retryFailedWorkflowAccounts,
   importWorkflowsBatch,
   batchWorkflowAction,
+  exportWorkflowRecipe,
+  importWorkflowRecipe,
+  proposeWorkflowHeal,
+  applyWorkflowHeal,
   staggerWorkflowSchedules,
   validateWorkflowHealth,
   diagnoseWorkflowFailures,
@@ -47,6 +54,7 @@ import {
   getTaskHistoryLogs,
   type WorkflowCategory,
   type WorkflowItem,
+  type WorkflowHealProposal,
   type WorkflowRunStatus,
   type WorkflowHealthReport,
   type WorkflowDiagnosisReport,
@@ -59,6 +67,7 @@ import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 import { cleanTargetDisplay, collectWorkflowTargets, formatRelativeCountdown } from '../composables/useWorkflowMeta'
 import AsyncChunkFallback from '../components/AsyncChunkFallback.vue'
+import Modal from '../components/Modal.vue'
 
 const WorkflowCanvasEditor = defineAsyncComponent({
   loader: () => import('../components/workflows/WorkflowCanvasEditor.vue'),
@@ -88,7 +97,7 @@ const emit = defineEmits<{
 
 const route = useRoute()
 const router = useRouter()
-const { locale } = useI18n()
+const { t, locale } = useI18n()
 const toast = useToast()
 const { ask } = useConfirm()
 
@@ -101,6 +110,85 @@ const taskStatusFilter = ref<'all' | 'enabled' | 'paused' | 'failed'>('all')
 const batchBusy = ref(false)
 const moreMenuOpen = ref(false)
 const moreMenuRef = ref<HTMLElement | null>(null)
+const showRecipeModal = ref(false)
+const recipePasteInput = ref('')
+const recipeNameOverride = ref('')
+const recipeImporting = ref(false)
+
+const showHealModal = ref(false)
+const healLoading = ref(false)
+const healApplying = ref(false)
+const healProposal = ref<WorkflowHealProposal | null>(null)
+
+const handleOpenHeal = async (wf: WorkflowItem) => {
+  const token = getAuthToken()
+  if (!token) return
+  showHealModal.value = true
+  healLoading.value = true
+  healProposal.value = null
+  try {
+    healProposal.value = await proposeWorkflowHeal(token, wf.id)
+  } catch (e: any) {
+    showHealModal.value = false
+    toast.error(e?.message || (locale.value === 'zh' ? '生成自愈方案失败' : 'Failed to generate self-heal proposal'))
+  } finally {
+    healLoading.value = false
+  }
+}
+
+const handleApplyHeal = async () => {
+  const token = getAuthToken()
+  if (!token || !healProposal.value || healApplying.value) return
+  healApplying.value = true
+  try {
+    await applyWorkflowHeal(token, healProposal.value.workflow_id, healProposal.value.proposed_steps)
+    showHealModal.value = false
+    toast.success(locale.value === 'zh' ? '已应用自愈修复并重置失败计数' : 'Applied self-heal fix & reset failure counter')
+    await loadAll(false)
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '应用修复失败' : 'Failed to apply fix'))
+  } finally {
+    healApplying.value = false
+  }
+}
+
+const handleCopyWorkflowRecipe = async (wf: WorkflowItem) => {
+  const token = getAuthToken()
+  if (!token) return
+  try {
+    const res = await exportWorkflowRecipe(token, wf.id)
+    await navigator.clipboard.writeText(res.recipe)
+    const note = res.redacted_fields?.length
+      ? (locale.value === 'zh' ? `已复制脱敏分享口令（已移除 ${res.redacted_fields.length} 项敏感字段）` : `Copied redacted recipe (${res.redacted_fields.length} field(s) stripped)`)
+      : (locale.value === 'zh' ? '已复制分享口令' : 'Recipe copied')
+    toast.success(note)
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '生成分享口令失败' : 'Failed to export recipe'))
+  }
+}
+
+const handleImportRecipeSubmit = async () => {
+  const token = getAuthToken()
+  const code = recipePasteInput.value.trim()
+  if (!token || !code || recipeImporting.value) return
+  recipeImporting.value = true
+  try {
+    const created = await importWorkflowRecipe(token, {
+      recipe: code,
+      name: recipeNameOverride.value.trim() || undefined,
+      enabled: false,
+    })
+    showRecipeModal.value = false
+    recipePasteInput.value = ''
+    recipeNameOverride.value = ''
+    toast.success(locale.value === 'zh' ? `已导入「${created.name}」（默认暂停，请检查账号与目标后启用）` : `Imported "${created.name}" (paused by default)`)
+    await loadAll(false)
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '导入分享口令失败' : 'Recipe import failed'))
+  } finally {
+    recipeImporting.value = false
+  }
+}
 
 watch(searchQuery, (val) => {
   if (searchDebounceTimer) {
@@ -1757,6 +1845,15 @@ onUnmounted(() => {
                     <button
                       type="button"
                       role="menuitem"
+                      @click="closeMoreMenu(); showRecipeModal = true"
+                      class="w-full px-2.5 py-2 rounded text-left text-[var(--tg-text)] hover:bg-[var(--tg-hover)] flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <ClipboardPaste class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span class="truncate">{{ locale === 'zh' ? '导入分享口令' : 'Import Recipe' }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
                       @click="closeMoreMenu(); triggerImportWorkflowFile()"
                       class="w-full px-2.5 py-2 rounded text-left text-[var(--tg-text)] hover:bg-[var(--tg-hover)] flex items-center gap-2 transition-colors cursor-pointer"
                     >
@@ -1926,6 +2023,23 @@ onUnmounted(() => {
                     </button>
                     <button
                       type="button"
+                      @click="handleCopyWorkflowRecipe(wf)"
+                      class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center"
+                      :title="locale === 'zh' ? '复制脱敏分享口令' : 'Copy Shareable Recipe'"
+                    >
+                      <Share2 class="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      @click="handleOpenHeal(wf)"
+                      class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center"
+                      :class="(wf.consecutive_failures || 0) > 0 || wf.last_failure_snapshot ? 'text-amber-400' : 'text-[var(--tg-muted)]'"
+                      :title="t('workflows.heal.title')"
+                    >
+                      <Wrench class="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
                       @click="handleDuplicate(wf)"
                       class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center"
                       :title="locale === 'zh' ? '复制' : 'Duplicate'"
@@ -2072,6 +2186,7 @@ onUnmounted(() => {
             :key="editorKey"
             :workflow="activeEditorWorkflow"
             :initialCategory="creatingCategory"
+            :availableWorkflows="workflows.map((w) => ({ id: w.id, name: w.name }))"
             :embedded="true"
             :openAiOnMount="openAiOnNextMount"
             :isRunning="isDebugging"
@@ -2624,5 +2739,134 @@ onUnmounted(() => {
       @close="showLogsModal = false"
       @updated="loadAll(false)"
     />
+
+    <!-- Import Shareable Recipe Modal -->
+    <Modal
+      :isOpen="showRecipeModal"
+      @close="showRecipeModal = false"
+      :title="locale === 'zh' ? '导入工作流分享口令' : 'Import Workflow Recipe'"
+    >
+      <div class="space-y-3 text-xs">
+        <p class="text-[var(--tg-muted)] leading-relaxed">
+          {{ locale === 'zh' ? '粘贴 tgsp-recipe:v1:... 开头的单行分享口令。导入后默认暂停并重置为通用账号，请确认目标与密钥后再启用。' : 'Paste a single-line tgsp-recipe:v1:... code. Imported workflows start paused with account bindings reset.' }}
+        </p>
+        <div class="space-y-1">
+          <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '分享口令' : 'Recipe Code' }}</label>
+          <textarea
+            v-model="recipePasteInput"
+            rows="4"
+            placeholder="tgsp-recipe:v1:..."
+            class="tg-input w-full p-2.5 rounded-md text-xs font-mono"
+          ></textarea>
+        </div>
+        <div class="space-y-1">
+          <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '自定义名称（选填）' : 'Custom Name (Optional)' }}</label>
+          <input
+            v-model="recipeNameOverride"
+            type="text"
+            :placeholder="locale === 'zh' ? '留空使用配方默认名称' : 'Leave blank to keep recipe name'"
+            class="tg-input w-full h-8.5 px-2.5 rounded-md text-xs"
+          />
+        </div>
+        <div class="flex justify-end gap-2 pt-2 border-t border-[var(--tg-border)]">
+          <button
+            type="button"
+            @click="showRecipeModal = false"
+            class="tg-btn-secondary h-8 px-3 rounded-md text-xs"
+          >
+            {{ locale === 'zh' ? '取消' : 'Cancel' }}
+          </button>
+          <button
+            type="button"
+            :disabled="recipeImporting || !recipePasteInput.trim()"
+            @click="handleImportRecipeSubmit"
+            class="tg-accent-btn h-8 px-3.5 rounded-md text-xs disabled:opacity-50"
+          >
+            {{ recipeImporting ? (locale === 'zh' ? '导入中...' : 'Importing...') : (locale === 'zh' ? '立即导入' : 'Import') }}
+          </button>
+        </div>
+      </div>
+    </Modal>
+
+    <!-- AI Self-Heal Diff Modal -->
+    <Modal
+      :isOpen="showHealModal"
+      @close="showHealModal = false"
+      :title="t('workflows.heal.title')"
+    >
+      <div v-if="healLoading" class="py-10 text-center text-xs text-[var(--tg-muted)]">
+        {{ locale === 'zh' ? '正在分析失败快照并生成最小修复方案...' : 'Analyzing failure snapshot...' }}
+      </div>
+      <div v-else-if="healProposal" class="space-y-3 text-xs">
+        <div class="p-2.5 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-semibold text-[var(--tg-text)]">{{ healProposal.workflow_name }}</span>
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 text-emerald-300">
+              {{ healProposal.mode === 'ai' ? 'AI' : (locale === 'zh' ? '本地规则' : 'Heuristic') }}
+            </span>
+          </div>
+          <p class="text-[var(--tg-muted)] leading-relaxed">{{ healProposal.summary }}</p>
+        </div>
+
+        <div v-if="healProposal.snapshot?.messages?.length" class="space-y-1.5 max-h-36 overflow-y-auto">
+          <div class="text-[11px] font-medium text-[var(--tg-muted)]">
+            {{ locale === 'zh' ? '捕获的 Bot 最新回复与按钮快照' : 'Captured Bot Snapshot' }}
+          </div>
+          <div
+            v-for="(m, idx) in healProposal.snapshot.messages"
+            :key="idx"
+            class="p-2 rounded bg-[var(--tg-subtle)]/70 border border-[var(--tg-border)] space-y-1"
+          >
+            <div v-if="m.text" class="text-[11px] font-mono whitespace-pre-wrap break-all text-[var(--tg-text)]">{{ m.text }}</div>
+            <div v-if="m.buttons?.length" class="flex flex-wrap gap-1 pt-0.5">
+              <span
+                v-for="(b, bIdx) in m.buttons"
+                :key="bIdx"
+                class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)]"
+              >
+                {{ b.text }}<template v-if="b.has_webapp"> (MiniApp)</template>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="healProposal.changes?.length" class="space-y-1.5">
+          <div class="text-[11px] font-medium text-[var(--tg-muted)]">
+            {{ locale === 'zh' ? '建议变更对比' : 'Proposed Changes' }}
+          </div>
+          <div
+            v-for="(ch, cIdx) in healProposal.changes"
+            :key="cIdx"
+            class="p-2 rounded bg-[var(--tg-subtle)] border border-amber-500/30 font-mono text-[11px] space-y-0.5"
+          >
+            <div class="text-[var(--tg-text)] font-semibold">{{ ch.step_type }} · {{ ch.field }}</div>
+            <div class="text-rose-400 break-all">- {{ ch.before || '(empty)' }}</div>
+            <div class="text-emerald-400 break-all">+ {{ ch.after }}</div>
+          </div>
+        </div>
+        <div v-else class="py-3 text-center text-[var(--tg-muted)]">
+          {{ locale === 'zh' ? '暂无可直接自动应用的字段差异，请结合快照在画布中微调。' : 'No automatic field diff suggested. Please inspect the snapshot in the editor.' }}
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2 border-t border-[var(--tg-border)]">
+          <button
+            type="button"
+            @click="showHealModal = false"
+            class="tg-btn-secondary h-8 px-3 rounded-md text-xs"
+          >
+            {{ locale === 'zh' ? '关闭' : 'Close' }}
+          </button>
+          <button
+            v-if="healProposal.changes?.length"
+            type="button"
+            :disabled="healApplying"
+            @click="handleApplyHeal"
+            class="tg-accent-btn h-8 px-3.5 rounded-md text-xs disabled:opacity-50"
+          >
+            {{ healApplying ? (locale === 'zh' ? '应用中...' : 'Applying...') : (locale === 'zh' ? '一键应用修复' : 'Apply Fix') }}
+          </button>
+        </div>
+      </div>
+    </Modal>
   </div>
 </template>

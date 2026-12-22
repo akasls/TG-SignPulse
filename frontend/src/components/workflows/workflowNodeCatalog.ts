@@ -14,6 +14,8 @@ import {
   ArrowRightLeft,
   Globe,
   AppWindow,
+  Database,
+  Workflow,
 } from 'lucide-vue-next'
 import type { WorkflowCategory, WorkflowStep, WorkflowStepType, WorkflowTriggerMode } from '../../lib/api'
 
@@ -197,6 +199,28 @@ export const allNodeMetas: NodeMeta[] = [
     hintZh: '自动打开机器人弹出的安全验证小程序过 Cloudflare/人机验证，完成后自动点「已验证，继续」',
     hintEn: 'Auto-pass Mini App CAPTCHA verification and click the Bot confirm button afterwards',
   },
+  {
+    type: 'set_var',
+    icon: Database,
+    badge: '设变量',
+    badgeEn: 'SetVar',
+    hex: '#14B8A6',
+    colorBar: 'bg-teal-500',
+    iconClass: 'rounded-md text-teal-400 bg-teal-500/15 border border-teal-500/30',
+    hintZh: '写入/累加持久化账号变量，支持跨天累计积分配合条件节点自动分流',
+    hintEn: 'Save or increment a persistent account variable for multi-day branching',
+  },
+  {
+    type: 'run_workflow',
+    icon: Workflow,
+    badge: '子工作流',
+    badgeEn: 'SubFlow',
+    hex: '#8B5CF6',
+    colorBar: 'bg-violet-500',
+    iconClass: 'rounded-md text-violet-400 bg-violet-500/15 border border-violet-500/30',
+    hintZh: '级联触发另一个子工作流（如积分达标自动提现/兑换），防循环且限 3 层',
+    hintEn: 'Chain another sub-workflow (e.g. auto-redeem on threshold), depth-capped at 3',
+  },
 ]
 
 export const legacyNodeMeta: Record<string, NodeMeta> = {
@@ -264,11 +288,14 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140, loc:
         failure_keywords: '',
         extract_regex: '',
         save_as: '',
+        save_to_vault: false,
+        vault_category: 'voucher',
+        vault_expire_days: 0,
         max_rounds: 5,
         wait_timeout: 8,
       }
     case 'click_button':
-      return { ...base, button_text: '', target: '', wait_timeout: 15, optional: false }
+      return { ...base, button_text: '', target: '', click_trigger_message: false, wait_timeout: 15, optional: false }
     case 'open_webapp':
       return {
         ...base,
@@ -282,6 +309,10 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140, loc:
         optional: true,
         post_click_text: '',
         post_click_selector: '',
+        actions: [],
+        save_to_vault: false,
+        vault_category: 'voucher',
+        vault_expire_days: 0,
         wait_timeout: 12,
       }
     case 'send_message':
@@ -333,6 +364,9 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140, loc:
         verify_timeout: 12,
         use_ai_verify: true,
         ignore_errors: true,
+        ephemeral_keep_days: 0,
+        auto_mute: false,
+        auto_archive: false,
       }
     case 'check_result':
       return {
@@ -342,6 +376,9 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140, loc:
         failure_keywords: isZh ? '失败, 错误' : 'failed, error',
         extract_regex: '',
         save_as: '',
+        save_to_vault: false,
+        vault_category: 'voucher',
+        vault_expire_days: 0,
         wait_timeout: 8,
       }
     case 'http_request':
@@ -371,16 +408,35 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140, loc:
         wait_timeout: 10,
         max_joins: 10,
         ignore_errors: true,
+        ephemeral_keep_days: 0,
+        auto_mute: false,
+        auto_archive: false,
       }
     case 'condition':
       return {
         ...base,
         operator: 'contains',
         keywords: isZh ? '已签到, 已经签到' : 'already checked in',
+        source_template: '',
         on_match: 'stop_success',
         target: '',
         true_step_id: '',
         false_step_id: '',
+      }
+    case 'set_var':
+      return {
+        ...base,
+        var_name: 'points_total',
+        value_template: '{extracted}',
+        persist_to_account: true,
+        increment: false,
+      }
+    case 'run_workflow':
+      return {
+        ...base,
+        target_workflow_id: '',
+        pass_vars: '*',
+        wait_completion: true,
       }
     case 'switch_target':
       return {

@@ -116,6 +116,8 @@ SUPPORTED_STEP_TYPES = {
     "reply_message",
     "ai_reply",
     "http_request",
+    "set_var",
+    "run_workflow",
 }
 
 SUPPORTED_CATEGORIES = {"scheduled", "monitor", "workflow"}
@@ -275,9 +277,29 @@ def normalize_monitor_config(
     except (TypeError, ValueError):
         cooldown = 3
 
+    try:
+        dedup_window_minutes = max(0, min(int(cfg.get("dedup_window_minutes", 0) or 0), 10080))
+    except (TypeError, ValueError):
+        dedup_window_minutes = 0
+
+    dedup_regex = str(cfg.get("dedup_regex") or "").strip()[:200]
+    if dedup_regex:
+        try:
+            validate_safe_regex(dedup_regex)
+        except ValueError as exc:
+            raise ValueError(f"监控跨群去重正则无效「{dedup_regex}」: {exc}") from exc
+
     quiet_hours = str(cfg.get("quiet_hours") or "").strip()
     if quiet_hours and not re.match(r"^\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}$", quiet_hours):
         raise ValueError("免打扰时段格式无效，请使用 HH:MM-HH:MM（如 00:00-07:00）")
+
+    dispatch_mode = str(cfg.get("dispatch_mode") or "all").strip().lower()
+    if dispatch_mode not in ("all", "race", "round_robin"):
+        dispatch_mode = "all"
+    try:
+        race_max_accounts = max(1, min(int(cfg.get("race_max_accounts", 3) or 3), 10))
+    except (TypeError, ValueError):
+        race_max_accounts = 3
 
     return {
         "listen_chats": listen_chats,
@@ -288,7 +310,12 @@ def normalize_monitor_config(
         "ignore_self": bool(cfg.get("ignore_self", True)),
         "ignore_bots": bool(cfg.get("ignore_bots", False)),
         "cooldown_seconds": cooldown,
+        "dedup_window_minutes": dedup_window_minutes,
+        "dedup_regex": dedup_regex,
         "quiet_hours": quiet_hours,
+        "dispatch_mode": dispatch_mode,
+        "race_max_accounts": race_max_accounts,
+        "rr_once_per_day": bool(cfg.get("rr_once_per_day", False)),
     }
 
 
@@ -477,6 +504,13 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
             max_rounds = max(2, min(int(step.get("max_rounds", 5) or 5), 8))
         except (TypeError, ValueError):
             max_rounds = 5
+        vault_cat = str(step.get("vault_category") or "voucher").strip().lower()
+        if vault_cat not in ("voucher", "code", "link", "reward", "other"):
+            vault_cat = "voucher"
+        try:
+            vault_expire_days = max(0, min(int(step.get("vault_expire_days", 0) or 0), 3650))
+        except (TypeError, ValueError):
+            vault_expire_days = 0
         base.update(
             {
                 "target": target,
@@ -487,6 +521,9 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
                 "failure_keywords": str(step.get("failure_keywords") or "").strip(),
                 "extract_regex": extract_regex,
                 "save_as": sanitize_var_name(step.get("save_as"), default=""),
+                "save_to_vault": bool(step.get("save_to_vault", False)),
+                "vault_category": vault_cat,
+                "vault_expire_days": vault_expire_days,
                 "max_rounds": max_rounds,
                 "wait_timeout": max(2.0, min(float(step.get("wait_timeout", 8) or 8), 30.0)),
             }
@@ -515,6 +552,9 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
                 "wait_timeout": max(1.0, min(float(step.get("wait_timeout", 10) or 10), 60.0)),
                 "max_joins": max(1, min(int(step.get("max_joins", 10) or 10), 50)),
                 "ignore_errors": bool(step.get("ignore_errors", True)),
+                "ephemeral_keep_days": max(0, min(int(step.get("ephemeral_keep_days", 0) or 0), 365)),
+                "auto_mute": bool(step.get("auto_mute", False)),
+                "auto_archive": bool(step.get("auto_archive", False)),
             }
         )
     elif step_type == "join_chat":
@@ -539,6 +579,9 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
                 "verify_timeout": max(2.0, min(float(step.get("verify_timeout", 12) or 12), 60.0)),
                 "use_ai_verify": bool(step.get("use_ai_verify", True)),
                 "ignore_errors": bool(step.get("ignore_errors", True)),
+                "ephemeral_keep_days": max(0, min(int(step.get("ephemeral_keep_days", 0) or 0), 365)),
+                "auto_mute": bool(step.get("auto_mute", False)),
+                "auto_archive": bool(step.get("auto_archive", False)),
             }
         )
     elif step_type == "verify_group":
@@ -565,6 +608,13 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
                 validate_safe_regex(extract_regex)
             except ValueError as exc:
                 raise ValueError(f"「验证结果」提取正则无效: {exc}") from exc
+        vault_cat = str(step.get("vault_category") or "voucher").strip().lower()
+        if vault_cat not in ("voucher", "code", "link", "reward", "other"):
+            vault_cat = "voucher"
+        try:
+            vault_expire_days = max(0, min(int(step.get("vault_expire_days", 0) or 0), 3650))
+        except (TypeError, ValueError):
+            vault_expire_days = 0
         base.update(
             {
                 "target": target,
@@ -572,6 +622,9 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
                 "failure_keywords": str(step.get("failure_keywords") or "").strip(),
                 "extract_regex": extract_regex,
                 "save_as": sanitize_var_name(step.get("save_as"), default=""),
+                "save_to_vault": bool(step.get("save_to_vault", False)),
+                "vault_category": vault_cat,
+                "vault_expire_days": vault_expire_days,
                 "wait_timeout": max(1.0, min(float(step.get("wait_timeout", 8) or 8), 60.0)),
             }
         )
@@ -678,6 +731,32 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError("「打开小程序」链接必须为合法 http(s) 地址，且禁止访问内网/元数据地址")
         if target:
             parse_bot_url(target)
+        vault_cat = str(step.get("vault_category") or "voucher").strip().lower()
+        if vault_cat not in ("voucher", "code", "link", "reward", "other"):
+            vault_cat = "voucher"
+        try:
+            vault_expire_days = max(0, min(int(step.get("vault_expire_days", 0) or 0), 3650))
+        except (TypeError, ValueError):
+            vault_expire_days = 0
+        raw_actions = step.get("actions")
+        norm_actions: List[Dict[str, Any]] = []
+        if isinstance(raw_actions, list):
+            allowed_action_types = ("wait", "click_text", "click_selector", "extract_text", "extract_api_json")
+            for raw_act in raw_actions[:10]:
+                if not isinstance(raw_act, dict):
+                    continue
+                act_type = str(raw_act.get("type") or "").strip().lower()
+                if act_type not in allowed_action_types:
+                    continue
+                norm_actions.append(
+                    {
+                        "type": act_type,
+                        "value": str(raw_act.get("value") or "").strip()[:200],
+                        "json_path": str(raw_act.get("json_path") or "").strip()[:120],
+                        "save_as": sanitize_var_name(raw_act.get("save_as"), default=""),
+                        "optional": bool(raw_act.get("optional", True)),
+                    }
+                )
         base.update(
             {
                 "button_text": button_text,
@@ -690,6 +769,10 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
                 "optional": bool(step.get("optional", False)),
                 "post_click_text": str(step.get("post_click_text") or "").strip()[:120],
                 "post_click_selector": str(step.get("post_click_selector") or "").strip()[:200],
+                "actions": norm_actions,
+                "save_to_vault": bool(step.get("save_to_vault", False)),
+                "vault_category": vault_cat,
+                "vault_expire_days": vault_expire_days,
                 "wait_timeout": max(1.0, min(float(step.get("wait_timeout", 12) or 12), 60.0)),
             }
         )
@@ -704,23 +787,34 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
             {
                 "button_text": button_text,
                 "target": target,
+                "click_trigger_message": bool(step.get("click_trigger_message", False)),
                 "wait_timeout": max(1.0, min(float(step.get("wait_timeout", 15) or 15), 120.0)),
                 "optional": bool(step.get("optional", False)),
             }
         )
     elif step_type == "condition":
         keywords = str(step.get("keywords") or "").strip()
-        if enabled and not keywords:
-            raise ValueError("「条件判断」节点需要填写至少一个判断关键词或正则")
         operator = str(step.get("operator") or "contains").strip().lower()
-        if operator not in ("contains", "not_contains", "regex"):
+        numeric_ops = ("gte", "lte", "gt", "lt", "eq_num")
+        if operator not in ("contains", "not_contains", "regex", *numeric_ops):
             operator = "contains"
+        if enabled and not keywords:
+            raise ValueError(
+                "「条件判断」节点需要填写比较阈值"
+                if operator in numeric_ops
+                else "「条件判断」节点需要填写至少一个判断关键词或正则"
+            )
         if operator == "regex" and keywords:
             for pat in _split_lines_or_commas(keywords, split_commas=False):
                 try:
                     validate_safe_regex(pat)
                 except ValueError as exc:
                     raise ValueError(f"「条件判断」正则无效「{pat}」: {exc}") from exc
+        if enabled and operator in numeric_ops and keywords and "{" not in keywords:
+            try:
+                float(keywords.replace(",", "").strip())
+            except ValueError as exc:
+                raise ValueError(f"「条件判断」数值比较阈值无效: {keywords}") from exc
         on_match = str(step.get("on_match") or "stop_success").strip().lower()
         if on_match not in ("continue", "stop_success"):
             on_match = "stop_success"
@@ -728,10 +822,36 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
             {
                 "operator": operator,
                 "keywords": keywords,
+                "source_template": str(step.get("source_template") or "").strip()[:200],
                 "on_match": on_match,
                 "target": str(step.get("target") or "").strip(),
                 "true_step_id": str(step.get("true_step_id") or "").strip()[:40],
                 "false_step_id": str(step.get("false_step_id") or "").strip()[:40],
+            }
+        )
+    elif step_type == "set_var":
+        var_name = sanitize_var_name(step.get("var_name"), default="")
+        if enabled and not var_name:
+            raise ValueError("「设置变量」节点需要填写合法的变量名（字母、数字、下划线）")
+        raw_tpl = step.get("value_template")
+        value_template = (str(raw_tpl) if raw_tpl is not None else "{extracted}").strip()[:500]
+        base.update(
+            {
+                "var_name": var_name,
+                "value_template": value_template,
+                "persist_to_account": bool(step.get("persist_to_account", True)),
+                "increment": bool(step.get("increment", False)),
+            }
+        )
+    elif step_type == "run_workflow":
+        target_workflow_id = str(step.get("target_workflow_id") or "").strip()[:64]
+        if enabled and not target_workflow_id:
+            raise ValueError("「调用子工作流」节点需要选择目标工作流")
+        base.update(
+            {
+                "target_workflow_id": target_workflow_id,
+                "pass_vars": str(step.get("pass_vars") if step.get("pass_vars") is not None else "*").strip()[:200] or "*",
+                "wait_completion": bool(step.get("wait_completion", True)),
             }
         )
     elif step_type == "switch_target":
@@ -1118,6 +1238,14 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "target_interval": str(wf.get("target_interval") or "2-5").strip() or "2-5",
             "continue_on_target_error": bool(wf.get("continue_on_target_error", True)),
             "auto_start_target": bool(wf.get("auto_start_target", False)),
+            "shuffle_accounts": bool(wf.get("shuffle_accounts", False)),
+            "referral_mode": str(wf.get("referral_mode") or "off").strip().lower()
+            if str(wf.get("referral_mode") or "off").strip().lower() in ("off", "star", "ring")
+            else "off",
+            "referral_var": sanitize_var_name(wf.get("referral_var"), default="ref_link"),
+            "auto_reschedule_cooldown": bool(wf.get("auto_reschedule_cooldown", False)),
+            "snipe_enabled": bool(wf.get("snipe_enabled", False)),
+            "snipe_time": str(wf.get("snipe_time") or "").strip()[:12],
             "enabled": enabled_flag,
             "trigger_mode": trigger_mode,
             "schedule_time": daily_times[0] if daily_times else schedule_time,
@@ -1222,6 +1350,12 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         category: Optional[str] = None,
         account_names: Optional[List[str]] = None,
         account_interval: str = "2-5",
+        shuffle_accounts: bool = False,
+        referral_mode: str = "off",
+        referral_var: str = "ref_link",
+        auto_reschedule_cooldown: bool = False,
+        snipe_enabled: bool = False,
+        snipe_time: str = "",
         target_bot: str = "",
         target_bots: Optional[List[str]] = None,
         target_interval: str = "2-5",
@@ -1286,6 +1420,14 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "category": resolved_category,
             "account_names": self._normalize_account_names(account_names),
             "account_interval": str(account_interval or "2-5").strip() or "2-5",
+            "shuffle_accounts": bool(shuffle_accounts),
+            "referral_mode": str(referral_mode or "off").strip().lower()
+            if str(referral_mode or "off").strip().lower() in ("off", "star", "ring")
+            else "off",
+            "referral_var": sanitize_var_name(referral_var, default="ref_link"),
+            "auto_reschedule_cooldown": bool(auto_reschedule_cooldown),
+            "snipe_enabled": bool(snipe_enabled),
+            "snipe_time": str(snipe_time or "").strip()[:12],
             "target_bot": clean_target_bot,
             "target_bots": normalized_targets,
             "target_interval": str(target_interval or "2-5").strip() or "2-5",
@@ -1329,6 +1471,12 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         category: Optional[str] = None,
         account_names: Optional[List[str]] = None,
         account_interval: Optional[str] = None,
+        shuffle_accounts: Optional[bool] = None,
+        referral_mode: Optional[str] = None,
+        referral_var: Optional[str] = None,
+        auto_reschedule_cooldown: Optional[bool] = None,
+        snipe_enabled: Optional[bool] = None,
+        snipe_time: Optional[str] = None,
         target_bot: Optional[str] = None,
         target_bots: Optional[List[str]] = None,
         target_interval: Optional[str] = None,
@@ -1372,6 +1520,19 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 target["account_names"] = self._normalize_account_names(account_names)
             if account_interval is not None:
                 target["account_interval"] = str(account_interval).strip() or "2-5"
+            if shuffle_accounts is not None:
+                target["shuffle_accounts"] = bool(shuffle_accounts)
+            if referral_mode is not None:
+                rm = str(referral_mode or "off").strip().lower()
+                target["referral_mode"] = rm if rm in ("off", "star", "ring") else "off"
+            if referral_var is not None:
+                target["referral_var"] = sanitize_var_name(referral_var, default="ref_link")
+            if auto_reschedule_cooldown is not None:
+                target["auto_reschedule_cooldown"] = bool(auto_reschedule_cooldown)
+            if snipe_enabled is not None:
+                target["snipe_enabled"] = bool(snipe_enabled)
+            if snipe_time is not None:
+                target["snipe_time"] = str(snipe_time or "").strip()[:12]
             if target_bots is not None:
                 norm_targets = normalize_target_bots(target_bots, validate=True)
                 target["target_bots"] = norm_targets
@@ -1499,8 +1660,14 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             if target is None:
                 return 0, False
             if succeeded:
+                changed = False
                 if int(target.get("consecutive_failures") or 0) != 0:
                     target["consecutive_failures"] = 0
+                    changed = True
+                if "last_failure_snapshot" in target:
+                    target.pop("last_failure_snapshot", None)
+                    changed = True
+                if changed:
                     self._save_store_unlocked(data)
                 return 0, False
             nxt = int(target.get("consecutive_failures") or 0) + 1
@@ -1511,6 +1678,28 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 auto_paused = True
             self._save_store_unlocked(data)
             return nxt, auto_paused
+
+    def save_failure_snapshot(self, workflow_id: str, snapshot: Optional[Dict[str, Any]]) -> None:
+        """Persist or clear the latest Bot failure snapshot for self-healing diagnostics."""
+        with _WORKFLOW_STORE_LOCK:
+            data = self._load_store_unlocked()
+            target = next((w for w in data.get("workflows", []) if w.get("id") == workflow_id), None)
+            if target is None:
+                return
+            if snapshot is None:
+                target.pop("last_failure_snapshot", None)
+            else:
+                target["last_failure_snapshot"] = snapshot
+            self._save_store_unlocked(data)
+
+    def reset_consecutive_failures(self, workflow_id: str) -> None:
+        with _WORKFLOW_STORE_LOCK:
+            data = self._load_store_unlocked()
+            target = next((w for w in data.get("workflows", []) if w.get("id") == workflow_id), None)
+            if target is None:
+                return
+            target["consecutive_failures"] = 0
+            self._save_store_unlocked(data)
 
     def delete_workflow(self, workflow_id: str) -> bool:
         safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
@@ -1586,6 +1775,12 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             category=existing.get("category"),
             account_names=existing.get("account_names", ["*"]),
             account_interval=existing.get("account_interval", "2-5"),
+            shuffle_accounts=bool(existing.get("shuffle_accounts", False)),
+            referral_mode=str(existing.get("referral_mode") or "off"),
+            referral_var=str(existing.get("referral_var") or "ref_link"),
+            auto_reschedule_cooldown=bool(existing.get("auto_reschedule_cooldown", False)),
+            snipe_enabled=bool(existing.get("snipe_enabled", False)),
+            snipe_time=str(existing.get("snipe_time") or ""),
             target_bot=existing.get("target_bot", ""),
             target_bots=existing.get("target_bots"),
             target_interval=existing.get("target_interval", "2-5"),
@@ -1701,6 +1896,14 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "auto_start_target": bool(wf.get("auto_start_target", False)),
             "account_names": ["*"],
             "account_interval": wf.get("account_interval", "2-5"),
+            "shuffle_accounts": bool(wf.get("shuffle_accounts", False)),
+            "referral_mode": str(wf.get("referral_mode") or "off").strip().lower()
+            if str(wf.get("referral_mode") or "off").strip().lower() in ("off", "star", "ring")
+            else "off",
+            "referral_var": sanitize_var_name(wf.get("referral_var"), default="ref_link"),
+            "auto_reschedule_cooldown": bool(wf.get("auto_reschedule_cooldown", False)),
+            "snipe_enabled": bool(wf.get("snipe_enabled", False)),
+            "snipe_time": str(wf.get("snipe_time") or "").strip()[:12],
             "trigger_mode": wf.get("trigger_mode", "manual"),
             "schedule_time": wf.get("schedule_time", "08:00"),
             "daily_times": wf.get("daily_times", []),
@@ -2260,6 +2463,9 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                     "category": raw.get("category"),
                     "account_names": raw.get("account_names") if isinstance(raw.get("account_names"), list) and raw.get("account_names") else ["*"],
                     "account_interval": str(raw.get("account_interval") or "2-5"),
+                    "shuffle_accounts": bool(raw.get("shuffle_accounts", False)),
+                    "referral_mode": str(raw.get("referral_mode") or "off"),
+                    "referral_var": str(raw.get("referral_var") or "ref_link"),
                     "target_bot": str(raw.get("target_bot") or ""),
                     "target_bots": raw.get("target_bots") if isinstance(raw.get("target_bots"), list) else None,
                     "target_interval": str(raw.get("target_interval") or "2-5"),
@@ -2869,6 +3075,9 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                         "category": resolved_cat,
                         "account_names": self._normalize_account_names(raw.get("account_names")),
                         "account_interval": str(raw.get("account_interval") or "2-5").strip() or "2-5",
+                        "shuffle_accounts": bool(raw.get("shuffle_accounts", False)),
+                        "referral_mode": str(raw.get("referral_mode") or "off"),
+                        "referral_var": str(raw.get("referral_var") or "ref_link"),
                         "target_bot": target_bot,
                         "target_bots": normalized_targets,
                         "target_interval": str(raw.get("target_interval") or "2-5").strip() or "2-5",
@@ -3309,18 +3518,24 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         return sorted(names)
 
     def _get_effective_proxy(self, account_name: str) -> Optional[str]:
-        proxy = get_account_proxy(account_name)
-        if proxy:
-            return proxy
+        global_proxy: Optional[str] = None
+        settings: Dict[str, Any] = {}
         try:
             from backend.services.config import get_config_service
 
-            global_proxy = get_config_service().get_global_settings().get("global_proxy")
-            if isinstance(global_proxy, str) and global_proxy.strip():
-                return global_proxy.strip()
+            settings = get_config_service().get_global_settings()
+            gp = settings.get("global_proxy")
+            if isinstance(gp, str) and gp.strip():
+                global_proxy = gp.strip()
         except Exception:
             pass
-        return None
+        from backend.services.proxy_pool import resolve_proxy_for_account
+
+        return resolve_proxy_for_account(
+            account_name,
+            fallback_global=global_proxy,
+            settings=settings,
+        )
 
     def _load_decrypted_ai_cfg(self) -> Optional[Dict[str, Any]]:
         import os
@@ -3605,6 +3820,21 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         if not accounts:
             raise ValueError("没有可用于执行的 Telegram 账号，请先在账号管理中登录账号")
 
+        referral_mode = str(workflow.get("referral_mode") or "off").strip().lower()
+        if referral_mode not in ("off", "star", "ring"):
+            referral_mode = "off"
+        referral_var = sanitize_var_name(workflow.get("referral_var"), default="ref_link")
+        if bool(workflow.get("shuffle_accounts", False)) and len(accounts) > 1:
+            import random
+
+            accounts = list(accounts)
+            if referral_mode == "star":
+                master_acc, rest_accs = accounts[0], accounts[1:]
+                random.shuffle(rest_accs)
+                accounts = [master_acc, *rest_accs]
+            else:
+                random.shuffle(accounts)
+
         run_id = uuid.uuid4().hex[:12]
         started_at = utc_now_iso()
         started_mono = time.monotonic()
@@ -3686,7 +3916,9 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 except Exception:
                     return 1
 
-            async def _run_one_account(idx: int, acc: str) -> None:
+            async def _run_one_account(
+                idx: int, acc: str, extra_vars_override: Optional[Dict[str, str]] = None
+            ) -> None:
                 acc_result = run_state["account_results"][idx]
                 acc_result["status"] = "running"
                 acc_result["started_at"] = utc_now_iso()
@@ -3730,7 +3962,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                             workflow=workflow,
                             steps=enabled_steps,
                             log_fn=lambda msg, a=acc: _append_log(f"[{a}] {msg}"),
-                            extra_vars=extra_vars,
+                            extra_vars=(extra_vars_override if extra_vars_override is not None else extra_vars),
                             step_callback=_on_step_event,
                         ),
                         timeout=outer_timeout,
@@ -3777,7 +4009,8 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                         f"开始执行工作流「{workflow['name']}」，共 {len(accounts)} 个账号，{len(enabled_steps)} 个启用节点"
                         + (f"（并发度 {min(concurrency, len(accounts))}）" if concurrency > 1 and len(accounts) > 1 else "")
                     )
-                    if concurrency > 1 and len(accounts) > 1:
+                    use_referral = referral_mode in ("star", "ring") and len(accounts) > 1
+                    if concurrency > 1 and len(accounts) > 1 and not use_referral:
                         worker_sem = asyncio.Semaphore(min(concurrency, len(accounts)))
 
                         async def _bounded_worker(idx: int, acc: str) -> None:
@@ -3791,10 +4024,61 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
 
                         await asyncio.gather(*(_bounded_worker(i, a) for i, a in enumerate(accounts)))
                     else:
+                        ref_codes: Dict[str, str] = {}
+                        if use_referral:
+                            for a in accounts:
+                                try:
+                                    ref_codes[a] = str(get_account_vars(a).get(referral_var) or "").strip()
+                                except Exception:
+                                    ref_codes[a] = ""
                         for idx, acc in enumerate(accounts):
-                            await _run_one_account(idx, acc)
+                            ev_for_acc: Optional[Dict[str, str]] = None
+                            if use_referral:
+                                merged = dict(extra_vars or {})
+                                if referral_mode == "star" and idx > 0:
+                                    master_acc = accounts[0]
+                                    merged["referral_code"] = ref_codes.get(master_acc, "")
+                                    merged["referral_source"] = master_acc
+                                elif referral_mode == "ring":
+                                    partner_acc = accounts[(idx - 1) % len(accounts)]
+                                    merged["referral_code"] = ref_codes.get(partner_acc, "")
+                                    merged["referral_source"] = partner_acc
+                                if merged.get("referral_code"):
+                                    _append_log(
+                                        f"[{acc}] 互助编排({referral_mode})已注入来自 {merged.get('referral_source')} 的助力码"
+                                    )
+                                ev_for_acc = merged
+                            await _run_one_account(idx, acc, extra_vars_override=ev_for_acc)
+                            if use_referral:
+                                try:
+                                    live_val = str(get_account_vars(acc).get(referral_var) or "").strip()
+                                except Exception:
+                                    live_val = ""
+                                if live_val:
+                                    ref_codes[acc] = live_val
+                                elif not ref_codes.get(acc):
+                                    ext_fallback = str(run_state["account_results"][idx].get("extracted") or "").strip()
+                                    if ext_fallback:
+                                        ref_codes[acc] = ext_fallback
                             if idx < len(accounts) - 1:
                                 gap = parse_delay_seconds(workflow.get("account_interval", "2-5"), default=2.0)
+                                acc_err_low = str(run_state["account_results"][idx].get("error") or "").lower()
+                                if (
+                                    run_state["account_results"][idx].get("status") == "failed"
+                                    and ("floodwait" in acc_err_low or "限流" in acc_err_low)
+                                ):
+                                    import random
+
+                                    override_cd = getattr(self, "_flood_cooldown_override", None)
+                                    extra_cd = (
+                                        float(override_cd)
+                                        if override_cd is not None
+                                        else random.uniform(15.0, 30.0)
+                                    )
+                                    gap += max(0.0, extra_cd)
+                                    _append_log(
+                                        f"检测到账号 {acc} 触发限流，自动追加风控冷却 {extra_cd:.1f}s..."
+                                    )
                                 if gap > 0:
                                     _append_log(f"等待 {gap:.1f} 秒后切换下一个账号...")
                                     await asyncio.sleep(gap)

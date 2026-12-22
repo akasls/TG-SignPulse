@@ -771,6 +771,20 @@ async def run_account_health_check_and_alert(
             res = await tg_service.check_account_status(acc, timeout_seconds=10.0)
             if res.get("ok"):
                 ok_accounts.append(acc)
+                if settings.get("spambot_check_enabled"):
+                    try:
+                        from backend.services.anti_ban import check_account_spambot
+
+                        sb = await check_account_spambot(acc)
+                        if sb.get("status") in ("limited", "banned"):
+                            bad_accounts.append(
+                                {
+                                    "account_name": acc,
+                                    "message": f"@SpamBot {sb.get('status')}: {sb.get('message', '')[:100]}",
+                                }
+                            )
+                    except Exception as sb_exc:
+                        logger.debug("SpamBot check skipped for %s: %s", acc, sb_exc)
             else:
                 bad_accounts.append(
                     {

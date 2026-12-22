@@ -439,6 +439,17 @@ class GlobalSettingsRequest(BaseModel):
     daily_digest_time: Optional[str] = None
     account_health_check_enabled: bool = False
     account_health_check_time: Optional[str] = None
+    daily_catchup_enabled: bool = False
+    daily_catchup_time: Optional[str] = None
+    proxy_strict_no_direct: bool = False
+    proxy_auto_failover: bool = True
+    spambot_check_enabled: bool = False
+    humanize_typing: bool = False
+    daily_account_action_budget: int = Field(default=0, ge=0, le=5000)
+    alpha_radar_enabled: bool = False
+    alpha_radar_chats: str = ""
+    alpha_radar_min_score: int = Field(default=5, ge=1, le=10)
+    alpha_radar_push_min_score: int = Field(default=8, ge=1, le=10)
 
 
 class GlobalSettingsResponse(BaseModel):
@@ -473,6 +484,17 @@ class GlobalSettingsResponse(BaseModel):
     daily_digest_time: str = "22:00"
     account_health_check_enabled: bool = False
     account_health_check_time: str = "07:30"
+    daily_catchup_enabled: bool = False
+    daily_catchup_time: str = "21:30"
+    proxy_strict_no_direct: bool = False
+    proxy_auto_failover: bool = True
+    spambot_check_enabled: bool = False
+    humanize_typing: bool = False
+    daily_account_action_budget: int = Field(default=0, ge=0, le=5000)
+    alpha_radar_enabled: bool = False
+    alpha_radar_chats: str = ""
+    alpha_radar_min_score: int = Field(default=5, ge=1, le=10)
+    alpha_radar_push_min_score: int = Field(default=8, ge=1, le=10)
 
 
 class ProxyTestRequest(BaseModel):
@@ -621,6 +643,17 @@ async def save_global_settings(
             "daily_digest_time",
             "account_health_check_enabled",
             "account_health_check_time",
+            "daily_catchup_enabled",
+            "daily_catchup_time",
+            "proxy_strict_no_direct",
+            "proxy_auto_failover",
+            "spambot_check_enabled",
+            "humanize_typing",
+            "daily_account_action_budget",
+            "alpha_radar_enabled",
+            "alpha_radar_chats",
+            "alpha_radar_min_score",
+            "alpha_radar_push_min_score",
         )
         for field_name in direct_fields:
             if field_name in fields_set:
@@ -629,6 +662,8 @@ async def save_global_settings(
             settings["daily_digest_time"] = str(settings["daily_digest_time"]).strip() or "22:00"
         if "account_health_check_time" in settings and settings["account_health_check_time"] is not None:
             settings["account_health_check_time"] = str(settings["account_health_check_time"]).strip() or "07:30"
+        if "daily_catchup_time" in settings and settings["daily_catchup_time"] is not None:
+            settings["daily_catchup_time"] = str(settings["daily_catchup_time"]).strip() or "21:30"
         if "notify_channel" in fields_set and request.notify_channel is not None:
             ch = str(request.notify_channel).strip().lower()
             if ch not in ("telegram", "bark", "webhook"):
@@ -725,11 +760,28 @@ async def save_global_settings(
             "daily_digest_time",
             "account_health_check_enabled",
             "account_health_check_time",
+            "daily_catchup_enabled",
+            "daily_catchup_time",
         }:
             try:
                 from backend.scheduler import sync_jobs
 
                 await sync_jobs()
+            except Exception:
+                pass
+        if fields_set & {
+            "alpha_radar_enabled",
+            "alpha_radar_chats",
+            "alpha_radar_min_score",
+            "alpha_radar_push_min_score",
+            "global_proxy",
+            "proxy_strict_no_direct",
+            "proxy_auto_failover",
+        }:
+            try:
+                from backend.services.keyword_monitor import get_keyword_monitor_service
+
+                await get_keyword_monitor_service().restart_from_tasks()
             except Exception:
                 pass
         return AIConfigSaveResponse(success=True, message="Global settings saved")
@@ -1912,3 +1964,13 @@ async def download_disaster_backup(
             "Cache-Control": "no-store, private",
         },
     )
+
+
+@router.post("/catchup/run")
+async def trigger_daily_catchup(
+    current_user: User = Depends(get_current_user),
+):
+    del current_user
+    from backend.services.workflow_modules.catchup import run_daily_catchup_sweep
+
+    return await run_daily_catchup_sweep()

@@ -304,17 +304,21 @@ def test_mcp_streamable_http_protocol_tools_and_resources(agent_env):
     ctrl_tools = _list_tool_names(ctrl_tok)
     write_tools = _list_tool_names(write_tok)
 
-    assert len(read_tools) == 11
+    assert len(read_tools) == 16
     assert "get_daily_briefing" in read_tools
     assert "validate_workflow" in read_tools
     assert "dry_run_workflow" in read_tools
+    assert "list_loot_items" in read_tools
+    assert "list_alpha_drops" in read_tools
     assert "run_workflow" not in read_tools
-    assert len(ctrl_tools) == 16
+    assert len(ctrl_tools) == 21
     assert "run_workflow" in ctrl_tools
     assert "resume_human_verification" not in ctrl_tools
     assert "delete_workflow" not in ctrl_tools
-    assert len(write_tools) == 19
+    assert len(write_tools) == 28
     assert "delete_workflow" in write_tools
+    assert "cleanup_ephemeral_joins" in write_tools
+    assert "trigger_daily_catchup" in write_tools
 
     # 3b. Daily briefing REST + MCP read tool
     r_brief_rest = client.get("/api/agent/briefing", headers={"Authorization": f"Bearer {read_tok}"})

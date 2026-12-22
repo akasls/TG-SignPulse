@@ -426,6 +426,18 @@ const en: Record<string, string> = {
     'workflows.trigger.badgeDaily': 'Daily',
     'workflows.trigger.badgeRandom': 'Random',
     'workflows.legacySection': 'Legacy Sign Tasks',
+    'workflows.step.set_var': 'Set Var',
+    'workflows.step.run_workflow': 'Sub-Workflow',
+    'logs.lootVault': 'Loot Vault',
+    'logs.joinHygiene': 'Join Hygiene',
+    'logs.alphaRadar': 'Alpha Radar',
+    'logs.autoRedeem': 'Auto-Redeem Rules',
+    'settings.proxyPool': 'Proxy Pool & Leak Guard',
+    'settings.antiBan': 'Anti-Ban & @SpamBot Check',
+    'settings.alphaRadar': 'Alpha Channel AI Radar',
+    'workflows.heal.title': 'AI Self-Heal',
+    'workflows.recipe.share': 'Copy Recipe',
+    'workflows.recipe.import': 'Import Recipe',
 
     // Web Chat (Low-Resource Telegram Web)
     'chat.selectAccount': 'Account',

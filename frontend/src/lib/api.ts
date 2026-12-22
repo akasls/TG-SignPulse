@@ -475,6 +475,17 @@ export interface GlobalSettings {
   daily_digest_time?: string | null;
   account_health_check_enabled?: boolean;
   account_health_check_time?: string | null;
+  daily_catchup_enabled?: boolean;
+  daily_catchup_time?: string | null;
+  proxy_strict_no_direct?: boolean;
+  proxy_auto_failover?: boolean;
+  spambot_check_enabled?: boolean;
+  humanize_typing?: boolean;
+  daily_account_action_budget?: number;
+  alpha_radar_enabled?: boolean;
+  alpha_radar_chats?: string;
+  alpha_radar_min_score?: number;
+  alpha_radar_push_min_score?: number;
 }
 
 export interface RuntimeStatus {
@@ -554,6 +565,13 @@ export const testProxyConnectivity = (token: string, proxy?: string | null) =>
 export const triggerDailyDigest = (token: string) =>
   request<{ success: boolean; message: string }>(
     "/config/digest/send",
+    { method: "POST" },
+    token
+  );
+
+export const triggerDailyCatchup = (token: string) =>
+  request<{ checked: number; triggered: number; skipped_running: string[]; workflows: Array<{ workflow_id: string; workflow_name: string; missed_accounts: string[] }> }>(
+    "/config/catchup/run",
     { method: "POST" },
     token
   );
@@ -879,6 +897,12 @@ export interface PointsLedgerItem {
   total_runs: number;
   streak_days: number;
   last_updated: string;
+  success_rate?: number;
+  consecutive_failures?: number;
+  avg_daily_delta?: number | null;
+  days_since_last_success?: number | null;
+  health_status?: "healthy" | "stagnant" | "zombie";
+  workflow_enabled?: boolean;
   recent_points: LedgerPointItem[];
 }
 
@@ -1052,7 +1076,9 @@ export type WorkflowStepType =
   | "push_notify"
   | "reply_message"
   | "ai_reply"
-  | "http_request";
+  | "http_request"
+  | "set_var"
+  | "run_workflow";
 
 export type WorkflowCategory = "scheduled" | "monitor" | "workflow";
 
@@ -1065,7 +1091,12 @@ export interface WorkflowMonitorConfig {
   ignore_self: boolean;
   ignore_bots: boolean;
   cooldown_seconds: number;
+  dedup_window_minutes?: number;
+  dedup_regex?: string;
   quiet_hours?: string;
+  dispatch_mode?: "all" | "race" | "round_robin";
+  race_max_accounts?: number;
+  rr_once_per_day?: boolean;
 }
 
 export interface WorkflowEdge {
@@ -1115,6 +1146,9 @@ export interface WorkflowStep {
   failure_keywords?: string;
   extract_regex?: string;
   save_as?: string;
+  save_to_vault?: boolean;
+  vault_category?: "voucher" | "code" | "link" | "reward" | "other";
+  vault_expire_days?: number;
   // http_request
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | string;
   url?: string;
@@ -1127,6 +1161,7 @@ export interface WorkflowStep {
   reply_to_trigger?: boolean;
   // click_button
   button_text?: string;
+  click_trigger_message?: boolean;
   // open_webapp
   webapp_url?: string;
   fetch_page?: boolean;
@@ -1134,6 +1169,13 @@ export interface WorkflowStep {
   confirm_button_text?: string;
   post_click_text?: string;
   post_click_selector?: string;
+  actions?: Array<{
+    type: "wait" | "click_text" | "click_selector" | "extract_text" | "extract_api_json";
+    value?: string;
+    json_path?: string;
+    save_as?: string;
+    optional?: boolean;
+  }>;
   optional?: boolean;
   // forward_message
   target_chat?: string;
@@ -1150,11 +1192,25 @@ export interface WorkflowStep {
   prompt?: string;
   action?: "reply" | "forward" | "push";
   // condition
-  operator?: "contains" | "not_contains" | "regex";
+  operator?: "contains" | "not_contains" | "regex" | "gte" | "lte" | "gt" | "lt" | "eq_num";
   keywords?: string;
+  source_template?: string;
   on_match?: "continue" | "stop_success";
   true_step_id?: string;
   false_step_id?: string;
+  // set_var
+  var_name?: string;
+  value_template?: string;
+  persist_to_account?: boolean;
+  increment?: boolean;
+  // run_workflow
+  target_workflow_id?: string;
+  pass_vars?: string;
+  wait_completion?: boolean;
+  // ephemeral join hygiene
+  ephemeral_keep_days?: number;
+  auto_mute?: boolean;
+  auto_archive?: boolean;
   // switch_target
   auto_start?: boolean;
   // wait (legacy)
@@ -1188,6 +1244,13 @@ export interface WorkflowItem {
   auto_start_target?: boolean;
   account_names: string[];
   account_interval: string;
+  shuffle_accounts?: boolean;
+  referral_mode?: "off" | "star" | "ring";
+  referral_var?: string;
+  auto_reschedule_cooldown?: boolean;
+  snipe_enabled?: boolean;
+  snipe_time?: string;
+  last_failure_snapshot?: WorkflowFailureSnapshot | null;
   trigger_mode?: WorkflowTriggerMode;
   schedule_time?: string;
   daily_times?: string[];
@@ -1293,6 +1356,12 @@ export interface SaveWorkflowPayload {
   auto_start_target?: boolean;
   account_names: string[];
   account_interval?: string;
+  shuffle_accounts?: boolean;
+  referral_mode?: "off" | "star" | "ring";
+  referral_var?: string;
+  auto_reschedule_cooldown?: boolean;
+  snipe_enabled?: boolean;
+  snipe_time?: string;
   trigger_mode?: WorkflowTriggerMode;
   schedule_time?: string;
   daily_times?: string[];
@@ -1474,6 +1543,26 @@ export const exportSingleWorkflow = (token: string, workflowId: string) =>
   request<Record<string, any>>(
     `/workflows/${encodeURIComponent(workflowId)}/export`,
     {},
+    token
+  );
+
+export const exportWorkflowRecipe = (token: string, workflowId: string) =>
+  request<{ recipe: string; name: string; redacted_fields: string[] }>(
+    `/workflows/${encodeURIComponent(workflowId)}/recipe`,
+    {},
+    token
+  );
+
+export const importWorkflowRecipe = (
+  token: string,
+  payload: { recipe: string; name?: string; enabled?: boolean }
+) =>
+  request<WorkflowItem>(
+    "/workflows/import-recipe",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
     token
   );
 
@@ -1973,3 +2062,360 @@ export const listAgentAuditLogs = (token: string, limit = 30) =>
 
 export const clearAgentAuditLogs = (token: string) =>
   request<{ ok: boolean; cleared: number }>("/agent/audit-logs/clear", { method: "POST" }, token);
+
+// ============ 战利品 / 卡密凭证库 ============
+
+export interface LootItem {
+  id: number;
+  workflow_id?: string | null;
+  workflow_name: string;
+  account_name: string;
+  source_target: string;
+  category: "voucher" | "code" | "link" | "reward" | "other" | string;
+  value: string;
+  note: string;
+  status: "unused" | "used" | "expired" | string;
+  expires_at?: string | null;
+  reminded_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  is_expired?: boolean;
+  expiring_soon?: boolean;
+}
+
+export interface LootSummary {
+  total: number;
+  unused: number;
+  used: number;
+  expired: number;
+  expiring_soon: number;
+}
+
+export interface LootListResponse {
+  items: LootItem[];
+  summary: LootSummary;
+}
+
+export const listLootItems = (
+  token: string,
+  params?: { status?: string; category?: string; account_name?: string; q?: string; limit?: number; offset?: number; signal?: AbortSignal }
+) => {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set("status", params.status);
+  if (params?.category) qs.set("category", params.category);
+  if (params?.account_name) qs.set("account_name", params.account_name);
+  if (params?.q) qs.set("q", params.q);
+  if (params?.limit) qs.set("limit", String(params.limit));
+  if (params?.offset) qs.set("offset", String(params.offset));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request<LootListResponse>(`/loot${suffix}`, params?.signal ? { signal: params.signal } : {}, token);
+};
+
+export const createLootItem = (
+  token: string,
+  payload: { value: string; category?: string; account_name?: string; workflow_name?: string; source_target?: string; note?: string; expire_days?: number; expires_at?: string | null }
+) =>
+  request<LootItem>("/loot", { method: "POST", body: JSON.stringify(payload) }, token);
+
+export const updateLootItem = (
+  token: string,
+  itemId: number,
+  payload: { status?: string; category?: string; note?: string; expires_at?: string | null; clear_expires_at?: boolean }
+) =>
+  request<LootItem>(`/loot/${itemId}`, { method: "PATCH", body: JSON.stringify(payload) }, token);
+
+export const deleteLootItem = (token: string, itemId: number) =>
+  request<{ ok: boolean; id: number }>(`/loot/${itemId}`, { method: "DELETE" }, token);
+
+export const exportLootCsv = async (token: string, params?: { status?: string; category?: string; q?: string }) => {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set("status", params.status);
+  if (params?.category) qs.set("category", params.category);
+  if (params?.q) qs.set("q", params.q);
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const res = await fetch(`${API_BASE}/loot/export.csv${suffix}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error("Export CSV failed");
+  return res.text();
+};
+
+export const triggerLootExpiryCheck = (token: string, withinHours = 24) =>
+  request<{ ok: boolean; notified: number }>(`/loot/check-expiry?within_hours=${withinHours}`, { method: "POST" }, token);
+
+// ============ 临时加群清理（Ephemeral Join Hygiene） ============
+
+export interface EphemeralJoinItem {
+  id: number;
+  account_name: string;
+  chat_id: string;
+  chat_title: string;
+  chat_username: string;
+  workflow_id?: string | null;
+  workflow_name: string;
+  status: "active" | "left" | "kept" | "failed";
+  auto_muted: boolean;
+  auto_archived: boolean;
+  leave_after_at?: string | null;
+  left_at?: string | null;
+  last_error: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+  is_due: boolean;
+}
+
+export interface EphemeralJoinSummary {
+  total: number;
+  active: number;
+  due: number;
+  left: number;
+  kept: number;
+}
+
+export const listEphemeralJoins = (
+  token: string,
+  params?: { status?: string; account_name?: string; limit?: number; signal?: AbortSignal }
+) => {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set("status", params.status);
+  if (params?.account_name) qs.set("account_name", params.account_name);
+  if (params?.limit) qs.set("limit", String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request<{ items: EphemeralJoinItem[]; summary: EphemeralJoinSummary }>(
+    `/hygiene/joins${suffix}`,
+    params?.signal ? { signal: params.signal } : {},
+    token
+  );
+};
+
+export const cleanupEphemeralJoins = (token: string, accountName?: string) => {
+  const suffix = accountName ? `?account_name=${encodeURIComponent(accountName)}` : "";
+  return request<{ checked: number; left: number; failed: number; items: EphemeralJoinItem[] }>(
+    `/hygiene/joins/cleanup${suffix}`,
+    { method: "POST" },
+    token
+  );
+};
+
+export const keepEphemeralJoin = (token: string, itemId: number) =>
+  request<EphemeralJoinItem>(`/hygiene/joins/${itemId}/keep`, { method: "POST" }, token);
+
+export const leaveEphemeralJoinNow = (token: string, itemId: number) =>
+  request<{ checked: number; left: number; failed: number; items: EphemeralJoinItem[] }>(
+    `/hygiene/joins/${itemId}/leave`,
+    { method: "POST" },
+    token
+  );
+
+export const deleteEphemeralJoin = (token: string, itemId: number) =>
+  request<{ ok: boolean; id: number }>(`/hygiene/joins/${itemId}`, { method: "DELETE" }, token);
+
+// ============ 独立代理池（Proxy Pool） ============
+
+export interface ProxyNodeItem {
+  id: number;
+  name: string;
+  masked_url: string;
+  protocol: string;
+  status: "unknown" | "healthy" | "dead";
+  latency_ms?: number | null;
+  exit_ip: string;
+  country: string;
+  fail_count: number;
+  enabled: boolean;
+  assigned_accounts: string[];
+  assigned_count: number;
+  last_checked_at?: string | null;
+  last_error: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface ProxyPoolSummary {
+  total: number;
+  enabled: number;
+  healthy: number;
+  dead: number;
+  unknown: number;
+}
+
+export const listProxyNodes = (token: string, signal?: AbortSignal) =>
+  request<{ items: ProxyNodeItem[]; summary: ProxyPoolSummary }>(
+    "/proxies",
+    signal ? { signal } : {},
+    token
+  );
+
+export const addProxyNode = (token: string, payload: { url: string; name?: string; enabled?: boolean }) =>
+  request<ProxyNodeItem>("/proxies", { method: "POST", body: JSON.stringify(payload) }, token);
+
+export const bulkImportProxies = (token: string, text: string) =>
+  request<{ added: number; skipped: number; errors: string[] }>(
+    "/proxies/import",
+    { method: "POST", body: JSON.stringify({ text }) },
+    token
+  );
+
+export const checkAllProxies = (token: string) =>
+  request<{ checked: number; healthy: number; dead: number }>("/proxies/check-all", { method: "POST" }, token);
+
+export const checkProxyNode = (token: string, nodeId: number) =>
+  request<ProxyNodeItem>(`/proxies/${nodeId}/check`, { method: "POST" }, token);
+
+export const autoAssignProxies = (token: string, accountNames?: string[]) =>
+  request<{ assigned_count: number; pool_size: number; assignments: Array<{ account_name: string; masked_url: string }> }>(
+    "/proxies/auto-assign",
+    { method: "POST", body: JSON.stringify({ account_names: accountNames || null }) },
+    token
+  );
+
+export const updateProxyNode = (token: string, nodeId: number, payload: { name?: string; enabled?: boolean }) =>
+  request<ProxyNodeItem>(`/proxies/${nodeId}`, { method: "PATCH", body: JSON.stringify(payload) }, token);
+
+export const deleteProxyNode = (token: string, nodeId: number) =>
+  request<{ ok: boolean; id: number }>(`/proxies/${nodeId}`, { method: "DELETE" }, token);
+
+// ============ Bot 改版自愈助手（Self-Heal） ============
+
+export interface WorkflowFailureSnapshot {
+  captured_at: string;
+  account_name: string;
+  failed_step_id?: string | null;
+  error: string;
+  target: string;
+  messages: Array<{
+    text: string;
+    buttons: Array<{ text: string; kind: string; has_webapp: boolean }>;
+  }>;
+}
+
+export interface WorkflowHealChange {
+  step_id: string;
+  step_type: string;
+  field: string;
+  before: string;
+  after: string;
+  reason: string;
+}
+
+export interface WorkflowHealProposal {
+  workflow_id: string;
+  workflow_name: string;
+  mode: "ai" | "heuristic";
+  summary: string;
+  snapshot: WorkflowFailureSnapshot;
+  changes: WorkflowHealChange[];
+  proposed_steps: WorkflowStep[];
+}
+
+export const proposeWorkflowHeal = (token: string, workflowId: string) =>
+  request<WorkflowHealProposal>(`/workflows/${workflowId}/heal/propose`, { method: "POST" }, token);
+
+export const applyWorkflowHeal = (token: string, workflowId: string, steps: WorkflowStep[]) =>
+  request<WorkflowItem>(
+    `/workflows/${workflowId}/heal/apply`,
+    { method: "POST", body: JSON.stringify({ steps }) },
+    token
+  );
+
+// ============ 战利品自动核销规则 ============
+
+export interface LootRedeemRuleItem {
+  id: number;
+  name: string;
+  enabled: boolean;
+  category_filter: string;
+  source_workflow_id?: string | null;
+  value_regex: string;
+  target_workflow_id: string;
+  account_mode: "same" | "workflow_default";
+  auto_mark_used: boolean;
+}
+
+export const listLootRedeemRules = (token: string) =>
+  request<{ items: LootRedeemRuleItem[] }>("/loot/redeem-rules", {}, token);
+
+export const createLootRedeemRule = (
+  token: string,
+  payload: {
+    name?: string;
+    enabled?: boolean;
+    category_filter?: string;
+    source_workflow_id?: string | null;
+    value_regex?: string;
+    target_workflow_id: string;
+    account_mode?: "same" | "workflow_default";
+    auto_mark_used?: boolean;
+  }
+) =>
+  request<LootRedeemRuleItem>("/loot/redeem-rules", { method: "POST", body: JSON.stringify(payload) }, token);
+
+export const updateLootRedeemRule = (
+  token: string,
+  ruleId: number,
+  payload: Partial<Omit<LootRedeemRuleItem, "id">>
+) =>
+  request<LootRedeemRuleItem>(`/loot/redeem-rules/${ruleId}`, { method: "PATCH", body: JSON.stringify(payload) }, token);
+
+export const deleteLootRedeemRule = (token: string, ruleId: number) =>
+  request<{ ok: boolean; id: number }>(`/loot/redeem-rules/${ruleId}`, { method: "DELETE" }, token);
+
+// ============ @SpamBot 双向限制探测 ============
+
+export const checkAccountSpambot = (token: string, accountName: string) =>
+  request<{ account_name: string; status: string; message: string }>(
+    `/accounts/${encodeURIComponent(accountName)}/spambot-check`,
+    { method: "POST" },
+    token
+  );
+
+// ============ 线报频道 AI 聚合雷达 ============
+
+export interface AlphaDropItem {
+  id: number;
+  title: string;
+  summary: string;
+  category: string;
+  score: number;
+  source_chat: string;
+  source_url: string;
+  bot_links: string[];
+  deadline_hint: string;
+  status: "new" | "drafted" | "dismissed";
+  created_at?: string | null;
+}
+
+export const listAlphaDrops = (
+  token: string,
+  params?: { status?: string; min_score?: number; limit?: number; signal?: AbortSignal }
+) => {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set("status", params.status);
+  if (params?.min_score) qs.set("min_score", String(params.min_score));
+  if (params?.limit) qs.set("limit", String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request<{ items: AlphaDropItem[] }>(
+    `/alpha/drops${suffix}`,
+    params?.signal ? { signal: params.signal } : {},
+    token
+  );
+};
+
+export const ingestAlphaDrop = (
+  token: string,
+  payload: { text: string; source_chat?: string; source_url?: string }
+) =>
+  request<AlphaDropItem>("/alpha/ingest", { method: "POST", body: JSON.stringify(payload) }, token);
+
+export const updateAlphaDrop = (token: string, dropId: number, status: "new" | "drafted" | "dismissed") =>
+  request<AlphaDropItem>(`/alpha/drops/${dropId}`, { method: "PATCH", body: JSON.stringify({ status }) }, token);
+
+export const deleteAlphaDrop = (token: string, dropId: number) =>
+  request<{ ok: boolean; id: number }>(`/alpha/drops/${dropId}`, { method: "DELETE" }, token);
+
+export const draftWorkflowFromDrop = (token: string, dropId: number, save = true) =>
+  request<{
+    drop: AlphaDropItem;
+    draft: any;
+    workflow?: { id: string; name: string; enabled?: boolean } | null;
+  }>(`/alpha/drops/${dropId}/draft-workflow?save=${save ? "true" : "false"}`, { method: "POST" }, token);

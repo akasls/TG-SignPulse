@@ -9,6 +9,7 @@ import {
   testPushNotification,
   testProxyConnectivity,
   triggerDailyDigest,
+  triggerDailyCatchup,
   getTelegramConfig,
   saveTelegramConfig,
   resetTelegramConfig,
@@ -31,6 +32,11 @@ const SettingsBackupSection = defineAsyncComponent({
   loader: () => import('../components/settings/SettingsBackupSection.vue'),
   loadingComponent: AsyncChunkFallback,
   delay: 120,
+})
+const SettingsProxyPoolSection = defineAsyncComponent({
+  loader: () => import('../components/settings/SettingsProxyPoolSection.vue'),
+  loadingComponent: AsyncChunkFallback,
+  delay: 100,
 })
 
 const { t, locale } = useI18n()
@@ -62,6 +68,17 @@ const settings = ref({
   dailyDigestTime: '22:00',
   accountHealthCheckEnabled: false,
   accountHealthCheckTime: '07:30',
+  dailyCatchupEnabled: false,
+  dailyCatchupTime: '21:30',
+  proxyStrictNoDirect: false,
+  proxyAutoFailover: true,
+  spambotCheckEnabled: false,
+  humanizeTyping: false,
+  dailyAccountActionBudget: 0,
+  alphaRadarEnabled: false,
+  alphaRadarChats: '',
+  alphaRadarMinScore: 5,
+  alphaRadarPushMinScore: 8,
   captchaProvider: '',
   captchaApiKey: '',
   captchaProxy: '',
@@ -86,6 +103,7 @@ const pushTesting = ref(false)
 const detectingChatId = ref(false)
 const proxyTesting = ref(false)
 const digestSending = ref(false)
+const catchupRunning = ref(false)
 const aiConfigured = ref(false)
 const activeTab = ref<'basic' | 'ai' | 'security' | 'developer'>('basic')
 
@@ -127,6 +145,7 @@ const hasAdvancedPushConfig = computed(() =>
       settings.value.controlBotEnabled ||
       settings.value.dailyDigestEnabled ||
       settings.value.accountHealthCheckEnabled ||
+      settings.value.dailyCatchupEnabled ||
       settings.value.notifyTitlePrefix.trim() ||
       settings.value.notifyQuietHours.trim()
   )
@@ -191,6 +210,17 @@ const loadAllSettings = async (force = false) => {
       settings.value.dailyDigestTime = res.daily_digest_time || '22:00'
       settings.value.accountHealthCheckEnabled = Boolean(res.account_health_check_enabled)
       settings.value.accountHealthCheckTime = res.account_health_check_time || '07:30'
+      settings.value.dailyCatchupEnabled = Boolean(res.daily_catchup_enabled)
+      settings.value.dailyCatchupTime = res.daily_catchup_time || '21:30'
+      settings.value.proxyStrictNoDirect = Boolean(res.proxy_strict_no_direct)
+      settings.value.proxyAutoFailover = res.proxy_auto_failover !== false
+      settings.value.spambotCheckEnabled = Boolean(res.spambot_check_enabled)
+      settings.value.humanizeTyping = Boolean(res.humanize_typing)
+      settings.value.dailyAccountActionBudget = Number(res.daily_account_action_budget || 0)
+      settings.value.alphaRadarEnabled = Boolean(res.alpha_radar_enabled)
+      settings.value.alphaRadarChats = res.alpha_radar_chats || ''
+      settings.value.alphaRadarMinScore = Number(res.alpha_radar_min_score || 5)
+      settings.value.alphaRadarPushMinScore = Number(res.alpha_radar_push_min_score || 8)
       settings.value.captchaProvider = res.captcha_provider || ''
       settings.value.captchaApiKey = res.captcha_api_key || ''
       settings.value.captchaProxy = res.captcha_proxy || ''
@@ -264,6 +294,15 @@ const saveSettings = async () => {
       data_dir: settings.value.dataDir.trim() || null,
       global_proxy: settings.value.proxy.trim() || null,
       tg_global_concurrency: Math.max(1, Math.min(10, Number(settings.value.concurrency || 1))),
+      proxy_strict_no_direct: settings.value.proxyStrictNoDirect,
+      proxy_auto_failover: settings.value.proxyAutoFailover,
+      spambot_check_enabled: settings.value.spambotCheckEnabled,
+      humanize_typing: settings.value.humanizeTyping,
+      daily_account_action_budget: Math.max(0, Number(settings.value.dailyAccountActionBudget || 0)),
+      alpha_radar_enabled: settings.value.alphaRadarEnabled,
+      alpha_radar_chats: settings.value.alphaRadarChats.trim(),
+      alpha_radar_min_score: Math.max(1, Math.min(10, Number(settings.value.alphaRadarMinScore || 5))),
+      alpha_radar_push_min_score: Math.max(1, Math.min(10, Number(settings.value.alphaRadarPushMinScore || 8))),
     })
     lastLoadedSnapshot = settingsSnapshot()
     showToast(t('settings.saveSuccess'))
@@ -302,6 +341,8 @@ const saveBotSettings = async () => {
       daily_digest_time: settings.value.dailyDigestTime || '22:00',
       account_health_check_enabled: settings.value.accountHealthCheckEnabled,
       account_health_check_time: settings.value.accountHealthCheckTime || '07:30',
+      daily_catchup_enabled: settings.value.dailyCatchupEnabled,
+      daily_catchup_time: settings.value.dailyCatchupTime || '21:30',
     })
     lastLoadedSnapshot = settingsSnapshot()
     showToast(t('settings.saveSuccess'))
@@ -455,6 +496,24 @@ const handleTriggerDigest = async () => {
     showToast(e.message || (locale.value === 'zh' ? '推送每日汇总失败' : 'Failed to send digest'), true)
   } finally {
     digestSending.value = false
+  }
+}
+
+const handleTriggerCatchup = async () => {
+  const token = getAuthToken()
+  if (!token) return
+  catchupRunning.value = true
+  try {
+    const res = await triggerDailyCatchup(token)
+    showToast(
+      locale.value === 'zh'
+        ? `漏签检查完成：发现 ${res.checked} 个待补跑任务，已触发 ${res.triggered} 个`
+        : `Catch-up sweep done: ${res.checked} found, ${res.triggered} triggered`
+    )
+  } catch (e: any) {
+    showToast(e.message || (locale.value === 'zh' ? '漏签补跑失败' : 'Catch-up failed'), true)
+  } finally {
+    catchupRunning.value = false
   }
 }
 
@@ -616,6 +675,17 @@ const testAi = async () => {
               <label class="text-xs text-[var(--tg-muted)] block">{{ locale === 'zh' ? '全局代理地址（直连可留空）' : 'Global Proxy URL (optional)' }}</label>
               <input v-model="settings.proxy" type="text" placeholder="socks5://127.0.0.1:1080" class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono placeholder:text-[var(--tg-muted)]">
             </div>
+            <div class="flex flex-wrap items-center gap-4 text-xs text-[var(--tg-text)]">
+              <label class="flex items-center gap-2 cursor-pointer select-none">
+                <input v-model="settings.proxyStrictNoDirect" type="checkbox" class="accent-emerald-500" />
+                <span>{{ locale === 'zh' ? '防裸奔熔断（无可用代理禁直连）' : 'Strict No-Direct Breaker' }}</span>
+              </label>
+              <label class="flex items-center gap-2 cursor-pointer select-none">
+                <input v-model="settings.proxyAutoFailover" type="checkbox" class="accent-emerald-500" />
+                <span>{{ locale === 'zh' ? '代理失效自动切池内健康节点' : 'Auto Failover from Pool' }}</span>
+              </label>
+            </div>
+            <SettingsProxyPoolSection />
             <details :open="hasAdvancedGeneralConfig" class="rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] p-3">
               <summary class="text-[11px] font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none">
                 {{ locale === 'zh' ? '日志天数、并发数与数据目录（选填）' : 'Log retention, concurrency & data dir (optional)' }}
@@ -917,6 +987,68 @@ const testAi = async () => {
                       :aria-label="locale === 'zh' ? '账号轻巡检时间' : 'Health check time'"
                       class="h-7 w-[90px] px-2 rounded-md text-xs font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none shrink-0"
                     />
+                  </div>
+
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <label class="flex items-center gap-2 cursor-pointer min-w-0 flex-1">
+                      <input v-model="settings.dailyCatchupEnabled" type="checkbox" class="w-3.5 h-3.5 accent-emerald-500 rounded shrink-0">
+                      <span class="text-xs font-medium text-[var(--tg-text)]">
+                        {{ locale === 'zh' ? '每日漏签自动补跑（仅重试今日未成功账号）' : 'Daily Missed Check-in Auto-Catchup' }}
+                      </span>
+                    </label>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        @click="handleTriggerCatchup"
+                        :disabled="catchupRunning"
+                        class="h-7 px-2.5 rounded-md text-[11px] tg-btn-secondary disabled:opacity-50"
+                      >
+                        {{ catchupRunning ? (locale === 'zh' ? '检查中...' : 'Running...') : (locale === 'zh' ? '立即补跑' : 'Run Now') }}
+                      </button>
+                      <input
+                        v-model="settings.dailyCatchupTime"
+                        type="time"
+                        :aria-label="locale === 'zh' ? '漏签补跑时间' : 'Daily catch-up time'"
+                        class="h-7 w-[90px] px-2 rounded-md text-xs font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Anti-Ban & Alpha Radar Controls -->
+                <div class="rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] p-3 space-y-2.5">
+                  <div class="text-[11px] font-medium text-[var(--tg-text)]">{{ t('settings.antiBan') }}</div>
+                  <div class="flex flex-wrap items-center gap-4 text-xs text-[var(--tg-text)]">
+                    <label class="flex items-center gap-2 cursor-pointer select-none">
+                      <input v-model="settings.spambotCheckEnabled" type="checkbox" class="accent-emerald-500" />
+                      <span>{{ locale === 'zh' ? '巡检时附带 @SpamBot 探测' : 'Probe @SpamBot during health check' }}</span>
+                    </label>
+                    <label class="flex items-center gap-2 cursor-pointer select-none">
+                      <input v-model="settings.humanizeTyping" type="checkbox" class="accent-emerald-500" />
+                      <span>{{ locale === 'zh' ? '发消息前模拟 typing 抖动' : 'Simulate typing jitter' }}</span>
+                    </label>
+                  </div>
+                  <div class="flex items-center gap-2 text-xs">
+                    <label class="text-[var(--tg-muted)] shrink-0">{{ locale === 'zh' ? '单号每日动作配额（0=不限）' : 'Daily action budget/acc (0=unlimited)' }}</label>
+                    <input v-model.number="settings.dailyAccountActionBudget" type="number" min="0" max="5000" class="tg-input h-7.5 w-24 px-2 rounded text-xs font-mono" />
+                  </div>
+                </div>
+
+                <div class="rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] p-3 space-y-2.5">
+                  <label class="flex items-center gap-2 text-[11px] font-medium text-[var(--tg-text)] cursor-pointer select-none">
+                    <input v-model="settings.alphaRadarEnabled" type="checkbox" class="accent-emerald-500" />
+                    <span>{{ t('settings.alphaRadar') }}</span>
+                  </label>
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input v-model="settings.alphaRadarChats" :placeholder="locale === 'zh' ? '监控频道 @ch1, @ch2' : 'Channels @ch1, @ch2'" class="tg-input sm:col-span-1 h-8 px-2.5 rounded text-xs font-mono" />
+                    <div class="flex items-center gap-1.5 text-[11px]">
+                      <span class="text-[var(--tg-muted)] shrink-0">{{ locale === 'zh' ? '入库≥' : 'Save≥' }}</span>
+                      <input v-model.number="settings.alphaRadarMinScore" type="number" min="1" max="10" class="tg-input h-8 w-16 px-2 rounded text-xs font-mono" />
+                    </div>
+                    <div class="flex items-center gap-1.5 text-[11px]">
+                      <span class="text-[var(--tg-muted)] shrink-0">{{ locale === 'zh' ? '推送≥' : 'Push≥' }}</span>
+                      <input v-model.number="settings.alphaRadarPushMinScore" type="number" min="1" max="10" class="tg-input h-8 w-16 px-2 rounded text-xs font-mono" />
+                    </div>
                   </div>
                 </div>
 

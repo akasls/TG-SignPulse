@@ -222,6 +222,28 @@ async def _job_run_sign_task(account_name: str, task_name: str) -> None:
         trim_memory()
 
 
+async def _job_run_workflow_snipe(workflow_id: str, hour: int, minute: int, second: int) -> None:
+    """Precision snipe wrapper: launches 5s early with target epoch timestamp for pre-warmed firing."""
+    from backend.services.workflows import get_workflow_service
+
+    try:
+        wf_service = get_workflow_service()
+        wf = wf_service.get_workflow(workflow_id)
+        if not wf or not wf.get("enabled", True):
+            return
+        tz = _get_configured_tz()
+        now_dt = datetime.now(tz) if tz is not None else datetime.now()
+        target_dt = now_dt.replace(hour=hour, minute=minute, second=second, microsecond=0)
+        if (target_dt - now_dt).total_seconds() < -10:
+            target_dt += timedelta(days=1)
+        await wf_service.start_workflow_run(
+            workflow_id,
+            extra_vars={"_snipe_target_ts": str(target_dt.timestamp())},
+        )
+    except Exception as exc:
+        logger.warning("Snipe workflow %s failed to start: %s", workflow_id, exc)
+
+
 async def _job_run_workflow(workflow_id: str) -> None:
     """运行定时工作流任务的 Job 包装器"""
     import random
@@ -328,6 +350,38 @@ async def _job_account_health_check() -> None:
         trim_memory()
 
 
+async def _job_daily_catchup() -> None:
+    """每日漏签自动补跑扫尾任务"""
+    try:
+        from backend.services.config import get_config_service
+        from backend.services.workflow_modules.catchup import run_daily_catchup_sweep
+
+        settings = get_config_service().get_global_settings()
+        if not settings.get("daily_catchup_enabled"):
+            return
+        res = await run_daily_catchup_sweep()
+        if res.get("triggered"):
+            logger.info("Scheduler: 漏签自动补跑已触发 %d 个工作流", res["triggered"])
+    except Exception as exc:
+        logger.warning("Scheduler: 漏签自动补跑任务失败: %s", exc)
+    finally:
+        trim_memory()
+
+
+async def _job_check_loot_expiry() -> None:
+    """每小时检查即将过期的战利品/卡密并推送提醒"""
+    try:
+        from backend.services.loot_vault import check_and_notify_expiring_loot
+
+        notified = await check_and_notify_expiring_loot(within_hours=24)
+        if notified:
+            logger.info("Scheduler: 已发送 %d 项战利品即将过期提醒", notified)
+    except Exception as exc:
+        logger.warning("Scheduler: 战利品过期提醒检查失败: %s", exc)
+    finally:
+        trim_memory()
+
+
 async def _job_maintenance() -> None:
     """每日维护任务：清理旧任务日志、过期登录审计日志、工作流历史，并整理 SQLite WAL/索引统计"""
     from sqlalchemy import text
@@ -400,6 +454,58 @@ async def _job_maintenance() -> None:
             await get_telegram_service().reap_expired_login_sessions()
         except Exception as exc:
             logger.warning("Maintenance: 清理过期登录会话失败: %s", exc)
+
+        # 清理新功能 SQLite 表的过期记录（统一使用 naive UTC 匹配 SQLite DateTime 列）
+        try:
+            from sqlalchemy import and_, or_
+
+            from backend.models.alpha_drop import AlphaDrop
+            from backend.models.ephemeral_join import EphemeralJoin
+            from backend.models.loot_item import LootItem
+
+            now_naive = utc_now().replace(tzinfo=None)
+            cutoff_30d = now_naive - timedelta(days=30)
+            cutoff_90d = now_naive - timedelta(days=90)
+            removed_alpha = (
+                db.query(AlphaDrop)
+                .filter(
+                    or_(
+                        and_(AlphaDrop.status == "dismissed", AlphaDrop.created_at < cutoff_30d),
+                        AlphaDrop.created_at < cutoff_90d,
+                    )
+                )
+                .delete(synchronize_session=False)
+            )
+            removed_joins = (
+                db.query(EphemeralJoin)
+                .filter(
+                    EphemeralJoin.status == "left",
+                    or_(
+                        EphemeralJoin.left_at < cutoff_30d,
+                        and_(EphemeralJoin.left_at.is_(None), EphemeralJoin.created_at < cutoff_30d),
+                    ),
+                )
+                .delete(synchronize_session=False)
+            )
+            removed_loot = (
+                db.query(LootItem)
+                .filter(
+                    LootItem.status.in_(("used", "expired")),
+                    LootItem.updated_at < cutoff_90d,
+                )
+                .delete(synchronize_session=False)
+            )
+            db.commit()
+            if removed_alpha or removed_joins or removed_loot:
+                logger.info(
+                    "Maintenance: 已清理过期自动化记录 alpha=%d, joins=%d, loot=%d",
+                    removed_alpha,
+                    removed_joins,
+                    removed_loot,
+                )
+        except Exception as exc:
+            db.rollback()
+            logger.warning("Maintenance: 清理过期自动化记录失败: %s", exc)
 
         # SQLite WAL 截断、查询规划器统计优化及每日轮转热备（放到后台线程避免阻塞事件循环）
         def _sqlite_maintenance_and_backup():
@@ -624,8 +730,24 @@ def _sync_jobs_locked() -> None:
                 for slot_idx, clock_str in enumerate(clocks):
                     job_id = f"wf-{wf_id}" if slot_idx == 0 else f"wf-{wf_id}-{slot_idx}"
                     desired_ids.add(job_id)
-                    if dow != "*" and ":" in clock_str and " " not in clock_str.strip():
-                        parts = clock_str.strip().split(":")
+                    snipe_enabled = bool(wf.get("snipe_enabled", False)) and mode == "daily"
+                    eff_clock = str(wf.get("snipe_time") or "").strip() if (snipe_enabled and slot_idx == 0 and wf.get("snipe_time")) else clock_str
+                    job_func = _job_run_workflow
+                    job_args = [wf_id]
+                    if snipe_enabled and ":" in eff_clock:
+                        try:
+                            parts_s = eff_clock.strip().split(":")
+                            sh = int(parts_s[0])
+                            sm = int(parts_s[1])
+                            ss = int(parts_s[2]) if len(parts_s) >= 3 else 0
+                            base_dt = datetime(2026, 1, 1, sh, sm, ss) - timedelta(seconds=5)
+                            eff_clock = base_dt.strftime("%H:%M:%S")
+                            job_func = _job_run_workflow_snipe
+                            job_args = [wf_id, sh, sm, ss]
+                        except (TypeError, ValueError):
+                            pass
+                    if dow != "*" and ":" in eff_clock and " " not in eff_clock.strip():
+                        parts = eff_clock.strip().split(":")
                         h_val = int(parts[0])
                         m_val = int(parts[1])
                         s_val = int(parts[2]) if len(parts) >= 3 else 0
@@ -637,13 +759,13 @@ def _sync_jobs_locked() -> None:
                             timezone=tz,
                         )
                     else:
-                        trigger = create_cron_trigger(clock_str, timezone=tz)
+                        trigger = create_cron_trigger(eff_clock, timezone=tz)
                     _upsert_scheduled_job(
                         existing_jobs,
                         job_id=job_id,
-                        func=_job_run_workflow,
+                        func=job_func,
                         trigger=trigger,
-                        args=[wf_id],
+                        args=job_args,
                     )
             except Exception as exc:
                 logger.warning("Error scheduling workflow %s: %s", wf_id, exc)
@@ -692,6 +814,21 @@ def _sync_jobs_locked() -> None:
             except Exception as exc:
                 logger.warning("Error scheduling account health check job: %s", exc)
 
+        if global_cfg.get("daily_catchup_enabled"):
+            job_id = "sys-daily-catchup"
+            desired_ids.add(job_id)
+            try:
+                catchup_time = str(global_cfg.get("daily_catchup_time") or "21:30").strip() or "21:30"
+                trigger = create_cron_trigger(catchup_time, timezone=tz)
+                _upsert_scheduled_job(
+                    existing_jobs,
+                    job_id=job_id,
+                    func=_job_daily_catchup,
+                    trigger=trigger,
+                )
+            except Exception as exc:
+                logger.warning("Error scheduling daily catch-up job: %s", exc)
+
     # remove obsolete jobs (never prune subsystems whose source failed to load)
     for job_id in existing_ids - desired_ids:
         if any(job_id.startswith(prefix) for prefix in failed_prefixes):
@@ -732,9 +869,65 @@ async def init_scheduler(sync_on_startup: bool = True) -> AsyncIOScheduler:
             replace_existing=True,
         )
 
+        # 每小时检查即将过期的战利品/卡密并推送提醒
+        scheduler.add_job(
+            _job_check_loot_expiry,
+            trigger=IntervalTrigger(hours=1, timezone=tz),
+            id="system-loot-expiry-check",
+            replace_existing=True,
+        )
+
+        # 每 6 小时自动清理到期的临时加群记录
+        scheduler.add_job(
+            _job_cleanup_ephemeral_joins,
+            trigger=IntervalTrigger(hours=6, timezone=tz),
+            id="system-ephemeral-join-cleanup",
+            replace_existing=True,
+        )
+
+        # 每 30 分钟检测代理池节点健康状态（空池时跳过）
+        scheduler.add_job(
+            _job_check_proxy_pool,
+            trigger=IntervalTrigger(minutes=30, timezone=tz),
+            id="system-proxy-pool-check",
+            replace_existing=True,
+        )
+
         if sync_on_startup:
             await sync_jobs()
     return scheduler
+
+
+async def _job_cleanup_ephemeral_joins() -> None:
+    try:
+        from backend.services.ephemeral_joins import cleanup_due_ephemeral_joins
+
+        res = await cleanup_due_ephemeral_joins()
+        if res.get("checked"):
+            logger.info(
+                "Ephemeral join cleanup completed: checked=%s left=%s failed=%s",
+                res.get("checked"),
+                res.get("left"),
+                res.get("failed"),
+            )
+    except Exception as exc:
+        logger.warning("Ephemeral join cleanup job failed: %s", exc)
+
+
+async def _job_check_proxy_pool() -> None:
+    try:
+        from backend.services.proxy_pool import check_all_proxies
+
+        res = await check_all_proxies()
+        if res.get("checked"):
+            logger.info(
+                "Proxy pool health check completed: checked=%s healthy=%s dead=%s",
+                res.get("checked"),
+                res.get("healthy"),
+                res.get("dead"),
+            )
+    except Exception as exc:
+        logger.warning("Proxy pool health check job failed: %s", exc)
 
 
 def shutdown_scheduler() -> None:

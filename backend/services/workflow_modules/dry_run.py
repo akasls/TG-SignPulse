@@ -53,6 +53,8 @@ def run_workflow_dry_run(
         "keyword": "",
         "match": "",
         "group1": "",
+        "referral_code": "DEMO_REF_CODE",
+        "referral_source": sim_account,
         "url": "https://t.me/demo_chat/1001",
     }
     try:
@@ -252,25 +254,49 @@ def run_workflow_dry_run(
                 overall_ok = False
         elif st_type == "condition":
             op = str(step.get("operator") or "contains").lower()
-            kws = _split_kw(step.get("keywords"))
+            src_tpl = str(step.get("source_template") or "").strip()
+            eval_text = render_template(src_tpl, sim_vars) if src_tpl else sample_text
+            raw_kw_rendered = render_template(str(step.get("keywords") or "").strip(), sim_vars)
+            kws = _split_kw(raw_kw_rendered)
             on_match = str(step.get("on_match") or "stop_success")
             matched = False
             hit_kw = ""
-            if op == "regex":
+            if op in ("gte", "lte", "gt", "lt", "eq_num"):
+                num_re = re.compile(r"[-+]?\d+(?:,\d{3})*(?:\.\d+)?|[-+]?\d+(?:\.\d+)?")
+                lhs_src = render_template(src_tpl, sim_vars) if src_tpl else (extracted_vals[-1] if extracted_vals else sample_text)
+                m_lhs = num_re.search(str(lhs_src or ""))
+                m_rhs = num_re.search(str(raw_kw_rendered or ""))
+                if m_lhs and m_rhs:
+                    lhs = float(m_lhs.group(0).replace(",", ""))
+                    rhs = float(m_rhs.group(0).replace(",", ""))
+                    if op == "gte":
+                        matched = lhs >= rhs
+                    elif op == "lte":
+                        matched = lhs <= rhs
+                    elif op == "gt":
+                        matched = lhs > rhs
+                    elif op == "lt":
+                        matched = lhs < rhs
+                    else:
+                        matched = abs(lhs - rhs) < 1e-9
+                    hit_kw = f"{lhs:g} {op} {rhs:g}"
+                else:
+                    hit_kw = f"无法解析数值 ({lhs_src!r} vs {raw_kw_rendered!r})"
+            elif op == "regex":
                 for pat in kws:
                     try:
-                        if re.search(pat, sample_text, re.IGNORECASE):
+                        if re.search(pat, eval_text, re.IGNORECASE):
                             matched = True
                             hit_kw = pat
                             break
                     except re.error:
                         pass
             elif op == "not_contains":
-                matched = all(k.lower() not in sample_text.lower() for k in kws) if kws else False
+                matched = all(k.lower() not in eval_text.lower() for k in kws) if kws else False
                 hit_kw = "均未包含"
             else:
                 for k in kws:
-                    if k.lower() in sample_text.lower():
+                    if k.lower() in eval_text.lower():
                         matched = True
                         hit_kw = k
                         break
@@ -457,6 +483,50 @@ def run_workflow_dry_run(
                 "detail": f"前缀：{prefix_r}" if prefix_r else "",
                 "rendered_preview": f"{prefix_r}\n{sample_text}".strip() if prefix_r else sample_text[:120],
             })
+        elif st_type == "set_var":
+            var_name = sanitize_var_name(step.get("var_name"), default="")
+            rendered = render_template(str(step.get("value_template") if step.get("value_template") is not None else "{extracted}"), sim_vars).strip()
+            if var_name:
+                if bool(step.get("increment", False)):
+                    num_re = re.compile(r"[-+]?\d+(?:,\d{3})*(?:\.\d+)?|[-+]?\d+(?:\.\d+)?")
+                    cur_m = num_re.search(str(sim_vars.get(f"var.{var_name}") or sim_vars.get(var_name) or "0"))
+                    del_m = num_re.search(rendered or "0")
+                    total = (float(cur_m.group(0).replace(",", "")) if cur_m else 0.0) + (float(del_m.group(0).replace(",", "")) if del_m else 0.0)
+                    rendered = str(int(round(total))) if abs(total - round(total)) < 1e-9 else f"{total:.4f}".rstrip("0").rstrip(".")
+                sim_vars[var_name] = rendered
+                sim_vars[f"var.{var_name}"] = rendered
+            trace.append({
+                "index": idx, "id": step_id, "type": st_type,
+                "status": "pass" if var_name else "error",
+                "target": var_name or "(未命名)",
+                "summary": f"模拟设置变量 {{{var_name}}} = {rendered}" if var_name else "缺少变量名",
+                "detail": "模拟模式不会写入 accounts.json" if step.get("persist_to_account", True) else "仅本次流程内有效",
+                "rendered_preview": rendered,
+            })
+        elif st_type == "run_workflow":
+            target_wf_id = str(step.get("target_workflow_id") or "").strip()
+            if not target_wf_id:
+                overall_ok = False
+                trace.append({
+                    "index": idx, "id": step_id, "type": st_type, "status": "error",
+                    "target": "(未选择)", "summary": "缺少目标子工作流 ID",
+                    "detail": "请在节点设置中选择要触发的子工作流。", "rendered_preview": "",
+                })
+            elif target_wf_id == safe_id:
+                overall_ok = False
+                trace.append({
+                    "index": idx, "id": step_id, "type": st_type, "status": "error",
+                    "target": target_wf_id, "summary": "检测到自循环调用（不能触发自身）",
+                    "detail": "请改为选择其他子工作流。", "rendered_preview": "",
+                })
+            else:
+                mode_lbl = "同步等待完成" if bool(step.get("wait_completion", True)) else "异步触发"
+                trace.append({
+                    "index": idx, "id": step_id, "type": st_type, "status": "pass",
+                    "target": target_wf_id, "summary": f"模拟级联触发子工作流 {target_wf_id}（{mode_lbl}）",
+                    "detail": f"透传变量: {step.get('pass_vars') or '*'}",
+                    "rendered_preview": target_wf_id,
+                })
         elif st_type == "ai_reply":
             prompt_r = render_template(str(step.get("prompt") or ""), sim_vars)
             trace.append({

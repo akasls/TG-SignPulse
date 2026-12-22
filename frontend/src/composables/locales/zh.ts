@@ -426,6 +426,18 @@ const zh: Record<string, string> = {
     'workflows.trigger.badgeDaily': '每天',
     'workflows.trigger.badgeRandom': '随机',
     'workflows.legacySection': '历史签到任务（旧版）',
+    'workflows.step.set_var': '设变量',
+    'workflows.step.run_workflow': '子工作流',
+    'logs.lootVault': '战利品库',
+    'logs.joinHygiene': '临时群清理',
+    'logs.alphaRadar': '线报雷达',
+    'logs.autoRedeem': '自动核销规则',
+    'settings.proxyPool': '独立代理池与防裸奔熔断',
+    'settings.antiBan': '防封养号与 @SpamBot 巡检',
+    'settings.alphaRadar': '线报频道 AI 聚合雷达',
+    'workflows.heal.title': 'AI 自愈诊断',
+    'workflows.recipe.share': '复制分享口令',
+    'workflows.recipe.import': '导入分享口令',
 
     // Web Chat (Low-Resource Telegram Web)
     'chat.selectAccount': '选择账号',

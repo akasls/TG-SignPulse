@@ -51,6 +51,12 @@ const continueOnTargetError = defineModel<boolean>('continueOnTargetError', { re
 const retryFailedAfterMinutes = defineModel<number>('retryFailedAfterMinutes', { required: true })
 const maxConsecutiveFailures = defineModel<number>('maxConsecutiveFailures', { required: true })
 const accountInterval = defineModel<string>('accountInterval', { required: true })
+const shuffleAccounts = defineModel<boolean>('shuffleAccounts', { required: false, default: false })
+const referralMode = defineModel<'off' | 'star' | 'ring'>('referralMode', { required: false, default: 'off' })
+const referralVar = defineModel<string>('referralVar', { required: false, default: 'ref_link' })
+const autoRescheduleCooldown = defineModel<boolean>('autoRescheduleCooldown', { required: false, default: false })
+const snipeEnabled = defineModel<boolean>('snipeEnabled', { required: false, default: false })
+const snipeTime = defineModel<string>('snipeTime', { required: false, default: '' })
 const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true })
 </script>
 
@@ -356,6 +362,57 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
               <span>{{ locale === 'zh' ? '忽略机器人' : 'Ignore bots' }}</span>
             </label>
           </div>
+          <div class="grid grid-cols-2 gap-2 pt-1">
+            <div class="space-y-1">
+              <label class="text-[10px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '跨群去重(分钟)' : 'Dedup (min)' }}</label>
+              <input
+                v-model.number="monitorConfig.dedup_window_minutes"
+                type="number"
+                min="0"
+                max="10080"
+                placeholder="0"
+                class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
+              />
+            </div>
+            <div class="space-y-1">
+              <label class="text-[10px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '去重提取正则' : 'Dedup Regex' }}</label>
+              <input
+                v-model="monitorConfig.dedup_regex"
+                :placeholder="locale === 'zh' ? '可选，如兑换码' : 'Optional code regex'"
+                class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
+              />
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-1.5 pt-1">
+            <div class="space-y-1">
+              <label class="text-[10px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '多号分发策略' : 'Dispatch Mode' }}</label>
+              <CustomSelect
+                :modelValue="monitorConfig.dispatch_mode || 'all'"
+                @update:modelValue="monitorConfig.dispatch_mode = ($event as 'all' | 'race' | 'round_robin')"
+                size="xs"
+                :options="[
+                  { value: 'all', label: locale === 'zh' ? '全部触发' : 'All' },
+                  { value: 'race', label: locale === 'zh' ? '竞速抢码' : 'Race' },
+                  { value: 'round_robin', label: locale === 'zh' ? '轮询分摊' : 'Round-Robin' },
+                ]"
+              />
+            </div>
+            <div v-if="monitorConfig.dispatch_mode === 'race'" class="space-y-1">
+              <label class="text-[10px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '并发抢码号数' : 'Max Racers' }}</label>
+              <input
+                v-model.number="monitorConfig.race_max_accounts"
+                type="number"
+                min="1"
+                max="10"
+                placeholder="3"
+                class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
+              />
+            </div>
+            <label v-else-if="monitorConfig.dispatch_mode === 'round_robin'" class="flex items-end pb-1.5 gap-1.5 text-[11px] text-[var(--tg-text)] cursor-pointer select-none">
+              <input type="checkbox" v-model="monitorConfig.rr_once_per_day" class="accent-emerald-500" />
+              <span>{{ locale === 'zh' ? '每号每日限1次' : 'Once/day/acc' }}</span>
+            </label>
+          </div>
         </template>
 
         <!-- Multi-target interval -->
@@ -400,6 +457,48 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
             :placeholder="t('workflows.accountIntervalPlaceholder')"
             class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
           />
+          <label class="flex items-center gap-2 pt-1 text-[11px] text-[var(--tg-text)] cursor-pointer select-none">
+            <input type="checkbox" v-model="shuffleAccounts" class="accent-emerald-500" />
+            <span>{{ locale === 'zh' ? '多号乱序执行（防风控特征）' : 'Shuffle account order per run' }}</span>
+          </label>
+          <div class="grid grid-cols-2 gap-1.5 pt-1">
+            <div class="space-y-1">
+              <label class="text-[10px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '多号互助编排' : 'Referral Matrix' }}</label>
+              <CustomSelect
+                v-model="referralMode"
+                size="xs"
+                :options="[
+                  { value: 'off', label: locale === 'zh' ? '关闭' : 'Off' },
+                  { value: 'star', label: locale === 'zh' ? '星型助主号' : 'Star (Master)' },
+                  { value: 'ring', label: locale === 'zh' ? '环形互助' : 'Ring' },
+                ]"
+              />
+            </div>
+            <div v-if="referralMode !== 'off'" class="space-y-1">
+              <label class="text-[10px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '助力码变量名' : 'Referral Var' }}</label>
+              <input
+                v-model="referralVar"
+                placeholder="ref_link"
+                class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
+              />
+            </div>
+          </div>
+          <label class="flex items-center gap-2 pt-1 text-[11px] text-[var(--tg-text)] cursor-pointer select-none">
+            <input type="checkbox" v-model="autoRescheduleCooldown" class="accent-emerald-500" />
+            <span>{{ locale === 'zh' ? '动态冷却自动预约（解析 Bot 倒计时）' : 'Auto-reschedule on Bot cooldown' }}</span>
+          </label>
+          <div v-if="triggerMode === 'daily'" class="space-y-1 pt-1">
+            <label class="flex items-center gap-2 text-[11px] text-[var(--tg-text)] cursor-pointer select-none">
+              <input type="checkbox" v-model="snipeEnabled" class="accent-emerald-500" />
+              <span>{{ locale === 'zh' ? '精准卡点抢兑（提前 5s 预热）' : 'Precision Snipe (5s pre-warm)' }}</span>
+            </label>
+            <input
+              v-if="snipeEnabled"
+              v-model="snipeTime"
+              placeholder="00:00:00"
+              class="w-full h-8 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
+            />
+          </div>
         </div>
 
         <!-- Inbound Signed Webhook Trigger -->
