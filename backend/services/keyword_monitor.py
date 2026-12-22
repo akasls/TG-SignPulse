@@ -579,8 +579,8 @@ class KeywordMonitorService:
                     cooldown = 3
                 cd_key = (wf_id, chat_id)
                 if cooldown > 0:
-                    last_ts = self._wf_cooldowns.get(cd_key, 0.0)
-                    if now - last_ts < cooldown:
+                    last_ts = self._wf_cooldowns.get(cd_key)
+                    if last_ts is not None and (now - last_ts) < cooldown:
                         continue
                     self._wf_cooldowns[cd_key] = now
                     _prune_timestamp_cache(
@@ -692,8 +692,8 @@ class KeywordMonitorService:
     ) -> bool:
         now = time.monotonic()
         cache_key = (rule.account_name, rule.task_name, event_key)
-        last_logged_at = self._skip_log_times.get(cache_key, 0.0)
-        if now - last_logged_at < interval_seconds:
+        last_logged_at = self._skip_log_times.get(cache_key)
+        if last_logged_at is not None and (now - last_logged_at) < interval_seconds:
             return False
         self._skip_log_times[cache_key] = now
         _prune_timestamp_cache(

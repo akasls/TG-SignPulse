@@ -592,6 +592,8 @@ async def test_keyword_monitor_redos_bounds_isolation_and_floodwait_cap(monkeypa
             triggered.append(message.chat.id)
 
     monkeypatch.setattr("backend.services.workflows.get_workflow_service", lambda: _FakeWfSvc())
+    # Simulate a freshly booted host where time.monotonic() < cooldown_seconds (60s)
+    monkeypatch.setattr(km_mod.time, "monotonic", lambda: 10.0)
     svc._workflow_rules = [{"workflow_id": "wf1", "account_name": "acc1", "workflow": {}}]
     for cid in range(12):
         m = SimpleNamespace(
