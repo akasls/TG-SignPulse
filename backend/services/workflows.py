@@ -1288,6 +1288,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "continue_on_target_error": bool(wf.get("continue_on_target_error", True)),
             "auto_start_target": bool(wf.get("auto_start_target", False)),
             "shuffle_accounts": bool(wf.get("shuffle_accounts", False)),
+            "max_accounts_per_run": max(0, min(500, int(wf.get("max_accounts_per_run") or 0))),
             "referral_mode": str(wf.get("referral_mode") or "off").strip().lower()
             if str(wf.get("referral_mode") or "off").strip().lower() in ("off", "star", "ring")
             else "off",
@@ -1400,6 +1401,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         account_names: Optional[List[str]] = None,
         account_interval: str = "2-5",
         shuffle_accounts: bool = False,
+        max_accounts_per_run: int = 0,
         referral_mode: str = "off",
         referral_var: str = "ref_link",
         auto_reschedule_cooldown: bool = False,
@@ -1470,6 +1472,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "account_names": self._normalize_account_names(account_names),
             "account_interval": str(account_interval or "2-5").strip() or "2-5",
             "shuffle_accounts": bool(shuffle_accounts),
+            "max_accounts_per_run": max(0, min(500, int(max_accounts_per_run or 0))),
             "referral_mode": str(referral_mode or "off").strip().lower()
             if str(referral_mode or "off").strip().lower() in ("off", "star", "ring")
             else "off",
@@ -1521,6 +1524,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         account_names: Optional[List[str]] = None,
         account_interval: Optional[str] = None,
         shuffle_accounts: Optional[bool] = None,
+        max_accounts_per_run: Optional[int] = None,
         referral_mode: Optional[str] = None,
         referral_var: Optional[str] = None,
         auto_reschedule_cooldown: Optional[bool] = None,
@@ -1571,6 +1575,8 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 target["account_interval"] = str(account_interval).strip() or "2-5"
             if shuffle_accounts is not None:
                 target["shuffle_accounts"] = bool(shuffle_accounts)
+            if max_accounts_per_run is not None:
+                target["max_accounts_per_run"] = max(0, min(500, int(max_accounts_per_run or 0)))
             if referral_mode is not None:
                 rm = str(referral_mode or "off").strip().lower()
                 target["referral_mode"] = rm if rm in ("off", "star", "ring") else "off"
@@ -1825,6 +1831,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             account_names=existing.get("account_names", ["*"]),
             account_interval=existing.get("account_interval", "2-5"),
             shuffle_accounts=bool(existing.get("shuffle_accounts", False)),
+            max_accounts_per_run=max(0, min(500, int(existing.get("max_accounts_per_run") or 0))),
             referral_mode=str(existing.get("referral_mode") or "off"),
             referral_var=str(existing.get("referral_var") or "ref_link"),
             auto_reschedule_cooldown=bool(existing.get("auto_reschedule_cooldown", False)),
@@ -1946,6 +1953,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "account_names": ["*"],
             "account_interval": wf.get("account_interval", "2-5"),
             "shuffle_accounts": bool(wf.get("shuffle_accounts", False)),
+            "max_accounts_per_run": max(0, min(500, int(wf.get("max_accounts_per_run") or 0))),
             "referral_mode": str(wf.get("referral_mode") or "off").strip().lower()
             if str(wf.get("referral_mode") or "off").strip().lower() in ("off", "star", "ring")
             else "off",
@@ -2513,6 +2521,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                     "account_names": raw.get("account_names") if isinstance(raw.get("account_names"), list) and raw.get("account_names") else ["*"],
                     "account_interval": str(raw.get("account_interval") or "2-5"),
                     "shuffle_accounts": bool(raw.get("shuffle_accounts", False)),
+                    "max_accounts_per_run": max(0, min(500, int(raw.get("max_accounts_per_run") or 0))),
                     "referral_mode": str(raw.get("referral_mode") or "off"),
                     "referral_var": str(raw.get("referral_var") or "ref_link"),
                     "target_bot": str(raw.get("target_bot") or ""),
@@ -3125,6 +3134,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                         "account_names": self._normalize_account_names(raw.get("account_names")),
                         "account_interval": str(raw.get("account_interval") or "2-5").strip() or "2-5",
                         "shuffle_accounts": bool(raw.get("shuffle_accounts", False)),
+                    "max_accounts_per_run": max(0, min(500, int(raw.get("max_accounts_per_run") or 0))),
                         "referral_mode": str(raw.get("referral_mode") or "off"),
                         "referral_var": str(raw.get("referral_var") or "ref_link"),
                         "target_bot": target_bot,
@@ -3891,6 +3901,30 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 accounts = [master_acc, *rest_accs]
             else:
                 random.shuffle(accounts)
+
+        max_per_run = max(0, min(500, int(workflow.get("max_accounts_per_run") or 0)))
+        if not account_names and max_per_run > 0 and len(accounts) > max_per_run:
+            try:
+                from backend.services.workflow_modules.catchup import _app_tz, _iso_to_local_date
+
+                tz = _app_tz()
+                today_str = datetime.now(tz).strftime("%Y-%m-%d")
+                succeeded_today: set[str] = set()
+                for entry in self.get_history(safe_id, limit=25):
+                    if not isinstance(entry, dict):
+                        continue
+                    ed = _iso_to_local_date(entry.get("finished_at") or entry.get("started_at"), tz)
+                    if ed != today_str:
+                        continue
+                    for ar in entry.get("account_results") or []:
+                        if isinstance(ar, dict) and ar.get("status") == "success":
+                            an = str(ar.get("account_name") or "").strip()
+                            if an:
+                                succeeded_today.add(an)
+                pending_today = [a for a in accounts if a not in succeeded_today]
+                accounts = pending_today[:max_per_run] if pending_today else accounts[:max_per_run]
+            except Exception:
+                accounts = accounts[:max_per_run]
 
         run_id = uuid.uuid4().hex[:12]
         started_at = utc_now_iso()

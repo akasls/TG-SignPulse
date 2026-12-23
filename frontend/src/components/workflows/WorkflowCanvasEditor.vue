@@ -115,6 +115,7 @@ const selectedAccounts = ref<string[]>([])
 const allAccountsMode = ref(true)
 const accountInterval = ref('2-5')
 const shuffleAccounts = ref(false)
+const maxAccountsPerRun = ref(0)
 const referralMode = ref<'off' | 'star' | 'ring'>('off')
 const referralVar = ref('ref_link')
 const autoRescheduleCooldown = ref(false)
@@ -1232,6 +1233,7 @@ const initCanvas = async () => {
     autoStartTarget.value = Boolean(props.workflow.auto_start_target)
     accountInterval.value = props.workflow.account_interval || '2-5'
     shuffleAccounts.value = Boolean(props.workflow.shuffle_accounts)
+    maxAccountsPerRun.value = Number(props.workflow.max_accounts_per_run || 0)
     referralMode.value = props.workflow.referral_mode || 'off'
     referralVar.value = props.workflow.referral_var || 'ref_link'
     autoRescheduleCooldown.value = Boolean(props.workflow.auto_reschedule_cooldown)
@@ -1426,6 +1428,7 @@ watch(
     allAccountsMode,
     accountInterval,
     shuffleAccounts,
+    maxAccountsPerRun,
     referralMode,
     referralVar,
     autoRescheduleCooldown,
@@ -2251,6 +2254,7 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
     account_names: allAccountsMode.value ? ['*'] : selectedAccounts.value,
     account_interval: accountInterval.value.trim() || '2-5',
     shuffle_accounts: shuffleAccounts.value,
+    max_accounts_per_run: Math.max(0, Math.min(500, Number(maxAccountsPerRun.value || 0))),
     referral_mode: referralMode.value,
     referral_var: referralVar.value.trim() || 'ref_link',
     auto_reschedule_cooldown: autoRescheduleCooldown.value,
@@ -3044,6 +3048,7 @@ watch(
           v-model:maxConsecutiveFailures="maxConsecutiveFailures"
           v-model:accountInterval="accountInterval"
           v-model:shuffleAccounts="shuffleAccounts"
+          v-model:maxAccountsPerRun="maxAccountsPerRun"
           v-model:referralMode="referralMode"
           v-model:referralVar="referralVar"
           v-model:autoRescheduleCooldown="autoRescheduleCooldown"

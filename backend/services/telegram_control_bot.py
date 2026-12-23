@@ -67,6 +67,9 @@ class TelegramControlBotService:
                 "/pause <任务名或ID> - 暂停指定工作流\n"
                 "/resume <任务名或ID> - 恢复启用指定工作流\n"
                 "/loot - 查看最新未使用战利品/卡密并一键标已用\n"
+                "/alpha - 查看高分新线报并一键建流或忽略\n"
+                "/quarantine - 查看自动熔断隔离账号并一键解除\n"
+                "/warmup - 立即执行一次账号轻互动保活\n"
                 "/catchup - 立即扫描并补跑今日漏签任务\n"
                 "/hygiene - 查看临时加群状态并一键清理到期群\n"
                 "/heal <任务名或ID> - 生成 AI 自愈修复方案并一键应用\n"
@@ -198,6 +201,57 @@ class TelegramControlBotService:
             lines.append("提示：发送 /spambot <账号名> 立即实测。")
             return "\n".join(lines), None
 
+        if cmd == "/alpha":
+            from backend.core.database import get_session_local
+            from backend.services.alpha_radar import list_alpha_drops
+
+            db = get_session_local()()
+            try:
+                drops = list_alpha_drops(db, status="new", limit=5)
+            finally:
+                db.close()
+            if not drops:
+                return "暂无待处理的 Alpha 新线报。", None
+            lines = [f"📡 待处理 Alpha 线报（{len(drops)} 条）："]
+            kb_rows: list[list[Dict[str, str]]] = []
+            for d in drops:
+                did = int(d["id"])
+                lines.append(f"• [{d['score']}/10] #{did} {d['title']}")
+                kb_rows.append(
+                    [
+                        {"text": f"✨ 建流 #{did}", "callback_data": f"cb:alpha_draft:{did}"},
+                        {"text": f"忽略 #{did}", "callback_data": f"cb:alpha_dismiss:{did}"},
+                    ]
+                )
+            return "\n".join(lines), {"inline_keyboard": kb_rows}
+
+        if cmd == "/quarantine":
+            from backend.utils.tg_session import is_account_quarantined, list_account_names
+
+            q_items = []
+            for a in list_account_names():
+                qf, qr, qu = is_account_quarantined(a)
+                if qf:
+                    q_items.append((a, qr, qu))
+            if not q_items:
+                return "当前没有处于熔断隔离状态的账号 ✅", None
+            lines = [f"🛡 隔离账号（{len(q_items)} 个）："]
+            kb_rows = []
+            for acc_name, qr, _qu in q_items[:10]:
+                lines.append(f"• {acc_name}: {qr[:60]}")
+                kb_rows.append([{"text": f"🔓 解除 {acc_name}", "callback_data": f"cb:unquarantine:{acc_name}"}])
+            return "\n".join(lines), {"inline_keyboard": kb_rows}
+
+        if cmd == "/warmup":
+            from backend.services.warmup import run_account_warmup_sweep
+
+            res = await run_account_warmup_sweep()
+            return (
+                f"🔥 账号轻保活完成：\n"
+                f"检查 {res.get('checked', 0)} · 成功 {res.get('warmed', 0)} · 跳过 {res.get('skipped', 0)} · 失败 {res.get('failed', 0)}",
+                None,
+            )
+
         if cmd == "/ram":
             from backend.api.routes.config import _get_process_rss_mb
             from backend.services.web_chat import get_web_chat_service
@@ -321,6 +375,68 @@ class TelegramControlBotService:
                 res = await cleanup_due_ephemeral_joins()
                 toast = f"已退群 {res.get('left', 0)}"
                 reply = f"🧹 临时群清理完成：检查 {res.get('checked', 0)}，已退 {res.get('left', 0)}，失败 {res.get('failed', 0)}。"
+            elif data.startswith("cb:alpha_draft:"):
+                drop_id = int(data.split(":", 2)[2])
+                from backend.core.database import get_session_local
+                from backend.models.alpha_drop import AlphaDrop
+                from backend.services.alpha_radar import serialize_alpha_drop
+                from backend.services.workflows import get_workflow_service
+
+                db = get_session_local()()
+                try:
+                    row = db.query(AlphaDrop).filter(AlphaDrop.id == drop_id).first()
+                    if row is None:
+                        toast = "线报不存在"
+                        reply = f"未找到线报 #{drop_id}。"
+                    else:
+                        info = serialize_alpha_drop(row)
+                        links = " ".join(info["bot_links"][:3])
+                        prompt = f"每天定时给 {links or info['title']} 自动签到并领取奖励：{info['summary'][:200]}"
+                        wf_svc = get_workflow_service()
+                        draft_res = await wf_svc.generate_workflow_draft(prompt, preferred_category="scheduled")
+                        d_obj = draft_res.get("draft") if isinstance(draft_res, dict) and isinstance(draft_res.get("draft"), dict) else draft_res
+                        wf_name = str((d_obj or {}).get("name") or info["title"] or f"Alpha #{drop_id}")[:120]
+                        created_wf = wf_svc.create_workflow(
+                            name=wf_name,
+                            description=str((d_obj or {}).get("description") or info["summary"][:200]),
+                            category=(d_obj or {}).get("category") or "scheduled",
+                            account_names=(d_obj or {}).get("account_names") or ["*"],
+                            target_bot=str((d_obj or {}).get("target_bot") or (info["bot_links"][0] if info["bot_links"] else "")),
+                            target_bots=(d_obj or {}).get("target_bots") or (info["bot_links"][:3] if info["bot_links"] else None),
+                            steps=list((d_obj or {}).get("steps") or [{"type": "smart_checkin"}]),
+                            trigger_mode=str((d_obj or {}).get("trigger_mode") or "range"),
+                            schedule_time=str((d_obj or {}).get("schedule_time") or "08:00"),
+                            range_start=str((d_obj or {}).get("range_start") or "08:00"),
+                            range_end=str((d_obj or {}).get("range_end") or "09:30"),
+                            enabled=False,
+                        )
+                        row.status = "drafted"
+                        db.commit()
+                        toast = "已创建暂停工作流"
+                        reply = f"✨ 已基于线报 #{drop_id} 创建暂停态工作流「{created_wf['name']}」。"
+                finally:
+                    db.close()
+            elif data.startswith("cb:alpha_dismiss:"):
+                drop_id = int(data.split(":", 2)[2])
+                from backend.core.database import get_session_local
+                from backend.services.alpha_radar import update_alpha_drop_status
+
+                db = get_session_local()()
+                try:
+                    upd = update_alpha_drop_status(db, drop_id, "dismissed")
+                finally:
+                    db.close()
+                toast = "已忽略" if upd else "不存在"
+                reply = f"已忽略线报 #{drop_id}。" if upd else f"未找到线报 #{drop_id}。"
+            elif data.startswith("cb:unquarantine:"):
+                acc_raw = data.split(":", 2)[2].strip()
+                from backend.utils.names import validate_storage_name
+                from backend.utils.tg_session import clear_account_quarantine
+
+                acc_clean = validate_storage_name(acc_raw, field_name="account_name")
+                clear_account_quarantine(acc_clean)
+                toast = f"已解除 {acc_clean}"
+                reply = f"🔓 已解除账号 {acc_clean} 的隔离状态。"
             elif data.startswith("cb:heal_apply:"):
                 wf_id = data.split(":", 2)[2].strip()
                 cached = self._pending_heal_proposals.pop(wf_id, None)

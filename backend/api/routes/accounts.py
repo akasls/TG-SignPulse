@@ -648,6 +648,104 @@ def get_recent_account_logs(
     return logs
 
 
+@router.get("/vars/export")
+def export_account_vars_batch(current_user: User = Depends(get_current_user)):
+    """批量导出所有账号的自定义变量（account_name,k=v,...）"""
+    del current_user
+    from backend.utils.tg_session import get_account_profile, list_account_names
+
+    items = []
+    lines = []
+    for acc in list_account_names():
+        vmap = dict(get_account_profile(acc).get("vars") or {})
+        items.append({"account_name": acc, "vars": vmap})
+        if vmap:
+            pairs = ",".join(f"{k}={v}" for k, v in sorted(vmap.items()))
+            lines.append(f"{acc},{pairs}")
+    return {"items": items, "text": "\n".join(lines)}
+
+
+class BatchAccountVarsImportRequest(BaseModel):
+    raw_text: str = Field(..., min_length=1, max_length=65536)
+    overwrite: bool = True
+
+
+@router.post("/vars/batch-import")
+def import_account_vars_batch(
+    payload: BatchAccountVarsImportRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """批量导入账号自定义变量（每行格式: account_name,key=value[,key2=value2]）"""
+    del current_user
+    from backend.utils.tg_session import get_account_profile, set_account_profile
+    from backend.utils.url_safety import sanitize_var_name
+
+    lines = [
+        ln.strip()
+        for ln in str(payload.raw_text or "").splitlines()
+        if ln.strip() and not ln.strip().startswith("#")
+    ]
+    pending_updates: dict[str, dict[str, str]] = {}
+    errors: list[str] = []
+    skipped = 0
+
+    for idx, line in enumerate(lines[:500], start=1):
+        norm = line.replace("，", ",")
+        if "," not in norm:
+            if ":" in norm and "=" in norm:
+                acc_raw, rest = norm.split(":", 1)
+            else:
+                errors.append(f"第 {idx} 行格式错误（缺少逗号分隔）")
+                continue
+        else:
+            acc_raw, rest = norm.split(",", 1)
+
+        try:
+            acc_name = validate_storage_name(acc_raw.strip(), field_name="account_name")
+        except ValueError as exc:
+            errors.append(f"第 {idx} 行账号名无效: {exc}")
+            continue
+
+        pairs = [p.strip() for p in rest.split(",") if p.strip()]
+        valid_pairs = 0
+        for pair in pairs:
+            if "=" not in pair:
+                errors.append(f"第 {idx} 行缺少 '=': {pair[:40]}")
+                continue
+            k_raw, v_raw = pair.split("=", 1)
+            k_clean = sanitize_var_name(k_raw.strip(), default="")
+            if not k_clean:
+                errors.append(f"第 {idx} 行变量名无效: {k_raw[:30]}")
+                continue
+            pending_updates.setdefault(acc_name, {})[k_clean] = v_raw.strip()[:500]
+            valid_pairs += 1
+        if valid_pairs == 0:
+            skipped += 1
+
+    updated_accounts = 0
+    updated_vars = 0
+    for acc_name, new_kv in pending_updates.items():
+        existing = dict(get_account_profile(acc_name).get("vars") or {})
+        changed = False
+        for k, v in new_kv.items():
+            if not payload.overwrite and k in existing and str(existing[k]).strip():
+                skipped += 1
+                continue
+            existing[k] = v
+            updated_vars += 1
+            changed = True
+        if changed:
+            set_account_profile(acc_name, vars=existing)
+            updated_accounts += 1
+
+    return {
+        "updated_accounts": updated_accounts,
+        "updated_vars": updated_vars,
+        "skipped": skipped,
+        "errors": errors[:20],
+    }
+
+
 @router.post("/import-session", response_model=SessionStringImportResponse)
 def import_account_session(
     request: SessionStringImportRequest,

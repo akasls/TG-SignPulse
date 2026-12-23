@@ -52,6 +52,7 @@ const retryFailedAfterMinutes = defineModel<number>('retryFailedAfterMinutes', {
 const maxConsecutiveFailures = defineModel<number>('maxConsecutiveFailures', { required: true })
 const accountInterval = defineModel<string>('accountInterval', { required: true })
 const shuffleAccounts = defineModel<boolean>('shuffleAccounts', { required: false, default: false })
+const maxAccountsPerRun = defineModel<number>('maxAccountsPerRun', { required: false, default: 0 })
 const referralMode = defineModel<'off' | 'star' | 'ring'>('referralMode', { required: false, default: 'off' })
 const referralVar = defineModel<string>('referralVar', { required: false, default: 'ref_link' })
 const autoRescheduleCooldown = defineModel<boolean>('autoRescheduleCooldown', { required: false, default: false })
@@ -461,6 +462,10 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
             <input type="checkbox" v-model="shuffleAccounts" class="accent-emerald-500" />
             <span>{{ locale === 'zh' ? '多号乱序执行（防风控特征）' : 'Shuffle account order per run' }}</span>
           </label>
+          <div class="flex items-center gap-2 pt-1 text-[11px]">
+            <label class="text-[var(--tg-muted)] shrink-0">{{ locale === 'zh' ? '单波次最多执行号数（0=全量）' : 'Max accounts per run (0=all)' }}</label>
+            <input v-model.number="maxAccountsPerRun" type="number" min="0" max="500" class="w-20 h-7 px-2 font-mono text-xs rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)]" />
+          </div>
           <div class="grid grid-cols-2 gap-1.5 pt-1">
             <div class="space-y-1">
               <label class="text-[10px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '多号互助编排' : 'Referral Matrix' }}</label>

@@ -1266,6 +1266,7 @@ export interface WorkflowItem {
   account_names: string[];
   account_interval: string;
   shuffle_accounts?: boolean;
+  max_accounts_per_run?: number;
   referral_mode?: "off" | "star" | "ring";
   referral_var?: string;
   auto_reschedule_cooldown?: boolean;
@@ -1378,6 +1379,7 @@ export interface SaveWorkflowPayload {
   account_names: string[];
   account_interval?: string;
   shuffle_accounts?: boolean;
+  max_accounts_per_run?: number;
   referral_mode?: "off" | "star" | "ring";
   referral_var?: string;
   auto_reschedule_cooldown?: boolean;
@@ -2454,3 +2456,21 @@ export const triggerAccountWarmup = (token: string) =>
     { method: "POST" },
     token
   );
+
+export const exportAccountVarsBatch = (token: string) =>
+  request<{ items: Array<{ account_name: string; vars: Record<string, string> }>; text: string }>(
+    "/accounts/vars/export",
+    {},
+    token
+  );
+
+export const importAccountVarsBatch = (
+  token: string,
+  payload: { raw_text: string; overwrite?: boolean }
+) =>
+  request<{
+    updated_accounts: number;
+    updated_vars: number;
+    skipped: number;
+    errors: string[];
+  }>("/accounts/vars/batch-import", { method: "POST", body: JSON.stringify(payload) }, token);

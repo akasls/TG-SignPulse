@@ -72,6 +72,7 @@ class WorkflowCreate(BaseModel):
     account_names: List[str] = Field(default_factory=lambda: ["*"], description="Target accounts or ['*']")
     account_interval: str = Field("2-5", description="Delay between accounts (seconds or min-max)")
     shuffle_accounts: bool = Field(False, description="Shuffle multi-account execution order per run")
+    max_accounts_per_run: int = Field(0, ge=0, le=500, description="Max pending accounts per wave run (0=unlimited)")
     referral_mode: str = Field("off", description="Multi-account mutual-help mode: off | star | ring")
     referral_var: str = Field("ref_link", max_length=32, description="Account variable holding referral code/link")
     auto_reschedule_cooldown: bool = Field(False, description="Auto-reschedule once after parsed Bot cooldown")
@@ -107,6 +108,7 @@ class WorkflowUpdate(BaseModel):
     account_names: Optional[List[str]] = None
     account_interval: Optional[str] = None
     shuffle_accounts: Optional[bool] = None
+    max_accounts_per_run: Optional[int] = Field(default=None, ge=0, le=500)
     referral_mode: Optional[str] = None
     referral_var: Optional[str] = Field(default=None, max_length=32)
     auto_reschedule_cooldown: Optional[bool] = None
@@ -515,6 +517,7 @@ async def create_workflow(
             account_names=payload.account_names,
             account_interval=payload.account_interval,
             shuffle_accounts=payload.shuffle_accounts,
+            max_accounts_per_run=payload.max_accounts_per_run,
             referral_mode=payload.referral_mode,
             referral_var=payload.referral_var,
             auto_reschedule_cooldown=payload.auto_reschedule_cooldown,
@@ -583,6 +586,7 @@ async def update_workflow(
             account_names=payload.account_names,
             account_interval=payload.account_interval,
             shuffle_accounts=payload.shuffle_accounts,
+            max_accounts_per_run=payload.max_accounts_per_run,
             referral_mode=payload.referral_mode,
             referral_var=payload.referral_var,
             auto_reschedule_cooldown=payload.auto_reschedule_cooldown,

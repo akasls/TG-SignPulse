@@ -1,6 +1,6 @@
 ﻿<script setup lang="ts">
 import { getAuthToken } from '../lib/jwt'
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   Play,
@@ -34,6 +34,13 @@ import { useConfirm } from '../composables/useConfirm'
 import AddAccountModal from '../components/accounts/AddAccountModal.vue'
 import EditAccountModal from '../components/accounts/EditAccountModal.vue'
 import AccountManageModals from '../components/accounts/AccountManageModals.vue'
+import AsyncChunkFallback from '../components/AsyncChunkFallback.vue'
+
+const AccountBatchVarsModal = defineAsyncComponent({
+  loader: () => import('../components/accounts/AccountBatchVarsModal.vue'),
+  loadingComponent: AsyncChunkFallback,
+  delay: 100,
+})
 
 const router = useRouter()
 const { t, locale } = useI18n()
@@ -100,6 +107,7 @@ const editingAccount = ref<any>(null)
 
 const checkingAccount = ref('')
 const checkingSpambot = ref('')
+const showBatchVarsModal = ref(false)
 
 const handleUnquarantine = async (accountName: string) => {
   const token = getAuthToken()
@@ -603,6 +611,15 @@ const goTasks = (name: string) => {
         <button
           v-if="accounts.length > 0"
           type="button"
+          @click="showBatchVarsModal = true"
+          class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-md text-xs tg-btn-secondary"
+        >
+          <SlidersHorizontal class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
+          <span>{{ t('accounts.batchVars') }}</span>
+        </button>
+        <button
+          v-if="accounts.length > 0"
+          type="button"
           @click="handleBatchCheckAll"
           :disabled="batchChecking"
           class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-md text-xs tg-btn-secondary disabled:opacity-50"
@@ -830,5 +847,11 @@ const goTasks = (name: string) => {
     <!-- Modals -->
     <AddAccountModal :isOpen="showAddModal" :initialMethod="initialMethod" :initialAccountName="initialAccountName" @close="showAddModal = false" @success="loadAccounts" />
     <EditAccountModal :isOpen="showEditModal" :account="editingAccount" @close="showEditModal = false" @success="loadAccounts" @relogin="handleRelogin" />
+    <AccountBatchVarsModal
+      v-if="showBatchVarsModal"
+      :isOpen="showBatchVarsModal"
+      @close="showBatchVarsModal = false"
+      @saved="loadAccounts"
+    />
   </div>
 </template>

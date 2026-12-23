@@ -48,6 +48,7 @@ _PORTABLE_FIELDS = (
     "auto_start_target",
     "account_interval",
     "shuffle_accounts",
+    "max_accounts_per_run",
     "referral_mode",
     "referral_var",
     "auto_reschedule_cooldown",

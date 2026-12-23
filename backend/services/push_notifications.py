@@ -734,6 +734,83 @@ async def send_daily_digest(
     if total == 0:
         lines.append("\n今日暂无任务执行记录。")
 
+    # Wave 7 Yield & Risk Overview
+    overview_lines: list[str] = []
+    try:
+        from datetime import datetime, timedelta, timezone
+
+        from backend.core.database import get_session_local
+        from backend.models.alpha_drop import AlphaDrop
+        from backend.models.ephemeral_join import EphemeralJoin
+        from backend.models.loot_item import LootItem
+
+        now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+        day_start = now_naive.replace(hour=0, minute=0, second=0, microsecond=0)
+        soon_cutoff = now_naive + timedelta(hours=24)
+        db = get_session_local()()
+        try:
+            loot_unused = db.query(LootItem).filter(LootItem.status == "unused").count()
+            loot_today = db.query(LootItem).filter(LootItem.created_at >= day_start).count()
+            loot_soon = (
+                db.query(LootItem)
+                .filter(
+                    LootItem.status == "unused",
+                    LootItem.expires_at.isnot(None),
+                    LootItem.expires_at > now_naive,
+                    LootItem.expires_at <= soon_cutoff,
+                )
+                .count()
+            )
+            if loot_unused or loot_today or loot_soon:
+                overview_lines.append(
+                    f"• 战利品库: 未使用 {loot_unused} / 今日新增 {loot_today} / 24h临期 {loot_soon}"
+                )
+            alpha_high = (
+                db.query(AlphaDrop)
+                .filter(AlphaDrop.status == "new", AlphaDrop.score >= 7)
+                .count()
+            )
+            if alpha_high:
+                overview_lines.append(f"• Alpha 雷达: {alpha_high} 条高分新线报待处理")
+            due_joins = (
+                db.query(EphemeralJoin)
+                .filter(
+                    EphemeralJoin.status == "active",
+                    EphemeralJoin.leave_after_at.isnot(None),
+                    EphemeralJoin.leave_after_at <= now_naive,
+                )
+                .count()
+            )
+            if due_joins:
+                overview_lines.append(f"• 临时加群: {due_joins} 个群组待自动清理")
+        finally:
+            db.close()
+    except Exception as exc:
+        logger.debug("Daily digest DB metrics skipped: %s", exc)
+
+    try:
+        from backend.utils.tg_session import is_account_quarantined, list_account_names
+
+        q_accs = [a for a in list_account_names() if is_account_quarantined(a)[0]]
+        if q_accs:
+            overview_lines.append(f"• 隔离账号 ({len(q_accs)}): {', '.join(q_accs[:8])}")
+    except Exception as exc:
+        logger.debug("Daily digest quarantine metrics skipped: %s", exc)
+
+    try:
+        from backend.services.workflows import get_workflow_service
+
+        ledger_rows = get_workflow_service().get_extracted_ledger(limit=200)
+        zombies = sum(1 for row in ledger_rows if row.get("health_status") == "zombie")
+        if zombies:
+            overview_lines.append(f"• 僵尸任务预警: {zombies} 个任务连续失败或长期停滞")
+    except Exception as exc:
+        logger.debug("Daily digest zombie metrics skipped: %s", exc)
+
+    if overview_lines:
+        lines.append("\n收益与风控总览:")
+        lines.extend(overview_lines)
+
     body = "\n".join(lines)
     await send_system_notification(
         settings,

@@ -76,8 +76,13 @@ class WorkflowAIGeneratorMixin:
                 '    // 9. push_notify: {"type":"push_notify","channel":"default","title":"监控命中","body":"{chat_title}: {text}","include_url":true}\n'
                 '    // 10. reply_message: {"type":"reply_message","text":"{group1}","quote_trigger":true}\n'
                 '    // 11. ai_reply: {"type":"ai_reply","prompt":"总结重点","action":"push","target_chat":"me"}\n'
-                '    // 12. open_webapp: {"type":"open_webapp","button_text":"立即验证, 安全验证","captcha_auto_solve":true,"confirm_button_text":"已验证，继续, 已验证","optional":true}\n'
+                '    // 12. open_webapp: {"type":"open_webapp","button_text":"立即验证, 安全验证","captcha_auto_solve":true,"confirm_button_text":"已验证，继续, 已验证","optional":true,"actions":[]}\n'
                 '    // 13. http_request: {"type":"http_request","method":"POST","url":"https://api.example.com/sign","headers":"Authorization: {webapp.init_data}"}\n'
+                '    // 14. react_message: {"type":"react_message","target":"","emojis":"👍,🔥,🎉","count":1,"mark_read":true,"react_trigger_message":false,"optional":true}\n'
+                '    // 15. loop: {"type":"loop","max_iterations":3,"target_step_id":"","break_pattern":"今日次数已用完","break_match_mode":"contains","iteration_delay":"1"}\n'
+                '    // 16. set_var: {"type":"set_var","var_name":"points_total","value_template":"{extracted}","persist_to_account":true,"increment":false}\n'
+                '    // 17. run_workflow: {"type":"run_workflow","target_workflow_id":"wf_xxx","pass_vars":"*","wait_completion":true}\n'
+                '    // 可选增强字段: click_button.follow_url=true（自动跟进 t.me 深链或安全 HTTP 外链）；check_result.save_to_vault=true, vault_category="voucher|code|link|reward"（自动存入战利品库）；任意节点支持 retry_count (0-3) 与 retry_delay (0-60s)\n'
                 "  ],\n"
                 '  "summary": "用一句大白话向用户总结生成的执行流程"\n'
                 "}\n"
@@ -420,7 +425,8 @@ class WorkflowAIGeneratorMixin:
                 steps.append({"type": "click_button", "button_text": "签到", "wait_timeout": 15, "optional": False})
 
         # Detect check_result
-        if any(w in text for w in ("检查", "验证结果", "签到成功", "提取积分", "提取余额")):
+        save_vault = any(w in lower for w in ("战利品", "卡密", "兑换码", "cdk", "代金券", "voucher", "loot"))
+        if any(w in text for w in ("检查", "验证结果", "签到成功", "提取积分", "提取余额")) or save_vault:
             ok_m = re.search(r"(?:包含|出现|检查)\s*[「\"“]?([^，。；\n」\"”]{1,40})[」\"”]?", text)
             ok_kws = ok_m.group(1).strip() if ok_m else "签到成功, 已签到, 积分"
             extract_regex = ""
@@ -428,13 +434,47 @@ class WorkflowAIGeneratorMixin:
                 extract_regex = r"积分[:：\s]*(\d+)"
             elif "余额" in text:
                 extract_regex = r"余额[:：\s]*([\d.]+)"
+            elif save_vault:
+                extract_regex = r"([A-Za-z0-9_-]{8,32})"
             steps.append(
                 {
                     "type": "check_result",
                     "success_keywords": ok_kws,
                     "failure_keywords": "失败, 错误",
                     "extract_regex": extract_regex,
+                    "save_to_vault": save_vault,
+                    "vault_category": "code" if "cdk" in lower else "voucher",
                     "wait_timeout": 8,
+                }
+            )
+
+        # Detect react_message
+        if any(w in lower for w in ("点赞", "表情", "reaction", "标记已读", "点表情")):
+            steps.append(
+                {
+                    "type": "react_message",
+                    "target": "",
+                    "emojis": "👍,🔥,🎉",
+                    "count": 1,
+                    "mark_read": True,
+                    "react_trigger_message": category == "monitor",
+                    "optional": True,
+                }
+            )
+
+        # Detect loop
+        loop_m = re.search(r"(?:循环|连续[抽领做]?|[抽领])\s*(\d{1,2})\s*次", text)
+        if loop_m or ("循环" in text) or ("直到" in text):
+            max_i = max(1, min(20, int(loop_m.group(1)))) if loop_m else 3
+            brk_m = re.search(r"直到\s*[「\"“]?([^，。；\n」\"”]{1,30})[」\"”]?", text)
+            steps.append(
+                {
+                    "type": "loop",
+                    "max_iterations": max_i,
+                    "target_step_id": "",
+                    "break_pattern": brk_m.group(1).strip() if brk_m else "",
+                    "break_match_mode": "contains",
+                    "iteration_delay": "1",
                 }
             )
 
