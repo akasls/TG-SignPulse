@@ -16,6 +16,8 @@ import {
   Search,
   AlertTriangle,
   SlidersHorizontal,
+  Tag,
+  ShieldCheck,
 } from 'lucide-vue-next'
 import {
   listAccounts,
@@ -26,6 +28,8 @@ import {
   updateAccountVars,
   checkAccountSpambot,
   unquarantineAccount,
+  batchUpdateAccountTags,
+  batchUnquarantineAccounts,
   type AccountDiagnosticItem,
 } from '../lib/api'
 import { useI18n } from '../composables/useI18n'
@@ -108,6 +112,86 @@ const editingAccount = ref<any>(null)
 const checkingAccount = ref('')
 const checkingSpambot = ref('')
 const showBatchVarsModal = ref(false)
+const showBatchTagPanel = ref(false)
+const batchTagAdd = ref('')
+const batchTagRemove = ref('')
+const batchTagSaving = ref(false)
+const batchReleasing = ref(false)
+
+const quarantinedAccountsCount = computed(
+  () => accounts.value.filter((a) => Boolean(a.raw?.is_quarantined)).length
+)
+
+const parseTagInput = (raw: string): string[] =>
+  raw
+    .split(/[,，\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+const handleBatchUpdateTags = async () => {
+  const token = getAuthToken()
+  if (!token || batchTagSaving.value) return
+  const targetNames = filteredAccounts.value.map((a) => a.name)
+  const addTags = parseTagInput(batchTagAdd.value)
+  const removeTags = parseTagInput(batchTagRemove.value)
+  if (!targetNames.length) return
+  if (!addTags.length && !removeTags.length) {
+    toast.error(locale.value === 'zh' ? '请至少填写要添加或移除的标签' : 'Enter tags to add or remove')
+    return
+  }
+  batchTagSaving.value = true
+  try {
+    let updated = 0
+    if (removeTags.length > 0) {
+      const res = await batchUpdateAccountTags(token, {
+        account_names: targetNames,
+        tags: removeTags,
+        mode: 'remove',
+      })
+      updated = Math.max(updated, res.updated || 0)
+    }
+    if (addTags.length > 0) {
+      const res = await batchUpdateAccountTags(token, {
+        account_names: targetNames,
+        tags: addTags,
+        mode: 'add',
+      })
+      updated = Math.max(updated, res.updated || 0)
+    }
+    toast.success(
+      locale.value === 'zh'
+        ? `已批量更新 ${updated} 个账号的标签`
+        : `Updated tags for ${updated} account(s)`
+    )
+    batchTagAdd.value = ''
+    batchTagRemove.value = ''
+    showBatchTagPanel.value = false
+    await loadAccounts()
+  } catch (e: any) {
+    toast.error(e?.message || 'Failed')
+  } finally {
+    batchTagSaving.value = false
+  }
+}
+
+const handleBatchUnquarantine = async () => {
+  const token = getAuthToken()
+  if (!token || batchReleasing.value) return
+  batchReleasing.value = true
+  try {
+    const res = await batchUnquarantineAccounts(token, [])
+    toast.success(
+      locale.value === 'zh'
+        ? `已解除 ${res.released} 个账号的隔离状态`
+        : `Released ${res.released} account(s) from quarantine`
+    )
+    await loadAccounts()
+  } catch (e: any) {
+    toast.error(e?.message || 'Failed')
+  } finally {
+    batchReleasing.value = false
+  }
+}
 
 const handleUnquarantine = async (accountName: string) => {
   const token = getAuthToken()
@@ -607,7 +691,27 @@ const goTasks = (name: string) => {
         </div>
       </div>
 
-      <div class="flex items-center gap-2 w-full sm:w-auto shrink-0">
+      <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
+        <button
+          v-if="quarantinedAccountsCount > 0"
+          type="button"
+          @click="handleBatchUnquarantine"
+          :disabled="batchReleasing"
+          class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-md text-xs border border-rose-500/35 bg-rose-500/12 text-rose-300 hover:bg-rose-500/20 transition-colors disabled:opacity-50"
+        >
+          <ShieldCheck class="w-3.5 h-3.5 shrink-0" />
+          <span>{{ t('accounts.batchUnquarantine') }} ({{ quarantinedAccountsCount }})</span>
+        </button>
+        <button
+          v-if="filteredAccounts.length > 0"
+          type="button"
+          @click="showBatchTagPanel = !showBatchTagPanel"
+          class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-md text-xs tg-btn-secondary"
+          :class="showBatchTagPanel ? '!border-[var(--tg-accent)] text-[var(--tg-accent)]' : ''"
+        >
+          <Tag class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
+          <span>{{ t('accounts.batchTag') }}</span>
+        </button>
         <button
           v-if="accounts.length > 0"
           type="button"
@@ -653,6 +757,49 @@ const goTasks = (name: string) => {
             </div>
           </transition>
         </div>
+      </div>
+    </div>
+
+    <!-- Compact Batch Tagging Inline Panel -->
+    <div
+      v-if="showBatchTagPanel"
+      class="rounded-md tg-panel px-3 py-2.5 flex flex-col sm:flex-row sm:items-center gap-2 text-xs"
+    >
+      <span class="text-[var(--tg-muted)] shrink-0">
+        {{
+          locale === 'zh'
+            ? `作用于当前筛选的 ${filteredAccounts.length} 个账号：`
+            : `Apply to ${filteredAccounts.length} filtered account(s):`
+        }}
+      </span>
+      <input
+        v-model="batchTagAdd"
+        type="text"
+        :placeholder="locale === 'zh' ? '添加标签（逗号分隔）' : 'Add tags (comma-separated)'"
+        class="tg-input h-8 px-2.5 rounded-md text-xs flex-1 min-w-0"
+      />
+      <input
+        v-model="batchTagRemove"
+        type="text"
+        :placeholder="locale === 'zh' ? '移除标签（逗号分隔）' : 'Remove tags (comma-separated)'"
+        class="tg-input h-8 px-2.5 rounded-md text-xs flex-1 min-w-0"
+      />
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          @click="handleBatchUpdateTags"
+          :disabled="batchTagSaving"
+          class="h-8 px-3 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50"
+        >
+          {{ locale === 'zh' ? (batchTagSaving ? '应用中...' : '应用') : (batchTagSaving ? 'Applying...' : 'Apply') }}
+        </button>
+        <button
+          type="button"
+          @click="showBatchTagPanel = false"
+          class="h-8 px-2.5 rounded-md text-xs tg-btn-secondary"
+        >
+          {{ locale === 'zh' ? '收起' : 'Close' }}
+        </button>
       </div>
     </div>
 
@@ -779,6 +926,13 @@ const goTasks = (name: string) => {
             :class="acc.raw.spambot_status === 'clean' ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400' : acc.raw.spambot_status === 'limited' ? 'bg-amber-500/10 border-amber-500/20 text-amber-300' : acc.raw.spambot_status === 'banned' ? 'bg-rose-500/10 border-rose-500/20 text-rose-400' : 'bg-[var(--tg-subtle)] border-[var(--tg-border)] text-[var(--tg-muted)]'"
           >
             SpamBot: {{ acc.raw.spambot_status }}
+          </span>
+          <span
+            v-for="tag in (acc.raw?.tags || [])"
+            :key="tag"
+            class="px-1.5 py-0.5 rounded bg-[var(--tg-accent)]/10 border border-[var(--tg-accent)]/25 text-[var(--tg-accent)] font-sans"
+          >
+            #{{ tag }}
           </span>
           <button
             v-if="acc.raw?.is_quarantined"

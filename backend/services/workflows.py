@@ -1180,6 +1180,17 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         except Exception:
             return None
 
+    @staticmethod
+    def _get_next_cooldown_at_safe(workflow_id: str) -> Optional[str]:
+        if not workflow_id:
+            return None
+        try:
+            from backend.services.workflow_modules.cooldown import get_pending_cooldown_for_workflow
+
+            return get_pending_cooldown_for_workflow(workflow_id)
+        except Exception:
+            return None
+
     def _normalize_account_names(self, account_names: Optional[Iterable[str]]) -> List[str]:
         ordered: List[str] = []
         if not account_names:
@@ -1308,6 +1319,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "retry_failed_after_minutes": max(0, min(int(wf.get("retry_failed_after_minutes", 0) or 0), 120)),
             "max_consecutive_failures": max_consecutive_failures,
             "consecutive_failures": consecutive_failures,
+            "next_cooldown_at": self._get_next_cooldown_at_safe(wf_id),
             "webhook_enabled": webhook_enabled,
             "webhook_secret": webhook_secret if webhook_enabled else "",
             "next_run_at": next_run_at,

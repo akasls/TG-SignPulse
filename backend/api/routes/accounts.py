@@ -746,6 +746,49 @@ def import_account_vars_batch(
     }
 
 
+class BatchUnquarantineRequest(BaseModel):
+    account_names: list[str] = Field(default_factory=list, max_length=500)
+
+
+@router.post("/batch-unquarantine")
+def batch_unquarantine_accounts(
+    payload: BatchUnquarantineRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """批量解除账号熔断隔离（留空则解除所有当前处于隔离状态的账号）"""
+    del current_user
+    from backend.utils.tg_session import (
+        clear_account_quarantine,
+        is_account_quarantined,
+        list_account_names,
+    )
+
+    released: list[str] = []
+    if payload.account_names:
+        seen_names: set[str] = set()
+        for raw in payload.account_names:
+            try:
+                name = validate_storage_name(str(raw or "").strip(), field_name="account_name")
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"无效账号名: {exc}",
+                )
+            if name in seen_names:
+                continue
+            seen_names.add(name)
+            clear_account_quarantine(name)
+            released.append(name)
+    else:
+        for name in list_account_names():
+            quarantined, _, _ = is_account_quarantined(name)
+            if quarantined:
+                clear_account_quarantine(name)
+                released.append(name)
+
+    return {"released": len(released), "accounts": released}
+
+
 @router.post("/import-session", response_model=SessionStringImportResponse)
 def import_account_session(
     request: SessionStringImportRequest,

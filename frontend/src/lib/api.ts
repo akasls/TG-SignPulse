@@ -1287,6 +1287,7 @@ export interface WorkflowItem {
   webhook_enabled?: boolean;
   webhook_secret?: string;
   next_run_at?: string | null;
+  next_cooldown_at?: string | null;
   monitor_config?: WorkflowMonitorConfig;
   monitor_active?: boolean;
   enabled?: boolean;
@@ -1350,6 +1351,7 @@ export interface WorkflowRunStatus {
   completed_step_ids?: string[];
   logs: string[];
   account_results: WorkflowAccountResult[];
+  next_cooldown_at?: string | null;
 }
 
 export interface WorkflowHistoryItem {
@@ -2474,3 +2476,10 @@ export const importAccountVarsBatch = (
     skipped: number;
     errors: string[];
   }>("/accounts/vars/batch-import", { method: "POST", body: JSON.stringify(payload) }, token);
+
+export const batchUnquarantineAccounts = (token: string, accountNames: string[] = []) =>
+  request<{ released: number; accounts: string[] }>(
+    "/accounts/batch-unquarantine",
+    { method: "POST", body: JSON.stringify({ account_names: accountNames }) },
+    token
+  );

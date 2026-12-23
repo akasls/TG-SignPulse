@@ -493,6 +493,8 @@ const zh: Record<string, string> = {
     'accounts.quarantined': '已隔离',
     'accounts.unquarantine': '解除隔离',
     'accounts.batchVars': '批量变量',
+    'accounts.batchTag': '批量标签',
+    'accounts.batchUnquarantine': '一键解除隔离',
     'settings.warmup': '账号定时轻互动保活（防僵死）',
     'settings.breaker': '账号级自动熔断隔离',
 }

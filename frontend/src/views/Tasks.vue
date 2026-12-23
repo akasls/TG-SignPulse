@@ -494,6 +494,23 @@ const formatDuration = (ms?: number | null): string => {
   return sec < 60 ? `${sec.toFixed(1)}s` : `${Math.floor(sec / 60)}m${Math.round(sec % 60)}s`
 }
 
+const formatCooldownClock = (iso?: string | null): string => {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  return `${hh}:${mm}`
+}
+
+const hasWorkflowStatusCapsules = (wf: WorkflowItem): boolean =>
+  Boolean(
+    wf.snipe_enabled ||
+      (wf.max_accounts_per_run && wf.max_accounts_per_run > 0) ||
+      (wf.referral_mode && wf.referral_mode !== 'off') ||
+      (wf.next_cooldown_at && formatCooldownClock(wf.next_cooldown_at))
+  )
+
 const isRanToday = (wf: WorkflowItem): boolean => {
   const ts = wf.last_run?.finished_at || wf.last_run?.started_at
   if (!ts) return false
@@ -2039,6 +2056,45 @@ onUnmounted(() => {
                   </div>
                 </div>
 
+                <!-- Desktop Status Capsules (only when Wave 1-7 advanced modes are active) -->
+                <div
+                  v-if="hasWorkflowStatusCapsules(wf)"
+                  class="hidden md:flex flex-wrap items-center gap-1.5 pl-4 mt-1.5"
+                >
+                  <span
+                    v-if="wf.snipe_enabled"
+                    class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/12 text-amber-300 border border-amber-500/25"
+                  >
+                    ⚡ {{ wf.snipe_time || wf.schedule_time || '00:00:00' }}
+                  </span>
+                  <span
+                    v-if="wf.max_accounts_per_run && wf.max_accounts_per_run > 0"
+                    class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-sky-500/12 text-sky-300 border border-sky-500/25"
+                  >
+                    {{ locale === 'zh' ? `波次 ${wf.max_accounts_per_run}号` : `Wave ${wf.max_accounts_per_run}` }}
+                  </span>
+                  <span
+                    v-if="wf.referral_mode && wf.referral_mode !== 'off'"
+                    class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-violet-500/12 text-violet-300 border border-violet-500/25"
+                  >
+                    {{
+                      wf.referral_mode === 'star'
+                        ? (locale === 'zh' ? '星型互助' : 'Star')
+                        : (locale === 'zh' ? '环形互助' : 'Ring')
+                    }}
+                  </span>
+                  <span
+                    v-if="wf.next_cooldown_at && formatCooldownClock(wf.next_cooldown_at)"
+                    class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-cyan-500/12 text-cyan-300 border border-cyan-500/25"
+                  >
+                    {{
+                      locale === 'zh'
+                        ? `冷却预约 ${formatCooldownClock(wf.next_cooldown_at)}`
+                        : `CD ${formatCooldownClock(wf.next_cooldown_at)}`
+                    }}
+                  </span>
+                </div>
+
                 <!-- Mobile Row (< md) -->
                 <div class="md:hidden space-y-2.5">
                   <div class="space-y-1">
@@ -2078,6 +2134,38 @@ onUnmounted(() => {
                         :class="wf.last_run?.success ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/12 text-rose-400'"
                       >
                         {{ wf.last_run?.success ? (locale === 'zh' ? '成功' : 'OK') : (locale === 'zh' ? '异常' : 'Err') }}
+                      </span>
+                      <span
+                        v-if="wf.snipe_enabled"
+                        class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/12 text-amber-300 border border-amber-500/25"
+                      >
+                        ⚡ {{ wf.snipe_time || wf.schedule_time || '00:00:00' }}
+                      </span>
+                      <span
+                        v-if="wf.max_accounts_per_run && wf.max_accounts_per_run > 0"
+                        class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-sky-500/12 text-sky-300 border border-sky-500/25"
+                      >
+                        {{ locale === 'zh' ? `波次 ${wf.max_accounts_per_run}号` : `Wave ${wf.max_accounts_per_run}` }}
+                      </span>
+                      <span
+                        v-if="wf.referral_mode && wf.referral_mode !== 'off'"
+                        class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-violet-500/12 text-violet-300 border border-violet-500/25"
+                      >
+                        {{
+                          wf.referral_mode === 'star'
+                            ? (locale === 'zh' ? '星型互助' : 'Star')
+                            : (locale === 'zh' ? '环形互助' : 'Ring')
+                        }}
+                      </span>
+                      <span
+                        v-if="wf.next_cooldown_at && formatCooldownClock(wf.next_cooldown_at)"
+                        class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-cyan-500/12 text-cyan-300 border border-cyan-500/25"
+                      >
+                        {{
+                          locale === 'zh'
+                            ? `冷却预约 ${formatCooldownClock(wf.next_cooldown_at)}`
+                            : `CD ${formatCooldownClock(wf.next_cooldown_at)}`
+                        }}
                       </span>
                     </div>
                   </div>

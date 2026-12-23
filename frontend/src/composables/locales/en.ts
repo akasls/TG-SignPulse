@@ -493,6 +493,8 @@ const en: Record<string, string> = {
     'accounts.quarantined': 'Quarantined',
     'accounts.unquarantine': 'Release',
     'accounts.batchVars': 'Batch Vars',
+    'accounts.batchTag': 'Batch Tag',
+    'accounts.batchUnquarantine': 'Release All',
     'settings.warmup': 'Account Anti-Dormancy Warmup',
     'settings.breaker': 'Account Circuit Breaker',
 }
