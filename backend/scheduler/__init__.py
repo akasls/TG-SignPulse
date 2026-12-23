@@ -895,6 +895,14 @@ async def init_scheduler(sync_on_startup: bool = True) -> AsyncIOScheduler:
 
         if sync_on_startup:
             await sync_jobs()
+            try:
+                from backend.services.workflow_modules.cooldown import restore_persisted_cooldown_jobs
+
+                restored_cd = restore_persisted_cooldown_jobs()
+                if restored_cd:
+                    logger.info("Scheduler: 已恢复 %d 个持久化冷却补跑任务", restored_cd)
+            except Exception as exc:
+                logger.warning("Scheduler: 恢复冷却补跑任务失败: %s", exc)
     return scheduler
 
 

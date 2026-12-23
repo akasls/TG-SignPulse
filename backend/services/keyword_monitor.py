@@ -465,6 +465,7 @@ class KeywordMonitorService:
         self._skip_log_times: dict[tuple[str, str, str], float] = {}
         self._compiled_regex_cache: dict[tuple[str, int], Optional[re.Pattern[str]]] = {}
         self._alpha_radar_cfg: Dict[str, Any] = {}
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
         self._ai_tools: Optional[Any] = None
         self._ai_cfg_signature: Optional[tuple[str, str, str]] = None
 
@@ -586,7 +587,7 @@ class KeywordMonitorService:
                         or chat_id
                         or ""
                     )
-                    asyncio.create_task(
+                    bg_task = asyncio.create_task(
                         ingest_alpha_message(
                             text=text,
                             source_chat=chat_title,
@@ -596,6 +597,17 @@ class KeywordMonitorService:
                             ai_tools=self._ai_tools,
                         )
                     )
+                    if isinstance(bg_task, asyncio.Task):
+                        self._bg_tasks.add(bg_task)
+
+                        def _on_alpha_done(t: asyncio.Task[Any]) -> None:
+                            self._bg_tasks.discard(t)
+                            if not t.cancelled():
+                                exc = t.exception()
+                                if exc is not None:
+                                    logger.warning("Alpha radar ingest task failed: %s", exc)
+
+                        bg_task.add_done_callback(_on_alpha_done)
             except Exception as alpha_exc:
                 logger.debug("Alpha radar ingest skipped: %s", alpha_exc)
 
@@ -2378,6 +2390,10 @@ class KeywordMonitorService:
         self._wf_rr_daily_used.clear()
         self._skip_log_times.clear()
         self._alpha_radar_cfg = {}
+        for t in list(self._bg_tasks):
+            if not t.done():
+                t.cancel()
+        self._bg_tasks.clear()
         self._active_key = ""
         trim_memory()
 

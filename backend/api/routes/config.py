@@ -80,6 +80,8 @@ class ImportAllResponse(BaseModel):
     monitors_skipped: int
     workflows_imported: int = 0
     workflows_skipped: int = 0
+    redeem_rules_imported: int = 0
+    proxies_imported: int = 0
     settings_imported: int
     errors: list[str]
     message: str

@@ -459,6 +459,58 @@ class ConfigService:
             "telegram": tg_cfg,
         }
 
+        # 导出自动核销规则与代理池节点（脱敏模式下代理地址打码，绝不泄露凭据）
+        try:
+            from backend.core.database import get_session_local
+            from backend.models.loot_redeem_rule import LootRedeemRule
+            from backend.models.proxy_node import ProxyNode
+            from backend.services.proxy_pool import decrypt_proxy_url, mask_proxy_url
+
+            db = get_session_local()()
+            try:
+                rule_rows = db.query(LootRedeemRule).order_by(LootRedeemRule.id.asc()).all()
+                all_configs["loot_redeem_rules"] = [
+                    {
+                        "name": str(r.name or ""),
+                        "enabled": bool(r.enabled),
+                        "category_filter": str(r.category_filter or ""),
+                        "source_workflow_id": r.source_workflow_id or None,
+                        "value_regex": str(r.value_regex or ""),
+                        "target_workflow_id": str(r.target_workflow_id or ""),
+                        "account_mode": str(r.account_mode or "same"),
+                        "auto_mark_used": bool(r.auto_mark_used),
+                    }
+                    for r in rule_rows
+                ]
+                proxy_rows = db.query(ProxyNode).order_by(ProxyNode.id.asc()).all()
+                proxy_exports = []
+                for p in proxy_rows:
+                    dec = decrypt_proxy_url(str(p.url or ""))
+                    if include_secrets:
+                        proxy_exports.append(
+                            {
+                                "name": str(p.name or ""),
+                                "enabled": bool(p.enabled),
+                                "url": dec,
+                                "redacted": False,
+                            }
+                        )
+                    else:
+                        proxy_exports.append(
+                            {
+                                "name": str(p.name or ""),
+                                "enabled": bool(p.enabled),
+                                "url": mask_proxy_url(dec) if dec else "",
+                                "redacted": True,
+                            }
+                        )
+                all_configs["proxy_pool"] = proxy_exports
+            finally:
+                db.close()
+        except Exception:
+            all_configs["loot_redeem_rules"] = []
+            all_configs["proxy_pool"] = []
+
         return json.dumps(all_configs, ensure_ascii=False, indent=2)
 
     def import_all_configs(
@@ -475,6 +527,8 @@ class ConfigService:
             "workflows_imported": 0,
             "workflows_skipped": 0,
             "account_metadata_imported": 0,
+            "redeem_rules_imported": 0,
+            "proxies_imported": 0,
             "settings_imported": 0,
             "errors": [],
         }
@@ -618,6 +672,80 @@ class ConfigService:
                             result["account_metadata_imported"] += 1
                 except Exception as e:
                     result["errors"].append(f"Failed to import account metadata: {e}")
+
+            # 导入自动核销规则与代理池节点（跳过脱敏/掩码占位代理）
+            raw_redeem_rules = data.get("loot_redeem_rules")
+            raw_proxy_pool = data.get("proxy_pool")
+            if isinstance(raw_redeem_rules, list) or isinstance(raw_proxy_pool, list):
+                try:
+                    from backend.core.database import get_session_local
+                    from backend.models.loot_redeem_rule import LootRedeemRule
+                    from backend.services.loot_redeem import create_redeem_rule
+                    from backend.services.proxy_pool import add_proxy_node
+
+                    db = get_session_local()()
+                    try:
+                        if isinstance(raw_redeem_rules, list):
+                            existing_sigs = {
+                                (
+                                    str(r.name or ""),
+                                    str(r.target_workflow_id or ""),
+                                    str(r.value_regex or ""),
+                                )
+                                for r in db.query(LootRedeemRule).all()
+                            }
+                            for entry in raw_redeem_rules[:200]:
+                                if not isinstance(entry, dict):
+                                    continue
+                                target_wf = str(entry.get("target_workflow_id") or "").strip()
+                                if not target_wf:
+                                    continue
+                                sig = (
+                                    str(entry.get("name") or "").strip()[:80],
+                                    target_wf[:64],
+                                    str(entry.get("value_regex") or "").strip()[:200],
+                                )
+                                if not overwrite and sig in existing_sigs:
+                                    continue
+                                try:
+                                    create_redeem_rule(
+                                        db,
+                                        name=sig[0],
+                                        enabled=bool(entry.get("enabled", True)),
+                                        category_filter=str(entry.get("category_filter") or ""),
+                                        source_workflow_id=entry.get("source_workflow_id"),
+                                        value_regex=sig[2],
+                                        target_workflow_id=sig[1],
+                                        account_mode=str(entry.get("account_mode") or "same"),
+                                        auto_mark_used=bool(entry.get("auto_mark_used", True)),
+                                    )
+                                    existing_sigs.add(sig)
+                                    result["redeem_rules_imported"] += 1
+                                except Exception as re_exc:
+                                    result["errors"].append(f"Skipped redeem rule: {re_exc}")
+                        if isinstance(raw_proxy_pool, list):
+                            for entry in raw_proxy_pool[:200]:
+                                if not isinstance(entry, dict):
+                                    continue
+                                if bool(entry.get("redacted", False)):
+                                    continue
+                                raw_url = str(entry.get("url") or "").strip()
+                                if not raw_url or "***" in raw_url or is_masked_secret_placeholder(raw_url):
+                                    continue
+                                try:
+                                    add_proxy_node(
+                                        db,
+                                        url=raw_url,
+                                        name=str(entry.get("name") or ""),
+                                        enabled=bool(entry.get("enabled", True)),
+                                    )
+                                    result["proxies_imported"] += 1
+                                except Exception as px_exc:
+                                    result["errors"].append(f"Skipped proxy node: {px_exc}")
+                    finally:
+                        db.close()
+                except Exception as e:
+                    result["errors"].append(f"Failed to import automation assets: {e}")
 
             # 导入设置 (新增)
             settings_data = data.get("settings", {})

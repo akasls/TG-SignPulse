@@ -19,6 +19,82 @@ logger = logging.getLogger("backend.loot_redeem")
 
 ALLOWED_ACCOUNT_MODES = ("same", "workflow_default")
 
+_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
+_REDEEM_QUEUES: Dict[str, asyncio.Queue[Dict[str, Any]]] = {}
+_REDEEM_WORKERS: Dict[str, asyncio.Task[Any]] = {}
+
+
+def _spawn_bg_task(coro: Any, label: str) -> asyncio.Task[Any]:
+    task = asyncio.create_task(coro)
+    _BACKGROUND_TASKS.add(task)
+
+    def _on_done(done_task: asyncio.Task[Any]) -> None:
+        _BACKGROUND_TASKS.discard(done_task)
+        if done_task.cancelled():
+            return
+        exc = done_task.exception()
+        if exc is not None:
+            logger.warning("Background task %s failed: %s", label, exc)
+
+    task.add_done_callback(_on_done)
+    return task
+
+
+async def _wait_for_workflow_idle(target_wf_id: str, wf_service: Any, *, timeout: float = 180.0) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + max(1.0, timeout)
+    while loop.time() < deadline:
+        active_task = getattr(wf_service, "_active_tasks", {}).get(target_wf_id)
+        if active_task is not None and not active_task.done():
+            try:
+                remaining = max(0.1, deadline - loop.time())
+                await asyncio.wait_for(asyncio.shield(active_task), timeout=min(remaining, 10.0))
+            except asyncio.TimeoutError:
+                continue
+            except Exception:
+                return
+            continue
+        if not wf_service.is_workflow_running(target_wf_id):
+            return
+        await asyncio.sleep(0.25)
+
+
+async def _drain_redeem_queue(target_id: str) -> None:
+    queue = _REDEEM_QUEUES.get(target_id)
+    if queue is None:
+        _REDEEM_WORKERS.pop(target_id, None)
+        return
+    try:
+        while True:
+            try:
+                job = queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            wf_service = job["wf_service"]
+            loot_id = int(job["loot_id"])
+            rule_id = int(job["rule_id"])
+            try:
+                await _wait_for_workflow_idle(target_id, wf_service)
+                if wf_service.get_workflow(target_id) is None:
+                    continue
+                await wf_service.start_workflow_run(
+                    target_id,
+                    account_names=job["acc_list"],
+                    extra_vars=job["extra_vars"],
+                    is_auto_retry=True,
+                )
+                await _wait_for_workflow_idle(target_id, wf_service)
+                if job["auto_mark_used"] and loot_id > 0:
+                    await _mark_loot_used_after_task(loot_id, target_id, wf_service)
+            except Exception as exc:
+                logger.warning("Queued auto-redeem rule #%s -> %s failed: %s", rule_id, target_id, exc)
+            finally:
+                queue.task_done()
+    finally:
+        if queue.empty():
+            _REDEEM_QUEUES.pop(target_id, None)
+        _REDEEM_WORKERS.pop(target_id, None)
+
 
 def _naive_utc_now() -> datetime:
     dt = utc_now()
@@ -225,9 +301,30 @@ async def trigger_auto_redeem_for_loot(
         target_id = str(rule.target_workflow_id or "").strip()
         if not target_id or wf_service.get_workflow(target_id) is None:
             continue
-        if wf_service.is_workflow_running(target_id):
-            continue
         acc_list = [loot_acc] if (rule.account_mode == "same" and loot_acc) else None
+        if wf_service.is_workflow_running(target_id) or (
+            target_id in _REDEEM_QUEUES and not _REDEEM_QUEUES[target_id].empty()
+        ):
+            queue = _REDEEM_QUEUES.setdefault(target_id, asyncio.Queue())
+            queue.put_nowait(
+                {
+                    "loot_id": loot_id,
+                    "rule_id": int(rule.id),
+                    "target_id": target_id,
+                    "acc_list": acc_list,
+                    "extra_vars": dict(extra_vars),
+                    "auto_mark_used": bool(rule.auto_mark_used),
+                    "wf_service": wf_service,
+                }
+            )
+            worker = _REDEEM_WORKERS.get(target_id)
+            if worker is None or worker.done():
+                _REDEEM_WORKERS[target_id] = _spawn_bg_task(
+                    _drain_redeem_queue(target_id),
+                    f"redeem-queue:{target_id}",
+                )
+            triggered += 1
+            continue
         try:
             await wf_service.start_workflow_run(
                 target_id,
@@ -237,7 +334,10 @@ async def trigger_auto_redeem_for_loot(
             )
             triggered += 1
             if rule.auto_mark_used and loot_id > 0:
-                asyncio.create_task(_mark_loot_used_after_task(loot_id, target_id, wf_service))
+                _spawn_bg_task(
+                    _mark_loot_used_after_task(loot_id, target_id, wf_service),
+                    f"redeem-mark-used:{loot_id}",
+                )
         except Exception as exc:
             logger.warning("Auto-redeem rule #%s -> %s failed: %s", rule.id, target_id, exc)
     return triggered

@@ -6,6 +6,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from backend.core.database import get_session_local
@@ -195,19 +196,33 @@ def list_ephemeral_joins(
     limit: int = 200,
 ) -> Dict[str, Any]:
     now = _naive_utc_now()
-    all_rows = db.query(EphemeralJoin).all()
-    summary = {"total": len(all_rows), "active": 0, "due": 0, "left": 0, "kept": 0}
-    for row in all_rows:
-        st = str(row.status or "active")
-        if st == "active":
-            summary["active"] += 1
-            leave_after = _naive_utc(row.leave_after_at)
-            if leave_after is not None and leave_after <= now:
-                summary["due"] += 1
-        elif st == "left":
-            summary["left"] += 1
-        elif st == "kept":
-            summary["kept"] += 1
+    agg = (
+        db.query(
+            func.count(EphemeralJoin.id),
+            func.sum(case((EphemeralJoin.status == "active", 1), else_=0)),
+            func.sum(
+                case(
+                    (
+                        (EphemeralJoin.status == "active")
+                        & EphemeralJoin.leave_after_at.isnot(None)
+                        & (EphemeralJoin.leave_after_at <= now),
+                        1,
+                    ),
+                    else_=0,
+                )
+            ),
+            func.sum(case((EphemeralJoin.status == "left", 1), else_=0)),
+            func.sum(case((EphemeralJoin.status == "kept", 1), else_=0)),
+        )
+        .one()
+    )
+    summary = {
+        "total": int(agg[0] or 0),
+        "active": int(agg[1] or 0),
+        "due": int(agg[2] or 0),
+        "left": int(agg[3] or 0),
+        "kept": int(agg[4] or 0),
+    }
 
     query = db.query(EphemeralJoin)
     clean_st = str(status or "").strip().lower()

@@ -8,7 +8,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import or_
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session
 
 from backend.core.database import get_session_local
@@ -16,6 +16,8 @@ from backend.models.loot_item import LootItem
 from backend.utils.time import utc_now
 
 logger = logging.getLogger("backend.loot_vault")
+
+_BACKGROUND_TASKS: set[Any] = set()
 
 ALLOWED_LOOT_CATEGORIES = ("voucher", "code", "link", "reward", "other")
 ALLOWED_LOOT_STATUSES = ("unused", "used", "expired")
@@ -214,7 +216,17 @@ def record_loot_from_workflow(
             loop = asyncio.get_running_loop()
             from backend.services.loot_redeem import trigger_auto_redeem_for_loot
 
-            loop.create_task(trigger_auto_redeem_for_loot(serialized))
+            bg_task = loop.create_task(trigger_auto_redeem_for_loot(serialized))
+            _BACKGROUND_TASKS.add(bg_task)
+
+            def _on_redeem_done(t: Any) -> None:
+                _BACKGROUND_TASKS.discard(t)
+                if not t.cancelled():
+                    exc = t.exception()
+                    if exc is not None:
+                        logger.warning("Auto-redeem background task failed: %s", exc)
+
+            bg_task.add_done_callback(_on_redeem_done)
         except RuntimeError:
             pass
         except Exception as redeem_exc:
@@ -260,25 +272,35 @@ def list_loot_items(
     now = _naive_utc_now()
     _expire_overdue_items(db, now)
 
-    all_rows = db.query(LootItem).all()
     soon_cutoff = now + timedelta(hours=24)
+    agg = (
+        db.query(
+            func.count(LootItem.id),
+            func.sum(case((LootItem.status == "unused", 1), else_=0)),
+            func.sum(case((LootItem.status == "used", 1), else_=0)),
+            func.sum(case((LootItem.status == "expired", 1), else_=0)),
+            func.sum(
+                case(
+                    (
+                        (LootItem.status == "unused")
+                        & LootItem.expires_at.isnot(None)
+                        & (LootItem.expires_at > now)
+                        & (LootItem.expires_at <= soon_cutoff),
+                        1,
+                    ),
+                    else_=0,
+                )
+            ),
+        )
+        .one()
+    )
     summary = {
-        "total": len(all_rows),
-        "unused": 0,
-        "used": 0,
-        "expired": 0,
-        "expiring_soon": 0,
+        "total": int(agg[0] or 0),
+        "unused": int(agg[1] or 0),
+        "used": int(agg[2] or 0),
+        "expired": int(agg[3] or 0),
+        "expiring_soon": int(agg[4] or 0),
     }
-    for row in all_rows:
-        st = str(row.status or "unused")
-        if st in ("unused", "used", "expired"):
-            summary[st] += 1
-        if (
-            st == "unused"
-            and row.expires_at is not None
-            and now < row.expires_at <= soon_cutoff
-        ):
-            summary["expiring_soon"] += 1
 
     query = db.query(LootItem)
     clean_status = str(status or "").strip().lower()

@@ -3685,10 +3685,17 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
 
     def get_run_status(self, workflow_id: str) -> Dict[str, Any]:
         safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
+        try:
+            from backend.services.workflow_modules.cooldown import get_pending_cooldown_for_workflow
+
+            next_cd = get_pending_cooldown_for_workflow(safe_id)
+        except Exception:
+            next_cd = None
         active = self._active_runs.get(safe_id)
         if active:
             return {
                 **active,
+                "next_cooldown_at": next_cd,
                 "logs": list(active.get("logs", [])),
                 "account_results": [dict(r) for r in active.get("account_results", [])],
             }
@@ -3703,6 +3710,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "started_at": None,
             "finished_at": None,
             "duration_ms": None,
+            "next_cooldown_at": next_cd,
             "current_step_id": None,
             "failed_step_id": None,
             "completed_step_ids": [],

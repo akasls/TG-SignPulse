@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, watch, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { Sparkles, Trash2 } from 'lucide-vue-next'
+import CustomSelect from '../CustomSelect.vue'
 import { getAuthToken } from '../../lib/jwt'
 import {
   listAlphaDrops,
@@ -120,6 +121,10 @@ const handleDeleteAlpha = async (drop: AlphaDropItem) => {
   }
 }
 
+watch(alphaStatusFilter, () => {
+  loadAlpha(false)
+})
+
 onMounted(() => {
   loadAlpha(false)
 })
@@ -139,6 +144,18 @@ defineExpose({
 <template>
   <div>
     <div class="px-3.5 py-3 border-b border-[var(--tg-border)] flex flex-col sm:flex-row gap-2">
+      <div class="w-full sm:w-36 shrink-0">
+        <CustomSelect
+          v-model="alphaStatusFilter"
+          size="sm"
+          :options="[
+            { value: '', label: locale === 'zh' ? '全部状态' : 'All Status' },
+            { value: 'new', label: locale === 'zh' ? '新发现' : 'New' },
+            { value: 'drafted', label: locale === 'zh' ? '已建工作流' : 'Drafted' },
+            { value: 'dismissed', label: locale === 'zh' ? '已忽略' : 'Dismissed' },
+          ]"
+        />
+      </div>
       <input
         v-model="alphaPasteText"
         :placeholder="locale === 'zh' ? '粘贴线报文本手动分析入库（自动提炼 Bot 入口与评分）...' : 'Paste drop message to analyze & ingest...'"

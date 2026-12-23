@@ -1144,6 +1144,179 @@ def _log_failure_diagnostics(
         log_fn(f"排障诊断(请求失败): {' ; '.join(cf_failed_errors[:3])}")
 
 
+_BROWSER_IDLE_TTL_SECONDS = 60.0
+
+
+class _SharedBrowserPool:
+    """Reuses a single Chromium process across consecutive Mini App runs with isolated contexts."""
+
+    def __init__(self, idle_ttl: float = _BROWSER_IDLE_TTL_SECONDS) -> None:
+        self._idle_ttl = max(5.0, float(idle_ttl))
+        self._lock: Optional[asyncio.Lock] = None
+        self._lock_loop: Optional[asyncio.AbstractEventLoop] = None
+        self._browser_loop: Optional[asyncio.AbstractEventLoop] = None
+        self._playwright_cm: Any = None
+        self._playwright: Any = None
+        self._browser: Any = None
+        self._proxy_key: Optional[tuple[Any, ...]] = None
+        self._factory_id: Optional[int] = None
+        self._active_contexts = 0
+        self._idle_handle: Optional[asyncio.TimerHandle] = None
+        self._close_task: Optional[asyncio.Task[Any]] = None
+
+    def _ensure_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        if self._lock is None or self._lock_loop is not loop:
+            self._lock = asyncio.Lock()
+            self._lock_loop = loop
+        return self._lock
+
+    def _cancel_idle(self) -> None:
+        if self._idle_handle is not None:
+            self._idle_handle.cancel()
+            self._idle_handle = None
+
+    @staticmethod
+    def _make_proxy_key(proxy_cfg: Optional[Dict[str, Any]]) -> Optional[tuple[Any, ...]]:
+        if not proxy_cfg:
+            return None
+        return tuple(sorted((str(k), str(v)) for k, v in proxy_cfg.items()))
+
+    async def _close_unlocked(self) -> None:
+        self._cancel_idle()
+        browser = self._browser
+        cm = self._playwright_cm
+        prev_loop = self._browser_loop
+        try:
+            cur_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            cur_loop = None
+        same_loop = bool(prev_loop is not None and prev_loop is cur_loop)
+        self._browser = None
+        self._playwright = None
+        self._playwright_cm = None
+        self._browser_loop = None
+        self._proxy_key = None
+        self._factory_id = None
+        if browser is not None and same_loop:
+            try:
+                await browser.close()
+            except Exception:
+                pass
+        if cm is not None and same_loop:
+            try:
+                await cm.__aexit__(None, None, None)
+            except Exception:
+                pass
+        try:
+            from backend.utils.memory import trim_memory
+
+            trim_memory()
+        except Exception:
+            pass
+
+    async def acquire(self, async_playwright_fn: Any, proxy_cfg: Optional[Dict[str, Any]]) -> Any:
+        loop = asyncio.get_running_loop()
+        lock = self._ensure_lock()
+        desired_key = self._make_proxy_key(proxy_cfg)
+        fid = id(async_playwright_fn)
+        async with lock:
+            self._cancel_idle()
+            same_loop = self._browser_loop is loop
+            connected = bool(
+                same_loop
+                and self._browser is not None
+                and getattr(self._browser, "is_connected", lambda: True)()
+            )
+            if (
+                not connected
+                or not same_loop
+                or self._proxy_key != desired_key
+                or self._factory_id != fid
+            ):
+                await self._close_unlocked()
+                cm = async_playwright_fn()
+                p = await cm.__aenter__()
+                launch_kwargs: Dict[str, Any] = {
+                    "headless": True,
+                    "args": [
+                        "--disable-blink-features=AutomationControlled",
+                        "--disable-dev-shm-usage",
+                        "--no-sandbox",
+                        "--disable-gpu",
+                    ],
+                }
+                if proxy_cfg:
+                    launch_kwargs["proxy"] = proxy_cfg
+                try:
+                    browser = await p.chromium.launch(**launch_kwargs)
+                except Exception:
+                    try:
+                        await cm.__aexit__(None, None, None)
+                    except Exception:
+                        pass
+                    raise
+                self._playwright_cm = cm
+                self._playwright = p
+                self._browser = browser
+                self._browser_loop = loop
+                self._proxy_key = desired_key
+                self._factory_id = fid
+            self._active_contexts += 1
+            return self._browser
+
+    async def release(self, browser: Any) -> None:
+        lock = self._ensure_lock()
+        async with lock:
+            self._active_contexts = max(0, self._active_contexts - 1)
+            if self._active_contexts == 0 and self._browser is browser:
+                self._cancel_idle()
+                loop = asyncio.get_running_loop()
+
+                def _schedule_close() -> None:
+                    self._idle_handle = None
+                    if self._active_contexts == 0 and self._browser is not None:
+                        self._close_task = loop.create_task(self.close())
+
+                self._idle_handle = loop.call_later(self._idle_ttl, _schedule_close)
+
+    def session(self, async_playwright_fn: Any, proxy_cfg: Optional[Dict[str, Any]]):
+        from contextlib import asynccontextmanager
+
+        pool = self
+
+        @asynccontextmanager
+        async def _cm():
+            browser = await pool.acquire(async_playwright_fn, proxy_cfg)
+            try:
+                yield browser
+            finally:
+                await pool.release(browser)
+
+        return _cm()
+
+    async def close(self) -> None:
+        if self._lock is None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        if self._lock_loop is not loop:
+            return
+        async with self._lock:
+            if self._active_contexts == 0:
+                await self._close_unlocked()
+
+
+_SHARED_BROWSER_POOL = _SharedBrowserPool()
+
+
+async def close_shared_browser_pool() -> None:
+    """Close the shared Playwright Chromium browser immediately (e.g., on app shutdown)."""
+    await _SHARED_BROWSER_POOL.close()
+
+
 async def auto_pass_webapp_captcha(
     signed_url: str,
     *,
@@ -1229,23 +1402,10 @@ async def auto_pass_webapp_captcha(
     sem = _get_browser_semaphore()
     try:
         async with sem:
-            async with async_playwright() as p:
-                browser = None
+            async with _SHARED_BROWSER_POOL.session(async_playwright, proxy_cfg) as browser:
                 context = None
                 page = None
                 try:
-                    launch_kwargs: Dict[str, Any] = {
-                        "headless": True,
-                        "args": [
-                            "--disable-blink-features=AutomationControlled",
-                            "--disable-dev-shm-usage",
-                            "--no-sandbox",
-                            "--disable-gpu",
-                        ],
-                    }
-                    if proxy_cfg:
-                        launch_kwargs["proxy"] = proxy_cfg
-                    browser = await p.chromium.launch(**launch_kwargs)
                     ua = _desktop_chrome_ua(getattr(browser, "version", ""))
                     result["user_agent"] = ua
                     context = await browser.new_context(
@@ -1914,17 +2074,6 @@ async def auto_pass_webapp_captcha(
                     try:
                         if context is not None:
                             await context.close()
-                    except Exception:
-                        pass
-                    try:
-                        if browser is not None:
-                            await browser.close()
-                    except Exception:
-                        pass
-                    try:
-                        from backend.utils.memory import trim_memory
-
-                        trim_memory()
                     except Exception:
                         pass
     except Exception as exc:

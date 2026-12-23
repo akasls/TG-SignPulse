@@ -170,6 +170,14 @@ async def lifespan(app_instance: FastAPI):
             await close_all_clients()
         except Exception:
             pass
+        try:
+            from backend.services.workflow_modules.webapp_browser import (
+                close_shared_browser_pool,
+            )
+
+            await close_shared_browser_pool()
+        except Exception:
+            pass
         from backend.utils.memory import trim_memory
 
         trim_memory()

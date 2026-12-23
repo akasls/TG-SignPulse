@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from pathlib import Path
+from threading import Lock
+from typing import Any, Dict, Optional
 
 logger = logging.getLogger("backend.workflows.cooldown")
 
 _MIN_COOLDOWN_SECONDS = 10
 _MAX_COOLDOWN_SECONDS = 72 * 3600
+_COOLDOWN_LOCK = Lock()
 
 # Trigger phrases ensuring we only parse cooldown texts, not random numbers/timestamps
 _COOLDOWN_CONTEXT_RE = re.compile(
@@ -67,22 +72,99 @@ def parse_cooldown_seconds(text: str, *, buffer_seconds: int = 15) -> Optional[i
     return max(_MIN_COOLDOWN_SECONDS, min(total, _MAX_COOLDOWN_SECONDS))
 
 
-def schedule_dynamic_cooldown_run(
-    workflow_id: str,
-    account_name: str,
-    delay_seconds: int,
-) -> Optional[str]:
-    """Schedule a single one-shot workflow retry after a parsed cooldown duration."""
-    safe_delay = max(_MIN_COOLDOWN_SECONDS, min(int(delay_seconds or 0), _MAX_COOLDOWN_SECONDS))
-    run_at = datetime.now(timezone.utc) + timedelta(seconds=safe_delay)
+def _cooldown_store_path() -> Path:
+    from backend.core.config import get_settings
 
-    from backend import scheduler as sched_mod
+    return get_settings().resolve_workdir() / "cooldown_schedules.json"
 
-    sched = getattr(sched_mod, "scheduler", None)
-    if sched is None:
+
+def _load_cooldown_store_locked() -> Dict[str, Dict[str, str]]:
+    path = _cooldown_store_path()
+    try:
+        if not path.exists():
+            return {}
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return {}
+        cleaned: Dict[str, Dict[str, str]] = {}
+        for job_id, item in raw.items():
+            if not isinstance(item, dict):
+                continue
+            wf_id = str(item.get("workflow_id") or "").strip()
+            run_at = str(item.get("run_at") or "").strip()
+            if wf_id and run_at:
+                cleaned[str(job_id)] = {
+                    "workflow_id": wf_id,
+                    "account_name": str(item.get("account_name") or "").strip(),
+                    "run_at": run_at,
+                }
+        return cleaned
+    except Exception as exc:
+        logger.debug("Failed to load cooldown schedule store: %s", exc)
+        return {}
+
+
+def _save_cooldown_store_locked(store: Dict[str, Dict[str, str]]) -> None:
+    path = _cooldown_store_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = path.with_suffix(f".tmp.{os.getpid()}")
+        tmp_path.write_text(json.dumps(store, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+        os.replace(tmp_path, path)
+    except Exception as exc:
+        logger.debug("Failed to persist cooldown schedule store: %s", exc)
+
+
+def _record_cooldown_entry(job_id: str, workflow_id: str, account_name: str, run_at_iso: str) -> None:
+    with _COOLDOWN_LOCK:
+        store = _load_cooldown_store_locked()
+        store[job_id] = {
+            "workflow_id": str(workflow_id),
+            "account_name": str(account_name or ""),
+            "run_at": run_at_iso,
+        }
+        _save_cooldown_store_locked(store)
+
+
+def _remove_cooldown_entry(job_id: str) -> None:
+    with _COOLDOWN_LOCK:
+        store = _load_cooldown_store_locked()
+        if job_id in store:
+            store.pop(job_id, None)
+            _save_cooldown_store_locked(store)
+
+
+def get_pending_cooldown_for_workflow(workflow_id: str) -> Optional[str]:
+    """Return the earliest pending persisted cooldown ISO timestamp for a workflow."""
+    clean_wf = str(workflow_id or "").strip()
+    if not clean_wf:
         return None
+    now = datetime.now(timezone.utc)
+    best_dt: Optional[datetime] = None
+    best_iso: Optional[str] = None
+    with _COOLDOWN_LOCK:
+        store = _load_cooldown_store_locked()
+    for item in store.values():
+        if item.get("workflow_id") != clean_wf:
+            continue
+        raw_ts = item.get("run_at") or ""
+        try:
+            dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            continue
+        if dt < now - timedelta(seconds=60):
+            continue
+        if best_dt is None or dt < best_dt:
+            best_dt = dt
+            best_iso = dt.isoformat()
+    return best_iso
 
+
+def _build_cooldown_job_fn(job_id: str, workflow_id: str, account_name: str) -> Any:
     async def _run_cooldown_followup() -> None:
+        _remove_cooldown_entry(job_id)
         from backend.services.workflows import get_workflow_service
 
         svc = get_workflow_service()
@@ -100,17 +182,91 @@ def schedule_dynamic_cooldown_run(
         except Exception as exc:
             logger.warning("Dynamic cooldown run failed for %s/%s: %s", workflow_id, account_name, exc)
 
+    return _run_cooldown_followup
+
+
+def schedule_dynamic_cooldown_run(
+    workflow_id: str,
+    account_name: str,
+    delay_seconds: int,
+) -> Optional[str]:
+    """Schedule and persist a single one-shot workflow retry after a parsed cooldown duration."""
+    safe_delay = max(_MIN_COOLDOWN_SECONDS, min(int(delay_seconds or 0), _MAX_COOLDOWN_SECONDS))
+    run_at = datetime.now(timezone.utc) + timedelta(seconds=safe_delay)
+
+    from backend import scheduler as sched_mod
+
+    sched = getattr(sched_mod, "scheduler", None)
+    if sched is None:
+        return None
+
+    job_id = f"wf-cd-{workflow_id}-{account_name or 'all'}"
     try:
         from apscheduler.triggers.date import DateTrigger
 
-        job_id = f"wf-cd-{workflow_id}-{account_name or 'all'}"
         sched.add_job(
-            _run_cooldown_followup,
+            _build_cooldown_job_fn(job_id, workflow_id, account_name),
             trigger=DateTrigger(run_date=run_at),
             id=job_id,
             replace_existing=True,
         )
-        return run_at.isoformat()
+        run_iso = run_at.isoformat()
+        _record_cooldown_entry(job_id, workflow_id, account_name, run_iso)
+        return run_iso
     except Exception as exc:
         logger.warning("Failed to schedule dynamic cooldown job: %s", exc)
         return None
+
+
+def restore_persisted_cooldown_jobs() -> int:
+    """Restore persisted one-shot cooldown jobs onto APScheduler after startup."""
+    from backend import scheduler as sched_mod
+
+    sched = getattr(sched_mod, "scheduler", None)
+    if sched is None:
+        return 0
+
+    now = datetime.now(timezone.utc)
+    restored = 0
+    dirty = False
+    with _COOLDOWN_LOCK:
+        store = _load_cooldown_store_locked()
+        keep: Dict[str, Dict[str, str]] = {}
+        for job_id, item in store.items():
+            wf_id = item.get("workflow_id") or ""
+            acc = item.get("account_name") or ""
+            raw_ts = item.get("run_at") or ""
+            try:
+                run_dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+                if run_dt.tzinfo is None:
+                    run_dt = run_dt.replace(tzinfo=timezone.utc)
+            except Exception:
+                dirty = True
+                continue
+            if run_dt < now - timedelta(seconds=60):
+                dirty = True
+                continue
+            effective_dt = run_dt if run_dt > now else (now + timedelta(seconds=5))
+            try:
+                from apscheduler.triggers.date import DateTrigger
+
+                sched.add_job(
+                    _build_cooldown_job_fn(job_id, wf_id, acc),
+                    trigger=DateTrigger(run_date=effective_dt),
+                    id=job_id,
+                    replace_existing=True,
+                )
+                keep[job_id] = {
+                    "workflow_id": wf_id,
+                    "account_name": acc,
+                    "run_at": effective_dt.isoformat(),
+                }
+                if effective_dt != run_dt:
+                    dirty = True
+                restored += 1
+            except Exception as exc:
+                logger.warning("Failed to restore cooldown job %s: %s", job_id, exc)
+                keep[job_id] = item
+        if dirty:
+            _save_cooldown_store_locked(keep)
+    return restored

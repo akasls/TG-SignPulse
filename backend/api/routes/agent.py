@@ -21,6 +21,9 @@ from backend.services.agent_audit import (
     record_agent_audit,
 )
 from backend.services.agent_ops import (
+    op_apply_workflow_heal,
+    op_check_proxy_pool,
+    op_cleanup_ephemeral_joins,
     op_create_workflow,
     op_delete_workflow,
     op_diagnose_workflow,
@@ -33,11 +36,17 @@ from backend.services.agent_ops import (
     op_get_workflow_history,
     op_get_workflow_run_status,
     op_list_accounts,
+    op_list_alpha_drops,
+    op_list_ephemeral_joins,
+    op_list_loot_items,
+    op_list_proxy_pool,
     op_list_workflows,
+    op_propose_workflow_heal,
     op_retry_failed_accounts,
     op_run_workflow,
     op_stop_workflow,
     op_toggle_workflow,
+    op_trigger_daily_catchup,
     op_update_workflow,
     op_validate_workflow,
 )
@@ -542,6 +551,188 @@ def agent_points_ledger(
     return op_get_points_ledger(account_name=account_name, limit=limit)
 
 
+class AgentApplyHealRequest(BaseModel):
+    steps: List[Dict[str, Any]] = Field(..., min_length=1)
+
+
+@router.get("/loot")
+def agent_list_loot_items(
+    loot_status: Optional[str] = Query(default=None, alias="status"),
+    category: Optional[str] = None,
+    account_name: Optional[str] = None,
+    q: Optional[str] = Query(default=None, max_length=100),
+    limit: int = Query(50, ge=1, le=200),
+    _ctx: AgentAuthContext = Depends(require_agent_scope("read")),
+):
+    return op_list_loot_items(
+        status=loot_status,
+        category=category,
+        account_name=account_name,
+        q=q,
+        limit=limit,
+    )
+
+
+@router.get("/hygiene/joins")
+def agent_list_ephemeral_joins(
+    join_status: Optional[str] = Query(default=None, alias="status"),
+    account_name: Optional[str] = None,
+    limit: int = Query(100, ge=1, le=200),
+    _ctx: AgentAuthContext = Depends(require_agent_scope("read")),
+):
+    return op_list_ephemeral_joins(status=join_status, account_name=account_name, limit=limit)
+
+
+@router.post("/hygiene/cleanup")
+async def agent_cleanup_ephemeral_joins(
+    account_name: Optional[str] = Query(default=None),
+    ctx: AgentAuthContext = Depends(require_agent_scope("write")),
+):
+    try:
+        res = await op_cleanup_ephemeral_joins(account_name=account_name)
+        record_agent_audit(
+            channel="rest",
+            action="cleanup_ephemeral_joins",
+            actor=ctx.subject,
+            scope=ctx.scope,
+            target=account_name or "all",
+            ok=True,
+        )
+        return res
+    except Exception as exc:
+        record_agent_audit(
+            channel="rest",
+            action="cleanup_ephemeral_joins",
+            actor=ctx.subject,
+            scope=ctx.scope,
+            target=account_name or "all",
+            ok=False,
+            detail=redact_sensitive_text(str(exc)),
+        )
+        raise
+
+
+@router.get("/proxies")
+def agent_list_proxy_pool(_ctx: AgentAuthContext = Depends(require_agent_scope("read"))):
+    return op_list_proxy_pool()
+
+
+@router.post("/proxies/check")
+async def agent_check_proxy_pool(ctx: AgentAuthContext = Depends(require_agent_scope("write"))):
+    try:
+        res = await op_check_proxy_pool()
+        record_agent_audit(
+            channel="rest",
+            action="check_proxy_pool",
+            actor=ctx.subject,
+            scope=ctx.scope,
+            target="pool",
+            ok=True,
+        )
+        return res
+    except Exception as exc:
+        record_agent_audit(
+            channel="rest",
+            action="check_proxy_pool",
+            actor=ctx.subject,
+            scope=ctx.scope,
+            target="pool",
+            ok=False,
+            detail=redact_sensitive_text(str(exc)),
+        )
+        raise
+
+
+@router.get("/alpha/drops")
+def agent_list_alpha_drops(
+    drop_status: Optional[str] = Query(default=None, alias="status"),
+    min_score: int = Query(0, ge=0, le=10),
+    limit: int = Query(50, ge=1, le=200),
+    _ctx: AgentAuthContext = Depends(require_agent_scope("read")),
+):
+    return op_list_alpha_drops(status=drop_status, min_score=min_score, limit=limit)
+
+
+@router.post("/workflows/{workflow}/heal/propose")
+async def agent_propose_workflow_heal(
+    workflow: str,
+    _ctx: AgentAuthContext = Depends(require_agent_scope("read")),
+):
+    try:
+        return await op_propose_workflow_heal(workflow)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/workflows/{workflow}/heal/apply")
+async def agent_apply_workflow_heal(
+    workflow: str,
+    payload: AgentApplyHealRequest,
+    ctx: AgentAuthContext = Depends(require_agent_scope("write")),
+):
+    try:
+        res = await op_apply_workflow_heal(workflow, payload.steps)
+        record_agent_audit(
+            channel="rest",
+            action="apply_workflow_heal",
+            actor=ctx.subject,
+            scope=ctx.scope,
+            target=workflow,
+            ok=True,
+        )
+        return res
+    except LookupError as exc:
+        record_agent_audit(
+            channel="rest",
+            action="apply_workflow_heal",
+            actor=ctx.subject,
+            scope=ctx.scope,
+            target=workflow,
+            ok=False,
+            detail=redact_sensitive_text(str(exc)),
+        )
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        record_agent_audit(
+            channel="rest",
+            action="apply_workflow_heal",
+            actor=ctx.subject,
+            scope=ctx.scope,
+            target=workflow,
+            ok=False,
+            detail=redact_sensitive_text(str(exc)),
+        )
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/catchup/run")
+async def agent_trigger_daily_catchup(ctx: AgentAuthContext = Depends(require_agent_scope("write"))):
+    try:
+        res = await op_trigger_daily_catchup()
+        record_agent_audit(
+            channel="rest",
+            action="trigger_daily_catchup",
+            actor=ctx.subject,
+            scope=ctx.scope,
+            target="daily_catchup",
+            ok=True,
+        )
+        return res
+    except Exception as exc:
+        record_agent_audit(
+            channel="rest",
+            action="trigger_daily_catchup",
+            actor=ctx.subject,
+            scope=ctx.scope,
+            target="daily_catchup",
+            ok=False,
+            detail=redact_sensitive_text(str(exc)),
+        )
+        raise
+
+
 def _build_agent_openapi_schema(base_url: str) -> Dict[str, Any]:
     return {
         "openapi": "3.1.0",
@@ -717,6 +908,89 @@ def _build_agent_openapi_schema(base_url: str) -> Dict[str, Any]:
                         {"name": "limit", "in": "query", "schema": {"type": "integer", "default": 50}},
                     ],
                     "responses": {"200": {"description": "Ledger array"}},
+                }
+            },
+            "/api/agent/loot": {
+                "get": {
+                    "operationId": "listLootItems",
+                    "summary": "List captured loot/voucher items and status summary",
+                    "parameters": [
+                        {"name": "status", "in": "query", "schema": {"type": "string"}},
+                        {"name": "category", "in": "query", "schema": {"type": "string"}},
+                        {"name": "account_name", "in": "query", "schema": {"type": "string"}},
+                        {"name": "q", "in": "query", "schema": {"type": "string"}},
+                        {"name": "limit", "in": "query", "schema": {"type": "integer", "default": 50}},
+                    ],
+                    "responses": {"200": {"description": "Loot items & summary"}},
+                }
+            },
+            "/api/agent/hygiene/joins": {
+                "get": {
+                    "operationId": "listEphemeralJoins",
+                    "summary": "List temporary joined groups and due-leave summary",
+                    "parameters": [
+                        {"name": "status", "in": "query", "schema": {"type": "string"}},
+                        {"name": "account_name", "in": "query", "schema": {"type": "string"}},
+                        {"name": "limit", "in": "query", "schema": {"type": "integer", "default": 100}},
+                    ],
+                    "responses": {"200": {"description": "Ephemeral joins & summary"}},
+                }
+            },
+            "/api/agent/hygiene/cleanup": {
+                "post": {
+                    "operationId": "cleanupEphemeralJoins",
+                    "summary": "Leave due temporary joined groups (requires write scope)",
+                    "parameters": [{"name": "account_name", "in": "query", "schema": {"type": "string"}}],
+                    "responses": {"200": {"description": "Cleanup result"}},
+                }
+            },
+            "/api/agent/proxies": {
+                "get": {
+                    "operationId": "listProxyPool",
+                    "summary": "List redacted proxy pool health status",
+                    "responses": {"200": {"description": "Proxy pool summary"}},
+                }
+            },
+            "/api/agent/proxies/check": {
+                "post": {
+                    "operationId": "checkProxyPool",
+                    "summary": "Run health check on enabled proxy pool nodes (requires write scope)",
+                    "responses": {"200": {"description": "Proxy check result"}},
+                }
+            },
+            "/api/agent/alpha/drops": {
+                "get": {
+                    "operationId": "listAlphaDrops",
+                    "summary": "List Alpha drop discovery radar entries",
+                    "parameters": [
+                        {"name": "status", "in": "query", "schema": {"type": "string"}},
+                        {"name": "min_score", "in": "query", "schema": {"type": "integer", "default": 0}},
+                        {"name": "limit", "in": "query", "schema": {"type": "integer", "default": 50}},
+                    ],
+                    "responses": {"200": {"description": "Alpha drops"}},
+                }
+            },
+            "/api/agent/workflows/{workflow}/heal/propose": {
+                "post": {
+                    "operationId": "proposeWorkflowHeal",
+                    "summary": "Generate self-heal step diff proposal from failure snapshot",
+                    "parameters": [{"name": "workflow", "in": "path", "required": True, "schema": {"type": "string"}}],
+                    "responses": {"200": {"description": "Heal proposal"}},
+                }
+            },
+            "/api/agent/workflows/{workflow}/heal/apply": {
+                "post": {
+                    "operationId": "applyWorkflowHeal",
+                    "summary": "Apply proposed self-heal steps to a workflow (requires write scope)",
+                    "parameters": [{"name": "workflow", "in": "path", "required": True, "schema": {"type": "string"}}],
+                    "responses": {"200": {"description": "Updated workflow"}},
+                }
+            },
+            "/api/agent/catchup/run": {
+                "post": {
+                    "operationId": "triggerDailyCatchup",
+                    "summary": "Trigger daily missed check-in catch-up sweep (requires write scope)",
+                    "responses": {"200": {"description": "Catch-up sweep result"}},
                 }
             },
         },

@@ -33,6 +33,33 @@ class ProxyCircuitBreakerError(RuntimeError):
     """Raised when strict anti-leak mode blocks direct connection without a healthy proxy."""
 
 
+_PROXY_CACHE_LOCK = __import__("threading").Lock()
+_PROXY_CACHE_TTL_SECONDS = 15.0
+_PROXY_NODE_CACHE: Dict[int, tuple[float, Dict[str, tuple[str, bool]]]] = {}
+
+
+def invalidate_proxy_pool_cache() -> None:
+    with _PROXY_CACHE_LOCK:
+        _PROXY_NODE_CACHE.clear()
+
+
+def _get_proxy_status_map(db: Session) -> Dict[str, tuple[str, bool]]:
+    bind_key = id(db.get_bind())
+    now = time.monotonic()
+    with _PROXY_CACHE_LOCK:
+        cached = _PROXY_NODE_CACHE.get(bind_key)
+        if cached is not None and (now - cached[0]) < _PROXY_CACHE_TTL_SECONDS:
+            return cached[1]
+    mapping: Dict[str, tuple[str, bool]] = {}
+    for row in db.query(ProxyNode).all():
+        dec = decrypt_proxy_url(str(row.url or ""))
+        if dec:
+            mapping[dec] = (str(row.status or "unknown"), bool(row.enabled))
+    with _PROXY_CACHE_LOCK:
+        _PROXY_NODE_CACHE[bind_key] = (now, mapping)
+    return mapping
+
+
 def _naive_utc(dt: Optional[datetime]) -> Optional[datetime]:
     if dt is None:
         return None
@@ -202,6 +229,7 @@ def add_proxy_node(db: Session, *, url: str, name: str = "", enabled: bool = Tru
             row.updated_at = _naive_utc_now()
             db.commit()
             db.refresh(row)
+            invalidate_proxy_pool_cache()
             return row
 
     parsed_u = urlparse(canonical)
@@ -220,6 +248,7 @@ def add_proxy_node(db: Session, *, url: str, name: str = "", enabled: bool = Tru
     db.add(node)
     db.commit()
     db.refresh(node)
+    invalidate_proxy_pool_cache()
     return node
 
 
@@ -259,6 +288,7 @@ def bulk_import_proxies(db: Session, raw_text: str) -> Dict[str, Any]:
 
     if added:
         db.commit()
+        invalidate_proxy_pool_cache()
     return {"added": added, "skipped": skipped, "errors": errors[:20]}
 
 
@@ -293,6 +323,7 @@ def update_proxy_node(
     node.updated_at = _naive_utc_now()
     db.commit()
     db.refresh(node)
+    invalidate_proxy_pool_cache()
     return node
 
 
@@ -302,6 +333,7 @@ def delete_proxy_node(db: Session, node_id: int) -> bool:
         return False
     db.delete(node)
     db.commit()
+    invalidate_proxy_pool_cache()
     return True
 
 
@@ -340,6 +372,7 @@ async def check_proxy_node(
         node.updated_at = _naive_utc_now()
         db.commit()
         db.refresh(node)
+        invalidate_proxy_pool_cache()
         return serialize_proxy_node(node, assigned_map=_count_assigned_accounts())
 
     probe = probe_fn or _default_probe_proxy
@@ -359,6 +392,7 @@ async def check_proxy_node(
         node.last_error = str(err or "连接失败")[:240]
     db.commit()
     db.refresh(node)
+    invalidate_proxy_pool_cache()
     return serialize_proxy_node(node, assigned_map=_count_assigned_accounts())
 
 
@@ -411,6 +445,7 @@ async def check_all_proxies(
                 node.last_error = str(err or "连接失败")[:240]
                 dead += 1
         db2.commit()
+        invalidate_proxy_pool_cache()
     finally:
         db2.close()
 
@@ -498,12 +533,9 @@ def resolve_proxy_for_account(
 
     try:
         if effective:
-            matched_node = None
-            for row in db.query(ProxyNode).all():
-                if decrypt_proxy_url(str(row.url or "")) == effective:
-                    matched_node = row
-                    break
-            if matched_node is not None and (matched_node.status == "dead" or not matched_node.enabled):
+            status_map = _get_proxy_status_map(db)
+            matched_info = status_map.get(effective)
+            if matched_info is not None and (matched_info[0] == "dead" or not matched_info[1]):
                 if auto_failover:
                     candidates = _find_pool_candidates(db, exclude_urls={effective})
                     if candidates:
