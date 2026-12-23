@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -78,6 +79,59 @@ def _naive_utc_now() -> datetime:
     return _naive_utc(utc_now()) or datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+_EXPLICIT_EXPIRY_DATE_RE = re.compile(
+    r"(?:有效期[至到]?|截止[至到]?|到期[时间日]?|过期[时间日]?|expires?(?:\s+on|\s+at)?|valid\s+(?:until|thru|through))\s*[:：]?\s*"
+    r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?",
+    flags=re.I,
+)
+_REL_ZH_EXPIRY_RE = re.compile(
+    r"(\d{1,3})\s*(小时|天|日)\s*(?:内有效|内兑换|内领取|内使用|后过期)",
+)
+_REL_EN_EXPIRY_RE = re.compile(
+    r"(?:valid\s+for|expires?\s+in)\s+(\d{1,3})\s*(hours?|hrs?|h|days?|d)\b",
+    flags=re.I,
+)
+
+
+def extract_expiry_from_text(text: str, *, now: Optional[datetime] = None) -> Optional[datetime]:
+    """Extract an expiry datetime (naive UTC) from common Chinese/English voucher phrasing."""
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    ref = _naive_utc(now) or _naive_utc_now()
+
+    m_date = _EXPLICIT_EXPIRY_DATE_RE.search(raw)
+    if m_date:
+        try:
+            y, mo, d = int(m_date.group(1)), int(m_date.group(2)), int(m_date.group(3))
+            hh = int(m_date.group(4)) if m_date.group(4) is not None else 23
+            mm = int(m_date.group(5)) if m_date.group(5) is not None else 59
+            ss = 0 if m_date.group(4) is not None else 59
+            return datetime(y, mo, d, min(23, hh), min(59, mm), ss)
+        except ValueError:
+            pass
+
+    m_zh = _REL_ZH_EXPIRY_RE.search(raw)
+    if m_zh:
+        qty = int(m_zh.group(1))
+        unit = m_zh.group(2)
+        if qty > 0:
+            if unit == "小时":
+                return ref + timedelta(hours=min(qty, 24 * 365))
+            return ref + timedelta(days=min(qty, 3650))
+
+    m_en = _REL_EN_EXPIRY_RE.search(raw)
+    if m_en:
+        qty = int(m_en.group(1))
+        unit = m_en.group(2).lower()
+        if qty > 0:
+            if unit.startswith("h"):
+                return ref + timedelta(hours=min(qty, 24 * 365))
+            return ref + timedelta(days=min(qty, 3650))
+
+    return None
+
+
 def serialize_loot_item(item: LootItem, *, now: Optional[datetime] = None) -> Dict[str, Any]:
     ref_now = _naive_utc(now) or _naive_utc_now()
     expires_at = _naive_utc(item.expires_at)
@@ -142,6 +196,8 @@ def add_loot_item(
             days = 0
         if days > 0:
             resolved_expiry = now + timedelta(days=min(days, 3650))
+        else:
+            resolved_expiry = extract_expiry_from_text(f"{clean_note} {clean_value}", now=now)
 
     if dedup_hours > 0:
         cutoff = now - timedelta(hours=int(dedup_hours))
@@ -434,6 +490,14 @@ async def check_and_notify_expiring_loot(*, within_hours: int = 24) -> int:
 
     now = _naive_utc_now()
     horizon = now + timedelta(hours=max(1, int(within_hours or 24)))
+    try:
+        gcfg = get_config_service().get_global_settings() or {}
+        if gcfg.get("loot_auto_redeem_retry_enabled", True):
+            from backend.services.loot_redeem import retry_unredeemed_loot_items
+
+            await retry_unredeemed_loot_items(max_attempts=3)
+    except Exception as retry_exc:
+        logger.debug("Hourly auto-redeem retry skipped: %s", retry_exc)
     session_local = get_session_local()
     db = session_local()
     try:

@@ -490,6 +490,10 @@ const zh: Record<string, string> = {
     'chat.connectNow': '连接并加载会话',
     'chat.standbyTitle': '节能待机中（当前占用 0 连接）',
     'chat.standbyHint': '选择账号后点击下方按钮按需建立连接，查看和收发 Telegram 消息。',
+    'accounts.quarantined': '已隔离',
+    'accounts.unquarantine': '解除隔离',
+    'settings.warmup': '账号定时轻互动保活（防僵死）',
+    'settings.breaker': '账号级自动熔断隔离',
 }
 
 export default zh

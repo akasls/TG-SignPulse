@@ -1083,6 +1083,13 @@ class ConfigService:
                 "alpha_radar_chats": "",
                 "alpha_radar_min_score": 5,
                 "alpha_radar_push_min_score": 8,
+                "warmup_enabled": False,
+                "warmup_channels": "@telegram",
+                "warmup_interval_hours": 24,
+                "warmup_react_enabled": True,
+                "account_breaker_threshold": 3,
+                "account_breaker_cooldown_hours": 12,
+                "loot_auto_redeem_retry_enabled": True,
             }
 
             if not config_file.exists():

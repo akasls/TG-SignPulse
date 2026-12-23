@@ -486,6 +486,13 @@ export interface GlobalSettings {
   alpha_radar_chats?: string;
   alpha_radar_min_score?: number;
   alpha_radar_push_min_score?: number;
+  warmup_enabled?: boolean;
+  warmup_channels?: string;
+  warmup_interval_hours?: number;
+  warmup_react_enabled?: boolean;
+  account_breaker_threshold?: number;
+  account_breaker_cooldown_hours?: number;
+  loot_auto_redeem_retry_enabled?: boolean;
 }
 
 export interface RuntimeStatus {
@@ -1078,7 +1085,9 @@ export type WorkflowStepType =
   | "ai_reply"
   | "http_request"
   | "set_var"
-  | "run_workflow";
+  | "run_workflow"
+  | "react_message"
+  | "loop";
 
 export type WorkflowCategory = "scheduled" | "monitor" | "workflow";
 
@@ -1112,9 +1121,21 @@ export interface WorkflowStep {
   enabled: boolean;
   delay_after?: string;
   retry_count?: number;
+  retry_delay?: number;
   on_error?: "stop" | "continue";
   x?: number;
   y?: number;
+  // click_button / react_message / loop
+  follow_url?: boolean;
+  emojis?: string;
+  count?: number;
+  mark_read?: boolean;
+  react_trigger_message?: boolean;
+  max_iterations?: number;
+  target_step_id?: string;
+  break_pattern?: string;
+  break_match_mode?: "contains" | "regex";
+  iteration_delay?: string;
   // smart_checkin
   action_hint?: string;
   auto_join?: boolean;
@@ -2419,3 +2440,17 @@ export const draftWorkflowFromDrop = (token: string, dropId: number, save = true
     draft: any;
     workflow?: { id: string; name: string; enabled?: boolean } | null;
   }>(`/alpha/drops/${dropId}/draft-workflow?save=${save ? "true" : "false"}`, { method: "POST" }, token);
+
+export const unquarantineAccount = (token: string, accountName: string) =>
+  request<{ ok: boolean; account_name: string }>(
+    `/accounts/${encodeURIComponent(accountName)}/unquarantine`,
+    { method: "POST" },
+    token
+  );
+
+export const triggerAccountWarmup = (token: string) =>
+  request<{ checked: number; warmed: number; skipped: number; failed: number }>(
+    "/config/warmup/run",
+    { method: "POST" },
+    token
+  );

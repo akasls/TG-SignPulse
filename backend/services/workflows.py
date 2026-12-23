@@ -118,6 +118,8 @@ SUPPORTED_STEP_TYPES = {
     "http_request",
     "set_var",
     "run_workflow",
+    "react_message",
+    "loop",
 }
 
 SUPPORTED_CATEGORIES = {"scheduled", "monitor", "workflow"}
@@ -489,6 +491,10 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
             base["y"] = round(float(step["y"]), 1)
         except (TypeError, ValueError):
             pass
+    try:
+        base["retry_delay"] = max(0.0, min(float(step.get("retry_delay", 0) or 0), 60.0))
+    except (TypeError, ValueError):
+        base["retry_delay"] = 0.0
 
     if step_type == "smart_checkin":
         target = str(step.get("target") or "").strip()
@@ -788,6 +794,7 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
                 "button_text": button_text,
                 "target": target,
                 "click_trigger_message": bool(step.get("click_trigger_message", False)),
+                "follow_url": bool(step.get("follow_url", True)),
                 "wait_timeout": max(1.0, min(float(step.get("wait_timeout", 15) or 15), 120.0)),
                 "optional": bool(step.get("optional", False)),
             }
@@ -865,6 +872,48 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
                 "target": target,
                 "auto_start": bool(step.get("auto_start", False)),
                 "wait_reply_seconds": max(0.0, min(float(step.get("wait_reply_seconds", 2) or 2), 30.0)),
+            }
+        )
+    elif step_type == "react_message":
+        target = str(step.get("target") or "").strip()
+        if target and target.lower() != "me":
+            parse_bot_url(target)
+        emojis = str(step.get("emojis") or "👍,🔥,🎉").strip() or "👍"
+        try:
+            count = max(1, min(int(step.get("count", 1) or 1), 5))
+        except (TypeError, ValueError):
+            count = 1
+        base.update(
+            {
+                "target": target,
+                "emojis": emojis[:120],
+                "count": count,
+                "mark_read": bool(step.get("mark_read", True)),
+                "react_trigger_message": bool(step.get("react_trigger_message", False)),
+                "optional": bool(step.get("optional", True)),
+            }
+        )
+    elif step_type == "loop":
+        try:
+            max_iterations = max(1, min(int(step.get("max_iterations", 3) or 3), 20))
+        except (TypeError, ValueError):
+            max_iterations = 3
+        break_mode = str(step.get("break_match_mode") or "contains").strip().lower()
+        if break_mode not in ("contains", "regex"):
+            break_mode = "contains"
+        break_pattern = str(step.get("break_pattern") or "").strip()[:200]
+        if break_pattern and break_mode == "regex":
+            try:
+                validate_safe_regex(break_pattern)
+            except ValueError as exc:
+                raise ValueError(f"「循环」节点终止正则无效: {exc}") from exc
+        base.update(
+            {
+                "max_iterations": max_iterations,
+                "target_step_id": str(step.get("target_step_id") or "").strip()[:64],
+                "break_pattern": break_pattern,
+                "break_match_mode": break_mode,
+                "iteration_delay": str(step.get("iteration_delay") or "1").strip() or "1",
             }
         )
     elif step_type == "wait":
@@ -3928,6 +3977,20 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 idx: int, acc: str, extra_vars_override: Optional[Dict[str, str]] = None
             ) -> None:
                 acc_result = run_state["account_results"][idx]
+                if len(accounts) > 1 or is_auto_retry:
+                    try:
+                        from backend.utils.tg_session import is_account_quarantined
+
+                        q_flag, q_reason, q_until = is_account_quarantined(acc)
+                        if q_flag:
+                            acc_result["status"] = "skipped"
+                            acc_result["error"] = f"已自动隔离熔断至 {q_until or 'manual'}: {q_reason}"
+                            acc_result["finished_at"] = utc_now_iso()
+                            acc_result["duration_ms"] = 0
+                            _append_log(f"[{acc}] 账号处于自动熔断隔离期，已跳过 ({q_reason})")
+                            return
+                    except Exception:
+                        pass
                 acc_result["status"] = "running"
                 acc_result["started_at"] = utc_now_iso()
                 acc_start_mono = time.monotonic()
@@ -3998,6 +4061,26 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                     acc_result["error"] = err_msg
                     run_state["failed_count"] += 1
                     _append_log(f"[{acc}] 工作流执行失败: {err_msg}")
+                try:
+                    from backend.services.config import get_config_service
+                    from backend.utils.tg_session import record_account_run_outcome
+
+                    gcfg = get_config_service().get_global_settings() or {}
+                    breaker_th = max(0, int(gcfg.get("account_breaker_threshold", 3) if gcfg.get("account_breaker_threshold") is not None else 3))
+                    breaker_hrs = max(1, int(gcfg.get("account_breaker_cooldown_hours", 12) or 12))
+                    b_res = record_account_run_outcome(
+                        acc,
+                        ok=ok,
+                        error=err_msg,
+                        threshold=breaker_th,
+                        cooldown_hours=breaker_hrs,
+                    )
+                    if not ok and b_res.get("quarantined"):
+                        _append_log(
+                            f"[{acc}] ⚠️ 账号已触发自动熔断隔离（至 {b_res.get('quarantined_until')}），后续批量任务将自动跳过"
+                        )
+                except Exception:
+                    pass
 
             concurrency = _resolve_concurrency()
             acquired_slot = False

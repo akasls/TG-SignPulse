@@ -25,6 +25,7 @@ import {
   getAccountsDiagnostics,
   updateAccountVars,
   checkAccountSpambot,
+  unquarantineAccount,
   type AccountDiagnosticItem,
 } from '../lib/api'
 import { useI18n } from '../composables/useI18n'
@@ -99,6 +100,24 @@ const editingAccount = ref<any>(null)
 
 const checkingAccount = ref('')
 const checkingSpambot = ref('')
+
+const handleUnquarantine = async (accountName: string) => {
+  const token = getAuthToken()
+  if (!token) return
+  try {
+    await unquarantineAccount(token, accountName)
+    const target = accounts.value.find((a) => a.name === accountName)
+    if (target?.raw) {
+      target.raw.is_quarantined = false
+      target.raw.quarantined_until = null
+      target.raw.quarantine_reason = ''
+      target.raw.consecutive_failures = 0
+    }
+    toast.success(locale.value === 'zh' ? `已解除 ${accountName} 的隔离状态` : `Released ${accountName} from quarantine`)
+  } catch (e: any) {
+    toast.error(e?.message || 'Failed')
+  }
+}
 
 const handleSpambotCheck = async (accountName: string) => {
   const token = getAuthToken()
@@ -744,6 +763,15 @@ const goTasks = (name: string) => {
           >
             SpamBot: {{ acc.raw.spambot_status }}
           </span>
+          <button
+            v-if="acc.raw?.is_quarantined"
+            type="button"
+            @click="handleUnquarantine(acc.name)"
+            :title="acc.raw?.quarantine_reason || ''"
+            class="px-1.5 py-0.5 rounded border border-rose-500/35 bg-rose-500/12 text-rose-300 hover:bg-rose-500/25 transition-colors cursor-pointer"
+          >
+            {{ t('accounts.quarantined') }} · {{ t('accounts.unquarantine') }}
+          </button>
         </div>
 
         <!-- Actions -->

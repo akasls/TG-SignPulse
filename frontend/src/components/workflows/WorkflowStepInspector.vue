@@ -294,6 +294,11 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
       </label>
 
       <label class="flex items-center gap-2 text-xs text-[var(--tg-muted)] cursor-pointer select-none">
+        <input type="checkbox" :checked="selectedNode.follow_url !== false" @change="selectedNode.follow_url = ($event.target as HTMLInputElement).checked" class="accent-emerald-500" />
+        <span>{{ locale === 'zh' ? '命中链接按钮时自动跟进（t.me深链 / 安全HTTP GET）' : 'Auto-follow URL buttons (t.me deep-link / safe HTTP GET)' }}</span>
+      </label>
+
+      <label class="flex items-center gap-2 text-xs text-[var(--tg-muted)] cursor-pointer select-none">
         <input type="checkbox" v-model="selectedNode.optional" class="accent-emerald-500" />
         <span>{{ t('workflows.field.optionalStep') }}</span>
       </label>
@@ -1457,6 +1462,54 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
         </label>
       </div>
     </template>
+    <template v-else-if="selectedNode.type === 'react_message'">
+      <div class="space-y-2.5 text-xs">
+        <div class="space-y-1">
+          <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '目标频道/群组（留空使用当前目标）' : 'Target chat (optional)' }}</label>
+          <input v-model="selectedNode.target" placeholder="@channel" class="w-full h-8.5 px-2.5 font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)]" />
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="space-y-1">
+            <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '表情列表（逗号分隔随机选）' : 'Emojis (comma-separated)' }}</label>
+            <input v-model="selectedNode.emojis" placeholder="👍,🔥,🎉" class="w-full h-8.5 px-2.5 rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)]" />
+          </div>
+          <div class="space-y-1">
+            <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '最近消息条数 (1-5)' : 'Message count (1-5)' }}</label>
+            <input v-model.number="selectedNode.count" type="number" min="1" max="5" class="w-full h-8.5 px-2.5 font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)]" />
+          </div>
+        </div>
+        <label class="flex items-center gap-2 cursor-pointer">
+          <input type="checkbox" v-model="selectedNode.mark_read" class="accent-emerald-500" />
+          <span>{{ locale === 'zh' ? '互动前标记聊天已读' : 'Mark chat as read first' }}</span>
+        </label>
+        <label class="flex items-center gap-2 cursor-pointer">
+          <input type="checkbox" v-model="selectedNode.react_trigger_message" class="accent-emerald-500" />
+          <span>{{ locale === 'zh' ? '监控触发时优先点赞原消息' : 'React to trigger message directly' }}</span>
+        </label>
+      </div>
+    </template>
+    <template v-else-if="selectedNode.type === 'loop'">
+      <div class="space-y-2.5 text-xs">
+        <div class="grid grid-cols-2 gap-2">
+          <div class="space-y-1">
+            <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '最大循环次数 (1-20)' : 'Max iterations (1-20)' }}</label>
+            <input v-model.number="selectedNode.max_iterations" type="number" min="1" max="20" class="w-full h-8.5 px-2.5 font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)]" />
+          </div>
+          <div class="space-y-1">
+            <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '每次间隔秒数' : 'Iteration delay (s)' }}</label>
+            <input v-model="selectedNode.iteration_delay" placeholder="1-3" class="w-full h-8.5 px-2.5 font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)]" />
+          </div>
+        </div>
+        <div class="space-y-1">
+          <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '回跳节点 ID（留空=上一节点）' : 'Target step ID (blank=prev)' }}</label>
+          <input v-model="selectedNode.target_step_id" class="w-full h-8.5 px-2.5 font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)]" />
+        </div>
+        <div class="space-y-1">
+          <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '提前结束关键词/正则（可选）' : 'Break keyword/regex (optional)' }}</label>
+          <input v-model="selectedNode.break_pattern" :placeholder="locale === 'zh' ? '如：今日次数已用完' : 'e.g. no attempts left'" class="w-full h-8.5 px-2.5 rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)]" />
+        </div>
+      </div>
+    </template>
     <template v-else-if="selectedNode.type === 'wait'">
       <div class="space-y-1.5">
         <label class="text-xs font-medium text-[var(--tg-muted)]">{{ t('workflows.field.waitSeconds') }}</label>
@@ -1492,6 +1545,10 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
             />
           </div>
           <div class="space-y-1">
+            <label class="text-[11px] text-[var(--tg-muted)] block">{{ locale === 'zh' ? '重试间隔 (秒, 0=自动)' : 'Retry delay (s)' }}</label>
+            <input v-model.number="selectedNode.retry_delay" type="number" min="0" max="60" placeholder="0" class="w-full h-7.5 px-2 text-xs font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)]" />
+          </div>
+          <div class="space-y-1 col-span-2">
             <label class="text-[11px] text-[var(--tg-muted)] block">{{ locale === 'zh' ? '失败处理' : 'On Error' }}</label>
             <CustomSelect
               :modelValue="selectedNode.on_error || 'stop'"

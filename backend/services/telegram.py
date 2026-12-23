@@ -66,9 +66,10 @@ class TelegramService:
     @staticmethod
     def _account_status_payload(account_name: str) -> Dict[str, Any]:
         status = get_account_status(account_name)
-        from backend.utils.tg_session import get_account_profile
+        from backend.utils.tg_session import get_account_profile, is_account_quarantined
 
         profile = get_account_profile(account_name)
+        q_flag, q_reason, q_until = is_account_quarantined(account_name)
         return {
             "status": status.get("status") or "connected",
             "status_message": status.get("message") or "",
@@ -78,6 +79,10 @@ class TelegramService:
             "spambot_status": profile.get("spambot_status"),
             "spambot_message": profile.get("spambot_message") or "",
             "spambot_checked_at": profile.get("spambot_checked_at"),
+            "consecutive_failures": int(profile.get("consecutive_failures") or 0),
+            "is_quarantined": q_flag,
+            "quarantined_until": q_until,
+            "quarantine_reason": q_reason,
         }
 
     @staticmethod

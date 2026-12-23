@@ -527,6 +527,22 @@ def run_workflow_dry_run(
                     "detail": f"透传变量: {step.get('pass_vars') or '*'}",
                     "rendered_preview": target_wf_id,
                 })
+        elif st_type == "react_message":
+            trace.append({
+                "index": idx, "id": step_id, "type": st_type, "status": "pass",
+                "target": eff_target,
+                "summary": f"模拟发送表情互动 ({step.get('emojis') or '👍'}) x{step.get('count', 1)}",
+                "detail": "标记已读: " + ("是" if step.get("mark_read", True) else "否"),
+                "rendered_preview": str(step.get("emojis") or "👍"),
+            })
+        elif st_type == "loop":
+            trace.append({
+                "index": idx, "id": step_id, "type": st_type, "status": "pass",
+                "target": str(step.get("target_step_id") or "prev"),
+                "summary": f"模拟循环节点（上限 {step.get('max_iterations', 3)} 次）",
+                "detail": f"终止条件: {step.get('break_pattern') or '无'}",
+                "rendered_preview": "",
+            })
         elif st_type == "ai_reply":
             prompt_r = render_template(str(step.get("prompt") or ""), sim_vars)
             trace.append({

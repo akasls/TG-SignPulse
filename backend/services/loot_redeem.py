@@ -341,3 +341,56 @@ async def trigger_auto_redeem_for_loot(
         except Exception as exc:
             logger.warning("Auto-redeem rule #%s -> %s failed: %s", rule.id, target_id, exc)
     return triggered
+
+
+_REDEEM_RETRY_COUNTS: Dict[int, int] = {}
+_MAX_RETRY_TRACK_ENTRIES = 500
+
+
+async def retry_unredeemed_loot_items(
+    *,
+    max_attempts: int = 3,
+    limit: int = 20,
+    wf_service: Optional[Any] = None,
+) -> Dict[str, int]:
+    """Retry auto-redeem rules for unused non-expired loot items up to `max_attempts` each."""
+    from backend.models.loot_item import LootItem
+    from backend.services.loot_vault import serialize_loot_item
+
+    safe_max = max(1, min(int(max_attempts or 3), 10))
+    now = _naive_utc_now()
+    db = get_session_local()()
+    candidates: List[Dict[str, Any]] = []
+    try:
+        rows = (
+            db.query(LootItem)
+            .filter(
+                LootItem.status == "unused",
+                (LootItem.expires_at.is_(None)) | (LootItem.expires_at > now),
+            )
+            .order_by(LootItem.expires_at.asc().nullslast(), LootItem.id.asc())
+            .limit(max(1, min(int(limit or 20), 100)))
+            .all()
+        )
+        for row in rows:
+            lid = int(row.id)
+            if _REDEEM_RETRY_COUNTS.get(lid, 0) >= safe_max:
+                continue
+            serialized = serialize_loot_item(row, now=now)
+            if match_redeem_rules(db, serialized):
+                candidates.append(serialized)
+    finally:
+        db.close()
+
+    if len(_REDEEM_RETRY_COUNTS) > _MAX_RETRY_TRACK_ENTRIES:
+        excess = len(_REDEEM_RETRY_COUNTS) - _MAX_RETRY_TRACK_ENTRIES
+        for old_id in list(_REDEEM_RETRY_COUNTS.keys())[:excess]:
+            _REDEEM_RETRY_COUNTS.pop(old_id, None)
+
+    triggered_total = 0
+    for item in candidates:
+        lid = int(item.get("id") or 0)
+        _REDEEM_RETRY_COUNTS[lid] = _REDEEM_RETRY_COUNTS.get(lid, 0) + 1
+        cnt = await trigger_auto_redeem_for_loot(item, wf_service=wf_service)
+        triggered_total += cnt
+    return {"checked": len(candidates), "triggered": triggered_total}

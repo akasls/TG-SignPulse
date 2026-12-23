@@ -353,7 +353,12 @@ class WorkflowExecutorMixin:
                                 wf_edges = list((workflow or {}).get("edges") or [])
                                 cursor: Optional[int] = 0
                                 exec_guard = 0
-                                max_execs = max(len(steps) * 2 + 4, 20)
+                                loop_extra = sum(
+                                    max(1, min(20, int(s.get("max_iterations") or 3))) * max(1, len(steps))
+                                    for s in steps
+                                    if s.get("type") == "loop"
+                                )
+                                max_execs = min(300, max(len(steps) * 2 + 4, 20) + loop_extra)
                                 while cursor is not None and 0 <= cursor < len(steps):
                                     if exec_guard >= max_execs:
                                         raise RuntimeError(
@@ -394,9 +399,10 @@ class WorkflowExecutorMixin:
                                                 f"节点执行超时 ({int(step_timeout)}s)"
                                             )
                                             if attempt < max_retries:
-                                                backoff = compute_retry_backoff_seconds(attempt)
+                                                cfg_delay = float(step.get("retry_delay", 0) or 0)
+                                                backoff = min(60.0, cfg_delay) if cfg_delay > 0 else compute_retry_backoff_seconds(attempt)
                                                 log_fn(
-                                                    f"节点执行超时，将在 {backoff}s 后进行第 {attempt + 1}/{max_retries} 次重试..."
+                                                    f"节点执行超时，将在 {backoff:g}s 后进行第 {attempt + 1}/{max_retries} 次重试..."
                                                 )
                                                 await asyncio.sleep(backoff)
                                                 attempt += 1
@@ -423,9 +429,10 @@ class WorkflowExecutorMixin:
                                                 )
                                                 break
                                             if attempt < max_retries:
-                                                backoff = compute_retry_backoff_seconds(attempt)
+                                                cfg_delay = float(step.get("retry_delay", 0) or 0)
+                                                backoff = min(60.0, cfg_delay) if cfg_delay > 0 else compute_retry_backoff_seconds(attempt)
                                                 log_fn(
-                                                    f"节点执行失败（{step_exc}），将在 {backoff}s 后进行第 {attempt + 1}/{max_retries} 次重试..."
+                                                    f"节点执行失败（{step_exc}），将在 {backoff:g}s 后进行第 {attempt + 1}/{max_retries} 次重试..."
                                                 )
                                                 await asyncio.sleep(backoff)
                                                 attempt += 1
@@ -621,6 +628,10 @@ class WorkflowExecutorMixin:
             return f"AI 智能处理 ({step.get('action', 'push')})"
         if t == "wait":
             return f"等待延迟 ({step.get('seconds', '2')}s)"
+        if t == "react_message":
+            return f"表情互动 ({step.get('emojis', '👍')})"
+        if t == "loop":
+            return f"循环控制 (≤{step.get('max_iterations', 3)}次)"
         return str(t)
 
     async def _resolve_peer_or_me(
@@ -781,8 +792,9 @@ class WorkflowExecutorMixin:
                     except asyncio.TimeoutError:
                         last_exc = RuntimeError(f"节点执行超时 ({int(step_timeout)}s)")
                         if attempt < max_retries:
-                            backoff = compute_retry_backoff_seconds(attempt)
-                            _log(f"节点执行超时，{backoff}s 后重试 ({attempt + 1}/{max_retries})...")
+                            cfg_delay = float(step.get("retry_delay", 0) or 0)
+                            backoff = min(60.0, cfg_delay) if cfg_delay > 0 else compute_retry_backoff_seconds(attempt)
+                            _log(f"节点执行超时，{backoff:g}s 后重试 ({attempt + 1}/{max_retries})...")
                             await asyncio.sleep(backoff)
                             attempt += 1
                         else:
@@ -817,8 +829,9 @@ class WorkflowExecutorMixin:
                             )
                             break
                         if attempt < max_retries:
-                            backoff = compute_retry_backoff_seconds(attempt)
-                            _log(f"节点执行失败（{step_exc}），{backoff}s 后重试 ({attempt + 1}/{max_retries})...")
+                            cfg_delay = float(step.get("retry_delay", 0) or 0)
+                            backoff = min(60.0, cfg_delay) if cfg_delay > 0 else compute_retry_backoff_seconds(attempt)
+                            _log(f"节点执行失败（{step_exc}），{backoff:g}s 后重试 ({attempt + 1}/{max_retries})...")
                             await asyncio.sleep(backoff)
                             attempt += 1
                         else:
@@ -1926,7 +1939,14 @@ class WorkflowExecutorMixin:
 
                         if btn_url:
                             log_fn(f"按钮 [{label}] 为链接按钮: {btn_url}")
-                            return True
+                            return await self._follow_button_url(
+                                client,
+                                str(btn_url),
+                                label,
+                                log_fn,
+                                ctx=ctx,
+                                follow_url=bool((ctx or {}).get("_current_follow_url", True)),
+                            )
 
                         click_fn = getattr(msg, "click", None)
                         if callable(click_fn):
@@ -3841,6 +3861,15 @@ class WorkflowExecutorMixin:
                                     ctx=ctx,
                                     captcha_auto_solve=self._has_global_captcha_solver(),
                                 )
+                            elif getattr(btn, "url", None):
+                                clicked = await self._follow_button_url(
+                                    client,
+                                    str(btn.url),
+                                    label,
+                                    log_fn,
+                                    ctx=ctx,
+                                    follow_url=bool(step.get("follow_url", True)),
+                                )
                             elif callable(getattr(trigger_msg, "click", None)):
                                 await trigger_msg.click(label)
                                 clicked = True
@@ -3871,6 +3900,7 @@ class WorkflowExecutorMixin:
                 client, step.get("target", ""), ctx, log_fn
             )
             min_msg_id = int(ctx.get("last_sent_msg_id") or 0)
+            ctx["_current_follow_url"] = bool(step.get("follow_url", True))
             for idx_c, cand in enumerate(candidates):
                 cand_timeout = wait_timeout if idx_c == 0 else min(wait_timeout, 3.0)
                 clicked = await self._click_button_in_chat(
@@ -3893,5 +3923,197 @@ class WorkflowExecutorMixin:
                 await asyncio.sleep(1.0)
             return
 
+        if step_type == "react_message":
+            import random
+
+            raw_emojis = _split_lines_or_commas(str(step.get("emojis") or "👍"))
+            emoji_pool = raw_emojis or ["👍"]
+            chosen_emoji = random.choice(emoji_pool)
+            count = max(1, min(int(step.get("count", 1) or 1), 5))
+            mark_read = bool(step.get("mark_read", True))
+            optional = bool(step.get("optional", True))
+            trigger_msg = ctx.get("trigger_message")
+            reacted = 0
+            try:
+                if bool(step.get("react_trigger_message", False)) and trigger_msg is not None:
+                    trig_chat = getattr(getattr(trigger_msg, "chat", None), "id", None) or ctx.get("current_chat_id")
+                    trig_mid = getattr(trigger_msg, "id", None)
+                    if trig_chat is not None and trig_mid is not None and hasattr(client, "send_reaction"):
+                        await self._call_tg_with_flood_retry(
+                            lambda tc=trig_chat, tm=trig_mid, em=chosen_emoji: client.send_reaction(tc, tm, em),
+                            log_fn,
+                            f"表情互动 {chosen_emoji}",
+                        )
+                        reacted += 1
+                        log_fn(f"已对触发消息发送表情互动 [{chosen_emoji}] ✓")
+                else:
+                    chat_id, _ = await self._resolve_step_chat(
+                        client, step.get("target", ""), ctx, log_fn
+                    )
+                    if mark_read and hasattr(client, "read_chat_history"):
+                        try:
+                            await client.read_chat_history(chat_id)
+                        except Exception as rd_exc:
+                            log_fn(f"标记已读跳过: {rd_exc}")
+                    messages = await self._fetch_recent_messages(client, chat_id, limit=max(count, 3))
+                    for msg in messages[:count]:
+                        mid = getattr(msg, "id", None)
+                        if mid is None or not hasattr(client, "send_reaction"):
+                            continue
+                        em = random.choice(emoji_pool)
+                        try:
+                            await self._call_tg_with_flood_retry(
+                                lambda c=chat_id, m=mid, e=em: client.send_reaction(c, m, e),
+                                log_fn,
+                                f"表情互动 {em}",
+                            )
+                            reacted += 1
+                        except Exception as rx_exc:
+                            log_fn(f"消息 #{mid} 点赞跳过: {rx_exc}")
+                    log_fn(f"表情互动完成：已对 {reacted} 条消息发送表情（示例 {chosen_emoji}）")
+            except Exception as exc:
+                if optional:
+                    log_fn(f"表情互动失败（已按可选跳过）: {exc}")
+                else:
+                    raise
+            return
+
+        if step_type == "loop":
+            sid = str(step.get("id") or "__loop__")
+            max_iters = max(1, min(int(step.get("max_iterations", 3) or 3), 20))
+            break_pat = str(step.get("break_pattern") or "").strip()
+            break_mode = str(step.get("break_match_mode") or "contains").strip().lower()
+            last_text = str(ctx.get("last_reply") or "")
+            counts = ctx.setdefault("_loop_counts", {})
+            done_iters = int(counts.get(sid, 0))
+
+            should_break = False
+            if break_pat and done_iters > 0:
+                if break_mode == "regex":
+                    try:
+                        should_break = bool(re.search(break_pat, last_text, flags=re.I))
+                    except re.error:
+                        should_break = False
+                else:
+                    should_break = break_pat.lower() in last_text.lower()
+
+            if should_break or done_iters >= max_iters:
+                counts.pop(sid, None)
+                reason = f"命中终止条件「{break_pat}」" if should_break else f"已达到上限 {max_iters} 次"
+                log_fn(f"循环结束：{reason}")
+                return
+
+            next_iter = done_iters + 1
+            counts[sid] = next_iter
+            tv = ctx.setdefault("trigger_vars", {})
+            tv["loop.index"] = str(next_iter)
+            tv["loop.max"] = str(max_iters)
+            iter_delay = parse_delay_seconds(step.get("iteration_delay"), default=1.0)
+            if iter_delay > 0:
+                await asyncio.sleep(iter_delay)
+            target_sid = str(step.get("target_step_id") or "").strip()
+            if not target_sid:
+                # Default to step immediately preceding this loop node (or first step)
+                wf_steps = list((ctx.get("workflow") or {}).get("steps") or [])
+                prev_sid = ""
+                for i_s, st_s in enumerate(wf_steps):
+                    if str(st_s.get("id") or "") == sid and i_s > 0:
+                        prev_sid = str(wf_steps[i_s - 1].get("id") or "")
+                        break
+                target_sid = prev_sid or (str(wf_steps[0].get("id") or "") if wf_steps else "")
+            if target_sid and target_sid != sid:
+                ctx["next_step_id"] = target_sid
+                log_fn(f"循环第 {next_iter}/{max_iters} 次，跳转至节点 {target_sid}")
+            return
+
         raise ValueError(f"未知节点类型: {step_type}")
+
+    async def _follow_button_url(
+        self,
+        client: Any,
+        raw_url: str,
+        label: str,
+        log_fn: Callable[[str], None],
+        *,
+        ctx: Optional[Dict[str, Any]] = None,
+        follow_url: bool = True,
+    ) -> bool:
+        import html as _html
+        import httpx
+        from backend.utils.url_safety import is_safe_outbound_url_async
+
+        clean_url = str(raw_url or "").strip()
+        if ctx is not None:
+            ctx.setdefault("trigger_vars", {})["button.url"] = clean_url
+        if not clean_url or not follow_url:
+            return True
+
+        low = clean_url.lower()
+        # Telegram deep link / invite / channel link
+        if any(tok in low for tok in ("t.me/", "telegram.me/", "tg://")):
+            try:
+                parsed = parse_bot_url(clean_url)
+                if parsed.username and parsed.start_param:
+                    uname = parsed.username
+                    sp = parsed.start_param
+                    await self._call_tg_with_flood_retry(
+                        lambda u=uname, p=sp: client.send_message(u, f"/start {p}"),
+                        log_fn,
+                        f"跟进按钮深链 /start {sp}",
+                    )
+                    log_fn(f"已跟进 Telegram 深链按钮 [{label}] -> @{uname} (/start {sp})")
+                    return True
+            except Exception as deep_exc:
+                log_fn(f"解析深链按钮跳过: {deep_exc}")
+            try:
+                join_targets = parse_join_targets_text(clean_url)
+                if join_targets and hasattr(client, "join_chat"):
+                    jt = join_targets[0]
+                    await self._call_tg_with_flood_retry(
+                        lambda tj=jt.target: client.join_chat(tj),
+                        log_fn,
+                        f"跟进按钮加群 {jt.display}",
+                    )
+                    log_fn(f"已跟进 Telegram 群链接按钮 [{label}] -> {jt.display}")
+                    return True
+            except Exception as exc:
+                log_fn(f"跟进 Telegram 链接按钮失败（已忽略继续）: {exc}")
+            return True
+
+        # External HTTP(S) link with SSRF check
+        if low.startswith(("http://", "https://")):
+            try:
+                if not await is_safe_outbound_url_async(clean_url):
+                    log_fn(f"链接按钮 [{label}] 指向受限/内网地址，已安全拦截")
+                    return True
+                proxy_url = None
+                if ctx is not None and ctx.get("account_name"):
+                    try:
+                        from backend.utils.tg_session import get_account_proxy
+
+                        proxy_url = get_account_proxy(str(ctx["account_name"])) or None
+                    except Exception:
+                        proxy_url = None
+                headers = {
+                    "User-Agent": (
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+                    )
+                }
+                client_kwargs: Dict[str, Any] = {"timeout": 15.0, "follow_redirects": True}
+                if proxy_url:
+                    client_kwargs["proxy"] = proxy_url
+                async with httpx.AsyncClient(**client_kwargs) as hc:
+                    resp = await hc.get(clean_url, headers=headers)
+                    raw_body = resp.text[:65536]
+                text_clean = re.sub(r"<[^>]+>", " ", _html.unescape(raw_body))
+                text_clean = re.sub(r"\s+", " ", text_clean).strip()[:400]
+                if ctx is not None:
+                    ctx.setdefault("trigger_vars", {})["button.response"] = text_clean
+                    if text_clean:
+                        ctx["last_reply"] = text_clean
+                log_fn(f"已访问外链按钮 [{label}] -> HTTP {resp.status_code}")
+            except Exception as exc:
+                log_fn(f"访问外链按钮 [{label}] 失败（已忽略）: {exc}")
+        return True
 

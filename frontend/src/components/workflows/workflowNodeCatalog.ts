@@ -16,6 +16,8 @@ import {
   AppWindow,
   Database,
   Workflow,
+  SmilePlus,
+  Repeat,
 } from 'lucide-vue-next'
 import type { WorkflowCategory, WorkflowStep, WorkflowStepType, WorkflowTriggerMode } from '../../lib/api'
 
@@ -88,6 +90,28 @@ export const allNodeMetas: NodeMeta[] = [
     iconClass: 'rounded-md text-cyan-400 bg-cyan-500/15 border border-cyan-500/30',
     hintZh: '点击机器人内联按钮或回复菜单',
     hintEn: 'Click bot inline or menu button',
+  },
+  {
+    type: 'react_message',
+    icon: SmilePlus,
+    badge: '表情',
+    badgeEn: 'React',
+    hex: '#F59E0B',
+    colorBar: 'bg-amber-500',
+    iconClass: 'rounded-md text-amber-400 bg-amber-500/15 border border-amber-500/30',
+    hintZh: '给最新消息或触发消息点表情互动并标记已读',
+    hintEn: 'Send emoji reaction and mark chat read',
+  },
+  {
+    type: 'loop',
+    icon: Repeat,
+    badge: '循环',
+    badgeEn: 'Loop',
+    hex: '#8B5CF6',
+    colorBar: 'bg-violet-500',
+    iconClass: 'rounded-md text-violet-400 bg-violet-500/15 border border-violet-500/30',
+    hintZh: '有限次数回跳重跑前序节点，支持命中关键词提前终止',
+    hintEn: 'Bounded loop back to an earlier step with optional break pattern',
   },
   {
     type: 'condition',
@@ -447,6 +471,25 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140, loc:
       }
     case 'wait':
       return { ...base, seconds: '2' }
+    case 'react_message':
+      return {
+        ...base,
+        target: '',
+        emojis: '👍,🔥,🎉',
+        count: 1,
+        mark_read: true,
+        react_trigger_message: false,
+        optional: true,
+      }
+    case 'loop':
+      return {
+        ...base,
+        max_iterations: 3,
+        target_step_id: '',
+        break_pattern: '',
+        break_match_mode: 'contains',
+        iteration_delay: '1',
+      }
   }
 }
 

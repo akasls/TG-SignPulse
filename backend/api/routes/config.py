@@ -452,6 +452,13 @@ class GlobalSettingsRequest(BaseModel):
     alpha_radar_chats: str = ""
     alpha_radar_min_score: int = Field(default=5, ge=1, le=10)
     alpha_radar_push_min_score: int = Field(default=8, ge=1, le=10)
+    warmup_enabled: bool = Field(default=False)
+    warmup_channels: str = Field(default="@telegram", max_length=500)
+    warmup_interval_hours: int = Field(default=24, ge=6, le=168)
+    warmup_react_enabled: bool = Field(default=True)
+    account_breaker_threshold: int = Field(default=3, ge=0, le=20)
+    account_breaker_cooldown_hours: int = Field(default=12, ge=1, le=168)
+    loot_auto_redeem_retry_enabled: bool = Field(default=True)
 
 
 class GlobalSettingsResponse(BaseModel):
@@ -497,6 +504,13 @@ class GlobalSettingsResponse(BaseModel):
     alpha_radar_chats: str = ""
     alpha_radar_min_score: int = Field(default=5, ge=1, le=10)
     alpha_radar_push_min_score: int = Field(default=8, ge=1, le=10)
+    warmup_enabled: bool = Field(default=False)
+    warmup_channels: str = Field(default="@telegram", max_length=500)
+    warmup_interval_hours: int = Field(default=24, ge=6, le=168)
+    warmup_react_enabled: bool = Field(default=True)
+    account_breaker_threshold: int = Field(default=3, ge=0, le=20)
+    account_breaker_cooldown_hours: int = Field(default=12, ge=1, le=168)
+    loot_auto_redeem_retry_enabled: bool = Field(default=True)
 
 
 class ProxyTestRequest(BaseModel):
@@ -656,6 +670,13 @@ async def save_global_settings(
             "alpha_radar_chats",
             "alpha_radar_min_score",
             "alpha_radar_push_min_score",
+            "warmup_enabled",
+            "warmup_channels",
+            "warmup_interval_hours",
+            "warmup_react_enabled",
+            "account_breaker_threshold",
+            "account_breaker_cooldown_hours",
+            "loot_auto_redeem_retry_enabled",
         )
         for field_name in direct_fields:
             if field_name in fields_set:
@@ -764,6 +785,8 @@ async def save_global_settings(
             "account_health_check_time",
             "daily_catchup_enabled",
             "daily_catchup_time",
+            "warmup_enabled",
+            "warmup_interval_hours",
         }:
             try:
                 from backend.scheduler import sync_jobs
@@ -1976,3 +1999,13 @@ async def trigger_daily_catchup(
     from backend.services.workflow_modules.catchup import run_daily_catchup_sweep
 
     return await run_daily_catchup_sweep()
+
+
+@router.post("/warmup/run")
+async def trigger_account_warmup(
+    current_user: User = Depends(get_current_user),
+):
+    del current_user
+    from backend.services.warmup import run_account_warmup_sweep
+
+    return await run_account_warmup_sweep()

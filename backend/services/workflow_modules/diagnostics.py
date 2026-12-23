@@ -325,6 +325,30 @@ def validate_workflow_health_data(
                 })
             if s.get("captcha_auto_solve") or bool(s.get("actions")):
                 needs_captcha_browser = True
+        elif st == "loop":
+            cur_sid = str(s.get("id") or "")
+            tgt_sid = str(s.get("target_step_id") or "").strip()
+            if tgt_sid == cur_sid:
+                checks.append({
+                    "level": "error",
+                    "title": f"第 {idx} 步循环目标不能指向自身",
+                    "detail": "请选择要循环执行的前序节点。",
+                })
+            elif tgt_sid and tgt_sid not in enabled_step_ids:
+                checks.append({
+                    "level": "warning",
+                    "title": f"第 {idx} 步循环目标节点不存在或已禁用",
+                    "detail": f"目标节点 ID ({tgt_sid}) 未在启用步骤列表中。",
+                })
+            if s.get("break_match_mode") == "regex" and s.get("break_pattern"):
+                try:
+                    validate_safe_regex(str(s.get("break_pattern") or ""))
+                except ValueError as exc:
+                    checks.append({
+                        "level": "error",
+                        "title": f"第 {idx} 步循环终止正则无效",
+                        "detail": str(exc),
+                    })
         elif st == "set_var":
             if not str(s.get("var_name") or "").strip():
                 checks.append({

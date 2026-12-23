@@ -10,6 +10,7 @@ import {
   testProxyConnectivity,
   triggerDailyDigest,
   triggerDailyCatchup,
+  triggerAccountWarmup,
   getTelegramConfig,
   saveTelegramConfig,
   resetTelegramConfig,
@@ -79,6 +80,13 @@ const settings = ref({
   alphaRadarChats: '',
   alphaRadarMinScore: 5,
   alphaRadarPushMinScore: 8,
+  warmupEnabled: false,
+  warmupChannels: '@telegram',
+  warmupIntervalHours: 24,
+  warmupReactEnabled: true,
+  accountBreakerThreshold: 3,
+  accountBreakerCooldownHours: 12,
+  lootAutoRedeemRetryEnabled: true,
   captchaProvider: '',
   captchaApiKey: '',
   captchaProxy: '',
@@ -104,6 +112,7 @@ const detectingChatId = ref(false)
 const proxyTesting = ref(false)
 const digestSending = ref(false)
 const catchupRunning = ref(false)
+const warmupRunning = ref(false)
 const aiConfigured = ref(false)
 const activeTab = ref<'basic' | 'ai' | 'security' | 'developer'>('basic')
 
@@ -221,6 +230,13 @@ const loadAllSettings = async (force = false) => {
       settings.value.alphaRadarChats = res.alpha_radar_chats || ''
       settings.value.alphaRadarMinScore = Number(res.alpha_radar_min_score || 5)
       settings.value.alphaRadarPushMinScore = Number(res.alpha_radar_push_min_score || 8)
+      settings.value.warmupEnabled = Boolean(res.warmup_enabled)
+      settings.value.warmupChannels = res.warmup_channels || '@telegram'
+      settings.value.warmupIntervalHours = Number(res.warmup_interval_hours || 24)
+      settings.value.warmupReactEnabled = res.warmup_react_enabled !== false
+      settings.value.accountBreakerThreshold = Number(res.account_breaker_threshold ?? 3)
+      settings.value.accountBreakerCooldownHours = Number(res.account_breaker_cooldown_hours || 12)
+      settings.value.lootAutoRedeemRetryEnabled = res.loot_auto_redeem_retry_enabled !== false
       settings.value.captchaProvider = res.captcha_provider || ''
       settings.value.captchaApiKey = res.captcha_api_key || ''
       settings.value.captchaProxy = res.captcha_proxy || ''
@@ -303,6 +319,13 @@ const saveSettings = async () => {
       alpha_radar_chats: settings.value.alphaRadarChats.trim(),
       alpha_radar_min_score: Math.max(1, Math.min(10, Number(settings.value.alphaRadarMinScore || 5))),
       alpha_radar_push_min_score: Math.max(1, Math.min(10, Number(settings.value.alphaRadarPushMinScore || 8))),
+      warmup_enabled: settings.value.warmupEnabled,
+      warmup_channels: settings.value.warmupChannels.trim() || '@telegram',
+      warmup_interval_hours: Math.max(6, Math.min(168, Number(settings.value.warmupIntervalHours || 24))),
+      warmup_react_enabled: settings.value.warmupReactEnabled,
+      account_breaker_threshold: Math.max(0, Math.min(20, Number(settings.value.accountBreakerThreshold ?? 3))),
+      account_breaker_cooldown_hours: Math.max(1, Math.min(168, Number(settings.value.accountBreakerCooldownHours || 12))),
+      loot_auto_redeem_retry_enabled: settings.value.lootAutoRedeemRetryEnabled,
     })
     lastLoadedSnapshot = settingsSnapshot()
     showToast(t('settings.saveSuccess'))
@@ -514,6 +537,24 @@ const handleTriggerCatchup = async () => {
     showToast(e.message || (locale.value === 'zh' ? '漏签补跑失败' : 'Catch-up failed'), true)
   } finally {
     catchupRunning.value = false
+  }
+}
+
+const handleTriggerWarmup = async () => {
+  const token = getAuthToken()
+  if (!token) return
+  warmupRunning.value = true
+  try {
+    const res = await triggerAccountWarmup(token)
+    showToast(
+      locale.value === 'zh'
+        ? `轻保活完成：检查 ${res.checked} 号，成功 ${res.warmed}，跳过 ${res.skipped}，失败 ${res.failed}`
+        : `Warmup done: ${res.warmed} warmed, ${res.skipped} skipped, ${res.failed} failed`
+    )
+  } catch (e: any) {
+    showToast(e.message || 'Warmup failed', true)
+  } finally {
+    warmupRunning.value = false
   }
 }
 
@@ -1031,6 +1072,51 @@ const testAi = async () => {
                   <div class="flex items-center gap-2 text-xs">
                     <label class="text-[var(--tg-muted)] shrink-0">{{ locale === 'zh' ? '单号每日动作配额（0=不限）' : 'Daily action budget/acc (0=unlimited)' }}</label>
                     <input v-model.number="settings.dailyAccountActionBudget" type="number" min="0" max="5000" class="tg-input h-7.5 w-24 px-2 rounded text-xs font-mono" />
+                  </div>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs">
+                    <div class="flex items-center gap-2">
+                      <label class="text-[var(--tg-muted)] shrink-0">{{ t('settings.breaker') }}</label>
+                      <input v-model.number="settings.accountBreakerThreshold" type="number" min="0" max="20" class="tg-input h-7.5 w-16 px-2 rounded text-xs font-mono" />
+                      <span class="text-[10px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '次' : 'fails' }}</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <label class="text-[var(--tg-muted)] shrink-0">{{ locale === 'zh' ? '隔离冷却' : 'Cooldown' }}</label>
+                      <input v-model.number="settings.accountBreakerCooldownHours" type="number" min="1" max="168" class="tg-input h-7.5 w-16 px-2 rounded text-xs font-mono" />
+                      <span class="text-[10px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '小时' : 'h' }}</span>
+                    </div>
+                  </div>
+                  <label class="flex items-center gap-2 text-xs cursor-pointer select-none">
+                    <input v-model="settings.lootAutoRedeemRetryEnabled" type="checkbox" class="accent-emerald-500" />
+                    <span>{{ locale === 'zh' ? '每小时自动补试未核销卡密（≤3次）' : 'Hourly retry for unredeemed loot (≤3 attempts)' }}</span>
+                  </label>
+                </div>
+
+                <div class="rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] p-3 space-y-2.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <label class="flex items-center gap-2 text-[11px] font-medium text-[var(--tg-text)] cursor-pointer select-none">
+                      <input v-model="settings.warmupEnabled" type="checkbox" class="accent-emerald-500" />
+                      <span>{{ t('settings.warmup') }}</span>
+                    </label>
+                    <button
+                      type="button"
+                      :disabled="warmupRunning"
+                      @click="handleTriggerWarmup"
+                      class="tg-btn-secondary h-7 px-2.5 rounded text-[11px] disabled:opacity-50"
+                    >
+                      {{ warmupRunning ? (locale === 'zh' ? '执行中...' : 'Running...') : (locale === 'zh' ? '立即保活' : 'Run Now') }}
+                    </button>
+                  </div>
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input v-model="settings.warmupChannels" :placeholder="locale === 'zh' ? '公开频道 @telegram, @durov' : 'Public channels @telegram'" class="tg-input h-8 px-2.5 rounded text-xs font-mono" />
+                    <div class="flex items-center gap-1.5 text-[11px]">
+                      <span class="text-[var(--tg-muted)] shrink-0">{{ locale === 'zh' ? '间隔' : 'Every' }}</span>
+                      <input v-model.number="settings.warmupIntervalHours" type="number" min="6" max="168" class="tg-input h-8 w-16 px-2 rounded text-xs font-mono" />
+                      <span class="text-[var(--tg-muted)]">h</span>
+                    </div>
+                    <label class="flex items-center gap-1.5 text-[11px] cursor-pointer select-none">
+                      <input v-model="settings.warmupReactEnabled" type="checkbox" class="accent-emerald-500" />
+                      <span>{{ locale === 'zh' ? '随机点赞帖子' : 'Random reaction' }}</span>
+                    </label>
                   </div>
                 </div>
 

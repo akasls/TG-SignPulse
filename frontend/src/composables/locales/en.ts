@@ -490,6 +490,10 @@ const en: Record<string, string> = {
     'chat.connectNow': 'Connect & Load Chats',
     'chat.standbyTitle': 'Eco Standby (0 active connections)',
     'chat.standbyHint': 'Pick an account and connect on demand to read and send Telegram messages.',
+    'accounts.quarantined': 'Quarantined',
+    'accounts.unquarantine': 'Release',
+    'settings.warmup': 'Account Anti-Dormancy Warmup',
+    'settings.breaker': 'Account Circuit Breaker',
 }
 
 export default en

@@ -264,6 +264,9 @@ def get_account_profile(account_name: str) -> dict[str, Any]:
         "spambot_status": entry.get("spambot_status"),
         "spambot_message": entry.get("spambot_message"),
         "spambot_checked_at": entry.get("spambot_checked_at"),
+        "consecutive_failures": max(0, int(entry.get("consecutive_failures") or 0)),
+        "quarantined_until": entry.get("quarantined_until"),
+        "quarantine_reason": entry.get("quarantine_reason") or "",
     }
 
 
@@ -420,6 +423,117 @@ def set_account_spambot_status(account_name: str, *, status: str, message: str =
         entry["spambot_status"] = str(status or "unknown").strip().lower()
         entry["spambot_message"] = str(message or "").strip()[:240]
         entry["spambot_checked_at"] = utc_now_iso()
+        entry["updated_at"] = utc_now_iso()
+        accounts[account_name] = entry
+        _save_account_store_unlocked(data)
+
+
+_IMMEDIATE_QUARANTINE_MARKERS = (
+    "user_deactivated",
+    "auth_key_unregistered",
+    "session_revoked",
+    "peer_flood",
+)
+
+
+def is_account_quarantined(
+    account_name: str,
+    *,
+    now: Optional[Any] = None,
+) -> tuple[bool, str, Optional[str]]:
+    """Return (is_quarantined, reason, quarantined_until_iso)."""
+    from datetime import datetime, timezone
+
+    ref_now = now or datetime.now(timezone.utc)
+    if ref_now.tzinfo is None:
+        ref_now = ref_now.replace(tzinfo=timezone.utc)
+    profile = get_account_profile(account_name)
+    if str(profile.get("spambot_status") or "").lower() == "banned":
+        return True, "SpamBot 标记为永久限制/封禁", profile.get("quarantined_until")
+    raw_until = str(profile.get("quarantined_until") or "").strip()
+    if not raw_until:
+        return False, "", None
+    try:
+        until_dt = datetime.fromisoformat(raw_until.replace("Z", "+00:00"))
+        if until_dt.tzinfo is None:
+            until_dt = until_dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return False, "", None
+    if until_dt > ref_now:
+        return True, str(profile.get("quarantine_reason") or "连续失败触发自动隔离"), until_dt.isoformat()
+    return False, "", None
+
+
+def record_account_run_outcome(
+    account_name: str,
+    *,
+    ok: bool,
+    error: str = "",
+    threshold: int = 3,
+    cooldown_hours: int = 12,
+) -> dict[str, Any]:
+    """Update account consecutive failure counter and auto-quarantine if tripped."""
+    from datetime import datetime, timedelta, timezone
+
+    safe_threshold = max(0, int(threshold or 0))
+    safe_hours = max(1, min(int(cooldown_hours or 12), 168))
+    now = datetime.now(timezone.utc)
+    err_clean = str(error or "").strip()[:200]
+    err_low = err_clean.lower()
+
+    with _ACCOUNT_STORE_LOCK:
+        data = _load_account_store_unlocked()
+        accounts = data.setdefault("accounts", {})
+        entry = accounts.get(account_name)
+        if not isinstance(entry, dict):
+            entry = {}
+
+        if ok:
+            changed = bool(entry.get("consecutive_failures") or entry.get("quarantined_until"))
+            entry["consecutive_failures"] = 0
+            entry.pop("quarantined_until", None)
+            entry.pop("quarantine_reason", None)
+            if changed:
+                entry["updated_at"] = utc_now_iso()
+                accounts[account_name] = entry
+                _save_account_store_unlocked(data)
+            return {"quarantined": False, "consecutive_failures": 0, "quarantined_until": None}
+
+        prev = max(0, int(entry.get("consecutive_failures") or 0))
+        nxt = prev + 1
+        entry["consecutive_failures"] = nxt
+        immediate = any(marker in err_low for marker in _IMMEDIATE_QUARANTINE_MARKERS) or (
+            str(entry.get("spambot_status") or "").lower() == "banned"
+        )
+        quarantined_until: Optional[str] = entry.get("quarantined_until")
+        quarantined = False
+        if immediate or (safe_threshold > 0 and nxt >= safe_threshold):
+            until_dt = now + timedelta(hours=safe_hours)
+            quarantined_until = until_dt.isoformat()
+            entry["quarantined_until"] = quarantined_until
+            entry["quarantine_reason"] = err_clean or f"连续失败 {nxt} 次触发熔断隔离"
+            quarantined = True
+        entry["updated_at"] = utc_now_iso()
+        accounts[account_name] = entry
+        _save_account_store_unlocked(data)
+        return {
+            "quarantined": quarantined,
+            "consecutive_failures": nxt,
+            "quarantined_until": quarantined_until,
+        }
+
+
+def clear_account_quarantine(account_name: str) -> None:
+    """Manually release an account from circuit-breaker quarantine."""
+    with _ACCOUNT_STORE_LOCK:
+        data = _load_account_store_unlocked()
+        accounts = data.setdefault("accounts", {})
+        entry = accounts.get(account_name)
+        if not isinstance(entry, dict):
+            return
+        entry["consecutive_failures"] = 0
+        entry.pop("quarantined_until", None)
+        entry.pop("quarantine_reason", None)
         entry["updated_at"] = utc_now_iso()
         accounts[account_name] = entry
         _save_account_store_unlocked(data)

@@ -2065,6 +2065,21 @@ const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolea
         needsConfig: false,
       }
     }
+    case 'react_message': {
+      const em = (node.emojis || '👍').trim()
+      const cnt = node.count || 1
+      return { text: zh ? `表情 ${em} · ×${cnt}` : `React ${em} ×${cnt}`, needsConfig: false }
+    }
+    case 'loop': {
+      const maxI = node.max_iterations || 3
+      const brk = (node.break_pattern || '').trim()
+      return {
+        text: brk
+          ? (zh ? `循环 ≤${maxI} 次 (遇「${brk}」停)` : `Loop ≤${maxI} (break: ${brk})`)
+          : (zh ? `循环 ≤${maxI} 次` : `Loop ≤${maxI}`),
+        needsConfig: false,
+      }
+    }
     case 'wait':
       return { text: zh ? `等 ${node.seconds || '2'} 秒` : `Wait ${node.seconds || '2'}s`, needsConfig: false }
   }

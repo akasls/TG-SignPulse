@@ -368,6 +368,29 @@ async def _job_daily_catchup() -> None:
         trim_memory()
 
 
+async def _job_account_warmup() -> None:
+    """定时账号轻互动保活任务"""
+    try:
+        from backend.services.config import get_config_service
+        from backend.services.warmup import run_account_warmup_sweep
+
+        settings = get_config_service().get_global_settings()
+        if not settings.get("warmup_enabled"):
+            return
+        res = await run_account_warmup_sweep()
+        if res.get("warmed"):
+            logger.info(
+                "Scheduler: 账号轻保活完成 warmed=%d skipped=%d failed=%d",
+                res.get("warmed", 0),
+                res.get("skipped", 0),
+                res.get("failed", 0),
+            )
+    except Exception as exc:
+        logger.warning("Scheduler: 账号轻保活任务失败: %s", exc)
+    finally:
+        trim_memory()
+
+
 async def _job_check_loot_expiry() -> None:
     """每小时检查即将过期的战利品/卡密并推送提醒"""
     try:
@@ -828,6 +851,21 @@ def _sync_jobs_locked() -> None:
                 )
             except Exception as exc:
                 logger.warning("Error scheduling daily catch-up job: %s", exc)
+
+        if global_cfg.get("warmup_enabled"):
+            job_id = "sys-account-warmup"
+            desired_ids.add(job_id)
+            try:
+                hours = max(6, min(168, int(global_cfg.get("warmup_interval_hours") or 24)))
+                trigger = IntervalTrigger(hours=hours, timezone=tz)
+                _upsert_scheduled_job(
+                    existing_jobs,
+                    job_id=job_id,
+                    func=_job_account_warmup,
+                    trigger=trigger,
+                )
+            except Exception as exc:
+                logger.warning("Error scheduling account warmup job: %s", exc)
 
     # remove obsolete jobs (never prune subsystems whose source failed to load)
     for job_id in existing_ids - desired_ids:

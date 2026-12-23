@@ -120,6 +120,13 @@ class AccountInfo(BaseModel):
     status_code: Optional[str] = None
     status_checked_at: Optional[str] = None
     needs_relogin: bool = False
+    spambot_status: Optional[str] = None
+    spambot_message: Optional[str] = None
+    spambot_checked_at: Optional[str] = None
+    consecutive_failures: int = 0
+    is_quarantined: bool = False
+    quarantined_until: Optional[str] = None
+    quarantine_reason: Optional[str] = None
 
 
 class QrLoginStatusResponse(BaseModel):
@@ -237,6 +244,13 @@ class AccountStatusItem(BaseModel):
     code: Optional[str] = None
     checked_at: Optional[str] = None
     needs_relogin: bool = False
+    spambot_status: Optional[str] = None
+    spambot_message: Optional[str] = None
+    spambot_checked_at: Optional[str] = None
+    consecutive_failures: int = 0
+    is_quarantined: bool = False
+    quarantined_until: Optional[str] = None
+    quarantine_reason: Optional[str] = None
     user_id: Optional[int] = None
 
 
@@ -737,6 +751,22 @@ async def trigger_account_spambot_check(
     from backend.services.anti_ban import check_account_spambot
 
     return await check_account_spambot(account_name)
+
+
+@router.post("/{account_name}/unquarantine")
+def unquarantine_account(
+    account_name: str, current_user: User = Depends(get_current_user)
+):
+    """手动解除账号自动熔断隔离并清零连续失败计数"""
+    del current_user
+    try:
+        account_name = validate_storage_name(account_name, field_name="account_name")
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    from backend.utils.tg_session import clear_account_quarantine
+
+    clear_account_quarantine(account_name)
+    return {"ok": True, "account_name": account_name}
 
 
 def _lookup_avatar_cache(
