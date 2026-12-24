@@ -105,6 +105,7 @@ jobs:
           platforms: linux/amd64
           build-args: |
             INSTALL_BROWSER=true
+            INSTALL_SCRIPT_DEPS=true
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

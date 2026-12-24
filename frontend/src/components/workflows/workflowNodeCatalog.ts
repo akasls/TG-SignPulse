@@ -18,6 +18,7 @@ import {
   Workflow,
   SmilePlus,
   Repeat,
+  Terminal,
 } from 'lucide-vue-next'
 import type { WorkflowCategory, WorkflowStep, WorkflowStepType, WorkflowTriggerMode } from '../../lib/api'
 
@@ -244,6 +245,17 @@ export const allNodeMetas: NodeMeta[] = [
     iconClass: 'rounded-md text-violet-400 bg-violet-500/15 border border-violet-500/30',
     hintZh: '级联触发另一个子工作流（如积分达标自动提现/兑换），防循环且限 3 层',
     hintEn: 'Chain another sub-workflow (e.g. auto-redeem on threshold), depth-capped at 3',
+  },
+  {
+    type: 'run_script',
+    icon: Terminal,
+    badge: '执行脚本',
+    badgeEn: 'Script',
+    hex: '#10B981',
+    colorBar: 'bg-emerald-500',
+    iconClass: 'rounded-md text-emerald-400 bg-emerald-500/15 border border-emerald-500/30',
+    hintZh: '运行脚本目录内的自写 Python / Node.js / Shell 脚本，自动注入加密环境变量',
+    hintEn: 'Run a local Python / Node.js / Shell script with encrypted environment variables',
   },
 ]
 
@@ -489,6 +501,18 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140, loc:
         break_pattern: '',
         break_match_mode: 'contains',
         iteration_delay: '1',
+      }
+    case 'run_script':
+      return {
+        ...base,
+        script_path: '',
+        timeout_seconds: 180,
+        extra_env: '',
+        extract_regex: '',
+        save_to_vault: false,
+        vault_category: 'voucher',
+        vault_expire_days: 0,
+        optional: false,
       }
   }
 }

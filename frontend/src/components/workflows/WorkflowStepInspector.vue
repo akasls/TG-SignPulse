@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import type { Component } from 'vue'
+import { ref, watch, type Component } from 'vue'
 import { Clock, Copy, Eye, ListChecks, Loader2, Trash2, X } from 'lucide-vue-next'
 import CustomSelect from '../CustomSelect.vue'
 import { useI18n } from '../../composables/useI18n'
-import type { WorkflowInspectTargetResult } from '../../lib/api'
+import { getAuthToken } from '../../lib/jwt'
+import { listScriptFiles, type ScriptFileItem, type WorkflowInspectTargetResult } from '../../lib/api'
 
 const { t, locale } = useI18n()
 
-defineProps<{
+const props = defineProps<{
   selectedNode: Record<string, any>
   nodeIcon: Component
   targetBots: string[]
@@ -53,6 +54,33 @@ const removeWebappAction = (node: any, idx: number) => {
   node.actions.splice(idx, 1)
   emit('mark-dirty')
 }
+
+const availableScripts = ref<ScriptFileItem[]>([])
+const loadingScripts = ref(false)
+const loadAvailableScripts = async (force = false) => {
+  if (!force && availableScripts.value.length > 0) return
+  const token = getAuthToken()
+  if (!token || loadingScripts.value) return
+  loadingScripts.value = true
+  try {
+    const res = await listScriptFiles(token, false)
+    availableScripts.value = res.items || []
+  } catch {
+    // ignore
+  } finally {
+    loadingScripts.value = false
+  }
+}
+
+watch(
+  () => props.selectedNode?.type,
+  (t) => {
+    if (t === 'run_script') {
+      loadAvailableScripts(false)
+    }
+  },
+  { immediate: true }
+)
 
 const inspectTargetChoice = defineModel<string>('inspectTargetChoice', { required: true })
 const checkResultSampleText = defineModel<string>('checkResultSampleText', { required: true })
@@ -1507,6 +1535,81 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
         <div class="space-y-1">
           <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '提前结束关键词/正则（可选）' : 'Break keyword/regex (optional)' }}</label>
           <input v-model="selectedNode.break_pattern" :placeholder="locale === 'zh' ? '如：今日次数已用完' : 'e.g. no attempts left'" class="w-full h-8.5 px-2.5 rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)]" />
+        </div>
+      </div>
+    </template>
+    <template v-else-if="selectedNode.type === 'run_script'">
+      <div class="space-y-2.5 text-xs">
+        <div class="space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '脚本相对路径' : 'Script Relative Path' }}</label>
+            <button
+              type="button"
+              @click="loadAvailableScripts(true)"
+              class="text-[10px] text-emerald-400 hover:underline cursor-pointer"
+            >
+              {{ loadingScripts ? '...' : (locale === 'zh' ? '刷新列表' : 'Refresh') }}
+            </button>
+          </div>
+          <select
+            v-if="availableScripts.length > 0"
+            :value="selectedNode.script_path || ''"
+            @change="selectedNode.script_path = ($event.target as HTMLSelectElement).value; emit('mark-dirty')"
+            class="w-full h-8.5 px-2 font-mono text-[11px] rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
+          >
+            <option value="">{{ locale === 'zh' ? '-- 从脚本库选择 --' : '-- Pick from Scripts --' }}</option>
+            <option v-for="sf in availableScripts" :key="sf.path" :value="sf.path">
+              {{ sf.path }}
+            </option>
+          </select>
+          <input
+            v-model="selectedNode.script_path"
+            @input="emit('mark-dirty')"
+            placeholder="中转站签到/WONG中转站_签到.py"
+            class="w-full h-8.5 px-2.5 font-mono text-[11px] rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
+          />
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="space-y-1">
+            <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '超时时间（秒）' : 'Timeout (s)' }}</label>
+            <input
+              v-model.number="selectedNode.timeout_seconds"
+              @input="emit('mark-dirty')"
+              type="number"
+              min="5"
+              max="1800"
+              class="w-full h-8.5 px-2.5 font-mono rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)]"
+            />
+          </div>
+          <div class="space-y-1">
+            <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '输出提取正则（选填）' : 'Extract Regex (Optional)' }}</label>
+            <input
+              v-model="selectedNode.extract_regex"
+              @input="emit('mark-dirty')"
+              placeholder="当前额度[:：]\s*(\d+)"
+              class="w-full h-8.5 px-2.5 font-mono text-[11px] rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)]"
+            />
+          </div>
+        </div>
+        <div class="space-y-1">
+          <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '节点临时环境变量（每行 KEY=VALUE，覆盖全局加密变量）' : 'Step Env Overrides (KEY=VALUE per line)' }}</label>
+          <textarea
+            v-model="selectedNode.extra_env"
+            @input="emit('mark-dirty')"
+            rows="3"
+            placeholder="ENABLE_RANDOM_DELAY=false"
+            class="w-full p-2 font-mono text-[11px] rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
+          ></textarea>
+        </div>
+        <div class="flex flex-wrap items-center gap-4 pt-1">
+          <label class="inline-flex items-center gap-1.5 text-[11px] text-[var(--tg-text)] cursor-pointer">
+            <input type="checkbox" v-model="selectedNode.save_to_vault" @change="emit('mark-dirty')" class="accent-emerald-500" />
+            <span>{{ locale === 'zh' ? '产出存入战利品库' : 'Save output to Loot Vault' }}</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 text-[11px] text-[var(--tg-text)] cursor-pointer">
+            <input type="checkbox" v-model="selectedNode.optional" @change="emit('mark-dirty')" class="accent-emerald-500" />
+            <span>{{ locale === 'zh' ? '失败时忽略继续' : 'Optional (ignore error)' }}</span>
+          </label>
         </div>
       </div>
     </template>

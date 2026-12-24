@@ -543,6 +543,26 @@ def run_workflow_dry_run(
                 "detail": f"终止条件: {step.get('break_pattern') or '无'}",
                 "rendered_preview": "",
             })
+        elif st_type == "run_script":
+            sp = str(step.get("script_path") or "").strip()
+            script_ok = False
+            detail_msg = ""
+            try:
+                from backend.services.scripts import resolve_script_path
+
+                resolve_script_path(sp, must_exist=True)
+                script_ok = True
+                detail_msg = f"超时上限 {step.get('timeout_seconds', 180)}s（模拟演练不真实执行子进程）"
+            except Exception as exc:
+                overall_ok = False
+                detail_msg = str(exc)
+            trace.append({
+                "index": idx, "id": step_id, "type": st_type, "status": "pass" if script_ok else "error",
+                "target": sp,
+                "summary": f"模拟执行本地脚本 {sp}" if script_ok else f"本地脚本不可用: {sp}",
+                "detail": detail_msg,
+                "rendered_preview": sp,
+            })
         elif st_type == "ai_reply":
             prompt_r = render_template(str(step.get("prompt") or ""), sim_vars)
             trace.append({

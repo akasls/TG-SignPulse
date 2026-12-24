@@ -11,6 +11,7 @@ from backend.api.routes import (
     logs,
     loot,
     proxies,
+    scripts,
     sign_tasks_v2,
     tasks,
     user,
@@ -31,6 +32,7 @@ router.include_router(loot.router, prefix="/loot", tags=["loot"])
 router.include_router(alpha.router, prefix="/alpha", tags=["alpha"])
 router.include_router(hygiene.router, prefix="/hygiene", tags=["hygiene"])
 router.include_router(proxies.router, prefix="/proxies", tags=["proxies"])
+router.include_router(scripts.router, prefix="/scripts", tags=["scripts"])
 router.include_router(config.router, prefix="/config", tags=["config"])
 router.include_router(events.workflow_router, prefix="/events", tags=["events"])
 router.include_router(agent.router, prefix="/agent", tags=["agent"])

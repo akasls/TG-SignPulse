@@ -2083,6 +2083,13 @@ const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolea
         needsConfig: false,
       }
     }
+    case 'run_script': {
+      const sp = (node.script_path || '').trim()
+      return {
+        text: sp || (zh ? '点击选择本地脚本' : 'Select local script'),
+        needsConfig: !sp,
+      }
+    }
     case 'wait':
       return { text: zh ? `等 ${node.seconds || '2'} 秒` : `Wait ${node.seconds || '2'}s`, needsConfig: false }
   }

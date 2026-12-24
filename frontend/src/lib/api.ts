@@ -1087,7 +1087,8 @@ export type WorkflowStepType =
   | "set_var"
   | "run_workflow"
   | "react_message"
-  | "loop";
+  | "loop"
+  | "run_script";
 
 export type WorkflowCategory = "scheduled" | "monitor" | "workflow";
 
@@ -1234,6 +1235,10 @@ export interface WorkflowStep {
   auto_archive?: boolean;
   // switch_target
   auto_start?: boolean;
+  // run_script
+  script_path?: string;
+  timeout_seconds?: number;
+  extra_env?: string;
   // wait (legacy)
   seconds?: string;
 }
@@ -2481,5 +2486,161 @@ export const batchUnquarantineAccounts = (token: string, accountNames: string[] 
   request<{ released: number; accounts: string[] }>(
     "/accounts/batch-unquarantine",
     { method: "POST", body: JSON.stringify({ account_names: accountNames }) },
+    token
+  );
+
+// ============ 本地脚本管理与加密环境变量 ============
+
+export interface ScriptsConfig {
+  scripts_dir: string;
+  custom_scripts_dir: string;
+  exists: boolean;
+  python_executable: string;
+  python_version: string;
+  node_available: boolean;
+  shell_available: boolean;
+  script_count: number;
+  env_count: number;
+}
+
+export interface ScriptFileItem {
+  path: string;
+  name: string;
+  folder: string;
+  extension: string;
+  runnable: boolean;
+  size_bytes: number;
+  modified_at: string;
+}
+
+export interface ScriptFileDetail extends ScriptFileItem {
+  content: string;
+}
+
+export interface ScriptRunResult {
+  ok: boolean;
+  exit_code: number;
+  timed_out: boolean;
+  duration_ms: number;
+  output: string;
+  truncated: boolean;
+  error: string;
+  interpreter: string;
+  path: string;
+}
+
+export interface ScriptEnvItem {
+  id: string;
+  name: string;
+  remark: string;
+  enabled: boolean;
+  value_masked: string;
+  line_count: number;
+  has_value: boolean;
+  updated_at: string;
+}
+
+export const getScriptsConfig = (token: string) =>
+  request<ScriptsConfig>("/scripts/config", {}, token);
+
+export const updateScriptsConfig = (token: string, scripts_dir: string) =>
+  request<ScriptsConfig>(
+    "/scripts/config",
+    { method: "PUT", body: JSON.stringify({ scripts_dir }) },
+    token
+  );
+
+export const listScriptFiles = (token: string, includeNonRunnable = false) =>
+  request<{ scripts_dir: string; exists: boolean; items: ScriptFileItem[]; total: number }>(
+    `/scripts/files?include_non_runnable=${includeNonRunnable ? "true" : "false"}`,
+    {},
+    token
+  );
+
+export const readScriptFile = (token: string, path: string) =>
+  request<ScriptFileDetail>(`/scripts/file?path=${encodeURIComponent(path)}`, {}, token);
+
+export const saveScriptFile = (token: string, path: string, content: string) =>
+  request<ScriptFileDetail>(
+    "/scripts/file",
+    { method: "PUT", body: JSON.stringify({ path, content }) },
+    token
+  );
+
+export const deleteScriptFile = (token: string, path: string) =>
+  request<{ ok: boolean; path: string }>(
+    `/scripts/file?path=${encodeURIComponent(path)}`,
+    { method: "DELETE" },
+    token
+  );
+
+export const runScriptOnce = (
+  token: string,
+  payload: { path: string; timeout_seconds?: number; extra_env_text?: string }
+) =>
+  request<ScriptRunResult>(
+    "/scripts/run",
+    { method: "POST", body: JSON.stringify(payload) },
+    token
+  );
+
+export const createWorkflowFromScript = (
+  token: string,
+  payload: {
+    path: string;
+    name?: string;
+    trigger_mode?: WorkflowTriggerMode;
+    schedule_time?: string;
+    range_start?: string;
+    range_end?: string;
+    timeout_seconds?: number;
+    extra_env_text?: string;
+    enabled?: boolean;
+  }
+) =>
+  request<WorkflowItem>(
+    "/scripts/create-workflow",
+    { method: "POST", body: JSON.stringify(payload) },
+    token
+  );
+
+export const listScriptEnvs = (token: string) =>
+  request<{ items: ScriptEnvItem[]; total: number }>("/scripts/envs", {}, token);
+
+export const createScriptEnv = (
+  token: string,
+  payload: { name: string; value: string; remark?: string; enabled?: boolean }
+) =>
+  request<ScriptEnvItem>(
+    "/scripts/envs",
+    { method: "POST", body: JSON.stringify(payload) },
+    token
+  );
+
+export const updateScriptEnv = (
+  token: string,
+  envId: string,
+  payload: { name: string; value?: string; remark?: string; enabled?: boolean }
+) =>
+  request<ScriptEnvItem>(
+    `/scripts/envs/${encodeURIComponent(envId)}`,
+    { method: "PUT", body: JSON.stringify(payload) },
+    token
+  );
+
+export const deleteScriptEnv = (token: string, envId: string) =>
+  request<{ ok: boolean; id: string }>(
+    `/scripts/envs/${encodeURIComponent(envId)}`,
+    { method: "DELETE" },
+    token
+  );
+
+export const batchImportScriptEnvs = (
+  token: string,
+  payload: { raw_text: string; overwrite?: boolean }
+) =>
+  request<{ imported: number; skipped: number; errors: string[] }>(
+    "/scripts/envs/batch-import",
+    { method: "POST", body: JSON.stringify(payload) },
     token
   );

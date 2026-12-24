@@ -97,7 +97,7 @@ const WorkflowTemplateGalleryModal = defineAsyncComponent({
 const props = withDefaults(
   defineProps<{
     expiredAccountsCount?: number
-    activeOverlay?: 'accounts' | 'settings' | 'logs' | 'profile' | null
+    activeOverlay?: 'accounts' | 'scripts' | 'settings' | 'logs' | 'profile' | null
   }>(),
   {
     expiredAccountsCount: 0,
