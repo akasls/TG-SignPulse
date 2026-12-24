@@ -44,7 +44,6 @@ from backend.utils.telegram_links import (
     solve_simple_math_expression,  # noqa: F401
 )
 from backend.utils.tg_session import (
-    get_account_proxy,
     get_account_session_string,
     get_account_vars,  # noqa: F401
     get_accounts_by_tag,

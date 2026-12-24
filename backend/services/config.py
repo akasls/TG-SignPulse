@@ -511,6 +511,42 @@ class ConfigService:
             all_configs["loot_redeem_rules"] = []
             all_configs["proxy_pool"] = []
 
+        # 导出本地脚本目录配置与脚本环境变量（脱敏模式下不导出明文值）
+        try:
+            from backend.services.scripts import get_scripts_config, list_script_envs
+
+            scfg = get_scripts_config()
+            all_configs["scripts_config"] = {
+                "scripts_dir": str(scfg.get("custom_scripts_dir") or ""),
+            }
+            raw_envs = list_script_envs(reveal=bool(include_secrets))
+            env_exports = []
+            for item in raw_envs:
+                if include_secrets:
+                    env_exports.append(
+                        {
+                            "name": item["name"],
+                            "value": item.get("value", ""),
+                            "remark": item.get("remark", ""),
+                            "enabled": bool(item.get("enabled", True)),
+                            "redacted": False,
+                        }
+                    )
+                else:
+                    env_exports.append(
+                        {
+                            "name": item["name"],
+                            "value_masked": item.get("value_masked", ""),
+                            "remark": item.get("remark", ""),
+                            "enabled": bool(item.get("enabled", True)),
+                            "redacted": True,
+                        }
+                    )
+            all_configs["script_envs"] = env_exports
+        except Exception:
+            all_configs["scripts_config"] = {}
+            all_configs["script_envs"] = []
+
         return json.dumps(all_configs, ensure_ascii=False, indent=2)
 
     def import_all_configs(
@@ -529,6 +565,7 @@ class ConfigService:
             "account_metadata_imported": 0,
             "redeem_rules_imported": 0,
             "proxies_imported": 0,
+            "script_envs_imported": 0,
             "settings_imported": 0,
             "errors": [],
         }
@@ -808,6 +845,36 @@ class ConfigService:
                         result["settings_imported"] += 1
                 except Exception as e:
                     result["errors"].append(f"Failed to import Telegram config: {e}")
+
+            # 导入脚本环境变量（跳过脱敏条目；绝不通过导入文件覆盖宿主机任意 scripts_dir 路径）
+            raw_script_envs = data.get("script_envs")
+            if isinstance(raw_script_envs, list) and raw_script_envs:
+                try:
+                    from backend.services.scripts import list_script_envs, upsert_script_env
+
+                    existing_env_names = {e["name"] for e in list_script_envs(reveal=False)}
+                    for entry in raw_script_envs[:300]:
+                        if not isinstance(entry, dict) or bool(entry.get("redacted", False)):
+                            continue
+                        ename = str(entry.get("name") or "").strip()
+                        eval_raw = str(entry.get("value") or "")
+                        if not ename or not eval_raw or is_masked_secret_placeholder(eval_raw):
+                            continue
+                        if not overwrite and ename in existing_env_names:
+                            continue
+                        try:
+                            upsert_script_env(
+                                name=ename,
+                                value=eval_raw,
+                                remark=str(entry.get("remark") or ""),
+                                enabled=bool(entry.get("enabled", True)),
+                            )
+                            existing_env_names.add(ename)
+                            result["script_envs_imported"] += 1
+                        except Exception as se_exc:
+                            result["errors"].append(f"Skipped script env {ename}: {se_exc}")
+                except Exception as e:
+                    result["errors"].append(f"Failed to import script envs: {e}")
 
             self._invalidate_config_caches()
 

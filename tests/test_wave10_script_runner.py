@@ -262,3 +262,117 @@ def test_scripts_api_create_workflow_and_envs(tmp_path):
         assert client.get("/api/scripts/envs").json()["total"] == 1
         assert client.delete(f"/api/scripts/envs/{eid}").status_code == 200
         assert json.loads(client.get("/api/scripts/envs").text)["total"] == 0
+
+
+def test_script_output_redaction_async_stop_upload_batch_workflows_and_backup(tmp_path):
+    fake_settings = _make_fake_settings(tmp_path)
+    scripts_root = tmp_path / "scripts"
+    scripts_root.mkdir()
+    (scripts_root / "leak_test.py").write_text(
+        "import os\nprint('DEBUG:', os.environ.get('WZW_ACCOUNT', ''))\n",
+        encoding="utf-8",
+    )
+    (scripts_root / "sleep_long.py").write_text(
+        "import time\nprint('STARTED', flush=True)\ntime.sleep(30)\n",
+        encoding="utf-8",
+    )
+
+    app = FastAPI()
+    app.include_router(scripts_router, prefix="/api/scripts")
+    app.dependency_overrides[get_current_user] = lambda: MagicMock(id=1, username="admin")
+    client = TestClient(app)
+    wf_svc = WorkflowService()
+
+    with (
+        patch("backend.services.scripts.get_settings", return_value=fake_settings),
+        patch("backend.services.workflows.get_settings", return_value=fake_settings),
+        patch("backend.services.workflows.get_workflow_service", return_value=wf_svc),
+        patch("backend.api.routes.workflows._sync_all_runtime", new=AsyncMock()),
+    ):
+        scripts_svc.save_scripts_config(scripts_dir=str(scripts_root))
+        scripts_svc.upsert_script_env(
+            name="WZW_ACCOUNT",
+            value="1001 alice SuperSecretPwd999",
+            remark="secret test",
+            enabled=True,
+        )
+
+        # 1. Output redaction hides encrypted env values
+        res = asyncio.run(scripts_svc.run_script_subprocess("leak_test.py", timeout_seconds=10))
+        assert res["ok"] is True
+        assert "SuperSecretPwd999" not in res["output"]
+        assert "[REDACTED_ENV:WZW_ACCOUNT]" in res["output"]
+
+        # 2. Async run start -> stop cancels runaway script immediately
+        async def _async_stop_flow():
+            started = scripts_svc.start_script_run("sleep_long.py", timeout_seconds=30)
+            assert started["status"] == "running"
+            await asyncio.sleep(0.4)
+            stopped = await scripts_svc.stop_script_run(started["run_id"])
+            assert stopped is not None
+            assert stopped["status"] == "cancelled"
+            assert stopped["ok"] is False
+
+        asyncio.run(_async_stop_flow())
+
+        # 3. Upload script file into subfolder
+        r_up = client.post(
+            "/api/scripts/upload",
+            data={"folder": "应用签到"},
+            files={"file": ("uploaded_demo.py", b"print('UPLOADED_OK')\n", "text/x-python")},
+        )
+        assert r_up.status_code == 200, r_up.text
+        assert r_up.json()["path"] == "应用签到/uploaded_demo.py"
+
+        # 4. Batch create staggered workflows + dedup skip on second call
+        r_batch1 = client.post(
+            "/api/scripts/batch-create-workflows",
+            json={
+                "paths": ["leak_test.py", "应用签到/uploaded_demo.py"],
+                "trigger_mode": "range",
+                "start_time": "08:00",
+                "window_minutes": 60,
+                "stagger_minutes": 10,
+            },
+        )
+        assert r_batch1.status_code == 201, r_batch1.text
+        assert r_batch1.json()["created"] == 2
+        assert r_batch1.json()["skipped"] == 0
+
+        wfs = wf_svc.list_workflows()
+        starts = sorted(w["range_start"] for w in wfs)
+        assert starts == ["08:00", "08:10"]
+
+        r_batch2 = client.post(
+            "/api/scripts/batch-create-workflows",
+            json={"paths": ["leak_test.py", "应用签到/uploaded_demo.py"]},
+        )
+        assert r_batch2.status_code == 201
+        assert r_batch2.json()["created"] == 0
+        assert r_batch2.json()["skipped"] == 2
+
+        # 5. Config backup export/import parity for script_envs
+        from backend.services.config import ConfigService
+
+        cfg_svc = ConfigService()
+        cfg_svc.workdir = fake_settings.resolve_workdir()
+        redacted_json = cfg_svc.export_all_configs(include_secrets=False)
+        redacted_data = json.loads(redacted_json)
+        assert redacted_data["script_envs"][0]["redacted"] is True
+        assert "SuperSecretPwd999" not in redacted_json
+
+        full_json = cfg_svc.export_all_configs(include_secrets=True)
+        assert "SuperSecretPwd999" in full_json
+
+        # Delete existing env, then restore from full backup
+        for e in scripts_svc.list_script_envs():
+            scripts_svc.delete_script_env(e["id"])
+        assert scripts_svc.list_script_envs() == []
+
+        imp_red = cfg_svc.import_all_configs(redacted_json, overwrite=True)
+        assert imp_red["script_envs_imported"] == 0
+
+        imp_full = cfg_svc.import_all_configs(full_json, overwrite=True)
+        assert imp_full["script_envs_imported"] == 1
+        assert "SuperSecretPwd999" in scripts_svc.get_decrypted_script_env_map()["WZW_ACCOUNT"]
+

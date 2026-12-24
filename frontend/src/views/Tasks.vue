@@ -551,6 +551,8 @@ const getPrimaryTargetLabel = (wf: WorkflowItem): string => {
   const targets = collectWorkflowTargets(wf)
   if (targets.length === 0) {
     if (wf.monitor_config?.listen_chats) return wf.monitor_config.listen_chats.split(/[\n,]+/)[0].trim()
+    const scriptStep = (wf.steps || []).find((s) => s.enabled !== false && s.type === 'run_script' && s.script_path)
+    if (scriptStep?.script_path) return scriptStep.script_path
     return locale.value === 'zh' ? '未设置目标' : 'No target'
   }
   if (targets.length === 1) return cleanTargetDisplay(targets[0])

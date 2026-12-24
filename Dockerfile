@@ -68,11 +68,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=backend-builder --chown=appuser:appuser /opt/venv /opt/venv
 RUN if [ "$INSTALL_BROWSER" = "true" ] || [ "$INSTALL_SCRIPT_DEPS" = "true" ]; then \
       apt-get update \
-      && if [ "$INSTALL_SCRIPT_DEPS" = "true" ]; then apt-get install -y --no-install-recommends nodejs; fi \
+      && if [ "$INSTALL_SCRIPT_DEPS" = "true" ]; then apt-get install -y --no-install-recommends nodejs libgomp1; fi \
       && if [ "$INSTALL_BROWSER" = "true" ]; then \
            apt-get install -y --no-install-recommends libatomic1 \
            && mkdir -p /opt/pw-browsers \
            && /opt/venv/bin/playwright install --with-deps chromium \
+           && CHROME_BIN=$(find /opt/pw-browsers -type f \( -name chrome -o -name headless_shell \) | head -n 1) \
+           && if [ -n "$CHROME_BIN" ]; then \
+                ln -sf "$CHROME_BIN" /usr/local/bin/chromium \
+                && ln -sf "$CHROME_BIN" /usr/local/bin/google-chrome; \
+              fi \
            && chown -R appuser:appuser /opt/pw-browsers; \
          fi \
       && rm -rf /var/lib/apt/lists/*; \

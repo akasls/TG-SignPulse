@@ -2584,6 +2584,79 @@ export const runScriptOnce = (
     token
   );
 
+export interface ScriptAsyncRunState {
+  run_id: string;
+  path: string;
+  status: "running" | "finished" | "cancelled" | "failed" | string;
+  ok: boolean | null;
+  exit_code: number | null;
+  timed_out: boolean;
+  duration_ms: number;
+  interpreter: string;
+  output: string;
+  line_count: number;
+  error: string;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export const startScriptRun = (
+  token: string,
+  payload: { path: string; timeout_seconds?: number; extra_env_text?: string }
+) =>
+  request<ScriptAsyncRunState>(
+    "/scripts/run/start",
+    { method: "POST", body: JSON.stringify(payload) },
+    token
+  );
+
+export const getScriptRunStatus = (token: string, runId: string) =>
+  request<ScriptAsyncRunState>(`/scripts/run/${encodeURIComponent(runId)}`, {}, token);
+
+export const stopScriptRun = (token: string, runId: string) =>
+  request<ScriptAsyncRunState>(
+    `/scripts/run/${encodeURIComponent(runId)}/stop`,
+    { method: "POST" },
+    token
+  );
+
+export const uploadScriptFile = async (token: string, file: File, folder = ""): Promise<ScriptFileDetail> => {
+  const form = new FormData();
+  form.append("file", file);
+  if (folder.trim()) {
+    form.append("folder", folder.trim());
+  }
+  const resp = await fetch("/api/scripts/upload", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  if (!resp.ok) {
+    const data = await resp.json().catch(() => ({}));
+    throw new Error(data?.detail || `Upload failed (${resp.status})`);
+  }
+  return resp.json();
+};
+
+export const batchCreateWorkflowsFromScripts = (
+  token: string,
+  payload: {
+    paths: string[];
+    trigger_mode?: WorkflowTriggerMode;
+    start_time?: string;
+    window_minutes?: number;
+    stagger_minutes?: number;
+    timeout_seconds?: number;
+    enabled?: boolean;
+  }
+) =>
+  request<{
+    created: number;
+    skipped: number;
+    items: Array<{ id: string; name: string; path: string }>;
+    errors: string[];
+  }>("/scripts/batch-create-workflows", { method: "POST", body: JSON.stringify(payload) }, token);
+
 export const createWorkflowFromScript = (
   token: string,
   payload: {

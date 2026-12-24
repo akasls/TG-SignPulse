@@ -14,6 +14,8 @@ import logging
 import os
 import re
 import shutil
+import signal
+import subprocess
 import sys
 import time
 import uuid
@@ -23,6 +25,7 @@ from threading import Lock
 from typing import Any, Callable, Dict, List, Optional
 
 from backend.core.config import get_settings
+from backend.core.logging_utils import redact_sensitive_text
 from backend.services.config import is_masked_secret_placeholder
 from backend.utils.secret_box import decrypt_secret, encrypt_secret
 from tg_signer.utils import atomic_write_json
@@ -515,7 +518,58 @@ def _resolve_interpreter_cmd(script_path: Path) -> List[str]:
     raise ValueError(f"不支持执行的脚本扩展名: {ext}")
 
 
-def _build_child_env(extra_env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+def _build_secret_redaction_pairs(env_map: Dict[str, str]) -> List[tuple[str, str]]:
+    """Build (plaintext_line, placeholder) pairs sorted longest-first for output redaction."""
+    pairs: List[tuple[str, str]] = []
+    seen: set[str] = set()
+    for name, val in (env_map or {}).items():
+        if not val:
+            continue
+        for raw_ln in str(val).splitlines():
+            token = raw_ln.strip()
+            if len(token) < 8 or token in seen:
+                continue
+            seen.add(token)
+            pairs.append((token, f"[REDACTED_ENV:{name}]"))
+            # Also redact individual whitespace-separated credential tokens >= 10 chars
+            for part in token.split():
+                p = part.strip()
+                if len(p) >= 10 and p not in seen and not p.startswith(("http://", "https://")):
+                    seen.add(p)
+                    pairs.append((p, f"[REDACTED_ENV:{name}]"))
+    pairs.sort(key=lambda item: len(item[0]), reverse=True)
+    return pairs
+
+
+def redact_script_output(text: str, secret_pairs: List[tuple[str, str]]) -> str:
+    out = str(text or "")
+    if not out:
+        return ""
+    for secret_val, replacement in secret_pairs:
+        if secret_val in out:
+            out = out.replace(secret_val, replacement)
+    return redact_sensitive_text(out)
+
+
+def _discover_chromium_binary() -> Optional[str]:
+    for cand in ("chromium", "google-chrome", "google-chrome-stable"):
+        found = shutil.which(cand)
+        if found:
+            return found
+    pw_root = Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or "/opt/pw-browsers")
+    if pw_root.exists() and pw_root.is_dir():
+        for name in ("chrome", "headless_shell"):
+            for p in sorted(pw_root.glob(f"chromium-*/**/{name}")):
+                if p.is_file():
+                    return str(p)
+    return None
+
+
+def _build_child_env(
+    extra_env: Optional[Dict[str, str]] = None,
+    *,
+    decrypted_envs: Optional[Dict[str, str]] = None,
+) -> Dict[str, str]:
     env: Dict[str, str] = {}
     for k in _SAFE_HOST_ENV_KEYS:
         val = os.environ.get(k)
@@ -524,9 +578,13 @@ def _build_child_env(extra_env: Optional[Dict[str, str]] = None) -> Dict[str, st
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUNBUFFERED"] = "1"
     env["TG_SIGNPULSE_SCRIPT"] = "1"
+    chrome_bin = _discover_chromium_binary()
+    if chrome_bin:
+        env.setdefault("CHROME_PATH", chrome_bin)
+        env.setdefault("CHROMIUM_PATH", chrome_bin)
 
     # Inject encrypted user script envs
-    env.update(get_decrypted_script_env_map())
+    env.update(decrypted_envs if decrypted_envs is not None else get_decrypted_script_env_map())
 
     # Inject per-step / per-run overrides (filtering sensitive system names)
     if extra_env:
@@ -540,6 +598,37 @@ def _build_child_env(extra_env: Optional[Dict[str, str]] = None) -> Dict[str, st
     return env
 
 
+def _terminate_process_tree(proc: asyncio.subprocess.Process) -> None:
+    """Force-terminate the child process and any spawned descendant processes (e.g. Chromium)."""
+    pid = getattr(proc, "pid", None)
+    if pid is None or proc.returncode is not None:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+            return
+        except Exception:
+            pass
+    else:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+            return
+        except ProcessLookupError:
+            return
+        except Exception:
+            pass
+    try:
+        proc.kill()
+    except ProcessLookupError:
+        pass
+
+
 async def run_script_subprocess(
     rel_path: str,
     *,
@@ -547,21 +636,26 @@ async def run_script_subprocess(
     extra_env: Optional[Dict[str, str]] = None,
     on_output: Optional[Callable[[str], None]] = None,
 ) -> Dict[str, Any]:
-    """Run a script file inside scripts_dir as an isolated subprocess with bounded output & timeout."""
+    """Run a script file inside scripts_dir as an isolated subprocess with bounded output, redaction & tree kill."""
     target = resolve_script_path(rel_path, must_exist=True)
     cmd = _resolve_interpreter_cmd(target)
     safe_timeout = max(5.0, min(float(timeout_seconds or 180.0), 1800.0))
-    child_env = _build_child_env(extra_env)
+    decrypted_envs = get_decrypted_script_env_map()
+    secret_pairs = _build_secret_redaction_pairs(decrypted_envs)
+    child_env = _build_child_env(extra_env, decrypted_envs=decrypted_envs)
+
+    popen_kwargs: Dict[str, Any] = {
+        "cwd": str(target.parent),
+        "env": child_env,
+        "stdin": asyncio.subprocess.DEVNULL,
+        "stdout": asyncio.subprocess.PIPE,
+        "stderr": asyncio.subprocess.STDOUT,
+    }
+    if os.name != "nt":
+        popen_kwargs["start_new_session"] = True
 
     started_mono = time.monotonic()
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        cwd=str(target.parent),
-        env=child_env,
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-    )
+    proc = await asyncio.create_subprocess_exec(*cmd, **popen_kwargs)
 
     lines: List[str] = []
     total_chars = 0
@@ -575,7 +669,10 @@ async def run_script_subprocess(
             raw_line = await proc.stdout.readline()
             if not raw_line:
                 break
-            text = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+            text = redact_script_output(
+                raw_line.decode("utf-8", errors="replace").rstrip("\r\n"),
+                secret_pairs,
+            )
             if on_output is not None and text:
                 try:
                     on_output(text[:500])
@@ -594,19 +691,13 @@ async def run_script_subprocess(
         )
     except asyncio.TimeoutError:
         timed_out = True
-        try:
-            proc.kill()
-        except ProcessLookupError:
-            pass
+        _terminate_process_tree(proc)
         try:
             await asyncio.wait_for(proc.wait(), timeout=5.0)
         except Exception:
             pass
     except asyncio.CancelledError:
-        try:
-            proc.kill()
-        except ProcessLookupError:
-            pass
+        _terminate_process_tree(proc)
         try:
             await asyncio.wait_for(proc.wait(), timeout=3.0)
         except Exception:
@@ -622,7 +713,7 @@ async def run_script_subprocess(
     ok = (not timed_out) and exit_code == 0
     err_msg = ""
     if timed_out:
-        err_msg = f"脚本执行超时（超过 {safe_timeout:g} 秒），已强制终止"
+        err_msg = f"脚本执行超时（超过 {safe_timeout:g} 秒），已强制终止进程树"
     elif exit_code != 0:
         tail = next((ln.strip() for ln in reversed(lines) if ln.strip()), "")
         err_msg = f"脚本退出码 {exit_code}" + (f": {tail[:180]}" if tail else "")
@@ -638,3 +729,141 @@ async def run_script_subprocess(
         "interpreter": Path(cmd[0]).name,
         "path": target.relative_to(get_scripts_root()).as_posix(),
     }
+
+
+# ==================== Async Background Test-Run Manager (No 504 Proxy Timeout) ====================
+
+_MAX_TRACKED_RUNS = 30
+_ACTIVE_SCRIPT_RUNS: Dict[str, Dict[str, Any]] = {}
+_ACTIVE_SCRIPT_TASKS: Dict[str, asyncio.Task] = {}
+
+
+def _prune_old_script_runs() -> None:
+    if len(_ACTIVE_SCRIPT_RUNS) <= _MAX_TRACKED_RUNS:
+        return
+    finished = [
+        (rid, st.get("started_at") or "")
+        for rid, st in _ACTIVE_SCRIPT_RUNS.items()
+        if st.get("status") != "running"
+    ]
+    finished.sort(key=lambda x: x[1])
+    for rid, _ in finished[: max(0, len(_ACTIVE_SCRIPT_RUNS) - _MAX_TRACKED_RUNS)]:
+        _ACTIVE_SCRIPT_RUNS.pop(rid, None)
+        _ACTIVE_SCRIPT_TASKS.pop(rid, None)
+
+
+def start_script_run(
+    rel_path: str,
+    *,
+    timeout_seconds: float = 180.0,
+    extra_env: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Start an asynchronous script test run so reverse proxies never 504 and users can stop mid-run."""
+    target = resolve_script_path(rel_path, must_exist=True)
+    # Validate interpreter availability upfront before spawning
+    cmd = _resolve_interpreter_cmd(target)
+    run_id = uuid.uuid4().hex[:12]
+    norm_path = target.relative_to(get_scripts_root()).as_posix()
+    state: Dict[str, Any] = {
+        "run_id": run_id,
+        "path": norm_path,
+        "status": "running",
+        "ok": None,
+        "exit_code": None,
+        "timed_out": False,
+        "duration_ms": 0,
+        "interpreter": Path(cmd[0]).name,
+        "lines": [],
+        "output": "",
+        "error": "",
+        "started_at": _utc_now_iso(),
+        "finished_at": None,
+        "_started_mono": time.monotonic(),
+    }
+    _ACTIVE_SCRIPT_RUNS[run_id] = state
+    _prune_old_script_runs()
+
+    def _on_line(ln: str) -> None:
+        buf: List[str] = state["lines"]
+        if len(buf) < _MAX_OUTPUT_LINES:
+            buf.append(ln)
+
+    async def _runner() -> None:
+        try:
+            res = await run_script_subprocess(
+                norm_path,
+                timeout_seconds=timeout_seconds,
+                extra_env=extra_env,
+                on_output=_on_line,
+            )
+            state["ok"] = bool(res.get("ok"))
+            state["exit_code"] = res.get("exit_code")
+            state["timed_out"] = bool(res.get("timed_out"))
+            state["duration_ms"] = int(res.get("duration_ms") or 0)
+            state["output"] = str(res.get("output") or "")
+            state["error"] = str(res.get("error") or "")
+            state["status"] = "finished"
+        except asyncio.CancelledError:
+            state["ok"] = False
+            state["exit_code"] = -1
+            state["duration_ms"] = int((time.monotonic() - state["_started_mono"]) * 1000)
+            state["output"] = "\n".join(state["lines"])
+            state["error"] = "已手动中止脚本执行"
+            state["status"] = "cancelled"
+        except Exception as exc:
+            state["ok"] = False
+            state["exit_code"] = -1
+            state["duration_ms"] = int((time.monotonic() - state["_started_mono"]) * 1000)
+            state["output"] = "\n".join(state["lines"])
+            state["error"] = redact_sensitive_text(str(exc))
+            state["status"] = "failed"
+        finally:
+            state["finished_at"] = _utc_now_iso()
+            _ACTIVE_SCRIPT_TASKS.pop(run_id, None)
+
+    task = asyncio.create_task(_runner(), name=f"script-run-{run_id}")
+    _ACTIVE_SCRIPT_TASKS[run_id] = task
+    return get_script_run(run_id) or {}
+
+
+def get_script_run(run_id: str) -> Optional[Dict[str, Any]]:
+    st = _ACTIVE_SCRIPT_RUNS.get(str(run_id or "").strip())
+    if not st:
+        return None
+    is_running = st.get("status") == "running"
+    output = "\n".join(st["lines"]) if is_running else str(st.get("output") or "\n".join(st["lines"]))
+    duration_ms = (
+        int((time.monotonic() - st["_started_mono"]) * 1000)
+        if is_running
+        else int(st.get("duration_ms") or 0)
+    )
+    return {
+        "run_id": st["run_id"],
+        "path": st["path"],
+        "status": st["status"],
+        "ok": st["ok"],
+        "exit_code": st["exit_code"],
+        "timed_out": st["timed_out"],
+        "duration_ms": duration_ms,
+        "interpreter": st["interpreter"],
+        "output": output,
+        "line_count": len(st["lines"]),
+        "error": st["error"],
+        "started_at": st["started_at"],
+        "finished_at": st["finished_at"],
+    }
+
+
+async def stop_script_run(run_id: str) -> Optional[Dict[str, Any]]:
+    clean_id = str(run_id or "").strip()
+    st = _ACTIVE_SCRIPT_RUNS.get(clean_id)
+    if not st:
+        return None
+    task = _ACTIVE_SCRIPT_TASKS.get(clean_id)
+    if task is not None and not task.done():
+        task.cancel()
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=5.0)
+        except Exception:
+            pass
+    return get_script_run(clean_id)

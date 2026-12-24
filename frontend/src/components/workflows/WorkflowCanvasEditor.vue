@@ -901,13 +901,27 @@ watch(
   }
 )
 
-const accountOptions = computed(() => [
-  ...accountTags.value.map((tg) => ({
-    label: locale.value === 'zh' ? `分组: #${tg}` : `Group: #${tg}`,
-    value: `@tag:${tg}`,
-  })),
-  ...accounts.value.map((a) => ({ label: a, value: a })),
-])
+const accountOptions = computed(() => {
+  const opts: Array<{ label: string; value: string }> = []
+  const hasScriptNode =
+    nodes.value.some((n) => n.type === 'run_script') || selectedAccounts.value.includes('local')
+  if (hasScriptNode) {
+    opts.push({
+      label: locale.value === 'zh' ? '本地脚本引擎 (local)' : 'Local Runner (local)',
+      value: 'local',
+    })
+  }
+  for (const tg of accountTags.value) {
+    opts.push({
+      label: locale.value === 'zh' ? `分组: #${tg}` : `Group: #${tg}`,
+      value: `@tag:${tg}`,
+    })
+  }
+  for (const a of accounts.value) {
+    opts.push({ label: a, value: a })
+  }
+  return opts
+})
 
 const nodePalette = computed<NodeMeta[]>(() => {
   const order: WorkflowStepType[] = isMonitorMode.value
@@ -917,6 +931,7 @@ const nodePalette = computed<NodeMeta[]>(() => {
         'reply_message',
         'ai_reply',
         'condition',
+        'run_script',
         'http_request',
         'switch_target',
         'click_button',
@@ -936,6 +951,7 @@ const nodePalette = computed<NodeMeta[]>(() => {
         'open_webapp',
         'verify_group',
         'check_result',
+        'run_script',
         'set_var',
         'run_workflow',
         'condition',
@@ -1285,7 +1301,7 @@ const initCanvas = async () => {
     } else {
       allAccountsMode.value = false
       selectedAccounts.value = accs.filter(
-        (a) => accounts.value.includes(a) || a.toLowerCase().startsWith('@tag:')
+        (a) => a === 'local' || accounts.value.includes(a) || a.toLowerCase().startsWith('@tag:')
       )
     }
 

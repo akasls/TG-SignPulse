@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   Terminal,
   FolderOpen,
   Play,
+  Square,
   Save,
   Plus,
   Trash2,
@@ -22,8 +23,12 @@ import {
   readScriptFile,
   saveScriptFile,
   deleteScriptFile,
-  runScriptOnce,
+  startScriptRun,
+  getScriptRunStatus,
+  stopScriptRun,
+  uploadScriptFile,
   createWorkflowFromScript,
+  batchCreateWorkflowsFromScripts,
   listScriptEnvs,
   createScriptEnv,
   updateScriptEnv,
@@ -31,7 +36,7 @@ import {
   batchImportScriptEnvs,
   type ScriptsConfig,
   type ScriptFileItem,
-  type ScriptRunResult,
+  type ScriptAsyncRunState,
   type ScriptEnvItem,
 } from '../lib/api'
 import { useI18n } from '../composables/useI18n'
@@ -61,15 +66,39 @@ const editorLoading = ref(false)
 const editorSaving = ref(false)
 const editorDirty = ref(false)
 
-// New Script Modal
+// New Script Modal & Upload
 const showNewFileModal = ref(false)
 const newFilePath = ref('')
+const uploadInputRef = ref<HTMLInputElement | null>(null)
+const uploadingFile = ref(false)
 
-// Test Run State
+// Async Test Run State (polling + stop)
 const runningScript = ref(false)
+const activeRunId = ref('')
+const stoppingScript = ref(false)
 const runTimeout = ref(180)
 const runExtraEnv = ref('')
-const lastRunResult = ref<ScriptRunResult | null>(null)
+const lastRunResult = ref<ScriptAsyncRunState | null>(null)
+let runPollTimer: ReturnType<typeof setInterval> | null = null
+
+const stopRunPolling = () => {
+  if (runPollTimer) {
+    clearInterval(runPollTimer)
+    runPollTimer = null
+  }
+}
+
+// Batch Schedule Modal
+const showBatchWfModal = ref(false)
+const batchWfSaving = ref(false)
+const batchWfForm = ref({
+  trigger_mode: 'range' as 'range' | 'daily' | 'manual',
+  start_time: '08:00',
+  window_minutes: 60,
+  stagger_minutes: 5,
+  timeout_seconds: 180,
+  enabled: true,
+})
 
 // Create Scheduled Workflow Modal
 const showCreateWfModal = ref(false)
@@ -112,6 +141,8 @@ const filteredFiles = computed(() => {
     return f.path.toLowerCase().includes(q)
   })
 })
+
+const runnableFilteredFiles = computed(() => filteredFiles.value.filter((f) => f.runnable))
 
 const filteredEnvs = computed(() => {
   const q = envSearch.value.trim().toLowerCase()
@@ -251,28 +282,119 @@ const handleRunScript = async () => {
   if (editorDirty.value) {
     await handleSaveScript()
   }
+  stopRunPolling()
   runningScript.value = true
+  stoppingScript.value = false
   lastRunResult.value = null
   try {
-    const res = await runScriptOnce(token, {
+    const started = await startScriptRun(token, {
       path: selectedPath.value,
       timeout_seconds: runTimeout.value,
       extra_env_text: runExtraEnv.value,
     })
-    lastRunResult.value = res
-    if (res.ok) {
-      toast.success(
-        locale.value === 'zh'
-          ? `执行成功 (${res.duration_ms}ms)`
-          : `Succeeded (${res.duration_ms}ms)`
-      )
-    } else {
-      toast.error(res.error || `Exit code ${res.exit_code}`)
+    activeRunId.value = started.run_id
+    lastRunResult.value = started
+
+    const pollOnce = async () => {
+      const tk = getAuthToken()
+      if (!tk || !activeRunId.value) return
+      try {
+        const st = await getScriptRunStatus(tk, activeRunId.value)
+        lastRunResult.value = st
+        if (st.status !== 'running') {
+          stopRunPolling()
+          runningScript.value = false
+          stoppingScript.value = false
+          if (st.ok) {
+            toast.success(
+              locale.value === 'zh'
+                ? `执行成功 (${st.duration_ms}ms)`
+                : `Succeeded (${st.duration_ms}ms)`
+            )
+          } else if (st.status === 'cancelled') {
+            toast.show(locale.value === 'zh' ? '已中止脚本执行' : 'Script cancelled', 'info')
+          } else {
+            toast.error(st.error || `Exit code ${st.exit_code}`)
+          }
+        }
+      } catch {
+        stopRunPolling()
+        runningScript.value = false
+      }
+    }
+
+    runPollTimer = setInterval(pollOnce, 900)
+  } catch (e: any) {
+    runningScript.value = false
+    toast.error(e?.message || 'Run failed')
+  }
+}
+
+const handleStopScript = async () => {
+  const token = getAuthToken()
+  if (!token || !activeRunId.value || stoppingScript.value) return
+  stoppingScript.value = true
+  try {
+    const st = await stopScriptRun(token, activeRunId.value)
+    lastRunResult.value = st
+    stopRunPolling()
+    runningScript.value = false
+    toast.show(locale.value === 'zh' ? '已强制终止脚本进程树' : 'Script process terminated', 'info')
+  } catch (e: any) {
+    toast.error(e?.message || 'Stop failed')
+  } finally {
+    stoppingScript.value = false
+  }
+}
+
+const handleUploadFileSelected = async (evt: Event) => {
+  const input = evt.target as HTMLInputElement
+  const file = input?.files?.[0]
+  if (!file) return
+  const token = getAuthToken()
+  if (!token) return
+  uploadingFile.value = true
+  try {
+    const saved = await uploadScriptFile(token, file, folderFilter.value)
+    toast.success(locale.value === 'zh' ? `已上传 ${saved.path}` : `Uploaded ${saved.path}`)
+    await loadAll()
+    await openScriptFile(saved.path)
+  } catch (e: any) {
+    toast.error(e?.message || 'Upload failed')
+  } finally {
+    uploadingFile.value = false
+    if (input) input.value = ''
+  }
+}
+
+const handleBatchCreateWorkflows = async () => {
+  const token = getAuthToken()
+  const paths = runnableFilteredFiles.value.map((f) => f.path)
+  if (!token || !paths.length || batchWfSaving.value) return
+  batchWfSaving.value = true
+  try {
+    const res = await batchCreateWorkflowsFromScripts(token, {
+      paths,
+      trigger_mode: batchWfForm.value.trigger_mode,
+      start_time: batchWfForm.value.start_time,
+      window_minutes: batchWfForm.value.window_minutes,
+      stagger_minutes: batchWfForm.value.stagger_minutes,
+      timeout_seconds: batchWfForm.value.timeout_seconds,
+      enabled: batchWfForm.value.enabled,
+    })
+    showBatchWfModal.value = false
+    toast.success(
+      locale.value === 'zh'
+        ? `批量创建完成：新增 ${res.created} 条，跳过已建 ${res.skipped} 条`
+        : `Created ${res.created} workflow(s), skipped ${res.skipped}`
+    )
+    if (res.created > 0) {
+      router.push({ name: 'tasks' })
     }
   } catch (e: any) {
-    toast.error(e?.message || 'Run failed')
+    toast.error(e?.message || 'Batch create failed')
   } finally {
-    runningScript.value = false
+    batchWfSaving.value = false
   }
 }
 
@@ -430,6 +552,7 @@ const handleBatchImportEnvs = async () => {
 }
 
 onMounted(loadAll)
+onUnmounted(stopRunPolling)
 </script>
 
 <template>
@@ -525,6 +648,13 @@ onMounted(loadAll)
       <div class="lg:col-span-4 rounded-md tg-panel flex flex-col overflow-hidden max-h-[72vh]">
         <div class="p-2.5 border-b border-[var(--tg-border)] space-y-2">
           <div class="flex items-center gap-1.5">
+            <input
+              ref="uploadInputRef"
+              type="file"
+              accept=".py,.js,.mjs,.cjs,.sh,.json,.txt,.yaml,.yml"
+              class="hidden"
+              @change="handleUploadFileSelected"
+            />
             <div class="relative flex-1 min-w-0">
               <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -533,6 +663,15 @@ onMounted(loadAll)
                 class="tg-input w-full h-7.5 pl-8 pr-2 rounded-md text-xs"
               />
             </div>
+            <button
+              type="button"
+              :disabled="uploadingFile"
+              @click="uploadInputRef?.click()"
+              class="tg-btn-secondary h-7.5 px-2 rounded-md text-xs inline-flex items-center gap-1 shrink-0"
+              :title="locale === 'zh' ? '上传本地脚本文件到当前目录' : 'Upload script file'"
+            >
+              <Upload class="w-3.5 h-3.5" />
+            </button>
             <button
               type="button"
               @click="showNewFileModal = true"
@@ -562,10 +701,21 @@ onMounted(loadAll)
               {{ fd }}
             </button>
           </div>
-          <label class="inline-flex items-center gap-1.5 text-[11px] text-[var(--tg-muted)] cursor-pointer">
-            <input type="checkbox" v-model="includeNonRunnable" @change="loadAll" class="accent-emerald-500" />
-            <span>{{ locale === 'zh' ? '同时显示 JSON/配置文件' : 'Show JSON/config files' }}</span>
-          </label>
+          <div class="flex items-center justify-between gap-2">
+            <label class="inline-flex items-center gap-1.5 text-[11px] text-[var(--tg-muted)] cursor-pointer">
+              <input type="checkbox" v-model="includeNonRunnable" @change="loadAll" class="accent-emerald-500" />
+              <span>{{ locale === 'zh' ? '显示配置/JSON' : 'Show config' }}</span>
+            </label>
+            <button
+              v-if="runnableFilteredFiles.length > 0"
+              type="button"
+              @click="showBatchWfModal = true"
+              class="text-[11px] text-emerald-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Workflow class="w-3 h-3" />
+              <span>{{ locale === 'zh' ? `批量建工作流 (${runnableFilteredFiles.length})` : `Batch Schedule (${runnableFilteredFiles.length})` }}</span>
+            </button>
+          </div>
         </div>
 
         <div class="flex-1 overflow-y-auto divide-y divide-[var(--tg-divider)]">
@@ -616,13 +766,23 @@ onMounted(loadAll)
                 <span>{{ locale === 'zh' ? '保存' : 'Save' }}</span>
               </button>
               <button
+                v-if="runningScript"
                 type="button"
-                :disabled="runningScript"
+                :disabled="stoppingScript"
+                @click="handleStopScript"
+                class="h-7.5 px-3 rounded-md text-xs inline-flex items-center gap-1 bg-rose-500/15 text-rose-300 border border-rose-500/35 hover:bg-rose-500/25 disabled:opacity-50"
+              >
+                <Square class="w-3 h-3 fill-current" />
+                <span>{{ stoppingScript ? '...' : (locale === 'zh' ? '停止' : 'Stop') }}</span>
+              </button>
+              <button
+                v-else
+                type="button"
                 @click="handleRunScript"
-                class="tg-accent-btn h-7.5 px-3 rounded-md text-xs inline-flex items-center gap-1 disabled:opacity-50"
+                class="tg-accent-btn h-7.5 px-3 rounded-md text-xs inline-flex items-center gap-1"
               >
                 <Play class="w-3.5 h-3.5 fill-current" />
-                <span>{{ runningScript ? (locale === 'zh' ? '运行中...' : 'Running...') : (locale === 'zh' ? '立即试跑' : 'Run Now') }}</span>
+                <span>{{ locale === 'zh' ? '立即试跑' : 'Run Now' }}</span>
               </button>
               <button
                 type="button"
@@ -667,13 +827,19 @@ onMounted(loadAll)
 
             <div v-if="lastRunResult" class="space-y-1">
               <div class="flex items-center justify-between text-[11px] font-mono">
-                <span :class="lastRunResult.ok ? 'text-emerald-400' : 'text-rose-400'">
-                  {{ lastRunResult.ok ? '✓ EXIT 0' : `× EXIT ${lastRunResult.exit_code}` }}
+                <span :class="lastRunResult.status === 'running' ? 'text-amber-300 animate-pulse' : lastRunResult.ok ? 'text-emerald-400' : 'text-rose-400'">
+                  {{
+                    lastRunResult.status === 'running'
+                      ? (locale === 'zh' ? '● 运行中...' : '● RUNNING...')
+                      : lastRunResult.ok
+                        ? '✓ EXIT 0'
+                        : `× ${lastRunResult.status.toUpperCase()} (${lastRunResult.exit_code ?? -1})`
+                  }}
                   · {{ lastRunResult.interpreter }} · {{ lastRunResult.duration_ms }}ms
                 </span>
                 <span v-if="lastRunResult.error" class="text-rose-300 truncate max-w-[60%]">{{ lastRunResult.error }}</span>
               </div>
-              <pre class="max-h-56 overflow-auto p-2.5 rounded-md bg-black/50 border border-[var(--tg-border)] text-[11px] font-mono text-slate-200 whitespace-pre-wrap break-all">{{ lastRunResult.output || '(无输出)' }}</pre>
+              <pre class="max-h-56 overflow-auto p-2.5 rounded-md bg-black/50 border border-[var(--tg-border)] text-[11px] font-mono text-slate-200 whitespace-pre-wrap break-all">{{ lastRunResult.output || (lastRunResult.status === 'running' ? '等待脚本输出...' : '(无输出)') }}</pre>
             </div>
           </div>
         </template>
@@ -866,6 +1032,53 @@ onMounted(loadAll)
           <button type="button" @click="showBatchEnvModal = false" class="tg-btn-secondary h-8 px-3 rounded-md">{{ locale === 'zh' ? '取消' : 'Cancel' }}</button>
           <button type="button" :disabled="batchEnvSaving" @click="handleBatchImportEnvs" class="tg-accent-btn h-8 px-3.5 rounded-md">
             {{ batchEnvSaving ? '...' : (locale === 'zh' ? '开始导入' : 'Import') }}
+          </button>
+        </div>
+      </div>
+    </Modal>
+
+    <!-- Batch Create Workflows from Filtered Scripts Modal -->
+    <Modal :isOpen="showBatchWfModal" @close="showBatchWfModal = false" :title="locale === 'zh' ? '批量转为定时工作流（自动错峰）' : 'Batch Schedule Scripts'">
+      <div class="space-y-3 text-xs">
+        <p class="text-[var(--tg-muted)] leading-relaxed">
+          {{
+            locale === 'zh'
+              ? `将为当前列表中的 ${runnableFilteredFiles.length} 个可执行脚本批量创建本地定时工作流（已绑定工作流的脚本会自动跳过，并按步长自动错峰排期）。`
+              : `Create staggered scheduled workflows for ${runnableFilteredFiles.length} scripts (existing script workflows are skipped automatically).`
+          }}
+        </p>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="space-y-1">
+            <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '触发模式' : 'Trigger Mode' }}</label>
+            <select v-model="batchWfForm.trigger_mode" class="tg-input w-full h-8.5 px-2 rounded-md text-xs">
+              <option value="range">{{ locale === 'zh' ? '每日随机时段（推荐）' : 'Random Window' }}</option>
+              <option value="daily">{{ locale === 'zh' ? '每日定时' : 'Daily Fixed' }}</option>
+              <option value="manual">{{ locale === 'zh' ? '手动运行' : 'Manual' }}</option>
+            </select>
+          </div>
+          <div class="space-y-1">
+            <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '起始时间 (HH:MM)' : 'Start Time' }}</label>
+            <input v-model="batchWfForm.start_time" type="text" class="tg-input w-full h-8.5 px-2.5 rounded-md font-mono text-xs" />
+          </div>
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <div class="space-y-1">
+            <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '错峰间隔(分)' : 'Stagger (m)' }}</label>
+            <input v-model.number="batchWfForm.stagger_minutes" type="number" min="0" max="60" class="tg-input w-full h-8.5 px-2 rounded-md font-mono text-xs" />
+          </div>
+          <div class="space-y-1">
+            <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '随机窗口(分)' : 'Window (m)' }}</label>
+            <input v-model.number="batchWfForm.window_minutes" type="number" min="10" max="360" class="tg-input w-full h-8.5 px-2 rounded-md font-mono text-xs" />
+          </div>
+          <div class="space-y-1">
+            <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '超时(秒)' : 'Timeout (s)' }}</label>
+            <input v-model.number="batchWfForm.timeout_seconds" type="number" min="5" max="1800" class="tg-input w-full h-8.5 px-2 rounded-md font-mono text-xs" />
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-2 border-t border-[var(--tg-border)]">
+          <button type="button" @click="showBatchWfModal = false" class="tg-btn-secondary h-8 px-3 rounded-md">{{ locale === 'zh' ? '取消' : 'Cancel' }}</button>
+          <button type="button" :disabled="batchWfSaving" @click="handleBatchCreateWorkflows" class="tg-accent-btn h-8 px-3.5 rounded-md">
+            {{ batchWfSaving ? '...' : (locale === 'zh' ? '立即批量创建' : 'Create All') }}
           </button>
         </div>
       </div>
