@@ -93,11 +93,18 @@ const WorkflowTemplateGalleryModal = defineAsyncComponent({
   loadingComponent: AsyncChunkFallback,
   delay: 100,
 })
+const WorkflowScriptsPanel = defineAsyncComponent({
+  loader: () => import('../components/workflows/WorkflowScriptsPanel.vue'),
+  loadingComponent: AsyncChunkFallback,
+  delay: 100,
+})
+
+const overviewTab = ref<'workflows' | 'scripts'>('workflows')
 
 const props = withDefaults(
   defineProps<{
     expiredAccountsCount?: number
-    activeOverlay?: 'accounts' | 'scripts' | 'settings' | 'logs' | 'profile' | null
+    activeOverlay?: 'accounts' | 'settings' | 'logs' | 'profile' | null
   }>(),
   {
     expiredAccountsCount: 0,
@@ -1619,7 +1626,21 @@ const handleOverviewVisibility = () => {
   }
 }
 
+watch(
+  () => route.query.tab,
+  (tab) => {
+    if (tab === 'scripts') {
+      overviewTab.value = 'scripts'
+    } else if (tab === 'workflows') {
+      overviewTab.value = 'workflows'
+    }
+  }
+)
+
 onMounted(async () => {
+  if (route.query.tab === 'scripts') {
+    overviewTab.value = 'scripts'
+  }
   syncAccountFilterFromRoute()
   window.addEventListener('keydown', handleTasksKeydown)
   window.addEventListener('tg-tasks-show-list', handleShowListEvent)
@@ -1700,6 +1721,38 @@ onUnmounted(() => {
       <div class="tg-container">
         <!-- Unified Full-Width Workflow List Panel (Single integrated toolbar: filters left, clean primary actions + More menu right) -->
         <section class="rounded-md tg-panel">
+          <!-- Top Merged View Switcher: Workflows | Scripts -->
+          <div class="px-3.5 pt-2 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-[var(--tg-subtle)]/25">
+            <div class="flex items-center gap-1">
+              <button
+                type="button"
+                @click="overviewTab = 'workflows'"
+                class="relative h-9 px-3 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                :class="overviewTab === 'workflows' ? 'text-[var(--tg-text)]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
+              >
+                <span>{{ locale === 'zh' ? '工作流' : 'Workflows' }}</span>
+                <span v-if="workflows.length > 0" class="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-[var(--tg-subtle)] text-[var(--tg-muted)]">{{ workflows.length }}</span>
+                <span v-if="overviewTab === 'workflows'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
+              </button>
+              <button
+                type="button"
+                @click="overviewTab = 'scripts'"
+                class="relative h-9 px-3 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                :class="overviewTab === 'scripts' ? 'text-[var(--tg-text)]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
+              >
+                <Terminal class="w-3.5 h-3.5" :class="overviewTab === 'scripts' ? 'text-[var(--tg-accent)]' : 'text-[var(--tg-muted)]'" />
+                <span>{{ locale === 'zh' ? '脚本库' : 'Scripts' }}</span>
+                <span v-if="overviewTab === 'scripts'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
+              </button>
+            </div>
+          </div>
+
+          <WorkflowScriptsPanel
+            v-if="overviewTab === 'scripts'"
+            @workflow-created="overviewTab = 'workflows'; loadAll(false)"
+          />
+
+          <template v-else>
           <div class="px-3.5 py-2.5 border-b border-[var(--tg-border)] flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
             <!-- Left: Search + Status Filter Tabs -->
             <div class="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 min-w-0">
@@ -2267,6 +2320,7 @@ onUnmounted(() => {
                 </div>
               </div>
             </div>
+          </template>
           </template>
         </section>
       </div>

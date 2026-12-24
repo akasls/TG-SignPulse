@@ -315,7 +315,7 @@ def test_script_output_redaction_async_stop_upload_batch_workflows_and_backup(tm
 
         asyncio.run(_async_stop_flow())
 
-        # 3. Upload script file into subfolder
+        # 3. Upload script file into subfolder + relative_path folder upload + traversal check
         r_up = client.post(
             "/api/scripts/upload",
             data={"folder": "应用签到"},
@@ -323,6 +323,21 @@ def test_script_output_redaction_async_stop_upload_batch_workflows_and_backup(tm
         )
         assert r_up.status_code == 200, r_up.text
         assert r_up.json()["path"] == "应用签到/uploaded_demo.py"
+
+        r_up_rel = client.post(
+            "/api/scripts/upload",
+            data={"relative_path": "中转站签到/nested.py"},
+            files={"file": ("ignored_name.py", b"print('NESTED_OK')\n", "text/x-python")},
+        )
+        assert r_up_rel.status_code == 200, r_up_rel.text
+        assert r_up_rel.json()["path"] == "中转站签到/nested.py"
+
+        r_up_bad = client.post(
+            "/api/scripts/upload",
+            data={"relative_path": "../evil.py"},
+            files={"file": ("evil.py", b"print('NO')\n", "text/x-python")},
+        )
+        assert r_up_bad.status_code == 400
 
         # 4. Batch create staggered workflows + dedup skip on second call
         r_batch1 = client.post(

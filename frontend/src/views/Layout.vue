@@ -5,7 +5,6 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   Workflow,
   Users,
-  Terminal,
   Settings,
   ScrollText,
   Sun,
@@ -26,7 +25,6 @@ const ShortcutsHelpModal = defineAsyncComponent(() => import('../components/Shor
 
 const sectionLoaders: Record<string, () => Promise<any>> = {
   accounts: () => import('./Accounts.vue'),
-  scripts: () => import('./Scripts.vue'),
   settings: () => import('./Settings.vue'),
   logs: () => import('./Logs.vue'),
   profile: () => import('./Profile.vue'),
@@ -44,11 +42,6 @@ const prefetchSection = (section: string) => {
 
 const AccountsView = defineAsyncComponent({
   loader: sectionLoaders.accounts,
-  loadingComponent: AsyncChunkFallback,
-  delay: 120,
-})
-const ScriptsView = defineAsyncComponent({
-  loader: sectionLoaders.scripts,
   loadingComponent: AsyncChunkFallback,
   delay: 120,
 })
@@ -80,11 +73,10 @@ const showShortcutsModal = ref(false)
 const expiredAccountsCount = ref(0)
 let runtimePollTimer: ReturnType<typeof setTimeout> | null = null
 
-type MainSection = 'tasks' | 'accounts' | 'scripts' | 'logs' | 'settings' | 'profile'
+type MainSection = 'tasks' | 'accounts' | 'logs' | 'settings' | 'profile'
 
 const activeSection = computed<MainSection>(() => {
   if (route.name === 'accounts') return 'accounts'
-  if (route.name === 'scripts') return 'scripts'
   if (route.name === 'settings') return 'settings'
   if (route.name === 'logs') return 'logs'
   if (route.name === 'profile') return 'profile'
@@ -103,12 +95,6 @@ const navItems = computed(() => [
     label: locale.value === 'zh' ? '账号' : 'Accounts',
     icon: Users,
     badge: expiredAccountsCount.value,
-  },
-  {
-    id: 'scripts' as const,
-    label: locale.value === 'zh' ? '脚本' : 'Scripts',
-    icon: Terminal,
-    badge: 0,
   },
   {
     id: 'logs' as const,
@@ -378,15 +364,6 @@ onUnmounted(() => {
       </div>
 
       <div
-        v-else-if="activeSection === 'scripts'"
-        class="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-3.5 sm:pt-5 pb-6 md:pb-8"
-      >
-        <div class="tg-container">
-          <ScriptsView />
-        </div>
-      </div>
-
-      <div
         v-else-if="activeSection === 'logs'"
         class="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-3.5 sm:pt-5 pb-6 md:pb-8"
       >
@@ -419,7 +396,7 @@ onUnmounted(() => {
       class="md:hidden shrink-0 z-40 pb-safe bg-[var(--tg-header-bg)] backdrop-blur-md border-t border-[var(--tg-border)]"
       :aria-label="locale === 'zh' ? '移动端导航' : 'Mobile Navigation'"
     >
-      <div class="h-14 grid grid-cols-5 items-stretch">
+      <div class="h-14 grid grid-cols-4 items-stretch">
         <button
           v-for="item in navItems"
           :key="`m_${item.id}`"

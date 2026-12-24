@@ -174,15 +174,20 @@ def api_delete_script_file(
 async def api_upload_script_file(
     file: UploadFile = File(...),
     folder: str = Form(""),
+    relative_path: str = Form(""),
     current_user: User = Depends(get_current_user),
 ):
-    """Upload a script file into scripts_dir (optionally inside a relative subfolder)."""
+    """Upload a script file into the managed scripts store (preserving optional relative subfolder)."""
     del current_user
-    fname = (file.filename or "").replace("\\", "/").split("/")[-1].strip()
-    if not fname:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="文件名不能为空")
-    clean_folder = folder.strip().replace("\\", "/").strip("/")
-    rel_path = f"{clean_folder}/{fname}" if clean_folder else fname
+    clean_rel = relative_path.strip().replace("\\", "/").lstrip("/")
+    if clean_rel:
+        rel_path = clean_rel
+    else:
+        fname = (file.filename or "").replace("\\", "/").split("/")[-1].strip()
+        if not fname:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="文件名不能为空")
+        clean_folder = folder.strip().replace("\\", "/").strip("/")
+        rel_path = f"{clean_folder}/{fname}" if clean_folder else fname
     raw = await file.read(512 * 1024 + 1)
     if len(raw) > 512 * 1024:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="脚本文件超过 512KB 上限")

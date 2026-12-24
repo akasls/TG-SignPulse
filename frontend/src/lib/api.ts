@@ -2620,11 +2620,19 @@ export const stopScriptRun = (token: string, runId: string) =>
     token
   );
 
-export const uploadScriptFile = async (token: string, file: File, folder = ""): Promise<ScriptFileDetail> => {
+export const uploadScriptFile = async (
+  token: string,
+  file: File,
+  folder = "",
+  relativePath = ""
+): Promise<ScriptFileDetail> => {
   const form = new FormData();
   form.append("file", file);
   if (folder.trim()) {
     form.append("folder", folder.trim());
+  }
+  if (relativePath.trim()) {
+    form.append("relative_path", relativePath.trim());
   }
   const resp = await fetch("/api/scripts/upload", {
     method: "POST",
