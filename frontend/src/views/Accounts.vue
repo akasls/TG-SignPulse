@@ -236,7 +236,21 @@ const handleSpambotCheck = async (accountName: string) => {
 const batchChecking = ref(false)
 const searchQuery = ref('')
 const statusFilter = ref<'all' | 'active' | 'error'>('all')
+const tagFilter = ref('')
 const diagnosticsMap = ref<Record<string, AccountDiagnosticItem>>({})
+
+const allAccountTags = computed(() => {
+  const seen = new Map<string, string>()
+  for (const acc of accounts.value) {
+    for (const rawTag of (acc.raw?.tags || []) as string[]) {
+      const clean = String(rawTag || '').trim()
+      if (!clean) continue
+      const key = clean.toLowerCase()
+      if (!seen.has(key)) seen.set(key, clean)
+    }
+  }
+  return Array.from(seen.values()).sort((a, b) => a.localeCompare(b))
+})
 
 const errorAccountsCount = computed(() => accounts.value.filter((acc) => acc.status === 'error').length)
 
@@ -248,14 +262,21 @@ const statusFilterTabs = computed(() => [
 
 const filteredAccounts = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
+  const qTag = q.startsWith('#') ? q.slice(1) : q
+  const selectedTag = tagFilter.value.trim().toLowerCase()
   return accounts.value.filter((acc) => {
     if (statusFilter.value === 'active' && acc.status !== 'active') return false
     if (statusFilter.value === 'error' && acc.status !== 'error') return false
+    const accTags: string[] = Array.isArray(acc.raw?.tags) ? acc.raw.tags : []
+    if (selectedTag && !accTags.some((tg) => String(tg || '').trim().toLowerCase() === selectedTag)) {
+      return false
+    }
     if (!q) return true
     return (
       String(acc.name || '').toLowerCase().includes(q) ||
       String(acc.remark || '').toLowerCase().includes(q) ||
-      String(acc.raw?.proxy || '').toLowerCase().includes(q)
+      String(acc.raw?.proxy || '').toLowerCase().includes(q) ||
+      accTags.some((tg) => String(tg || '').toLowerCase().includes(qTag))
     )
   })
 })
@@ -662,7 +683,7 @@ const goTasks = (name: string) => {
           <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             v-model="searchQuery"
-            :placeholder="locale === 'zh' ? '搜索账号名或备注...' : 'Search account or remark...'"
+            :placeholder="locale === 'zh' ? '搜索账号名、备注或 #标签...' : 'Search name, remark, or #tag...'"
             class="tg-input w-full h-8 pl-8 pr-2.5 rounded-md text-xs"
           />
         </div>
@@ -803,6 +824,40 @@ const goTasks = (name: string) => {
       </div>
     </div>
 
+    <!-- Quick Tag Filter Strip -->
+    <div
+      v-if="allAccountTags.length > 0"
+      class="flex flex-wrap items-center gap-1.5 px-1 text-[11px]"
+    >
+      <span class="text-[var(--tg-muted)] mr-0.5">{{ locale === 'zh' ? '标签筛选:' : 'Tags:' }}</span>
+      <button
+        type="button"
+        @click="tagFilter = ''"
+        class="px-2 py-0.5 rounded border transition-colors cursor-pointer"
+        :class="
+          !tagFilter
+            ? 'border-[var(--tg-accent)] bg-[var(--tg-accent)]/15 text-[var(--tg-accent)] font-medium'
+            : 'border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+        "
+      >
+        {{ locale === 'zh' ? '全部' : 'All' }}
+      </button>
+      <button
+        v-for="tg in allAccountTags"
+        :key="`tf_${tg}`"
+        type="button"
+        @click="tagFilter = tagFilter.toLowerCase() === tg.toLowerCase() ? '' : tg"
+        class="px-2 py-0.5 rounded border transition-colors cursor-pointer"
+        :class="
+          tagFilter.toLowerCase() === tg.toLowerCase()
+            ? 'border-[var(--tg-accent)] bg-[var(--tg-accent)]/15 text-[var(--tg-accent)] font-medium'
+            : 'border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+        "
+      >
+        #{{ tg }}
+      </button>
+    </div>
+
     <!-- Page Loading -->
     <div v-if="pageLoading" class="flex items-center justify-center py-20">
       <svg class="animate-spin w-6 h-6 text-emerald-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
@@ -927,13 +982,15 @@ const goTasks = (name: string) => {
           >
             SpamBot: {{ acc.raw.spambot_status }}
           </span>
-          <span
+          <button
             v-for="tag in (acc.raw?.tags || [])"
             :key="tag"
-            class="px-1.5 py-0.5 rounded bg-[var(--tg-accent)]/10 border border-[var(--tg-accent)]/25 text-[var(--tg-accent)] font-sans"
+            type="button"
+            @click="tagFilter = tagFilter.toLowerCase() === String(tag).toLowerCase() ? '' : String(tag)"
+            class="px-1.5 py-0.5 rounded bg-[var(--tg-accent)]/10 border border-[var(--tg-accent)]/25 text-[var(--tg-accent)] font-sans hover:bg-[var(--tg-accent)]/20 transition-colors cursor-pointer"
           >
             #{{ tag }}
-          </span>
+          </button>
           <button
             v-if="acc.raw?.is_quarantined"
             type="button"

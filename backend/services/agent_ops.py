@@ -449,6 +449,11 @@ def op_list_accounts() -> List[Dict[str, Any]]:
                 "status_message": redact_sensitive_text(str(a.get("status_message") or "")),
                 "needs_relogin": bool(a.get("needs_relogin", False)),
                 "has_proxy": bool(str(a.get("proxy") or "").strip()),
+                "spambot_status": a.get("spambot_status"),
+                "consecutive_failures": int(a.get("consecutive_failures") or 0),
+                "is_quarantined": bool(a.get("is_quarantined", False)),
+                "quarantined_until": a.get("quarantined_until"),
+                "quarantine_reason": redact_sensitive_text(str(a.get("quarantine_reason") or "")),
                 "bound_workflows": bound_counts.get(aname, 0),
                 "status_checked_at": a.get("status_checked_at"),
             }
@@ -843,4 +848,86 @@ async def op_trigger_daily_catchup() -> Dict[str, Any]:
     from backend.services.workflow_modules.catchup import run_daily_catchup_sweep
 
     res = await run_daily_catchup_sweep(get_workflow_service())
+    return redact_agent_payload(res)
+
+
+def op_batch_unquarantine_accounts(account_names: Optional[List[str]] = None) -> Dict[str, Any]:
+    from backend.services.telegram import get_telegram_service
+    from backend.utils.names import validate_storage_name
+    from backend.utils.tg_session import (
+        clear_account_quarantine,
+        is_account_quarantined,
+        list_account_names,
+    )
+
+    released: List[str] = []
+    if account_names:
+        seen: set[str] = set()
+        for raw in account_names:
+            name = validate_storage_name(str(raw or "").strip(), field_name="account_name")
+            if name in seen:
+                continue
+            seen.add(name)
+            clear_account_quarantine(name)
+            released.append(name)
+    else:
+        for name in list_account_names():
+            quarantined, _, _ = is_account_quarantined(name)
+            if quarantined:
+                clear_account_quarantine(name)
+                released.append(name)
+    if released:
+        try:
+            get_telegram_service().list_accounts(force_refresh=True)
+        except Exception:
+            pass
+    return {"released": len(released), "accounts": released}
+
+
+def op_batch_update_account_tags(
+    account_names: List[str],
+    tags: List[str],
+    *,
+    mode: str = "add",
+) -> Dict[str, Any]:
+    from backend.services.telegram import get_telegram_service
+    from backend.utils.names import validate_storage_name
+    from backend.utils.tg_session import (
+        get_account_profile,
+        normalize_account_tags,
+        set_account_profile,
+    )
+
+    clean_mode = str(mode or "add").strip().lower()
+    if clean_mode not in ("add", "set", "remove"):
+        raise ValueError("参数 `mode` 仅支持 add | set | remove")
+    if not account_names:
+        raise ValueError("参数 `account_names` 不能为空")
+
+    incoming = normalize_account_tags(tags)
+    tg_svc = get_telegram_service()
+    existing_names = {a.get("name") for a in tg_svc.list_accounts(force_refresh=True)}
+    updated = 0
+    for raw in account_names:
+        acc_name = validate_storage_name(str(raw or "").strip(), field_name="account_name")
+        if acc_name not in existing_names:
+            continue
+        cur = get_account_profile(acc_name).get("tags") or []
+        if clean_mode == "set":
+            next_tags = incoming
+        elif clean_mode == "remove":
+            rem_low = {t.lower() for t in incoming}
+            next_tags = [t for t in cur if t.lower() not in rem_low]
+        else:
+            next_tags = normalize_account_tags([*cur, *incoming])
+        set_account_profile(acc_name, tags=next_tags)
+        updated += 1
+    tg_svc.list_accounts(force_refresh=True)
+    return {"ok": True, "updated": updated}
+
+
+async def op_trigger_account_warmup() -> Dict[str, Any]:
+    from backend.services.warmup import run_account_warmup_sweep
+
+    res = await run_account_warmup_sweep()
     return redact_agent_payload(res)

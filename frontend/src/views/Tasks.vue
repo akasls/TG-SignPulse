@@ -29,6 +29,7 @@ import {
   Share2,
   ClipboardPaste,
   Wrench,
+  BookOpen,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
@@ -87,6 +88,11 @@ const WorkflowHealDiffModal = defineAsyncComponent({
   loadingComponent: AsyncChunkFallback,
   delay: 100,
 })
+const WorkflowTemplateGalleryModal = defineAsyncComponent({
+  loader: () => import('../components/workflows/WorkflowTemplateGalleryModal.vue'),
+  loadingComponent: AsyncChunkFallback,
+  delay: 100,
+})
 
 const props = withDefaults(
   defineProps<{
@@ -119,6 +125,13 @@ const batchBusy = ref(false)
 const moreMenuOpen = ref(false)
 const moreMenuRef = ref<HTMLElement | null>(null)
 const showRecipeModal = ref(false)
+const showTemplateGalleryModal = ref(false)
+
+const handleTemplateCreated = async (created: WorkflowItem) => {
+  await loadAll(false)
+  const fresh = workflows.value.find((w) => w.id === created.id) || created
+  selectWorkflow(fresh, false, true)
+}
 
 const showHealModal = ref(false)
 const healLoading = ref(false)
@@ -1844,6 +1857,15 @@ onUnmounted(() => {
                     <button
                       type="button"
                       role="menuitem"
+                      @click="closeMoreMenu(); showTemplateGalleryModal = true"
+                      class="w-full px-2.5 py-2 rounded text-left text-[var(--tg-text)] hover:bg-[var(--tg-hover)] flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <BookOpen class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span class="truncate">{{ locale === 'zh' ? '内置模板库' : 'Template Gallery' }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
                       @click="closeMoreMenu(); showRecipeModal = true"
                       class="w-full px-2.5 py-2 rounded text-left text-[var(--tg-text)] hover:bg-[var(--tg-hover)] flex items-center gap-2 transition-colors cursor-pointer"
                     >
@@ -2816,6 +2838,14 @@ onUnmounted(() => {
       :isOpen="showRecipeModal"
       @close="showRecipeModal = false"
       @imported="loadAll(false)"
+    />
+
+    <!-- Built-in Template Gallery Modal (Lazy Chunk) -->
+    <WorkflowTemplateGalleryModal
+      v-if="showTemplateGalleryModal"
+      :isOpen="showTemplateGalleryModal"
+      @close="showTemplateGalleryModal = false"
+      @created="handleTemplateCreated"
     />
 
     <!-- AI Self-Heal Diff Modal (Lazy Chunk) -->

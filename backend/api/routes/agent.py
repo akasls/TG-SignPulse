@@ -22,6 +22,8 @@ from backend.services.agent_audit import (
 )
 from backend.services.agent_ops import (
     op_apply_workflow_heal,
+    op_batch_unquarantine_accounts,
+    op_batch_update_account_tags,
     op_check_proxy_pool,
     op_cleanup_ephemeral_joins,
     op_create_workflow,
@@ -46,6 +48,7 @@ from backend.services.agent_ops import (
     op_run_workflow,
     op_stop_workflow,
     op_toggle_workflow,
+    op_trigger_account_warmup,
     op_trigger_daily_catchup,
     op_update_workflow,
     op_validate_workflow,
@@ -707,6 +710,101 @@ async def agent_apply_workflow_heal(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+class AgentBatchUnquarantineRequest(BaseModel):
+    account_names: List[str] = Field(default_factory=list, max_length=200)
+
+
+class AgentBatchTagsRequest(BaseModel):
+    account_names: List[str] = Field(..., min_length=1, max_length=200)
+    tags: List[str] = Field(..., max_length=30)
+    mode: str = Field("add", description="add | set | remove")
+
+
+@router.post("/accounts/unquarantine")
+def agent_batch_unquarantine_accounts(
+    payload: Optional[AgentBatchUnquarantineRequest] = Body(default=None),
+    ctx: AgentAuthContext = Depends(require_agent_scope("write")),
+):
+    req = payload or AgentBatchUnquarantineRequest()
+    try:
+        res = op_batch_unquarantine_accounts(req.account_names or None)
+        record_agent_audit(
+            channel="rest",
+            action="unquarantine_accounts",
+            actor=ctx.subject,
+            scope=ctx.scope,
+            target=",".join(req.account_names) or "all",
+            ok=True,
+        )
+        return res
+    except ValueError as exc:
+        record_agent_audit(
+            channel="rest",
+            action="unquarantine_accounts",
+            actor=ctx.subject,
+            scope=ctx.scope,
+            target=",".join(req.account_names) or "all",
+            ok=False,
+            detail=redact_sensitive_text(str(exc)),
+        )
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/accounts/batch-tags")
+def agent_batch_update_account_tags(
+    payload: AgentBatchTagsRequest,
+    ctx: AgentAuthContext = Depends(require_agent_scope("write")),
+):
+    try:
+        res = op_batch_update_account_tags(payload.account_names, payload.tags, mode=payload.mode)
+        record_agent_audit(
+            channel="rest",
+            action="batch_update_account_tags",
+            actor=ctx.subject,
+            scope=ctx.scope,
+            target=",".join(payload.account_names[:5]),
+            ok=True,
+        )
+        return res
+    except ValueError as exc:
+        record_agent_audit(
+            channel="rest",
+            action="batch_update_account_tags",
+            actor=ctx.subject,
+            scope=ctx.scope,
+            target=",".join(payload.account_names[:5]),
+            ok=False,
+            detail=redact_sensitive_text(str(exc)),
+        )
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/warmup/run")
+async def agent_trigger_account_warmup(ctx: AgentAuthContext = Depends(require_agent_scope("write"))):
+    try:
+        res = await op_trigger_account_warmup()
+        record_agent_audit(
+            channel="rest",
+            action="trigger_account_warmup",
+            actor=ctx.subject,
+            scope=ctx.scope,
+            target="warmup",
+            ok=True,
+        )
+        return res
+    except Exception as exc:
+        record_agent_audit(
+            channel="rest",
+            action="trigger_account_warmup",
+            actor=ctx.subject,
+            scope=ctx.scope,
+            target="warmup",
+            ok=False,
+            detail=redact_sensitive_text(str(exc)),
+        )
+        raise
+
+
 @router.post("/catchup/run")
 async def agent_trigger_daily_catchup(ctx: AgentAuthContext = Depends(require_agent_scope("write"))):
     try:
@@ -991,6 +1089,27 @@ def _build_agent_openapi_schema(base_url: str) -> Dict[str, Any]:
                     "operationId": "triggerDailyCatchup",
                     "summary": "Trigger daily missed check-in catch-up sweep (requires write scope)",
                     "responses": {"200": {"description": "Catch-up sweep result"}},
+                }
+            },
+            "/api/agent/accounts/unquarantine": {
+                "post": {
+                    "operationId": "unquarantineAccounts",
+                    "summary": "Release specified or all quarantined accounts (requires write scope)",
+                    "responses": {"200": {"description": "Released accounts summary"}},
+                }
+            },
+            "/api/agent/accounts/batch-tags": {
+                "post": {
+                    "operationId": "batchUpdateAccountTags",
+                    "summary": "Batch add/set/remove tags for accounts (requires write scope)",
+                    "responses": {"200": {"description": "Updated count"}},
+                }
+            },
+            "/api/agent/warmup/run": {
+                "post": {
+                    "operationId": "triggerAccountWarmup",
+                    "summary": "Trigger anti-dormancy account warmup sweep (requires write scope)",
+                    "responses": {"200": {"description": "Warmup sweep summary"}},
                 }
             },
         },

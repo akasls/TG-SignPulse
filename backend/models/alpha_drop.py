@@ -20,5 +20,5 @@ class AlphaDrop(Base):
     bot_links_json = Column(Text, nullable=False, default="[]")
     deadline_hint = Column(String(80), nullable=False, default="")
     raw_text = Column(Text, nullable=False, default="")
-    status = Column(String(24), nullable=False, default="new")
-    created_at = Column(DateTime, default=utc_now, nullable=False)
+    status = Column(String(24), nullable=False, default="new", index=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False, index=True)

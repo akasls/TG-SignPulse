@@ -315,10 +315,13 @@ def test_mcp_streamable_http_protocol_tools_and_resources(agent_env):
     assert "run_workflow" in ctrl_tools
     assert "resume_human_verification" not in ctrl_tools
     assert "delete_workflow" not in ctrl_tools
-    assert len(write_tools) == 28
+    assert len(write_tools) == 31
     assert "delete_workflow" in write_tools
     assert "cleanup_ephemeral_joins" in write_tools
     assert "trigger_daily_catchup" in write_tools
+    assert "unquarantine_accounts" in write_tools
+    assert "batch_update_account_tags" in write_tools
+    assert "trigger_account_warmup" in write_tools
 
     # 3b. Daily briefing REST + MCP read tool
     r_brief_rest = client.get("/api/agent/briefing", headers={"Authorization": f"Bearer {read_tok}"})

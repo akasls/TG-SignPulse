@@ -262,6 +262,18 @@ async def create_workflow_from_template(
             mon_cfg["listen_chats"] = req.listen_chats.strip()
 
     wf_name = (req.name or "").strip() or str(tpl.get("name_zh") or template_id)
+    raw_steps = []
+    for raw_step in tpl.get("steps") or []:
+        step_copy = dict(raw_step)
+        st_type = str(step_copy.get("type") or "")
+        if st_type == "switch_target" and not str(step_copy.get("target") or "").strip():
+            step_copy["target"] = target_bot or "@SecondBot"
+        elif st_type == "join_chat" and not str(step_copy.get("targets") or "").strip():
+            if target_bot:
+                step_copy["targets"] = target_bot
+            else:
+                step_copy["auto_extract_from_reply"] = True
+        raw_steps.append(step_copy)
     try:
         created = await asyncio.to_thread(
             get_workflow_service().create_workflow,
@@ -269,6 +281,13 @@ async def create_workflow_from_template(
             description=str(tpl.get("description_zh") or ""),
             category=tpl.get("category"),
             account_names=req.account_names or ["*"],
+            shuffle_accounts=bool(tpl.get("shuffle_accounts", False)),
+            max_accounts_per_run=max(0, min(500, int(tpl.get("max_accounts_per_run") or 0))),
+            referral_mode=str(tpl.get("referral_mode") or "off"),
+            referral_var=str(tpl.get("referral_var") or "ref_link"),
+            auto_reschedule_cooldown=bool(tpl.get("auto_reschedule_cooldown", False)),
+            snipe_enabled=bool(tpl.get("snipe_enabled", False)),
+            snipe_time=str(tpl.get("snipe_time") or ""),
             target_bot=target_bot,
             target_bots=target_bots,
             auto_start_target=bool(tpl.get("auto_start_target", False)),
@@ -278,7 +297,7 @@ async def create_workflow_from_template(
             range_end=req.range_end or str(tpl.get("range_end") or "09:30"),
             monitor_config=mon_cfg,
             enabled=req.enabled,
-            steps=[dict(s) for s in (tpl.get("steps") or [])],
+            steps=raw_steps,
         )
         await _sync_all_runtime()
         return created

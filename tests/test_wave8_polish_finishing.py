@@ -87,15 +87,15 @@ def test_list_workflows_exposes_next_cooldown_at(tmp_path):
         wf_id = wf["id"]
 
         with patch(
-            "backend.services.workflow_modules.cooldown.get_pending_cooldown_for_workflow",
-            side_effect=lambda wid: "2026-12-23T18:45:00+00:00" if wid == wf_id else None,
+            "backend.services.workflow_modules.cooldown.get_all_pending_cooldowns",
+            return_value={wf_id: "2026-12-23T18:45:00+00:00"},
         ):
             items = svc.list_workflows()
             matched = next(item for item in items if item["id"] == wf_id)
             assert matched["next_cooldown_at"] == "2026-12-23T18:45:00+00:00"
 
         with patch(
-            "backend.services.workflow_modules.cooldown.get_pending_cooldown_for_workflow",
+            "backend.services.workflow_modules.cooldown.get_all_pending_cooldowns",
             side_effect=RuntimeError("boom"),
         ):
             items = svc.list_workflows()

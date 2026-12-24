@@ -243,6 +243,7 @@ def test_config_secret_preservation_against_masked_placeholders(tmp_path, monkey
     svc.monitors_dir.mkdir(exist_ok=True)
 
     # Save real secrets
+    monkeypatch.setattr("backend.utils.url_safety.is_safe_outbound_url", lambda *_a, **_kw: True)
     svc.save_global_settings(
         {
             "telegram_bot_token": "12345678:AARealSecretTokenABCDEF123456",

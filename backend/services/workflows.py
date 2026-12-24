@@ -1222,6 +1222,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         *,
         history_stats: Optional[Dict[str, tuple[str, int, int]]] = None,
         monitor_svc: Any = None,
+        pending_cooldowns: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         wf_id = str(wf.get("id") or "")
         steps = list(wf.get("steps") or [])
@@ -1319,7 +1320,11 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "retry_failed_after_minutes": max(0, min(int(wf.get("retry_failed_after_minutes", 0) or 0), 120)),
             "max_consecutive_failures": max_consecutive_failures,
             "consecutive_failures": consecutive_failures,
-            "next_cooldown_at": self._get_next_cooldown_at_safe(wf_id),
+            "next_cooldown_at": (
+                pending_cooldowns.get(wf_id)
+                if pending_cooldowns is not None
+                else self._get_next_cooldown_at_safe(wf_id)
+            ),
             "webhook_enabled": webhook_enabled,
             "webhook_secret": webhook_secret if webhook_enabled else "",
             "next_run_at": next_run_at,
@@ -1348,8 +1353,21 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 monitor_svc = get_keyword_monitor_service()
             except Exception:
                 monitor_svc = None
+        pending_cooldowns: Optional[Dict[str, str]] = None
+        if workflows:
+            try:
+                from backend.services.workflow_modules.cooldown import get_all_pending_cooldowns
+
+                pending_cooldowns = get_all_pending_cooldowns()
+            except Exception:
+                pending_cooldowns = {}
         return [
-            self._enrich_workflow(wf, history_stats=history_stats, monitor_svc=monitor_svc)
+            self._enrich_workflow(
+                wf,
+                history_stats=history_stats,
+                monitor_svc=monitor_svc,
+                pending_cooldowns=pending_cooldowns,
+            )
             for wf in workflows
         ]
 

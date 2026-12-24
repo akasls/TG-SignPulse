@@ -18,6 +18,8 @@ from backend.core.logging_utils import redact_sensitive_text
 from backend.services.agent_audit import record_agent_audit
 from backend.services.agent_ops import (
     op_apply_workflow_heal,
+    op_batch_unquarantine_accounts,
+    op_batch_update_account_tags,
     op_check_proxy_pool,
     op_cleanup_ephemeral_joins,
     op_create_workflow,
@@ -42,6 +44,7 @@ from backend.services.agent_ops import (
     op_run_workflow,
     op_stop_workflow,
     op_toggle_workflow,
+    op_trigger_account_warmup,
     op_trigger_daily_catchup,
     op_update_workflow,
     op_validate_workflow,
@@ -338,6 +341,13 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                 "range_start": {"type": "string", "default": "08:00"},
                 "range_end": {"type": "string", "default": "09:30"},
                 "interval_minutes": {"type": "integer", "minimum": 5, "maximum": 1440},
+                "shuffle_accounts": {"type": "boolean", "default": False},
+                "max_accounts_per_run": {"type": "integer", "minimum": 0, "maximum": 500, "default": 0},
+                "referral_mode": {"type": "string", "enum": ["off", "star", "ring"], "default": "off"},
+                "referral_var": {"type": "string", "default": "ref_link"},
+                "auto_reschedule_cooldown": {"type": "boolean", "default": False},
+                "snipe_enabled": {"type": "boolean", "default": False},
+                "snipe_time": {"type": "string"},
                 "enabled": {"type": "boolean", "default": True},
                 "steps": {"type": "array", "items": {"type": "object"}, "description": "工作流动作步骤数组"},
             },
@@ -479,6 +489,56 @@ MCP_TOOLS: List[Dict[str, Any]] = [
         "name": "trigger_daily_catchup",
         "scope": "write",
         "description": "立即扫描并补跑今日漏签的定时工作流（需要 write 权限密钥）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "unquarantine_accounts",
+        "scope": "write",
+        "description": "批量解除指定账号的熔断隔离状态；不传 account_names 时解除全部已隔离账号（需要 write 权限密钥）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "account_names": {
+                    "type": "array",
+                    "items": {"type": "string", "maxLength": 64},
+                    "maxItems": 200,
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "batch_update_account_tags",
+        "scope": "write",
+        "description": "批量为多个账号添加、覆盖或移除分组标签（需要 write 权限密钥）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "account_names": {
+                    "type": "array",
+                    "items": {"type": "string", "maxLength": 64},
+                    "minItems": 1,
+                    "maxItems": 200,
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {"type": "string", "maxLength": 32},
+                    "maxItems": 30,
+                },
+                "mode": {"type": "string", "enum": ["add", "set", "remove"], "default": "add"},
+            },
+            "required": ["account_names", "tags"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "trigger_account_warmup",
+        "scope": "write",
+        "description": "立即执行一次账号轻互动保活巡检（防僵死，需要 write 权限密钥）。",
         "inputSchema": {
             "type": "object",
             "properties": {},
@@ -725,6 +785,33 @@ async def _execute_tool(
             result = _tool_text_result(await op_check_proxy_pool())
         elif name == "trigger_daily_catchup":
             result = _tool_text_result(await op_trigger_daily_catchup())
+        elif name == "unquarantine_accounts":
+            acc_names = args.get("account_names")
+            if acc_names is not None:
+                if (
+                    not isinstance(acc_names, list)
+                    or len(acc_names) > _MAX_ACCOUNT_NAMES
+                    or not all(isinstance(a, str) and len(a.strip()) <= 64 for a in acc_names)
+                ):
+                    raise ValueError(f"参数 `account_names` 必须为不超过 {_MAX_ACCOUNT_NAMES} 项的字符串数组")
+            result = _tool_text_result(op_batch_unquarantine_accounts(acc_names or None))
+        elif name == "batch_update_account_tags":
+            acc_names = args.get("account_names")
+            tags = args.get("tags")
+            if (
+                not isinstance(acc_names, list)
+                or not acc_names
+                or len(acc_names) > _MAX_ACCOUNT_NAMES
+                or not all(isinstance(a, str) and len(a.strip()) <= 64 for a in acc_names)
+            ):
+                raise ValueError(f"参数 `account_names` 必须为 1-{_MAX_ACCOUNT_NAMES} 项的字符串数组")
+            if not isinstance(tags, list) or len(tags) > 30 or not all(isinstance(t, str) for t in tags):
+                raise ValueError("参数 `tags` 必须为不超过 30 项的字符串数组")
+            result = _tool_text_result(
+                op_batch_update_account_tags(acc_names, tags, mode=str(args.get("mode") or "add"))
+            )
+        elif name == "trigger_account_warmup":
+            result = _tool_text_result(await op_trigger_account_warmup())
 
         if result is not None:
             if should_audit:

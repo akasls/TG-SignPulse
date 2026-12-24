@@ -16,6 +16,7 @@ logger = logging.getLogger("backend.workflows.cooldown")
 _MIN_COOLDOWN_SECONDS = 10
 _MAX_COOLDOWN_SECONDS = 72 * 3600
 _COOLDOWN_LOCK = Lock()
+_COOLDOWN_STORE_CACHE: Optional[tuple[str, int, int, Dict[str, Dict[str, str]]]] = None
 
 # Trigger phrases ensuring we only parse cooldown texts, not random numbers/timestamps
 _COOLDOWN_CONTEXT_RE = re.compile(
@@ -79,12 +80,20 @@ def _cooldown_store_path() -> Path:
 
 
 def _load_cooldown_store_locked() -> Dict[str, Dict[str, str]]:
+    global _COOLDOWN_STORE_CACHE
     path = _cooldown_store_path()
     try:
         if not path.exists():
+            _COOLDOWN_STORE_CACHE = None
             return {}
+        st = path.stat()
+        sig = (str(path), st.st_mtime_ns, st.st_size)
+        cached = _COOLDOWN_STORE_CACHE
+        if cached is not None and cached[:3] == sig:
+            return {k: dict(v) for k, v in cached[3].items()}
         raw = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
+            _COOLDOWN_STORE_CACHE = None
             return {}
         cleaned: Dict[str, Dict[str, str]] = {}
         for job_id, item in raw.items():
@@ -98,13 +107,16 @@ def _load_cooldown_store_locked() -> Dict[str, Dict[str, str]]:
                     "account_name": str(item.get("account_name") or "").strip(),
                     "run_at": run_at,
                 }
-        return cleaned
+        _COOLDOWN_STORE_CACHE = (sig[0], sig[1], sig[2], cleaned)
+        return {k: dict(v) for k, v in cleaned.items()}
     except Exception as exc:
         logger.debug("Failed to load cooldown schedule store: %s", exc)
+        _COOLDOWN_STORE_CACHE = None
         return {}
 
 
 def _save_cooldown_store_locked(store: Dict[str, Dict[str, str]]) -> None:
+    global _COOLDOWN_STORE_CACHE
     path = _cooldown_store_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -113,6 +125,8 @@ def _save_cooldown_store_locked(store: Dict[str, Dict[str, str]]) -> None:
         os.replace(tmp_path, path)
     except Exception as exc:
         logger.debug("Failed to persist cooldown schedule store: %s", exc)
+    finally:
+        _COOLDOWN_STORE_CACHE = None
 
 
 def _record_cooldown_entry(job_id: str, workflow_id: str, account_name: str, run_at_iso: str) -> None:
@@ -134,18 +148,16 @@ def _remove_cooldown_entry(job_id: str) -> None:
             _save_cooldown_store_locked(store)
 
 
-def get_pending_cooldown_for_workflow(workflow_id: str) -> Optional[str]:
-    """Return the earliest pending persisted cooldown ISO timestamp for a workflow."""
-    clean_wf = str(workflow_id or "").strip()
-    if not clean_wf:
-        return None
+def get_all_pending_cooldowns() -> Dict[str, str]:
+    """Return {workflow_id: earliest_pending_iso} for all workflows in one pass."""
     now = datetime.now(timezone.utc)
-    best_dt: Optional[datetime] = None
-    best_iso: Optional[str] = None
+    cutoff = now - timedelta(seconds=60)
     with _COOLDOWN_LOCK:
         store = _load_cooldown_store_locked()
+    best_by_wf: Dict[str, tuple[datetime, str]] = {}
     for item in store.values():
-        if item.get("workflow_id") != clean_wf:
+        wf_id = str(item.get("workflow_id") or "").strip()
+        if not wf_id:
             continue
         raw_ts = item.get("run_at") or ""
         try:
@@ -154,12 +166,20 @@ def get_pending_cooldown_for_workflow(workflow_id: str) -> Optional[str]:
                 dt = dt.replace(tzinfo=timezone.utc)
         except Exception:
             continue
-        if dt < now - timedelta(seconds=60):
+        if dt < cutoff:
             continue
-        if best_dt is None or dt < best_dt:
-            best_dt = dt
-            best_iso = dt.isoformat()
-    return best_iso
+        prev = best_by_wf.get(wf_id)
+        if prev is None or dt < prev[0]:
+            best_by_wf[wf_id] = (dt, dt.isoformat())
+    return {wf_id: iso for wf_id, (_, iso) in best_by_wf.items()}
+
+
+def get_pending_cooldown_for_workflow(workflow_id: str) -> Optional[str]:
+    """Return the earliest pending persisted cooldown ISO timestamp for a workflow."""
+    clean_wf = str(workflow_id or "").strip()
+    if not clean_wf:
+        return None
+    return get_all_pending_cooldowns().get(clean_wf)
 
 
 def _build_cooldown_job_fn(job_id: str, workflow_id: str, account_name: str) -> Any:

@@ -25,7 +25,6 @@ from backend.utils.tg_session import (
     delete_session_string_file,
     get_account_profile,
     get_account_session_string,
-    get_account_status,
     get_global_semaphore,
     get_session_mode,
     is_string_session_mode,
@@ -65,18 +64,40 @@ class TelegramService:
 
     @staticmethod
     def _account_status_payload(account_name: str) -> Dict[str, Any]:
-        status = get_account_status(account_name)
-        from backend.utils.tg_session import get_account_profile, is_account_quarantined
+        from datetime import datetime, timezone
+        from backend.utils.tg_session import get_account_profile
 
         profile = get_account_profile(account_name)
-        q_flag, q_reason, q_until = is_account_quarantined(account_name)
+        raw_status = profile.get("status")
+        status_val = raw_status if isinstance(raw_status, str) and raw_status else "connected"
+        spambot_status = profile.get("spambot_status")
+        q_flag = False
+        q_reason = ""
+        q_until: Optional[str] = None
+        if str(spambot_status or "").lower() == "banned":
+            q_flag = True
+            q_reason = "SpamBot 标记为永久限制/封禁"
+            q_until = profile.get("quarantined_until")
+        else:
+            raw_until = str(profile.get("quarantined_until") or "").strip()
+            if raw_until:
+                try:
+                    until_dt = datetime.fromisoformat(raw_until.replace("Z", "+00:00"))
+                    if until_dt.tzinfo is None:
+                        until_dt = until_dt.replace(tzinfo=timezone.utc)
+                    if until_dt > datetime.now(timezone.utc):
+                        q_flag = True
+                        q_reason = str(profile.get("quarantine_reason") or "连续失败触发自动隔离")
+                        q_until = until_dt.isoformat()
+                except ValueError:
+                    pass
         return {
-            "status": status.get("status") or "connected",
-            "status_message": status.get("message") or "",
-            "status_code": status.get("code"),
-            "status_checked_at": status.get("checked_at"),
-            "needs_relogin": bool(status.get("needs_relogin", False)),
-            "spambot_status": profile.get("spambot_status"),
+            "status": status_val,
+            "status_message": profile.get("status_message") or "",
+            "status_code": profile.get("status_code"),
+            "status_checked_at": profile.get("status_checked_at"),
+            "needs_relogin": bool(profile.get("needs_relogin", False)),
+            "spambot_status": spambot_status,
             "spambot_message": profile.get("spambot_message") or "",
             "spambot_checked_at": profile.get("spambot_checked_at"),
             "consecutive_failures": int(profile.get("consecutive_failures") or 0),

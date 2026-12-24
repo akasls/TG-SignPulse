@@ -127,6 +127,14 @@ def ensure_schema_migrations(engine: Optional[Engine] = None) -> None:
                     "alpha_drops",
                     "CREATE INDEX IF NOT EXISTS ix_alpha_drops_status_score ON alpha_drops (status, score)",
                 ),
+                (
+                    "alpha_drops",
+                    "CREATE INDEX IF NOT EXISTS ix_alpha_drops_created_at ON alpha_drops (created_at)",
+                ),
+                (
+                    "ephemeral_joins",
+                    "CREATE INDEX IF NOT EXISTS ix_ephemeral_joins_created_at ON ephemeral_joins (created_at)",
+                ),
             )
             for table_name, ddl in index_ddls:
                 if table_name in tables:

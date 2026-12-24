@@ -83,9 +83,17 @@ def update_global_semaphore(new_limit: int) -> None:
     _GLOBAL_SEMAPHORE_LOOP = loop
 
 
+import copy
 from threading import Lock
 
 _ACCOUNT_STORE_LOCK = Lock()
+_ACCOUNT_STORE_CACHE: Optional[tuple[str, int, int, dict]] = None
+
+
+def invalidate_account_store_cache() -> None:
+    global _ACCOUNT_STORE_CACHE
+    with _ACCOUNT_STORE_LOCK:
+        _ACCOUNT_STORE_CACHE = None
 
 
 def _account_store_path() -> Path:
@@ -95,25 +103,43 @@ def _account_store_path() -> Path:
     return session_dir / "accounts.json"
 
 
-def _load_account_store_unlocked() -> dict:
+def _load_account_store_cached_unlocked() -> dict:
+    global _ACCOUNT_STORE_CACHE
     path = _account_store_path()
     if not path.exists():
+        _ACCOUNT_STORE_CACHE = None
         return {"accounts": {}}
+    path_key = str(path)
+    try:
+        st = path.stat()
+        sig = (path_key, st.st_mtime_ns, st.st_size)
+    except OSError:
+        _ACCOUNT_STORE_CACHE = None
+        return {"accounts": {}}
+    cached = _ACCOUNT_STORE_CACHE
+    if cached is not None and cached[:3] == sig:
+        return cached[3]
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
+        _ACCOUNT_STORE_CACHE = None
         return {"accounts": {}}
     if not isinstance(data, dict):
-        return {"accounts": {}}
+        data = {"accounts": {}}
     accounts = data.get("accounts")
     if not isinstance(accounts, dict):
         data["accounts"] = {}
+    _ACCOUNT_STORE_CACHE = (sig[0], sig[1], sig[2], data)
     return data
+
+
+def _load_account_store_unlocked() -> dict:
+    return copy.deepcopy(_load_account_store_cached_unlocked())
 
 
 def _load_account_store() -> dict:
     with _ACCOUNT_STORE_LOCK:
-        return _load_account_store_unlocked()
+        return _load_account_store_cached_unlocked()
 
 
 def _chmod_private(path: Path) -> None:
@@ -124,9 +150,11 @@ def _chmod_private(path: Path) -> None:
 
 
 def _save_account_store_unlocked(data: dict) -> None:
+    global _ACCOUNT_STORE_CACHE
     path = _account_store_path()
     atomic_write_json(path, data, indent=2)
     _chmod_private(path)
+    _ACCOUNT_STORE_CACHE = None
 
 
 def _save_account_store(data: dict) -> None:

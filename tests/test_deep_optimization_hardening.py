@@ -68,6 +68,7 @@ def test_config_service_caches_decrypted_settings_and_invalidates(tmp_path, monk
 
 def test_config_service_caches_ai_and_telegram_config(tmp_path, monkeypatch):
     monkeypatch.setenv("APP_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("backend.utils.url_safety.is_safe_outbound_url", lambda *_a, **_kw: True)
     svc = ConfigService()
     svc.workdir = tmp_path
 
