@@ -1,12 +1,16 @@
 <script setup lang="ts">
-import { ref, watch, type Component } from 'vue'
-import { Clock, Copy, Eye, ListChecks, Loader2, Trash2, X } from 'lucide-vue-next'
+import { ref, watch, defineAsyncComponent, type Component } from 'vue'
+import { Clock, Code2, Copy, Eye, ListChecks, Loader2, Trash2, Upload, X } from 'lucide-vue-next'
 import CustomSelect from '../CustomSelect.vue'
 import { useI18n } from '../../composables/useI18n'
+import { useToast } from '../../composables/useToast'
 import { getAuthToken } from '../../lib/jwt'
-import { listScriptFiles, type ScriptFileItem, type WorkflowInspectTargetResult } from '../../lib/api'
+import { listScriptFiles, uploadScriptFile, type ScriptFileItem, type WorkflowInspectTargetResult } from '../../lib/api'
+
+const ScriptCodeEditorModal = defineAsyncComponent(() => import('./ScriptCodeEditorModal.vue'))
 
 const { t, locale } = useI18n()
+const toast = useToast()
 
 const props = defineProps<{
   selectedNode: Record<string, any>
@@ -81,6 +85,31 @@ watch(
   },
   { immediate: true }
 )
+
+const showCodeEditorModal = ref(false)
+const stepScriptUploadRef = ref<HTMLInputElement | null>(null)
+const uploadingStepScript = ref(false)
+
+const handleStepScriptUpload = async (evt: Event) => {
+  const input = evt.target as HTMLInputElement
+  const file = input?.files?.[0]
+  if (!file) return
+  const token = getAuthToken()
+  if (!token) return
+  uploadingStepScript.value = true
+  try {
+    const saved = await uploadScriptFile(token, file)
+    props.selectedNode.script_path = saved.path
+    emit('mark-dirty')
+    await loadAvailableScripts(true)
+    toast.success(locale.value === 'zh' ? `已上传并绑定 ${saved.path}` : `Uploaded & bound ${saved.path}`)
+  } catch (e: any) {
+    toast.error(e?.message || 'Upload failed')
+  } finally {
+    uploadingStepScript.value = false
+    if (input) input.value = ''
+  }
+}
 
 const inspectTargetChoice = defineModel<string>('inspectTargetChoice', { required: true })
 const checkResultSampleText = defineModel<string>('checkResultSampleText', { required: true })
@@ -1568,6 +1597,32 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
             placeholder="中转站签到/WONG中转站_签到.py"
             class="w-full h-8.5 px-2.5 font-mono text-[11px] rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
           />
+          <input
+            ref="stepScriptUploadRef"
+            type="file"
+            accept=".py,.js,.mjs,.cjs,.sh"
+            class="hidden"
+            @change="handleStepScriptUpload"
+          />
+          <div class="grid grid-cols-2 gap-1.5 pt-0.5">
+            <button
+              type="button"
+              @click="showCodeEditorModal = true"
+              class="tg-btn-soft h-7.5 px-2 rounded-md text-[11px] inline-flex items-center justify-center gap-1"
+            >
+              <Code2 class="w-3.5 h-3.5" />
+              <span>{{ locale === 'zh' ? '编辑 / 新建代码' : 'Edit / New Code' }}</span>
+            </button>
+            <button
+              type="button"
+              :disabled="uploadingStepScript"
+              @click="stepScriptUploadRef?.click()"
+              class="tg-btn-secondary h-7.5 px-2 rounded-md text-[11px] inline-flex items-center justify-center gap-1 disabled:opacity-50"
+            >
+              <Upload class="w-3.5 h-3.5" />
+              <span>{{ uploadingStepScript ? '...' : (locale === 'zh' ? '上传本地脚本' : 'Upload Script') }}</span>
+            </button>
+          </div>
         </div>
         <div class="grid grid-cols-2 gap-2">
           <div class="space-y-1">
@@ -1694,5 +1749,14 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
         </div>
       </div>
     </details>
+
+    <ScriptCodeEditorModal
+      v-if="showCodeEditorModal"
+      :isOpen="showCodeEditorModal"
+      :scriptPath="selectedNode.script_path || ''"
+      @close="showCodeEditorModal = false"
+      @update:scriptPath="selectedNode.script_path = $event; emit('mark-dirty')"
+      @saved="loadAvailableScripts(true)"
+    />
   </div>
 </template>

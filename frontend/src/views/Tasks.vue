@@ -93,13 +93,13 @@ const WorkflowTemplateGalleryModal = defineAsyncComponent({
   loadingComponent: AsyncChunkFallback,
   delay: 100,
 })
-const WorkflowScriptsPanel = defineAsyncComponent({
-  loader: () => import('../components/workflows/WorkflowScriptsPanel.vue'),
+const WorkflowScriptUploadModal = defineAsyncComponent({
+  loader: () => import('../components/workflows/WorkflowScriptUploadModal.vue'),
   loadingComponent: AsyncChunkFallback,
   delay: 100,
 })
 
-const overviewTab = ref<'workflows' | 'scripts'>('workflows')
+const showScriptUploadModal = ref(false)
 
 const props = withDefaults(
   defineProps<{
@@ -523,9 +523,13 @@ const formatCooldownClock = (iso?: string | null): string => {
   return `${hh}:${mm}`
 }
 
+const hasWorkflowScriptStep = (wf: WorkflowItem): boolean =>
+  (wf.steps || []).some((s) => s.enabled !== false && s.type === 'run_script')
+
 const hasWorkflowStatusCapsules = (wf: WorkflowItem): boolean =>
   Boolean(
-    wf.snipe_enabled ||
+    hasWorkflowScriptStep(wf) ||
+      wf.snipe_enabled ||
       (wf.max_accounts_per_run && wf.max_accounts_per_run > 0) ||
       (wf.referral_mode && wf.referral_mode !== 'off') ||
       (wf.next_cooldown_at && formatCooldownClock(wf.next_cooldown_at))
@@ -790,6 +794,63 @@ const startNewCanvasTask = async (openAi = false, skipDirtyGuard = false) => {
   creatingCategory.value = 'scheduled'
   openAiOnNextMount.value = openAi
   canvasDirty.value = false
+  newSessionSeq.value += 1
+  liveLogs.value = []
+  liveStatus.value = null
+  isDebugging.value = false
+  logDrawerOpen.value = false
+  viewMode.value = 'editor'
+}
+
+const startNewScriptWorkflow = async (skipDirtyGuard = false) => {
+  if (viewMode.value === 'editor' && !skipDirtyGuard && !(await confirmDiscardIfDirty())) {
+    return
+  }
+  stopPolling()
+  const nowIso = new Date().toISOString()
+  draftOverride.value = {
+    id: '',
+    name: locale.value === 'zh' ? '新建脚本工作流' : 'New Script Workflow',
+    description: '',
+    category: 'scheduled',
+    target_bot: '',
+    target_bots: [],
+    account_names: ['local'],
+    account_interval: '2-5',
+    trigger_mode: 'range',
+    schedule_time: '08:00',
+    range_start: '08:00',
+    range_end: '09:30',
+    enabled: true,
+    steps: [
+      {
+        id: 'n_script_1',
+        type: 'run_script',
+        enabled: true,
+        script_path: '',
+        timeout_seconds: 180,
+        extra_env: '',
+        extract_regex: '',
+        save_to_vault: false,
+        vault_category: 'voucher',
+        vault_expire_days: 0,
+        optional: false,
+        delay_after: '',
+        retry_count: 0,
+        on_error: 'stop',
+        x: 296,
+        y: 140,
+      },
+    ],
+    created_at: nowIso,
+    updated_at: nowIso,
+    is_running: false,
+  }
+  isCreatingNew.value = true
+  selectedId.value = null
+  creatingCategory.value = 'scheduled'
+  openAiOnNextMount.value = false
+  canvasDirty.value = true
   newSessionSeq.value += 1
   liveLogs.value = []
   liveStatus.value = null
@@ -1626,21 +1687,7 @@ const handleOverviewVisibility = () => {
   }
 }
 
-watch(
-  () => route.query.tab,
-  (tab) => {
-    if (tab === 'scripts') {
-      overviewTab.value = 'scripts'
-    } else if (tab === 'workflows') {
-      overviewTab.value = 'workflows'
-    }
-  }
-)
-
 onMounted(async () => {
-  if (route.query.tab === 'scripts') {
-    overviewTab.value = 'scripts'
-  }
   syncAccountFilterFromRoute()
   window.addEventListener('keydown', handleTasksKeydown)
   window.addEventListener('tg-tasks-show-list', handleShowListEvent)
@@ -1721,38 +1768,6 @@ onUnmounted(() => {
       <div class="tg-container">
         <!-- Unified Full-Width Workflow List Panel (Single integrated toolbar: filters left, clean primary actions + More menu right) -->
         <section class="rounded-md tg-panel">
-          <!-- Top Merged View Switcher: Workflows | Scripts -->
-          <div class="px-3.5 pt-2 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-[var(--tg-subtle)]/25">
-            <div class="flex items-center gap-1">
-              <button
-                type="button"
-                @click="overviewTab = 'workflows'"
-                class="relative h-9 px-3 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                :class="overviewTab === 'workflows' ? 'text-[var(--tg-text)]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
-              >
-                <span>{{ locale === 'zh' ? '工作流' : 'Workflows' }}</span>
-                <span v-if="workflows.length > 0" class="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-[var(--tg-subtle)] text-[var(--tg-muted)]">{{ workflows.length }}</span>
-                <span v-if="overviewTab === 'workflows'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
-              </button>
-              <button
-                type="button"
-                @click="overviewTab = 'scripts'"
-                class="relative h-9 px-3 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                :class="overviewTab === 'scripts' ? 'text-[var(--tg-text)]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
-              >
-                <Terminal class="w-3.5 h-3.5" :class="overviewTab === 'scripts' ? 'text-[var(--tg-accent)]' : 'text-[var(--tg-muted)]'" />
-                <span>{{ locale === 'zh' ? '脚本库' : 'Scripts' }}</span>
-                <span v-if="overviewTab === 'scripts'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
-              </button>
-            </div>
-          </div>
-
-          <WorkflowScriptsPanel
-            v-if="overviewTab === 'scripts'"
-            @workflow-created="overviewTab = 'workflows'; loadAll(false)"
-          />
-
-          <template v-else>
           <div class="px-3.5 py-2.5 border-b border-[var(--tg-border)] flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
             <!-- Left: Search + Status Filter Tabs -->
             <div class="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 min-w-0">
@@ -1909,6 +1924,25 @@ onUnmounted(() => {
                       </button>
                       <div class="my-1 border-t border-[var(--tg-border)]"></div>
                     </template>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      @click="closeMoreMenu(); startNewScriptWorkflow()"
+                      class="w-full px-2.5 py-2 rounded text-left text-[var(--tg-text)] hover:bg-[var(--tg-hover)] flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Terminal class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span class="truncate">{{ locale === 'zh' ? '新建脚本工作流' : 'New Script Workflow' }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      @click="closeMoreMenu(); showScriptUploadModal = true"
+                      class="w-full px-2.5 py-2 rounded text-left text-[var(--tg-text)] hover:bg-[var(--tg-hover)] flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Upload class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span class="truncate">{{ locale === 'zh' ? '上传脚本 / 文件夹' : 'Upload Scripts / Folder' }}</span>
+                    </button>
+                    <div class="my-1 border-t border-[var(--tg-border)]"></div>
                     <button
                       type="button"
                       role="menuitem"
@@ -2133,11 +2167,17 @@ onUnmounted(() => {
                   </div>
                 </div>
 
-                <!-- Desktop Status Capsules (only when Wave 1-7 advanced modes are active) -->
+                <!-- Desktop Status Capsules (only when Wave 1-7 advanced modes or script node are active) -->
                 <div
                   v-if="hasWorkflowStatusCapsules(wf)"
                   class="hidden md:flex flex-wrap items-center gap-1.5 pl-4 mt-1.5"
                 >
+                  <span
+                    v-if="hasWorkflowScriptStep(wf)"
+                    class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/12 text-emerald-300 border border-emerald-500/25"
+                  >
+                    {{ locale === 'zh' ? '脚本' : 'Script' }}
+                  </span>
                   <span
                     v-if="wf.snipe_enabled"
                     class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/12 text-amber-300 border border-amber-500/25"
@@ -2320,7 +2360,6 @@ onUnmounted(() => {
                 </div>
               </div>
             </div>
-          </template>
           </template>
         </section>
       </div>
@@ -2902,6 +2941,14 @@ onUnmounted(() => {
       :isOpen="showTemplateGalleryModal"
       @close="showTemplateGalleryModal = false"
       @created="handleTemplateCreated"
+    />
+
+    <!-- Upload Scripts / Folder Modal (Lazy Chunk) -->
+    <WorkflowScriptUploadModal
+      v-if="showScriptUploadModal"
+      :isOpen="showScriptUploadModal"
+      @close="showScriptUploadModal = false"
+      @created="loadAll(false)"
     />
 
     <!-- AI Self-Heal Diff Modal (Lazy Chunk) -->

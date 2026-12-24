@@ -492,7 +492,7 @@ const en: Record<string, string> = {
     'chat.standbyHint': 'Pick an account and connect on demand to read and send Telegram messages.',
     'accounts.quarantined': 'Quarantined',
     'accounts.unquarantine': 'Release',
-    'accounts.batchVars': 'Batch Vars',
+    'accounts.batchVars': 'Variables',
     'accounts.batchTag': 'Batch Tag',
     'accounts.batchUnquarantine': 'Release All',
     'settings.warmup': 'Account Anti-Dormancy Warmup',

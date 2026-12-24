@@ -45,13 +45,6 @@ const AccountBatchVarsModal = defineAsyncComponent({
   loadingComponent: AsyncChunkFallback,
   delay: 100,
 })
-const AccountScriptEnvsPanel = defineAsyncComponent({
-  loader: () => import('../components/accounts/AccountScriptEnvsPanel.vue'),
-  loadingComponent: AsyncChunkFallback,
-  delay: 100,
-})
-
-const activeAccountsTab = ref<'telegram' | 'envs'>('telegram')
 
 const router = useRouter()
 const { t, locale } = useI18n()
@@ -680,33 +673,6 @@ const goTasks = (name: string) => {
 
 <template>
   <div class="relative w-full space-y-3.5">
-    <!-- Top Merged Tab Bar: Telegram Accounts | Script Env Vars -->
-    <div class="rounded-md tg-panel px-3.5 pt-1.5 flex items-center gap-1 border-b border-[var(--tg-border)]">
-      <button
-        type="button"
-        @click="activeAccountsTab = 'telegram'"
-        class="relative h-9 px-3 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-        :class="activeAccountsTab === 'telegram' ? 'text-[var(--tg-text)]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
-      >
-        <span>{{ locale === 'zh' ? 'Telegram 账号' : 'Telegram Accounts' }}</span>
-        <span v-if="accounts.length > 0" class="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-[var(--tg-subtle)] text-[var(--tg-muted)]">{{ accounts.length }}</span>
-        <span v-if="activeAccountsTab === 'telegram'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
-      </button>
-      <button
-        type="button"
-        @click="activeAccountsTab = 'envs'"
-        class="relative h-9 px-3 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-        :class="activeAccountsTab === 'envs' ? 'text-[var(--tg-text)]' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
-      >
-        <SlidersHorizontal class="w-3.5 h-3.5" :class="activeAccountsTab === 'envs' ? 'text-[var(--tg-accent)]' : 'text-[var(--tg-muted)]'" />
-        <span>{{ locale === 'zh' ? '脚本环境变量' : 'Script Env Vars' }}</span>
-        <span v-if="activeAccountsTab === 'envs'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
-      </button>
-    </div>
-
-    <AccountScriptEnvsPanel v-if="activeAccountsTab === 'envs'" />
-
-    <template v-else>
     <!-- Single Integrated Toolbar: Search + Filters (left) + Account Actions (right) -->
     <div
       v-if="!pageLoading"
@@ -768,7 +734,6 @@ const goTasks = (name: string) => {
           <span>{{ t('accounts.batchTag') }}</span>
         </button>
         <button
-          v-if="accounts.length > 0"
           type="button"
           @click="showBatchVarsModal = true"
           class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-md text-xs tg-btn-secondary"
@@ -1098,6 +1063,5 @@ const goTasks = (name: string) => {
       @close="showBatchVarsModal = false"
       @saved="loadAccounts"
     />
-    </template>
   </div>
 </template>

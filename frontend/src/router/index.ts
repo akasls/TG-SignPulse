@@ -20,7 +20,7 @@ const router = createRouter({
         { path: 'dashboard', redirect: '/tasks' },
         { path: 'tasks', name: 'tasks', component: CanvasOverlayRouteStub },
         { path: 'accounts', name: 'accounts', component: CanvasOverlayRouteStub },
-        { path: 'scripts', redirect: { name: 'tasks', query: { tab: 'scripts' } } },
+        { path: 'scripts', redirect: '/tasks' },
         { path: 'logs', name: 'logs', component: CanvasOverlayRouteStub },
         { path: 'settings', name: 'settings', component: CanvasOverlayRouteStub },
         { path: 'profile', name: 'profile', component: CanvasOverlayRouteStub },
