@@ -234,7 +234,8 @@ def validate_workflow_health_data(
                 checks.append({"level": "ok", "title": "监控关键词已配置", "detail": kws[:50]})
     else:
         has_step_target = any(
-            str(s.get("target") or s.get("bot_url") or s.get("targets") or "").strip()
+            str(s.get("type") or "") == "cleanup_dialogs"
+            or str(s.get("target") or s.get("bot_url") or s.get("targets") or "").strip()
             for s in steps
         )
         if not targets and not has_step_target:

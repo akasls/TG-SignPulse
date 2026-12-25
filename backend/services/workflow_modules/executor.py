@@ -13,6 +13,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+from backend.services.workflow_modules.chat_actions import WorkflowChatActionsMixin
 from backend.services.workflow_modules.resilience import (
     compute_retry_backoff_seconds,
     extract_flood_wait_seconds,
@@ -147,7 +148,7 @@ def _wf_helpers():
     )
 
 
-class WorkflowExecutorMixin:
+class WorkflowExecutorMixin(WorkflowChatActionsMixin):
     """Mixin implementing per-account workflow execution, step actions, and branch routing."""
 
     async def _execute_for_account(
@@ -607,6 +608,32 @@ class WorkflowExecutorMixin:
             return "加入群组/频道"
         if t == "verify_group":
             return "智能过验证"
+        if t == "start_bot":
+            raw_t = str(step.get("targets") or step.get("bot_url") or "").strip()
+            items = [x.strip() for x in re.split(r"[\r\n,，]+", raw_t) if x.strip()]
+            if len(items) > 1:
+                return f"批量启动 Bot ({len(items)} 个)"
+            return f"启动 Bot ({items[0][:24] if items else ''})"
+        if t == "leave_chat":
+            raw_t = str(step.get("targets") or "").strip()
+            items = [x.strip() for x in re.split(r"[\r\n,，]+", raw_t) if x.strip()]
+            return f"批量退群 / 取消订阅 ({len(items)} 个)" if items else "退群 / 取消订阅 (当前会话)"
+        if t == "manage_chat":
+            action_labels = {
+                "delete_and_block": "删除并拉黑",
+                "block_only": "仅拉黑/停用",
+                "unblock": "解除拉黑",
+                "delete_history": "仅删除对话",
+                "mute_archive": "静音并归档",
+                "unarchive": "取消归档",
+            }
+            lbl = action_labels.get(str(step.get("action") or "delete_and_block"), "删除并拉黑")
+            raw_t = str(step.get("targets") or "").strip()
+            items = [x.strip() for x in re.split(r"[\r\n,，]+", raw_t) if x.strip()]
+            return f"{lbl} ({len(items)} 个)" if items else f"{lbl} (当前会话)"
+        if t == "cleanup_dialogs":
+            prefix = "[预览] " if step.get("dry_run", True) else ""
+            return f"{prefix}扫描清理会话 (≤{step.get('max_count', 20)})"
         if t == "send_message":
             text = str(step.get("text") or "")
             preview = text if len(text) <= 40 else text[:37] + "..."
@@ -2568,7 +2595,7 @@ class WorkflowExecutorMixin:
                     f"智能签到已执行动作，但回复未命中成功关键词（最新回复：{last_seen_reply[:140] or '无'}）"
                 )
             log_fn(
-                f"智能签到动作已执行 ✓"
+                "智能签到动作已执行 ✓"
                 + (f"（最新回复：{last_seen_reply[:120]}）" if last_seen_reply else "")
             )
             return
@@ -2817,154 +2844,34 @@ class WorkflowExecutorMixin:
             return
 
         if step_type == "start_bot":
-            parsed = parse_bot_url(step["bot_url"])
-            chat = await self._call_tg_with_flood_retry(
-                lambda: client.get_chat(parsed.peer),
+            await self._execute_start_bot(
+                client,
+                step,
+                ctx,
                 log_fn,
-                f"获取机器人 {parsed.display}",
+                render_tpl=_render_wf_template,
+                summarize_msg=_summarize_message,
             )
-            chat_id = getattr(chat, "id", parsed.peer)
-            username = getattr(chat, "username", None) or parsed.username
-            title = getattr(chat, "first_name", None) or getattr(chat, "title", None) or parsed.display
+            return
 
-            ctx["current_chat_id"] = chat_id
-            ctx["current_bot_username"] = username
-            ctx["current_start_param"] = parsed.start_param
-            log_fn(f"已定位机器人: {title} ({parsed.display}, ID={chat_id})")
-
-            sent = await self._send_start_command(
-                client, chat_id, username, parsed.start_param, log_fn
+        if step_type == "leave_chat":
+            await self._execute_leave_chat(
+                client, step, ctx, log_fn, render_tpl=_render_wf_template
             )
-            if sent is not None:
-                ctx["last_sent_msg_id"] = getattr(sent, "id", 0) or 0
-                ctx["last_sent_chat_id"] = chat_id
+            return
 
-            wait_reply = float(step.get("wait_reply_seconds", 3) or 0)
-            if wait_reply > 0:
-                await asyncio.sleep(wait_reply)
-                try:
-                    recent = await self._fetch_recent_messages(client, chat_id, limit=3)
-                    for msg in recent:
-                        from_user = getattr(msg, "from_user", None)
-                        if not getattr(from_user, "is_self", False):
-                            summary = _summarize_message(msg)
-                            if summary:
-                                log_fn(f"机器人回复: {summary}")
-                            break
-                except Exception:
-                    pass
+        if step_type == "manage_chat":
+            await self._execute_manage_chat(
+                client, step, ctx, log_fn, render_tpl=_render_wf_template
+            )
+            return
+
+        if step_type == "cleanup_dialogs":
+            await self._execute_cleanup_dialogs(client, step, ctx, log_fn)
             return
 
         if step_type == "join_chat":
-            targets = parse_join_targets_text(step.get("targets", ""))
-            auto_extract = bool(step.get("auto_extract_from_reply", False))
-            bot_chat_id = None
-            bot_username = None
-
-            if auto_extract:
-                bot_chat_id, bot_username = await self._resolve_step_chat(
-                    client, step.get("target", ""), ctx, log_fn
-                )
-                exclude = [bot_username] if bot_username else []
-                recent = await self._fetch_recent_messages(client, bot_chat_id, limit=5)
-                seen_keys = {t.dedupe_key for t in targets}
-                for msg in recent:
-                    from_user = getattr(msg, "from_user", None)
-                    if getattr(from_user, "is_self", False):
-                        continue
-                    for item in extract_join_targets_from_message(msg, exclude_usernames=exclude):
-                        if item.dedupe_key not in seen_keys:
-                            seen_keys.add(item.dedupe_key)
-                            targets.append(item)
-
-            if not targets:
-                if auto_extract:
-                    log_fn("未在机器人最新回复中检测到需要加入的群组/频道，跳过")
-                    return
-                raise ValueError("未解析到可加入的群组或频道")
-
-            ignore_errors = bool(step.get("ignore_errors", True))
-            auto_verify = bool(step.get("auto_verify_group", True))
-            verify_timeout = float(step.get("verify_timeout", 12) or 12)
-            use_ai = bool(step.get("use_ai_verify", True))
-            joined_count = 0
-            for idx, target in enumerate(targets):
-                try:
-                    join_status, joined_chat_id = await self._join_single_target(
-                        client, target.target, target.display, log_fn
-                    )
-                    joined_count += 1
-                    if join_status == "joined" and joined_chat_id is not None:
-                        auto_mute = bool(step.get("auto_mute", False))
-                        auto_archive = bool(step.get("auto_archive", False))
-                        keep_days = int(step.get("ephemeral_keep_days", 0) or 0)
-                        muted_ok = False
-                        archived_ok = False
-                        if auto_mute or auto_archive:
-                            from backend.services.ephemeral_joins import mute_and_archive_chat
-
-                            muted_ok, archived_ok = await mute_and_archive_chat(
-                                client, joined_chat_id, log_fn, mute=auto_mute, archive=auto_archive
-                            )
-                        if keep_days > 0:
-                            from backend.services.ephemeral_joins import record_ephemeral_join
-
-                            record_ephemeral_join(
-                                account_name=str(ctx.get("account_name") or ""),
-                                chat_id=joined_chat_id,
-                                chat_title=target.display,
-                                chat_username=str(getattr(target, "username", "") or ""),
-                                workflow_id=str(ctx.get("workflow_id") or ""),
-                                workflow_name=str(ctx.get("workflow_name") or ""),
-                                keep_days=keep_days,
-                                auto_muted=muted_ok,
-                                auto_archived=archived_ok,
-                            )
-                    await self._post_join_verify_if_needed(
-                        client,
-                        join_status,
-                        joined_chat_id,
-                        ctx,
-                        auto_verify=auto_verify,
-                        verify_timeout=verify_timeout,
-                        use_ai=use_ai,
-                        log_fn=log_fn,
-                    )
-                except Exception as exc:
-                    log_fn(f"加入 {target.display} 失败: {exc}")
-                    if not ignore_errors:
-                        raise
-                if idx < len(targets) - 1:
-                    gap = parse_delay_seconds(step.get("join_interval", "1-3"), default=1.5)
-                    if gap > 0:
-                        await asyncio.sleep(gap)
-            log_fn(f"加入群组/频道处理完成 ({joined_count}/{len(targets)})")
-
-            if bot_chat_id is not None:
-                verify_btn = str(step.get("verify_button_text") or "").strip()
-                verified_by_btn = False
-                if verify_btn:
-                    log_fn(f"加群完成，尝试点击验证按钮「{verify_btn}」...")
-                    verified_by_btn = await self._click_button_in_chat(
-                        client,
-                        bot_chat_id,
-                        verify_btn,
-                        wait_timeout=8.0,
-                        log_fn=log_fn,
-                        ctx=ctx,
-                    )
-                if not verified_by_btn and step.get("resend_start_after_join"):
-                    log_fn("加群完成，重新发送 /start 刷新机器人状态...")
-                    sent = await self._send_start_command(
-                        client,
-                        bot_chat_id,
-                        bot_username,
-                        ctx.get("current_start_param"),
-                        log_fn,
-                    )
-                    if sent is not None:
-                        ctx["last_sent_msg_id"] = getattr(sent, "id", 0) or 0
-                    await asyncio.sleep(1.5)
+            await self._execute_join_chat(client, step, ctx, log_fn)
             return
 
         if step_type == "auto_join_required":

@@ -183,11 +183,82 @@ const handleOpenVersions = (wf: WorkflowItem) => {
   showVersionsModal.value = true
 }
 
-const getWorkflowTagBadges = (wf: WorkflowItem): string[] =>
-  (wf.account_names || [])
+const getWorkflowTagBadges = (wf: WorkflowItem): string[] => {
+  const wfTags = Array.isArray(wf.tags) ? wf.tags.filter(Boolean) : []
+  const accTags = (wf.account_names || [])
     .filter((a) => typeof a === 'string' && a.toLowerCase().startsWith('@tag:'))
     .map((a) => a.slice(5).trim())
     .filter(Boolean)
+  return Array.from(new Set([...wfTags, ...accTags]))
+}
+
+const selectedTagFilter = ref('')
+
+const allWorkflowTags = computed(() => {
+  const counts = new Map<string, { tag: string; count: number }>()
+  for (const wf of workflows.value) {
+    for (const raw of wf.tags || []) {
+      const clean = String(raw || '').trim()
+      if (!clean) continue
+      const key = clean.toLowerCase()
+      const prev = counts.get(key)
+      if (prev) prev.count += 1
+      else counts.set(key, { tag: clean, count: 1 })
+    }
+  }
+  return Array.from(counts.values()).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
+})
+
+const handleRunTagGroup = async () => {
+  const key = selectedTagFilter.value.toLowerCase()
+  if (!key || batchBusy.value) return
+  const token = getAuthToken()
+  if (!token) return
+  const targets = workflows.value.filter(
+    (w) => w.trigger_mode !== 'monitor' && (w.tags || []).some((t) => String(t).toLowerCase() === key)
+  )
+  if (targets.length === 0) return
+  batchBusy.value = true
+  try {
+    let started = 0
+    for (const wf of targets) {
+      try {
+        await startWorkflowRun(token, wf.id)
+        started += 1
+      } catch {}
+    }
+    toast.success(locale.value === 'zh' ? `已触发 #${selectedTagFilter.value} 分组 ${started}/${targets.length} 个任务` : `Triggered ${started}/${targets.length} workflow(s) in #${selectedTagFilter.value}`)
+    await loadAll(false)
+  } catch (e: any) {
+    toast.error(e?.message || 'Failed')
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+const handleToggleTagGroup = async (enable: boolean) => {
+  const key = selectedTagFilter.value.toLowerCase()
+  if (!key || batchBusy.value) return
+  const token = getAuthToken()
+  if (!token) return
+  const targets = workflows.value.filter(
+    (w) => (w.tags || []).some((t) => String(t).toLowerCase() === key)
+  )
+  if (targets.length === 0) return
+  batchBusy.value = true
+  try {
+    const res = await batchWorkflowAction(token, {
+      workflow_ids: targets.map((t) => t.id),
+      action: enable ? 'enable' : 'disable',
+    })
+    toast.success(locale.value === 'zh' ? `已${enable ? '启用' : '暂停'} #${selectedTagFilter.value} 分组 ${res.affected} 个任务` : `${enable ? 'Enabled' : 'Paused'} ${res.affected} workflow(s)`)
+    await loadAll(false)
+  } catch (e: any) {
+    toast.error(e?.message || 'Failed')
+  } finally {
+    batchBusy.value = false
+  }
+}
 
 const handleTemplateCreated = async (created: WorkflowItem) => {
   await loadAll(false)
@@ -584,11 +655,17 @@ const filteredWorkflows = computed(() => {
     }
     if (triggerFilter.value === 'monitor' && wf.trigger_mode !== 'monitor') return false
     if (triggerFilter.value === 'manual' && wf.trigger_mode !== 'manual') return false
+    if (selectedTagFilter.value) {
+      const tk = selectedTagFilter.value.toLowerCase()
+      if (!(wf.tags || []).some((t) => String(t).toLowerCase() === tk)) return false
+    }
     if (!q) return true
     const targets = collectWorkflowTargets(wf).join(' ').toLowerCase()
+    const tagText = (wf.tags || []).join(' ').toLowerCase()
     return (
       (wf.name || '').toLowerCase().includes(q) ||
       targets.includes(q) ||
+      tagText.includes(q) ||
       (wf.monitor_config?.keywords || '').toLowerCase().includes(q)
     )
   })
@@ -2218,6 +2295,59 @@ onUnmounted(() => {
                   </div>
                 </Transition>
               </div>
+            </div>
+          </div>
+
+          <!-- Workflow #tag Group Filter & Quick Batch Bar (only shown when tags exist) -->
+          <div
+            v-if="allWorkflowTags.length > 0"
+            class="px-2.5 sm:px-3.5 py-1.5 border-b border-[var(--tg-border)] bg-[var(--tg-subtle)]/35 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+          >
+            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0">
+              <button
+                type="button"
+                @click="selectedTagFilter = ''"
+                class="px-2 py-0.5 rounded border whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                :class="!selectedTagFilter ? 'tg-chip-active font-medium' : 'tg-chip'"
+              >
+                {{ locale === 'zh' ? '全部标签' : 'All Tags' }}
+              </button>
+              <button
+                v-for="tg in allWorkflowTags"
+                :key="`wftag_${tg.tag}`"
+                type="button"
+                @click="selectedTagFilter = selectedTagFilter === tg.tag ? '' : tg.tag"
+                class="px-2 py-0.5 rounded border font-mono whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                :class="selectedTagFilter.toLowerCase() === tg.tag.toLowerCase() ? 'tg-chip-active font-medium' : 'tg-chip'"
+              >
+                #{{ tg.tag }} <span class="opacity-65">{{ tg.count }}</span>
+              </button>
+            </div>
+            <div v-if="selectedTagFilter" class="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                :disabled="batchBusy"
+                @click="handleRunTagGroup"
+                class="h-6 px-2 rounded text-[11px] tg-accent-btn disabled:opacity-50 cursor-pointer"
+              >
+                {{ locale === 'zh' ? '运行该分组' : 'Run Group' }}
+              </button>
+              <button
+                type="button"
+                :disabled="batchBusy"
+                @click="handleToggleTagGroup(true)"
+                class="h-6 px-2 rounded text-[11px] tg-btn-secondary disabled:opacity-50 cursor-pointer"
+              >
+                {{ locale === 'zh' ? '启用' : 'Enable' }}
+              </button>
+              <button
+                type="button"
+                :disabled="batchBusy"
+                @click="handleToggleTagGroup(false)"
+                class="h-6 px-2 rounded text-[11px] tg-btn-secondary disabled:opacity-50 cursor-pointer"
+              >
+                {{ locale === 'zh' ? '暂停' : 'Pause' }}
+              </button>
             </div>
           </div>
 

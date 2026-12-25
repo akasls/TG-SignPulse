@@ -58,6 +58,7 @@ const referralVar = defineModel<string>('referralVar', { required: false, defaul
 const autoRescheduleCooldown = defineModel<boolean>('autoRescheduleCooldown', { required: false, default: false })
 const snipeEnabled = defineModel<boolean>('snipeEnabled', { required: false, default: false })
 const snipeTime = defineModel<string>('snipeTime', { required: false, default: '' })
+const tagsText = defineModel<string>('tagsText', { required: false, default: '' })
 const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true })
 
 const toggleTagGroup = (tag: string) => {
@@ -114,6 +115,16 @@ const isTagSelected = (tag: string) =>
           { value: 'monitor', label: locale === 'zh' ? '关键词监控' : 'Keyword Monitor' },
           { value: 'manual', label: locale === 'zh' ? '手动执行' : 'Manual' },
         ]"
+      />
+    </div>
+
+    <!-- Workflow Group Tags -->
+    <div class="space-y-1">
+      <label class="text-[11px] font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '任务分组标签（可选，逗号分隔）' : 'Workflow Tags (optional)' }}</label>
+      <input
+        v-model="tagsText"
+        :placeholder="locale === 'zh' ? '如：机场签到, 空投, 运维清理' : 'e.g. checkin, airdrop, cleanup'"
+        class="w-full h-8 px-2 text-xs rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
       />
     </div>
 

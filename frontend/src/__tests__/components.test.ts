@@ -444,6 +444,10 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
     expect(html).toContain('表情互动')
     expect(html).toContain('自动投票')
     expect(html).toContain('频道评论跟评')
+    expect(html).toContain('批量启动 Bot')
+    expect(html).toContain('退群 / 取关')
+    expect(html).toContain('删除 / 拉黑会话')
+    expect(html).toContain('扫描清理会话')
     // Telegram group appears before Flow & Integration
     const idxTg = html.indexOf('Telegram')
     const idxFlow = html.indexOf('流程与集成')
@@ -673,5 +677,127 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
     const cpHtml = String(cpCtx.teleports?.body || '')
     expect(cpHtml).toContain('24 小时排期时间轴')
     expect(cpHtml).toContain('role="listbox"')
+  })
+
+  it('renders start_bot, leave_chat, and manage_chat batch TG step inspectors cleanly', async () => {
+    const commonProps = {
+      nodeIcon: MousePointerClick,
+      targetBots: [],
+      showInspectTargetSelector: false,
+      inspectLoading: false,
+      inspectResult: null,
+      templateVarChips: [],
+      regexQuickPresets: [],
+      delayPresets: [],
+      checkResultLivePreview: null,
+      conditionBranchTargetOptions: [],
+      formatTargetChip: (raw: string) => raw,
+      inspectTargetChoice: '',
+      checkResultSampleText: '',
+    }
+
+    const startBotHtml = await renderToString(
+      createSSRApp({
+        render: () =>
+          h(WorkflowStepInspector, {
+            ...commonProps,
+            selectedNode: { id: 'sb1', type: 'start_bot', targets: '@demo_bot', join_interval: '1-3', wait_reply_seconds: 2 },
+          }),
+      })
+    )
+    expect(startBotHtml).toContain('机器人列表')
+    expect(startBotHtml).toContain('启动后自动静音')
+
+    const leaveHtml = await renderToString(
+      createSSRApp({
+        render: () =>
+          h(WorkflowStepInspector, {
+            ...commonProps,
+            selectedNode: { id: 'lc1', type: 'leave_chat', targets: '@old_group', delete_history: false, interval: '1-3' },
+          }),
+      })
+    )
+    expect(leaveHtml).toContain('群组 / 频道列表')
+    expect(leaveHtml).toContain('退群同时删除本地对话历史')
+
+    const manageHtml = await renderToString(
+      createSSRApp({
+        render: () =>
+          h(WorkflowStepInspector, {
+            ...commonProps,
+            selectedNode: { id: 'mc1', type: 'manage_chat', targets: '@spam_bot', action: 'delete_and_block', revoke: false, interval: '1-3' },
+          }),
+      })
+    )
+    expect(manageHtml).toContain('批量操作类型')
+    expect(manageHtml).toContain('删除对话并拉黑')
+
+    const cleanupHtml = await renderToString(
+      createSSRApp({
+        render: () =>
+          h(WorkflowStepInspector, {
+            ...commonProps,
+            selectedNode: {
+              id: 'cd1',
+              type: 'cleanup_dialogs',
+              chat_types: ['group', 'channel', 'deleted'],
+              action: 'leave',
+              inactive_days: 30,
+              max_count: 20,
+              scan_limit: 200,
+              dry_run: true,
+              exclude_pinned: true,
+            },
+          }),
+      })
+    )
+    expect(cleanupHtml).toContain('仅预览匹配名单')
+    expect(cleanupHtml).toContain('白名单排除关键词')
+    expect(cleanupHtml).toContain('已注销账号')
+
+    const trigHtml = await renderToString(
+      createSSRApp({
+        render: () =>
+          h(WorkflowTriggerInspector, {
+            triggerIcon: Clock,
+            triggerMode: 'manual',
+            targetBots: [],
+            accountOptions: [],
+            weekdayOptions: [],
+            webhookTriggerUrl: '',
+            rotatingWebhook: false,
+            formatTargetChip: (raw: string) => raw,
+            monitorConfig: {
+              listen_chats: '',
+              keywords: '',
+              exclude_keywords: '',
+              match_mode: 'contains',
+              case_sensitive: false,
+              ignore_self: true,
+              ignore_bots: false,
+              cooldown_seconds: 10,
+            },
+            rangeStart: '08:00',
+            rangeEnd: '09:30',
+            scheduleTime: '08:00',
+            intervalMinutes: 60,
+            scheduleQuietHours: '',
+            scheduleDays: [],
+            targetBotInput: '',
+            selectedAccounts: [],
+            allAccountsMode: true,
+            scheduleEnabled: true,
+            dailyTimesText: '',
+            targetInterval: '2-5',
+            continueOnTargetError: true,
+            retryFailedAfterMinutes: 0,
+            maxConsecutiveFailures: 0,
+            accountInterval: '2-5',
+            webhookEnabled: false,
+            tagsText: '机场签到, 空投',
+          }),
+      })
+    )
+    expect(trigHtml).toContain('任务分组标签')
   })
 })

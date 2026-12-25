@@ -49,6 +49,8 @@ def test_builtin_templates_include_wave8_and_normalize():
                     candidate["target"] = "@PlaceholderBot"
                 elif candidate["type"] == "join_chat" and not candidate.get("targets"):
                     candidate["targets"] = "@placeholder_channel"
+                elif candidate["type"] == "start_bot" and not candidate.get("targets") and not candidate.get("bot_url"):
+                    candidate["targets"] = "@placeholder_bot"
             norm = normalize_step(candidate)
             assert norm["type"] == raw_step["type"]
             assert norm["id"]

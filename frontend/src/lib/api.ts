@@ -1046,6 +1046,9 @@ export type WorkflowStepType =
   | "start_bot"
   | "auto_join_required"
   | "join_chat"
+  | "leave_chat"
+  | "manage_chat"
+  | "cleanup_dialogs"
   | "verify_group"
   | "send_message"
   | "click_button"
@@ -1191,9 +1194,34 @@ export interface WorkflowStep {
   include_url?: boolean;
   // reply_message
   quote_trigger?: boolean;
-  // ai_reply
+  // ai_reply & manage_chat
   prompt?: string;
-  action?: "reply" | "forward" | "push";
+  action?:
+    | "reply"
+    | "forward"
+    | "push"
+    | "delete_and_block"
+    | "block_only"
+    | "unblock"
+    | "delete_history"
+    | "mute_archive"
+    | "unarchive"
+    | "leave";
+  // leave_chat & manage_chat & cleanup_dialogs
+  delete_history?: boolean;
+  interval?: string;
+  revoke?: boolean;
+  shuffle_targets?: boolean;
+  max_per_run?: number;
+  chat_types?: string[];
+  include_keywords?: string;
+  exclude_keywords?: string;
+  inactive_days?: number;
+  only_archived?: boolean;
+  exclude_pinned?: boolean;
+  max_count?: number;
+  scan_limit?: number;
+  dry_run?: boolean;
   // condition
   operator?: "contains" | "not_contains" | "regex" | "gte" | "lte" | "gt" | "lt" | "eq_num";
   keywords?: string;
@@ -1241,6 +1269,7 @@ export interface WorkflowItem {
   name: string;
   description: string;
   category?: WorkflowCategory;
+  tags?: string[];
   target_bot?: string;
   target_bots?: string[];
   target_interval?: string;
@@ -1357,6 +1386,7 @@ export interface SaveWorkflowPayload {
   name: string;
   description?: string;
   category?: WorkflowCategory;
+  tags?: string[];
   target_bot?: string;
   target_bots?: string[];
   target_interval?: string;

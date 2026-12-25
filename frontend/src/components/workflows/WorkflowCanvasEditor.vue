@@ -109,6 +109,7 @@ const NODE_H = 92
 // Workflow metadata + Start Trigger
 const name = ref('')
 const description = ref('')
+const tagsText = ref('')
 const category = ref<WorkflowCategory>('workflow')
 const targetBot = ref('')
 const targetBots = ref<string[]>([])
@@ -605,12 +606,18 @@ const handleChatPicked = (values: string[]) => {
     } else if (field === 'node_target' || field === 'node_switch_target') {
       selectedNode.value.target = values[0]
     } else if (field === 'node_targets') {
-      const existing = (selectedNode.value.targets || '')
+      const seed = selectedNode.value.type === 'start_bot'
+        ? (selectedNode.value.targets || selectedNode.value.bot_url || '')
+        : (selectedNode.value.targets || '')
+      const existing = seed
         .split(/[\r\n,，]+/)
         .map((s) => s.trim())
         .filter(Boolean)
       const merged = Array.from(new Set([...existing, ...values]))
       selectedNode.value.targets = merged.join('\n')
+      if (selectedNode.value.type === 'start_bot') {
+        selectedNode.value.bot_url = merged[0] || ''
+      }
     }
   }
   isDirty.value = true
@@ -971,6 +978,10 @@ const nodePalette = computed<NodeMeta[]>(() => {
         'run_workflow',
         'condition',
         'join_chat',
+        'start_bot',
+        'leave_chat',
+        'manage_chat',
+        'cleanup_dialogs',
         'push_notify',
         'switch_target',
         'reply_message',
@@ -1266,6 +1277,7 @@ const initCanvas = async () => {
   if (props.workflow) {
     name.value = props.workflow.name || ''
     description.value = props.workflow.description || ''
+    tagsText.value = Array.isArray(props.workflow.tags) ? props.workflow.tags.join(', ') : ''
     const initialTargets =
       Array.isArray(props.workflow.target_bots) && props.workflow.target_bots.length > 0
         ? [...props.workflow.target_bots]
@@ -1357,6 +1369,7 @@ const initCanvas = async () => {
     category.value = initCat
     name.value = ''
     description.value = ''
+    tagsText.value = ''
     targetBots.value = []
     targetBot.value = ''
     targetBotInput.value = ''
@@ -2162,10 +2175,52 @@ const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolea
       }
     }
     case 'start_bot': {
-      const url = (node.bot_url || '').trim()
-      if (!url) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
-      const short = url.replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '')
-      return { text: short, needsConfig: false }
+      const lines = (node.targets || node.bot_url || '')
+        .split(/[\r\n,，]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+      if (!lines.length) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
+      if (lines.length === 1) {
+        const short = lines[0].replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '')
+        return { text: short, needsConfig: false }
+      }
+      return { text: zh ? `${lines.length} 个机器人` : `${lines.length} bots`, needsConfig: false }
+    }
+    case 'leave_chat': {
+      const lines = (node.targets || '')
+        .split(/[\r\n,，]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+      const tail = node.delete_history ? (zh ? ' · 删历史' : ' · Del') : ''
+      if (!lines.length) return { text: (zh ? '当前目标会话' : 'Current target') + tail, needsConfig: false }
+      if (lines.length === 1) {
+        return { text: `${lines[0].replace(/^https?:\/\/t\.me\//i, '')}${tail}`, needsConfig: false }
+      }
+      return { text: (zh ? `${lines.length} 个群/频道` : `${lines.length} chats`) + tail, needsConfig: false }
+    }
+    case 'manage_chat': {
+      const lines = (node.targets || '')
+        .split(/[\r\n,，]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+      const actMap: Record<string, [string, string]> = {
+        delete_and_block: ['删除并拉黑', 'Delete & Block'],
+        block_only: ['仅拉黑', 'Block'],
+        unblock: ['解除拉黑', 'Unblock'],
+        delete_history: ['仅删历史', 'Delete History'],
+        mute_archive: ['静音归档', 'Mute & Archive'],
+        unarchive: ['取消归档', 'Unarchive'],
+      }
+      const pair = actMap[node.action || 'delete_and_block'] || actMap.delete_and_block
+      const lbl = zh ? pair[0] : pair[1]
+      if (!lines.length) return { text: `${lbl} · ${zh ? '当前目标' : 'Current'}`, needsConfig: false }
+      return { text: `${lbl} · ${zh ? `${lines.length} 个会话` : `${lines.length} chats`}`, needsConfig: false }
+    }
+    case 'cleanup_dialogs': {
+      const types = Array.isArray(node.chat_types) && node.chat_types.length > 0 ? node.chat_types : ['group', 'channel']
+      const pre = node.dry_run !== false ? (zh ? '[预览] ' : '[Dry] ') : ''
+      const maxC = node.max_count || 20
+      return { text: `${pre}${types.join('/')} · ≤${maxC}`, needsConfig: false }
     }
     case 'auto_join_required': {
       const parts = [
@@ -2449,6 +2504,10 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
       (s.type === 'switch_target' ||
         s.type === 'join_chat' ||
         s.type === 'http_request' ||
+        (s.type === 'start_bot' && Boolean(String(s.targets || s.bot_url || '').trim())) ||
+        (s.type === 'leave_chat' && Boolean(String(s.targets || '').trim())) ||
+        (s.type === 'manage_chat' && Boolean(String(s.targets || '').trim())) ||
+        s.type === 'cleanup_dialogs' ||
         Boolean(String(s.target || '').trim()))
   )
   if (
@@ -2516,6 +2575,10 @@ const submit = async (runAfter: boolean, testAccounts?: string[]) => {
     name: name.value.trim(),
     description: description.value.trim(),
     category: finalCategory,
+    tags: tagsText.value
+      .split(/[,，\s]+/)
+      .map((s) => s.trim().replace(/^#+/, ''))
+      .filter(Boolean),
     target_bot: targetBots.value[0] || '',
     target_bots: [...targetBots.value],
     target_interval: targetInterval.value.trim() || '2-5',
@@ -3466,6 +3529,7 @@ watch(
           v-model:autoRescheduleCooldown="autoRescheduleCooldown"
           v-model:snipeEnabled="snipeEnabled"
           v-model:snipeTime="snipeTime"
+          v-model:tagsText="tagsText"
           v-model:webhookEnabled="webhookEnabled"
           @close="selectedNodeId = null"
           @select-trigger-mode="selectTriggerMode"

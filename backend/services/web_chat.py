@@ -804,7 +804,7 @@ class WebChatService:
                     async with asyncio.timeout(20.0):
                         chat = await session.client.get_chat(parsed.peer)
                 except TimeoutError as exc:
-                    raise ValueError(f"解析目标会话超时，请检查代理或稍后重试") from exc
+                    raise ValueError("解析目标会话超时，请检查代理或稍后重试") from exc
                 photo = getattr(chat, "photo", None)
                 photo_file_id = str(getattr(photo, "small_file_id", None) or "")
                 return {
@@ -843,7 +843,7 @@ class WebChatService:
                                 continue
                             topics.append(_serialize_topic(topic))
                 except TimeoutError as exc:
-                    raise ValueError(f"拉取话题列表超时，请检查代理或稍后重试") from exc
+                    raise ValueError("拉取话题列表超时，请检查代理或稍后重试") from exc
                 return topics
 
 

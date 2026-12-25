@@ -96,6 +96,11 @@ class WorkflowAIGeneratorMixin:
                 '    // 15. loop: {"type":"loop","max_iterations":3,"target_step_id":"","break_pattern":"今日次数已用完","break_match_mode":"contains","iteration_delay":"1"}\n'
                 '    // 16. set_var: {"type":"set_var","var_name":"points_total","value_template":"{extracted}","persist_to_account":true,"increment":false}\n'
                 '    // 17. run_workflow: {"type":"run_workflow","target_workflow_id":"wf_xxx","pass_vars":"*","wait_completion":true}\n'
+                '    // 18. start_bot（批量启动/加入 Bot，支持多行链接与 ?start= 参数）: {"type":"start_bot","targets":"@bot1\\nhttps://t.me/bot2?start=ref","wait_reply_seconds":2,"join_interval":"1-3","auto_mute":false,"auto_archive":false}\n'
+                '    // 19. leave_chat（批量退群/取消订阅）: {"type":"leave_chat","targets":"@group1\\n@chan2","delete_history":false,"interval":"1-3","ignore_errors":true}\n'
+                '    // 20. manage_chat（批量删除/拉黑/解封/静音归档；action: delete_and_block|block_only|unblock|delete_history|mute_archive|unarchive）: {"type":"manage_chat","targets":"@spam_bot","action":"delete_and_block","revoke":false,"interval":"1-3"}\n'
+                '    // 21. cleanup_dialogs（按条件扫描清理会话，支持 dry_run 预览）: {"type":"cleanup_dialogs","chat_types":["group","channel","deleted"],"action":"leave","inactive_days":30,"exclude_pinned":true,"max_count":20,"dry_run":true}\n'
+                '    // 批量节点(join_chat/start_bot/leave_chat/manage_chat)支持 shuffle_targets=true（防关联随机乱序）与 max_per_run（单次上限）\n'
                 '    // 可选增强字段: click_button.follow_url=true（自动跟进 t.me 深链或安全 HTTP 外链）；check_result.save_to_vault=true, vault_category="voucher|code|link|reward"（自动存入战利品库）；任意节点支持 retry_count (0-3) 与 retry_delay (0-60s)\n'
                 "  ],\n"
                 '  "summary": "用一句大白话向用户总结生成的执行流程"\n'

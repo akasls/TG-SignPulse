@@ -69,6 +69,7 @@ class WorkflowCreate(BaseModel):
     name: str = Field(..., description="Workflow name")
     description: str = Field("", description="Optional workflow description")
     category: Optional[str] = Field(None, description="scheduled | monitor | workflow")
+    tags: List[str] = Field(default_factory=list, description="Optional workflow #tags for grouping")
     account_names: List[str] = Field(default_factory=lambda: ["*"], description="Target accounts or ['*']")
     account_interval: str = Field("2-5", description="Delay between accounts (seconds or min-max)")
     shuffle_accounts: bool = Field(False, description="Shuffle multi-account execution order per run")
@@ -105,6 +106,7 @@ class WorkflowUpdate(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
     category: Optional[str] = None
+    tags: Optional[List[str]] = None
     account_names: Optional[List[str]] = None
     account_interval: Optional[str] = None
     shuffle_accounts: Optional[bool] = None
@@ -275,6 +277,8 @@ async def create_workflow_from_template(
                 step_copy["targets"] = target_bot
             else:
                 step_copy["auto_extract_from_reply"] = True
+        elif st_type == "start_bot" and not str(step_copy.get("targets") or step_copy.get("bot_url") or "").strip():
+            step_copy["targets"] = target_bot or "@example_bot"
         raw_steps.append(step_copy)
     try:
         created = await asyncio.to_thread(
@@ -540,6 +544,7 @@ async def create_workflow(
             name=payload.name,
             description=payload.description,
             category=payload.category,
+            tags=payload.tags,
             account_names=payload.account_names,
             account_interval=payload.account_interval,
             shuffle_accounts=payload.shuffle_accounts,
@@ -609,6 +614,7 @@ async def update_workflow(
             name=payload.name,
             description=payload.description,
             category=payload.category,
+            tags=payload.tags,
             account_names=payload.account_names,
             account_interval=payload.account_interval,
             shuffle_accounts=payload.shuffle_accounts,

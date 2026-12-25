@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, type Component } from 'vue'
-import { Clock, Copy, Eye, ListChecks, Loader2, Trash2, X } from 'lucide-vue-next'
+import { Clock, Copy, Eye, ListChecks, Loader2, Trash2, Upload, X } from 'lucide-vue-next'
 import CustomSelect from '../CustomSelect.vue'
 import WorkflowInspectorTgSocial from './WorkflowInspectorTgSocial.vue'
 import WorkflowInspectorIntegrations from './WorkflowInspectorIntegrations.vue'
@@ -47,6 +47,28 @@ const inspectorTitle = computed(() => t(`workflows.step.${props.selectedNode.typ
 
 const inspectTargetChoice = defineModel<string>('inspectTargetChoice', { required: true })
 const checkResultSampleText = defineModel<string>('checkResultSampleText', { required: true })
+const importTxtIntoJoinTargets = async (ev: Event) => {
+  const input = ev.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  try {
+    const text = await file.text()
+    const incoming = text
+      .split(/[\r\n,，]+/)
+      .map((s) => s.trim())
+      .filter((s) => s && !s.startsWith('#'))
+    if (incoming.length > 0) {
+      const existing = String(props.selectedNode.targets || '')
+        .split(/[\r\n,，]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+      props.selectedNode.targets = Array.from(new Set([...existing, ...incoming])).join('\n')
+      emit('mark-dirty')
+    }
+  } finally {
+    input.value = ''
+  }
+}
 </script>
 
 <template>
@@ -467,14 +489,23 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
             {{ t('workflows.field.joinTargets') }}
             <span v-if="selectedNode.auto_extract_from_reply" class="text-[10px] text-[var(--tg-muted)] font-normal">({{ locale === 'zh' ? '选填，可额外补充' : 'optional extra' }})</span>
           </label>
-          <button
-            type="button"
-            @click="emit('open-chat-picker', 'node_targets', { multi: true, title: locale === 'zh' ? '选择群组 / 频道' : 'Pick Chats' })"
-            class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-[var(--tg-muted)] hover:text-emerald-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] transition-colors"
-          >
-            <ListChecks class="w-3 h-3" />
-            <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
-          </button>
+          <div class="flex items-center gap-1 shrink-0">
+            <label
+              class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-[var(--tg-muted)] hover:text-emerald-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] transition-colors cursor-pointer"
+            >
+              <Upload class="w-3 h-3" />
+              <span>.txt</span>
+              <input type="file" accept=".txt,.csv,text/plain" class="hidden" @change="importTxtIntoJoinTargets" />
+            </label>
+            <button
+              type="button"
+              @click="emit('open-chat-picker', 'node_targets', { multi: true, title: locale === 'zh' ? '选择群组 / 频道' : 'Pick Chats' })"
+              class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-[var(--tg-muted)] hover:text-emerald-400 border border-[var(--tg-border)] hover:border-blue-600 bg-[var(--tg-surface)] transition-colors"
+            >
+              <ListChecks class="w-3 h-3" />
+              <span>{{ locale === 'zh' ? '选会话' : 'Pick' }}</span>
+            </button>
+          </div>
         </div>
         <textarea
           v-model="selectedNode.targets"
@@ -516,14 +547,31 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
             <input type="checkbox" v-model="selectedNode.ignore_errors" class="accent-emerald-500" />
             <span>{{ t('workflows.field.ignoreErrors') }}</span>
           </label>
-          <div class="space-y-1">
-            <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.field.joinInterval') }}</label>
-            <input
-              v-model="selectedNode.join_interval"
-              placeholder="1-3"
-              class="w-full h-8 px-2 text-xs font-mono rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
-            />
+          <div class="grid grid-cols-2 gap-2">
+            <div class="space-y-1">
+              <label class="text-[11px] text-[var(--tg-muted)]">{{ t('workflows.field.joinInterval') }}</label>
+              <input
+                v-model="selectedNode.join_interval"
+                placeholder="1-3"
+                class="w-full h-8 px-2 text-xs font-mono rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
+              />
+            </div>
+            <div class="space-y-1">
+              <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '单次上限 (0=不限)' : 'Max/run (0=all)' }}</label>
+              <input
+                v-model.number="selectedNode.max_per_run"
+                type="number"
+                min="0"
+                max="200"
+                placeholder="0"
+                class="w-full h-8 px-2 text-xs font-mono rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
+              />
+            </div>
           </div>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" v-model="selectedNode.shuffle_targets" class="accent-emerald-500" />
+            <span>{{ locale === 'zh' ? '每账号随机打乱加群顺序（防关联）' : 'Shuffle target order per account' }}</span>
+          </label>
           <div class="pt-1.5 border-t border-[var(--tg-border)] space-y-1.5">
             <div class="space-y-1">
               <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '临时群自动退群（天，0=不退）' : 'Auto-leave after (days, 0=keep)' }}</label>
@@ -761,7 +809,7 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
       />
     </template>
 
-    <template v-else-if="['forward_message', 'reply_message', 'react_message', 'vote_poll', 'comment_post'].includes(selectedNode.type)">
+    <template v-else-if="['forward_message', 'reply_message', 'react_message', 'vote_poll', 'comment_post', 'start_bot', 'leave_chat', 'manage_chat', 'cleanup_dialogs'].includes(selectedNode.type)">
       <WorkflowInspectorTgSocial
         :selectedNode="selectedNode"
         :templateVarChips="templateVarChips"
@@ -969,16 +1017,6 @@ const checkResultSampleText = defineModel<string>('checkResultSampleText', { req
 
     <!-- Open Mini App / WebApp Verification -->
     <!-- Legacy node types support -->
-    <template v-else-if="selectedNode.type === 'start_bot'">
-      <div class="space-y-1.5">
-        <label class="text-xs font-medium text-[var(--tg-muted)]">{{ t('workflows.field.botUrl') }}</label>
-        <input
-          v-model="selectedNode.bot_url"
-          :placeholder="t('workflows.field.botUrlPlaceholder')"
-          class="w-full h-9 px-2.5 text-xs font-mono rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
-        />
-      </div>
-    </template>
     <template v-else-if="selectedNode.type === 'auto_join_required'">
       <div class="space-y-1.5">
         <label class="text-xs font-medium text-[var(--tg-muted)]">{{ t('workflows.field.verifyBtn') }}</label>

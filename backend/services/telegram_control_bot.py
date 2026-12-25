@@ -62,8 +62,8 @@ class TelegramControlBotService:
                 "TG-SignPulse 远程微控命令：\n"
                 "/status - 查看 VPS 内存、运行时间与异常摘要\n"
                 "/brief - 获取今日巡检简报（成功率/失败/队列）\n"
-                "/tasks - 列出自动化工作流及状态\n"
-                "/run <任务名或ID> - 立即运行指定工作流\n"
+                "/tasks [#标签] - 列出自动化工作流（可按标签筛选）\n"
+                "/run <任务名|ID|#标签> - 立即运行指定工作流或整组标签\n"
                 "/pause <任务名或ID> - 暂停指定工作流\n"
                 "/resume <任务名或ID> - 恢复启用指定工作流\n"
                 "/loot - 查看最新未使用战利品/卡密并一键标已用\n"
@@ -116,13 +116,25 @@ class TelegramControlBotService:
             from backend.services.workflows import get_workflow_service
 
             wfs = get_workflow_service().list_workflows()
+            tag_filter = arg.strip().lstrip("#").lower() if arg.strip() else ""
+            if tag_filter:
+                wfs = [
+                    w for w in wfs
+                    if any(str(t).lower() == tag_filter for t in (w.get("tags") or []))
+                ]
             if not wfs:
-                return "当前暂无工作流任务。", None
-            lines = [f"共 {len(wfs)} 条自动化任务："]
+                return (
+                    f"未找到标签 #{tag_filter} 下的工作流。" if tag_filter else "当前暂无工作流任务。",
+                    None,
+                )
+            head = f"标签 #{tag_filter} 下共 {len(wfs)} 条任务：" if tag_filter else f"共 {len(wfs)} 条自动化任务："
+            lines = [head]
             for wf in wfs[:25]:
                 flag = "✅" if wf.get("enabled", True) else "⏸"
                 pin = "📌" if wf.get("pinned") else ""
-                lines.append(f"{flag}{pin} {wf.get('name')} ({wf.get('trigger_mode')}) [{wf.get('id')}]")
+                tg_list = [f"#{t}" for t in (wf.get("tags") or [])[:3]]
+                tg_txt = f" {' '.join(tg_list)}" if tg_list else ""
+                lines.append(f"{flag}{pin} {wf.get('name')} ({wf.get('trigger_mode')}){tg_txt} [{wf.get('id')}]")
             if len(wfs) > 25:
                 lines.append(f"... 其余 {len(wfs) - 25} 条未展示")
             return "\n".join(lines), None
@@ -301,6 +313,32 @@ class TelegramControlBotService:
 
             svc = get_workflow_service()
             wfs = svc.list_workflows()
+            if cmd == "/run" and arg.startswith("#"):
+                tag_key = arg[1:].strip().lower()
+                if not tag_key:
+                    return "请提供有效标签，例如：/run #机场签到", None
+                group_wfs = [
+                    w for w in wfs
+                    if w.get("enabled", True)
+                    and w.get("trigger_mode") != "monitor"
+                    and any(str(t).lower() == tag_key for t in (w.get("tags") or []))
+                ]
+                if not group_wfs:
+                    return f"标签 #{tag_key} 下没有可运行的启用任务。", None
+                ok_names: list[str] = []
+                err_names: list[str] = []
+                for w in group_wfs:
+                    try:
+                        await svc.start_workflow_run(str(w["id"]))
+                        ok_names.append(str(w.get("name") or w["id"]))
+                    except Exception as exc:
+                        err_names.append(f"{w.get('name') or w['id']}({redact_sensitive_text(str(exc))[:30]})")
+                msg = f"标签 #{tag_key} 批量启动：成功 {len(ok_names)}/{len(group_wfs)}"
+                if ok_names:
+                    msg += "\n• 已触发: " + ", ".join(ok_names[:8])
+                if err_names:
+                    msg += "\n• 失败: " + ", ".join(err_names[:5])
+                return msg, None
             needle = arg.lower()
             matched = next(
                 (w for w in wfs if str(w.get("id") or "").lower() == needle or str(w.get("name") or "").lower() == needle),

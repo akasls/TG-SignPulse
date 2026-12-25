@@ -104,6 +104,9 @@ SUPPORTED_STEP_TYPES = {
     "start_bot",
     "auto_join_required",
     "join_chat",
+    "leave_chat",
+    "manage_chat",
+    "cleanup_dialogs",
     "verify_group",
     "send_message",
     "click_button",
@@ -128,6 +131,34 @@ SUPPORTED_STEP_TYPES = {
 SUPPORTED_CATEGORIES = {"scheduled", "monitor", "workflow"}
 _WF_TEMPLATE_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_.]*)(?:\|(url|json))?\}")
 _WEEKDAY_CRON_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def normalize_workflow_tags(raw: Any) -> List[str]:
+    """Normalize workflow #tags (accepts list or comma/whitespace-separated string)."""
+    if raw is None:
+        return []
+    parts: List[str] = []
+    if isinstance(raw, str):
+        parts = [p for p in re.split(r"[,，\s]+", raw) if p.strip()]
+    elif isinstance(raw, (list, tuple, set)):
+        for item in raw:
+            if item is None:
+                continue
+            parts.extend([p for p in re.split(r"[,，\s]+", str(item)) if p.strip()])
+    out: List[str] = []
+    seen: set[str] = set()
+    for p in parts:
+        clean = p.strip().lstrip("#")[:24]
+        if not clean:
+            continue
+        key = clean.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(clean)
+        if len(out) >= 10:
+            break
+    return out
 
 
 def normalize_target_bots(
@@ -538,13 +569,99 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
             }
         )
     elif step_type == "start_bot":
-        bot_url = str(step.get("bot_url") or "").strip()
-        if enabled and not bot_url:
-            raise ValueError("「启动机器人」节点需要填写机器人链接或用户名")
-        if bot_url:
-            parse_bot_url(bot_url)
-        wait_reply = max(0.0, min(float(step.get("wait_reply_seconds", 3) or 0), 60.0))
-        base.update({"bot_url": bot_url, "wait_reply_seconds": wait_reply})
+        raw_targets = str(step.get("targets") or "").strip()
+        legacy_url = str(step.get("bot_url") or "").strip()
+        merged_raw = raw_targets or legacy_url
+        parsed_items = _split_lines_or_commas(merged_raw, split_commas=True)
+        if enabled and not parsed_items:
+            raise ValueError("「批量启动 Bot」节点需要填写至少一个机器人链接或 @用户名")
+        for item in parsed_items:
+            parse_bot_url(item)
+        norm_targets = "\n".join(parsed_items)
+        first_url = parsed_items[0] if parsed_items else ""
+        wait_reply = max(0.0, min(float(step.get("wait_reply_seconds", 2) or 0), 60.0))
+        base.update(
+            {
+                "targets": norm_targets,
+                "bot_url": first_url,
+                "wait_reply_seconds": wait_reply,
+                "join_interval": str(step.get("join_interval") or "1-3").strip() or "1-3",
+                "auto_mute": bool(step.get("auto_mute", False)),
+                "auto_archive": bool(step.get("auto_archive", False)),
+                "ignore_errors": bool(step.get("ignore_errors", True)),
+                "shuffle_targets": bool(step.get("shuffle_targets", False)),
+                "max_per_run": max(0, min(200, int(step.get("max_per_run", 0) or 0))),
+            }
+        )
+    elif step_type == "leave_chat":
+        raw_targets = str(step.get("targets") or "").strip()
+        parsed_items = _split_lines_or_commas(raw_targets, split_commas=True) if raw_targets else []
+        base.update(
+            {
+                "targets": "\n".join(parsed_items),
+                "delete_history": bool(step.get("delete_history", False)),
+                "interval": str(step.get("interval") or "1-3").strip() or "1-3",
+                "ignore_errors": bool(step.get("ignore_errors", True)),
+                "shuffle_targets": bool(step.get("shuffle_targets", False)),
+                "max_per_run": max(0, min(200, int(step.get("max_per_run", 0) or 0))),
+            }
+        )
+    elif step_type == "manage_chat":
+        raw_targets = str(step.get("targets") or "").strip()
+        parsed_items = _split_lines_or_commas(raw_targets, split_commas=True) if raw_targets else []
+        action = str(step.get("action") or "delete_and_block").strip().lower()
+        allowed_actions = {
+            "delete_and_block",
+            "block_only",
+            "unblock",
+            "delete_history",
+            "mute_archive",
+            "unarchive",
+        }
+        if action not in allowed_actions:
+            action = "delete_and_block"
+        base.update(
+            {
+                "targets": "\n".join(parsed_items),
+                "action": action,
+                "revoke": bool(step.get("revoke", False)),
+                "interval": str(step.get("interval") or "1-3").strip() or "1-3",
+                "ignore_errors": bool(step.get("ignore_errors", True)),
+                "shuffle_targets": bool(step.get("shuffle_targets", False)),
+                "max_per_run": max(0, min(200, int(step.get("max_per_run", 0) or 0))),
+            }
+        )
+    elif step_type == "cleanup_dialogs":
+        allowed_chat_types = {"group", "channel", "bot", "deleted", "private"}
+        raw_ct = step.get("chat_types")
+        if isinstance(raw_ct, str):
+            raw_ct = [p.strip() for p in re.split(r"[,，\s]+", raw_ct) if p.strip()]
+        chat_types = [
+            str(x).strip().lower()
+            for x in (raw_ct if isinstance(raw_ct, (list, tuple, set)) else ["group", "channel"])
+            if str(x).strip().lower() in allowed_chat_types
+        ]
+        if not chat_types:
+            chat_types = ["group", "channel"]
+        action = str(step.get("action") or "leave").strip().lower()
+        if action not in ("leave", "delete_and_block", "mute_archive"):
+            action = "leave"
+        base.update(
+            {
+                "chat_types": list(dict.fromkeys(chat_types)),
+                "action": action,
+                "include_keywords": str(step.get("include_keywords") or "").strip(),
+                "exclude_keywords": str(step.get("exclude_keywords") or "").strip(),
+                "inactive_days": max(0, min(3650, int(step.get("inactive_days", 0) or 0))),
+                "only_archived": bool(step.get("only_archived", False)),
+                "exclude_pinned": bool(step.get("exclude_pinned", True)),
+                "max_count": max(1, min(200, int(step.get("max_count", 20) or 20))),
+                "scan_limit": max(20, min(500, int(step.get("scan_limit", 200) or 200))),
+                "dry_run": bool(step.get("dry_run", True)),
+                "interval": str(step.get("interval") or "1-3").strip() or "1-3",
+                "ignore_errors": bool(step.get("ignore_errors", True)),
+            }
+        )
     elif step_type == "auto_join_required":
         target = str(step.get("target") or "").strip()
         if target:
@@ -591,6 +708,8 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
                 "ephemeral_keep_days": max(0, min(int(step.get("ephemeral_keep_days", 0) or 0), 365)),
                 "auto_mute": bool(step.get("auto_mute", False)),
                 "auto_archive": bool(step.get("auto_archive", False)),
+                "shuffle_targets": bool(step.get("shuffle_targets", False)),
+                "max_per_run": max(0, min(200, int(step.get("max_per_run", 0) or 0))),
             }
         )
     elif step_type == "verify_group":
@@ -1373,6 +1492,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         return {
             **wf,
             "category": category,
+            "tags": normalize_workflow_tags(wf.get("tags")),
             "target_bot": primary_target,
             "target_bots": normalized_targets,
             "target_interval": str(wf.get("target_interval") or "2-5").strip() or "2-5",
@@ -1543,6 +1663,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         monitor_config: Optional[Dict[str, Any]] = None,
         enabled: bool = True,
         pinned: bool = False,
+        tags: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         clean_name = str(name or "").strip()
         if not clean_name:
@@ -1584,6 +1705,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "name": clean_name,
             "description": str(description or "").strip()[:300],
             "category": resolved_category,
+            "tags": normalize_workflow_tags(tags),
             "account_names": self._normalize_account_names(account_names),
             "account_interval": str(account_interval or "2-5").strip() or "2-5",
             "shuffle_accounts": bool(shuffle_accounts),
@@ -1666,6 +1788,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         monitor_config: Optional[Dict[str, Any]] = None,
         enabled: Optional[bool] = None,
         pinned: Optional[bool] = None,
+        tags: Optional[List[str]] = None,
     ) -> Optional[Dict[str, Any]]:
         safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
         with _WORKFLOW_STORE_LOCK:
@@ -1685,6 +1808,8 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 target["name"] = clean_name
             if description is not None:
                 target["description"] = str(description).strip()[:300]
+            if tags is not None:
+                target["tags"] = normalize_workflow_tags(tags)
             if account_names is not None:
                 target["account_names"] = self._normalize_account_names(account_names)
             if account_interval is not None:
@@ -2067,6 +2192,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             snipe_time=str(existing.get("snipe_time") or ""),
             target_bot=existing.get("target_bot", ""),
             target_bots=existing.get("target_bots"),
+            tags=list(existing.get("tags") or []),
             target_interval=existing.get("target_interval", "2-5"),
             continue_on_target_error=bool(existing.get("continue_on_target_error", True)),
             auto_start_target=bool(existing.get("auto_start_target", False)),
@@ -2173,6 +2299,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "name": wf.get("name", ""),
             "description": wf.get("description", ""),
             "category": wf.get("category", "workflow"),
+            "tags": normalize_workflow_tags(wf.get("tags")),
             "target_bot": wf.get("target_bot", ""),
             "target_bots": wf.get("target_bots", []),
             "target_interval": wf.get("target_interval", "2-5"),
