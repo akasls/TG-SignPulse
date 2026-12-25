@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
+import re
 import threading
 import time
 from typing import Any, Optional
@@ -19,8 +21,10 @@ from backend.services.config import get_config_service
 from backend.utils.storage import is_writable_dir
 
 router = APIRouter()
+logger = logging.getLogger("backend.config.routes")
 _PROCESS_START_MONOTONIC = time.monotonic()
 _DETECT_CHAT_ID_MAX_BYTES = 256 * 1024
+_TG_BOT_TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{20,80}$")
 
 
 def _hit_probe_rate_limit(
@@ -104,9 +108,10 @@ def list_all_tasks(current_user: User = Depends(get_current_user)):
             total=len(sign_tasks) + len(monitor_tasks),
         )
     except Exception as e:
+        logger.exception("Failed to list tasks")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to list tasks: {str(e)}",
+            detail=f"Failed to list tasks: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -131,13 +136,14 @@ def export_sign_task(
             media_type="application/json; charset=utf-8",
         )
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=redact_sensitive_text(str(e)))
     except HTTPException:
         raise
     except Exception as e:
+        logger.exception("Failed to export task")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to export task: {str(e)}",
+            detail=f"Failed to export task: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -184,12 +190,15 @@ async def import_sign_task(
             task_name=final_task_name,
             message=f"Task {final_task_name} imported",
         )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(e)))
     except HTTPException:
         raise
     except Exception as e:
+        logger.exception("Failed to import task")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to import task: {str(e)}",
+            detail=f"Failed to import task: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -205,9 +214,10 @@ def export_all_configs(current_user: User = Depends(get_current_user)):
             },
         )
     except Exception as e:
+        logger.exception("Failed to export all configs")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to export all configs: {str(e)}",
+            detail=f"Failed to export all configs: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -261,13 +271,14 @@ async def import_all_configs(
             workflows_imported=int(result.get("workflows_imported", 0)),
             workflows_skipped=int(result.get("workflows_skipped", 0)),
             settings_imported=int(result.get("settings_imported", 0)),
-            errors=[str(item) for item in result.get("errors", [])],
+            errors=[redact_sensitive_text(str(item)) for item in result.get("errors", [])],
             message=message,
         )
     except Exception as e:
+        logger.exception("Failed to import all configs")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to import all configs: {str(e)}",
+            detail=f"Failed to import all configs: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -296,20 +307,21 @@ async def delete_sign_task(
 
         return {"success": True, "message": f"Task {task_name} deleted"}
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=redact_sensitive_text(str(e)))
     except HTTPException:
         raise
     except Exception as e:
+        logger.exception("Failed to delete task")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to delete task: {str(e)}",
+            detail=f"Failed to delete task: {redact_sensitive_text(str(e))}",
         )
 
 
 class AIConfigRequest(BaseModel):
-    api_key: Optional[str] = None
-    base_url: Optional[str] = None
-    model: Optional[str] = None
+    api_key: Optional[str] = Field(default=None, max_length=512)
+    base_url: Optional[str] = Field(default=None, max_length=512)
+    model: Optional[str] = Field(default=None, max_length=128)
 
 
 class AIConfigResponse(BaseModel):
@@ -354,9 +366,10 @@ def get_ai_config(current_user: User = Depends(get_current_user)):
             api_key_masked=masked,
         )
     except Exception as e:
+        logger.exception("Failed to read AI config")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to read AI config: {str(e)}",
+            detail=f"Failed to read AI config: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -372,7 +385,7 @@ def save_ai_config(
         )
         return AIConfigSaveResponse(success=True, message="AI config saved")
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(e)))
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -403,53 +416,54 @@ def delete_ai_config(current_user: User = Depends(get_current_user)):
         get_config_service().delete_ai_config()
         return AIConfigSaveResponse(success=True, message="AI config deleted")
     except Exception as e:
+        logger.exception("Failed to delete AI config")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to delete AI config: {str(e)}",
+            detail=f"Failed to delete AI config: {redact_sensitive_text(str(e))}",
         )
 
 
 class GlobalSettingsRequest(BaseModel):
-    sign_interval: Optional[int] = None
-    log_retention_days: int = 7
-    data_dir: Optional[str] = None
-    global_proxy: Optional[str] = None
-    tg_global_concurrency: Optional[int] = None
-    web_chat_dialog_limit: Optional[int] = None
-    web_chat_message_limit: Optional[int] = None
-    web_chat_idle_ttl_seconds: Optional[int] = None
+    sign_interval: Optional[int] = Field(default=None, ge=0, le=86400)
+    log_retention_days: int = Field(default=7, ge=1, le=365)
+    data_dir: Optional[str] = Field(default=None, max_length=512)
+    global_proxy: Optional[str] = Field(default=None, max_length=512)
+    tg_global_concurrency: Optional[int] = Field(default=None, ge=1, le=20)
+    web_chat_dialog_limit: Optional[int] = Field(default=None, ge=5, le=80)
+    web_chat_message_limit: Optional[int] = Field(default=None, ge=5, le=60)
+    web_chat_idle_ttl_seconds: Optional[int] = Field(default=None, ge=15, le=1800)
     telegram_bot_notify_enabled: bool = False
     telegram_bot_login_notify_enabled: bool = False
     telegram_bot_task_failure_enabled: bool = True
-    telegram_bot_token: Optional[str] = None
-    telegram_bot_chat_id: Optional[str] = None
+    telegram_bot_token: Optional[str] = Field(default=None, max_length=256)
+    telegram_bot_chat_id: Optional[str] = Field(default=None, max_length=64)
     telegram_bot_message_thread_id: Optional[int] = None
-    notify_channel: Optional[str] = None
-    notify_channels: Optional[list[str]] = None
-    notify_bark_url: Optional[str] = None
-    notify_webhook_url: Optional[str] = None
-    notify_webhook_preset: Optional[str] = None
+    notify_channel: Optional[str] = Field(default=None, max_length=32)
+    notify_channels: Optional[list[str]] = Field(default=None, max_length=10)
+    notify_bark_url: Optional[str] = Field(default=None, max_length=1024)
+    notify_webhook_url: Optional[str] = Field(default=None, max_length=1024)
+    notify_webhook_preset: Optional[str] = Field(default=None, max_length=32)
     notify_cooldown_minutes: Optional[int] = Field(default=None, ge=0, le=1440)
-    notify_quiet_hours: Optional[str] = None
-    notify_title_prefix: Optional[str] = None
-    captcha_provider: Optional[str] = None
-    captcha_api_key: Optional[str] = None
-    captcha_proxy: Optional[str] = None
-    captcha_base_url: Optional[str] = None
+    notify_quiet_hours: Optional[str] = Field(default=None, max_length=32)
+    notify_title_prefix: Optional[str] = Field(default=None, max_length=80)
+    captcha_provider: Optional[str] = Field(default=None, max_length=64)
+    captcha_api_key: Optional[str] = Field(default=None, max_length=512)
+    captcha_proxy: Optional[str] = Field(default=None, max_length=512)
+    captcha_base_url: Optional[str] = Field(default=None, max_length=512)
     control_bot_enabled: Optional[bool] = None
     daily_digest_enabled: bool = False
-    daily_digest_time: Optional[str] = None
+    daily_digest_time: Optional[str] = Field(default=None, max_length=16)
     account_health_check_enabled: bool = False
-    account_health_check_time: Optional[str] = None
+    account_health_check_time: Optional[str] = Field(default=None, max_length=16)
     daily_catchup_enabled: bool = False
-    daily_catchup_time: Optional[str] = None
+    daily_catchup_time: Optional[str] = Field(default=None, max_length=16)
     proxy_strict_no_direct: bool = False
     proxy_auto_failover: bool = True
     spambot_check_enabled: bool = False
     humanize_typing: bool = False
     daily_account_action_budget: int = Field(default=0, ge=0, le=5000)
     alpha_radar_enabled: bool = False
-    alpha_radar_chats: str = ""
+    alpha_radar_chats: str = Field(default="", max_length=2000)
     alpha_radar_min_score: int = Field(default=5, ge=1, le=10)
     alpha_radar_push_min_score: int = Field(default=8, ge=1, le=10)
     warmup_enabled: bool = Field(default=False)
@@ -514,7 +528,7 @@ class GlobalSettingsResponse(BaseModel):
 
 
 class ProxyTestRequest(BaseModel):
-    proxy: Optional[str] = None
+    proxy: Optional[str] = Field(default=None, max_length=512)
 
 
 class ProxyTestResponse(BaseModel):
@@ -576,7 +590,7 @@ class RuntimeReleaseResponse(BaseModel):
 
 
 class DetectBotChatIdRequest(BaseModel):
-    telegram_bot_token: Optional[str] = None
+    telegram_bot_token: Optional[str] = Field(default=None, max_length=256)
 
 
 class DetectBotChatIdResponse(BaseModel):
@@ -589,9 +603,9 @@ class DetectBotChatIdResponse(BaseModel):
 
 
 class TestCaptchaRequest(BaseModel):
-    captcha_provider: Optional[str] = None
-    captcha_api_key: Optional[str] = None
-    captcha_base_url: Optional[str] = None
+    captcha_provider: Optional[str] = Field(default=None, max_length=64)
+    captcha_api_key: Optional[str] = Field(default=None, max_length=512)
+    captcha_base_url: Optional[str] = Field(default=None, max_length=512)
 
 
 class TestCaptchaResponse(BaseModel):
@@ -604,13 +618,13 @@ class TestCaptchaResponse(BaseModel):
 
 
 class TestPushRequest(BaseModel):
-    notify_channel: Optional[str] = None
-    telegram_bot_token: Optional[str] = None
-    telegram_bot_chat_id: Optional[str] = None
+    notify_channel: Optional[str] = Field(default=None, max_length=32)
+    telegram_bot_token: Optional[str] = Field(default=None, max_length=256)
+    telegram_bot_chat_id: Optional[str] = Field(default=None, max_length=64)
     telegram_bot_message_thread_id: Optional[int] = None
-    notify_bark_url: Optional[str] = None
-    notify_webhook_url: Optional[str] = None
-    notify_webhook_preset: Optional[str] = None
+    notify_bark_url: Optional[str] = Field(default=None, max_length=1024)
+    notify_webhook_url: Optional[str] = Field(default=None, max_length=1024)
+    notify_webhook_preset: Optional[str] = Field(default=None, max_length=32)
 
 
 @router.get("/settings", response_model=GlobalSettingsResponse)
@@ -811,7 +825,7 @@ async def save_global_settings(
                 pass
         return AIConfigSaveResponse(success=True, message="Global settings saved")
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(e)))
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -848,15 +862,23 @@ async def detect_telegram_bot_chat_id(
             ok=False,
             message="请先填入 Bot Token（向 @BotFather 申请）",
         )
+    if not _TG_BOT_TOKEN_RE.match(token):
+        return DetectBotChatIdResponse(
+            ok=False,
+            message="Bot Token 格式无效（示例：123456789:AAH...）",
+        )
 
     raw_proxy = str(saved.get("global_proxy") or "").strip()
     proxy_url: Optional[str] = None
     if raw_proxy:
-        parsed_proxy = urlparse(raw_proxy)
-        proxy_scheme = (parsed_proxy.scheme or "").lower()
-        proxy_host = (parsed_proxy.hostname or "").strip()
-        proxy_port = parsed_proxy.port or (1080 if proxy_scheme.startswith("socks") else 8080)
-        if proxy_scheme not in ("http", "https", "socks5", "socks5h", "socks4") or not proxy_host:
+        try:
+            parsed_proxy = urlparse(raw_proxy)
+            proxy_scheme = (parsed_proxy.scheme or "").lower()
+            proxy_host = (parsed_proxy.hostname or "").strip()
+            proxy_port = parsed_proxy.port or (1080 if proxy_scheme.startswith("socks") else 8080)
+        except ValueError:
+            return DetectBotChatIdResponse(ok=False, message="全局代理地址格式无效")
+        if proxy_scheme not in ("http", "https", "socks5", "socks5h", "socks4") or not proxy_host or not (1 <= int(proxy_port) <= 65535):
             return DetectBotChatIdResponse(ok=False, message="全局代理地址格式无效")
         if not await is_safe_proxy_host_async(proxy_host, int(proxy_port)):
             return DetectBotChatIdResponse(
@@ -1027,6 +1049,16 @@ async def test_push_notification(
 
         merged = dict(await asyncio.to_thread(get_config_service().get_global_settings))
         if request is not None:
+            for url_key, label in (
+                ("notify_bark_url", "Bark 推送地址"),
+                ("notify_webhook_url", "Webhook 推送地址"),
+            ):
+                supplied_url = str(getattr(request, url_key, None) or "").strip()
+                if supplied_url:
+                    from backend.utils.url_safety import is_safe_outbound_url_async
+
+                    if not await is_safe_outbound_url_async(supplied_url):
+                        raise ValueError(f"{label}不安全或格式无效")
             for key in (
                 "notify_channel",
                 "telegram_bot_token",
@@ -1042,7 +1074,7 @@ async def test_push_notification(
         await send_test_notification(merged)
         return AIConfigSaveResponse(success=True, message="测试推送已发送")
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(e)))
     except Exception as e:
         from backend.core.logging_utils import redact_sensitive_text
 
@@ -1517,8 +1549,8 @@ async def test_proxy_connectivity(
             ok=False,
             message=f"不支持的代理协议「{scheme or '空'}」，仅支持 http / https / socks5 / socks4",
         )
-    if not host:
-        return ProxyTestResponse(ok=False, message="代理主机地址格式无效")
+    if not host or not (1 <= int(port) <= 65535):
+        return ProxyTestResponse(ok=False, message="代理主机或端口格式无效")
     from backend.utils.url_safety import is_safe_proxy_host_async
 
     if not await is_safe_proxy_host_async(host, port):
@@ -1549,7 +1581,10 @@ async def test_proxy_connectivity(
     except asyncio.TimeoutError:
         return ProxyTestResponse(ok=False, message=f"连接代理 {host}:{port} 超时（>6s）")
     except OSError as exc:
-        return ProxyTestResponse(ok=False, message=f"无法连接代理 {host}:{port}: {exc}")
+        return ProxyTestResponse(
+            ok=False,
+            message=f"无法连接代理 {host}:{port}: {redact_sensitive_text(str(exc))}",
+        )
 
 
 @router.post("/digest/send", response_model=AIConfigSaveResponse)
@@ -1565,17 +1600,17 @@ async def trigger_daily_digest(current_user: User = Depends(get_current_user)):
             message=f"已发送 {res.get('date')} 每日汇总（成功 {res.get('success', 0)} / 失败 {res.get('failed', 0)}）",
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(exc)))
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"发送每日汇总失败: {str(exc)}",
+            detail=f"发送每日汇总失败: {redact_sensitive_text(str(exc))}",
         )
 
 
 class TelegramConfigRequest(BaseModel):
-    api_id: str
-    api_hash: str
+    api_id: str = Field(..., min_length=1, max_length=32)
+    api_hash: str = Field(..., min_length=1, max_length=128)
 
 
 class TelegramConfigResponse(BaseModel):
@@ -1604,9 +1639,10 @@ def get_telegram_config(current_user: User = Depends(get_current_user)):
             default_api_hash=service.DEFAULT_TG_API_HASH,
         )
     except Exception as e:
+        logger.exception("Failed to read Telegram config")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to read Telegram config: {str(e)}",
+            detail=f"Failed to read Telegram config: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -1640,9 +1676,10 @@ def save_telegram_config(
     except HTTPException:
         raise
     except Exception as e:
+        logger.exception("Failed to save Telegram config")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to save Telegram config: {str(e)}",
+            detail=f"Failed to save Telegram config: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -1652,9 +1689,10 @@ def reset_telegram_config(current_user: User = Depends(get_current_user)):
         get_config_service().reset_telegram_config()
         return TelegramConfigSaveResponse(success=True, message="Telegram config reset")
     except Exception as e:
+        logger.exception("Failed to reset Telegram config")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to reset Telegram config: {str(e)}",
+            detail=f"Failed to reset Telegram config: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -1687,9 +1725,10 @@ def list_config_backups(current_user: User = Depends(get_current_user)):
         rows = get_config_service().list_config_snapshots()
         return [ConfigSnapshotItem(**row) for row in rows]
     except Exception as exc:
+        logger.exception("Failed to list snapshots")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to list snapshots: {str(exc)}",
+            detail=f"Failed to list snapshots: {redact_sensitive_text(str(exc))}",
         )
 
 
@@ -1704,9 +1743,10 @@ def create_config_backup(
         item = get_config_service().create_config_snapshot(label=label)
         return ConfigSnapshotItem(**item)
     except Exception as exc:
+        logger.exception("Failed to create snapshot")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to create snapshot: {str(exc)}",
+            detail=f"Failed to create snapshot: {redact_sensitive_text(str(exc))}",
         )
 
 
@@ -1739,17 +1779,18 @@ async def restore_config_backup(
             workflows_imported=int(result.get("workflows_imported", 0)),
             workflows_skipped=int(result.get("workflows_skipped", 0)),
             settings_imported=int(result.get("settings_imported", 0)),
-            errors=[str(item) for item in result.get("errors", [])],
+            errors=[redact_sensitive_text(str(item)) for item in result.get("errors", [])],
             message=f"已回滚至快照 {snapshot_id}",
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(exc)))
     except FileNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="SNAPSHOT_NOT_FOUND")
     except Exception as exc:
+        logger.exception("Failed to restore snapshot")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to restore snapshot: {str(exc)}",
+            detail=f"Failed to restore snapshot: {redact_sensitive_text(str(exc))}",
         )
 
 
@@ -1765,13 +1806,14 @@ def delete_config_backup(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="SNAPSHOT_NOT_FOUND")
         return DeleteSnapshotResponse(success=True, message=f"已删除快照 {snapshot_id}")
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(exc)))
     except HTTPException:
         raise
     except Exception as exc:
+        logger.exception("Failed to delete snapshot")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to delete snapshot: {str(exc)}",
+            detail=f"Failed to delete snapshot: {redact_sensitive_text(str(exc))}",
         )
 
 
@@ -1839,7 +1881,7 @@ def remove_sqlite_backup(
     try:
         removed = delete_sqlite_backup(filename)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(exc))) from exc
     if not removed:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="数据库热备文件不存在")
     return {
@@ -1869,9 +1911,9 @@ def restore_sqlite_db_backup(
     try:
         res = restore_sqlite_backup(filename)
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=redact_sensitive_text(str(exc))) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(exc))) from exc
     try:
         from backend.services.workflows import get_workflow_service
 
@@ -1938,11 +1980,27 @@ def _build_disaster_backup_zip_bytes() -> tuple[str, bytes]:
                 except OSError:
                     pass
 
-        # 2. Workflows definition file (if present)
+        # 2. Workflows definition file (if present, redacted of webhook_secret)
         wf_path = Path(settings.resolve_workdir()) / "workflows" / "workflows.json"
         if wf_path.exists() and wf_path.is_file():
-            zf.write(wf_path, arcname="workflows.json")
-            included.append("workflows.json")
+            try:
+                raw_wfs = json.loads(wf_path.read_text(encoding="utf-8"))
+                if isinstance(raw_wfs, list):
+                    scrubbed_wfs = []
+                    for wf in raw_wfs:
+                        if isinstance(wf, dict):
+                            item = dict(wf)
+                            item.pop("webhook_secret", None)
+                            scrubbed_wfs.append(item)
+                        else:
+                            scrubbed_wfs.append(wf)
+                    zf.writestr(
+                        "workflows.json",
+                        json.dumps(scrubbed_wfs, ensure_ascii=False, indent=2),
+                    )
+                    included.append("workflows.json")
+            except (OSError, json.JSONDecodeError):
+                pass
 
         # 3. Redacted configuration export (zero plaintext secrets or sessions)
         config_json = get_config_service().export_all_configs(include_secrets=False)

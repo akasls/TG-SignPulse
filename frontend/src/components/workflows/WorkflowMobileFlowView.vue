@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { ref, type Component } from 'vue'
 import { ArrowDown, ArrowUp, Plus, Trash2, Zap, ZoomIn, ZoomOut } from 'lucide-vue-next'
 import type { WorkflowStep, WorkflowStepType } from '../../lib/api'
@@ -82,7 +82,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
         <button
           type="button"
           @click="emit('select-node', 'trigger')"
-          class="w-full text-left rounded-md tg-node border p-3.5 transition-colors space-y-2"
+          class="w-full text-left rounded tg-node border p-3.5 transition-colors space-y-2"
           :class="[
             isRunning ? 'node-running-glow' : '',
             selectedNodeId === 'trigger'
@@ -92,7 +92,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
         >
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2.5 min-w-0">
-              <div class="w-8 h-8 rounded-md bg-amber-500/15 text-amber-400 border border-amber-500/35 flex items-center justify-center shrink-0">
+              <div class="w-8 h-8 rounded bg-amber-500/15 text-amber-400 border border-amber-500/35 flex items-center justify-center shrink-0">
                 <component :is="triggerIcon" class="w-4 h-4" />
               </div>
               <div class="min-w-0">
@@ -104,9 +104,8 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
               {{ triggerScheduleLabel }}
             </span>
           </div>
-          <div class="pt-2 border-t border-[var(--tg-divider)] flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--tg-muted)]">
+          <div class="pt-2 border-t border-[var(--tg-divider)] flex items-center text-[11px] font-mono text-[var(--tg-muted)]">
             <span class="truncate">{{ triggerAccountSummary }}{{ autoStartTarget ? ' · /start' : '' }}</span>
-            <span class="text-emerald-400 shrink-0">{{ locale === 'zh' ? '点此配置' : 'Configure' }}</span>
           </div>
         </button>
 
@@ -129,14 +128,14 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
       <!-- Inline Insert Picker for Mobile -->
       <div
         v-if="mobileInsertIndex === idx"
-        class="w-full max-w-md mb-2 p-2.5 rounded-md tg-glass grid grid-cols-2 gap-1.5"
+        class="w-full max-w-md mb-2 p-2.5 rounded tg-glass grid grid-cols-2 gap-1.5"
       >
         <button
           v-for="item in nodePalette"
           :key="`mins_${idx}_${item.type}`"
           type="button"
           @click="handleInsertAt(idx, item.type)"
-          class="flex items-center gap-2 px-2.5 py-2 rounded-md text-xs text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-emerald-500/50"
+          class="flex items-center gap-2 px-2.5 py-2 rounded text-xs text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-emerald-500/50"
         >
           <span class="w-2 h-2 rounded-full shrink-0" :style="{ background: item.hex }"></span>
           <span class="truncate">{{ t(`workflows.step.${item.type}`) }}</span>
@@ -147,7 +146,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
       <div class="w-full max-w-md">
         <div
           @click="emit('select-node', node.id)"
-          class="relative rounded-md tg-node border p-3.5 transition-colors cursor-pointer space-y-2"
+          class="relative rounded tg-node border p-3.5 transition-colors cursor-pointer space-y-2"
           :class="[
             activeStepId === node.id
               ? 'node-running-glow border-emerald-500 ring-1 ring-emerald-500/35'
@@ -167,7 +166,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2.5 min-w-0">
               <div
-                class="w-8 h-8 rounded-md flex items-center justify-center shrink-0"
+                class="w-8 h-8 rounded flex items-center justify-center shrink-0"
                 :style="{
                   background: `${getMeta(node.type).hex}20`,
                   color: getMeta(node.type).hex,
@@ -199,7 +198,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
                 :disabled="idx === 0"
                 @click="emit('move-order', idx, -1)"
                 :aria-label="locale === 'zh' ? '上移步骤' : 'Move step up'"
-                class="w-7 h-7 rounded-md flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] disabled:opacity-25"
+                class="w-7 h-7 rounded flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] disabled:opacity-25"
               >
                 <ArrowUp class="w-3.5 h-3.5" />
               </button>
@@ -208,7 +207,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
                 :disabled="idx === orderedNodes.length - 1"
                 @click="emit('move-order', idx, 1)"
                 :aria-label="locale === 'zh' ? '下移步骤' : 'Move step down'"
-                class="w-7 h-7 rounded-md flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] disabled:opacity-25"
+                class="w-7 h-7 rounded flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] disabled:opacity-25"
               >
                 <ArrowDown class="w-3.5 h-3.5" />
               </button>
@@ -216,7 +215,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
                 type="button"
                 @click="emit('delete-node', node.id)"
                 :aria-label="locale === 'zh' ? '删除步骤' : 'Delete step'"
-                class="w-7 h-7 rounded-md flex items-center justify-center text-[var(--tg-muted)] hover:text-rose-400"
+                class="w-7 h-7 rounded flex items-center justify-center text-[var(--tg-muted)] hover:text-rose-400"
               >
                 <Trash2 class="w-3.5 h-3.5" />
               </button>
@@ -279,7 +278,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
         <!-- Inline Mobile Branch Picker for Condition True / False -->
         <div
           v-if="mobileBranchPicker && mobileBranchPicker.nodeId === node.id"
-          class="mt-2 p-2.5 rounded-md tg-glass space-y-2"
+          class="mt-2 p-2.5 rounded tg-glass space-y-2"
         >
           <div
             class="text-[11px] font-medium"
@@ -297,7 +296,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
               :key="`mbr_${node.id}_${item.type}`"
               type="button"
               @click="handlePickBranchNode(item.type)"
-              class="flex items-center gap-2 px-2.5 py-2 rounded-md text-xs text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-emerald-500/50"
+              class="flex items-center gap-2 px-2.5 py-2 rounded text-xs text-[var(--tg-text)] bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-emerald-500/50"
             >
               <span class="w-2 h-2 rounded-full shrink-0" :style="{ background: item.hex }"></span>
               <span class="truncate">{{ t(`workflows.step.${item.type}`) }}</span>
@@ -313,7 +312,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
     <!-- Mobile Quick-Start Templates when 0 steps exist -->
     <div
       v-if="orderedNodes.length === 0 && starterScenarios?.length"
-      class="w-full max-w-md rounded-md tg-glass p-3 mb-2.5 space-y-2"
+      class="w-full max-w-md rounded tg-glass p-3 mb-2.5 space-y-2"
     >
       <div class="text-[11px] font-medium text-[var(--tg-text)] flex items-center gap-1.5">
         <Zap class="w-3.5 h-3.5 text-amber-400" />
@@ -325,7 +324,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
           :key="`msc_${sc.id}`"
           type="button"
           @click="emit('apply-starter', sc)"
-          class="text-left p-2 rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] hover:border-emerald-500/45 transition-colors space-y-0.5"
+          class="text-left p-2 rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] hover:border-emerald-500/45 transition-colors space-y-0.5"
         >
           <div class="text-[11px] font-medium text-[var(--tg-text)] truncate">{{ locale === 'zh' ? sc.titleZh : sc.titleEn }}</div>
           <div class="text-[10px] text-[var(--tg-muted)] line-clamp-2 leading-snug">{{ locale === 'zh' ? sc.descZh : sc.descEn }}</div>
@@ -333,7 +332,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
       </div>
     </div>
 
-    <div class="w-full max-w-md rounded-md tg-glass p-3 space-y-2.5">
+    <div class="w-full max-w-md rounded tg-glass p-3 space-y-2.5">
       <div class="text-[11px] font-medium text-[var(--tg-muted)] flex items-center gap-1.5">
         <Plus class="w-3.5 h-3.5 text-emerald-400" />
         <span>{{ locale === 'zh' ? '添加动作节点' : t('workflows.addStep') }}</span>
@@ -344,7 +343,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
             :key="`m_add_${item.type}`"
             type="button"
             @click="emit('append-step', item.type)"
-            class="flex items-center gap-2 px-2.5 py-2 rounded-md text-left bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-emerald-500/50 transition-colors"
+            class="flex items-center gap-2 px-2.5 py-2 rounded text-left bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-emerald-500/50 transition-colors"
           >
             <span class="w-2 h-2 rounded-full shrink-0" :style="{ background: item.hex }"></span>
             <span class="text-xs font-medium text-[var(--tg-text)] truncate">
@@ -357,7 +356,7 @@ const handlePickBranchNode = (type: WorkflowStepType) => {
     </div>
 
     <!-- Mobile Bottom-Left Zoom Controls (sits cleanly above mobile h-14 bottom bar, mirrors right Logs button) -->
-    <div class="fixed bottom-16 left-3 z-30 h-8.5 p-1 rounded-md tg-glass flex items-center text-[11px] text-[var(--tg-text)]">
+    <div class="fixed bottom-16 left-3 z-30 h-8.5 p-1 rounded tg-glass flex items-center text-[11px] text-[var(--tg-text)]">
       <button
         type="button"
         @click="zoomOutMobile"

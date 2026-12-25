@@ -139,8 +139,13 @@ def ensure_schema_migrations(engine: Optional[Engine] = None) -> None:
             for table_name, ddl in index_ddls:
                 if table_name in tables:
                     conn.execute(text(ddl))
-    except Exception:
-        pass
+    except Exception as exc:
+        import logging
+        from backend.core.logging_utils import redact_sensitive_text
+
+        logging.getLogger("backend.database").warning(
+            "SQLite schema migration skipped: %s", redact_sensitive_text(str(exc))
+        )
 
 
 def get_engine() -> Engine:

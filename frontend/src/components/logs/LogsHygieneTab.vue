@@ -148,19 +148,19 @@ defineExpose({
     </div>
     <template v-else>
       <div class="px-3.5 py-3 border-b border-[var(--tg-border)] grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <div class="px-3 py-2 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
+        <div class="px-3 py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
           <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '追踪中' : 'Active' }}</div>
           <div class="text-base font-semibold font-mono tabular-nums text-sky-400">{{ hygieneSummary.active }}</div>
         </div>
-        <div class="px-3 py-2 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
+        <div class="px-3 py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
           <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '待清理到期' : 'Due Now' }}</div>
           <div class="text-base font-semibold font-mono tabular-nums text-amber-400">{{ hygieneSummary.due }}</div>
         </div>
-        <div class="px-3 py-2 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
+        <div class="px-3 py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
           <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '已退群' : 'Left' }}</div>
           <div class="text-base font-semibold font-mono tabular-nums text-emerald-400">{{ hygieneSummary.left }}</div>
         </div>
-        <div class="px-3 py-2 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
+        <div class="px-3 py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
           <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '长期保留' : 'Kept' }}</div>
           <div class="text-base font-semibold font-mono tabular-nums text-[var(--tg-text)]">{{ hygieneSummary.kept }}</div>
         </div>
@@ -183,7 +183,7 @@ defineExpose({
           type="button"
           :disabled="hygieneCleaning"
           @click="handleCleanupHygiene"
-          class="inline-flex items-center gap-1 px-2.5 h-8 rounded-md text-xs tg-accent-btn disabled:opacity-50"
+          class="inline-flex items-center gap-1 px-2.5 h-8 rounded text-xs tg-accent-btn disabled:opacity-50"
         >
           <UserMinus class="w-3.5 h-3.5 shrink-0" />
           <span>{{ hygieneCleaning ? (locale === 'zh' ? '清理中...' : 'Cleaning...') : (locale === 'zh' ? '清理到期群' : 'Clean Due') }}</span>
@@ -222,7 +222,7 @@ defineExpose({
               v-if="item.status === 'active' || item.status === 'failed'"
               type="button"
               @click="handleKeepJoin(item)"
-              class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center"
+              class="tg-dock-btn w-7 h-7 rounded inline-flex items-center justify-center"
               :title="locale === 'zh' ? '长期保留' : 'Keep'"
             >
               <BookmarkCheck class="w-3.5 h-3.5" />
@@ -231,7 +231,7 @@ defineExpose({
               v-if="item.status === 'active' || item.status === 'failed'"
               type="button"
               @click="handleLeaveJoinNow(item)"
-              class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center hover:!text-amber-400"
+              class="tg-dock-btn w-7 h-7 rounded inline-flex items-center justify-center hover:!text-amber-400"
               :title="locale === 'zh' ? '立即退群' : 'Leave Now'"
             >
               <UserMinus class="w-3.5 h-3.5" />
@@ -239,7 +239,7 @@ defineExpose({
             <button
               type="button"
               @click="handleDeleteJoinRecord(item)"
-              class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center hover:!text-rose-400"
+              class="tg-dock-btn w-7 h-7 rounded inline-flex items-center justify-center hover:!text-rose-400"
               :title="locale === 'zh' ? '删除记录' : 'Delete'"
             >
               <Trash2 class="w-3.5 h-3.5" />

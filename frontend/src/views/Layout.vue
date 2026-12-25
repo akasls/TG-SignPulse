@@ -11,6 +11,7 @@ import {
   Moon,
   User,
   Languages,
+  Search,
 } from 'lucide-vue-next'
 import { useI18n } from '../composables/useI18n'
 import { useTheme } from '../composables/useTheme'
@@ -93,6 +94,7 @@ const navItems = computed(() => [
   {
     id: 'accounts' as const,
     label: locale.value === 'zh' ? '账号' : 'Accounts',
+    title: locale.value === 'zh' ? 'Telegram 账号与会话管理' : 'Telegram accounts & sessions',
     icon: Users,
     badge: expiredAccountsCount.value,
   },
@@ -234,28 +236,30 @@ onUnmounted(() => {
   <div class="relative flex flex-col h-[100dvh] w-full overflow-hidden tg-starry-bg text-[var(--tg-text)]">
     <!-- ==================== UNIFIED TOP HEADER (Desktop & Mobile) ==================== -->
     <header
-      class="shrink-0 h-13 bg-[var(--tg-header-bg)] backdrop-blur-md border-b border-[var(--tg-border)] z-30"
-      style="box-shadow: var(--tg-header-shadow)"
+      class="shrink-0 h-12 bg-[var(--tg-header-bg)] border-b border-[var(--tg-border)] z-30"
     >
       <div class="tg-container h-full flex items-center justify-between gap-3">
-        <div class="flex items-center gap-5 md:gap-7 min-w-0 h-full">
+        <div class="flex items-center gap-4 md:gap-5 min-w-0 h-full">
           <button
             type="button"
             @click="navigateToSection('tasks')"
             class="flex items-center gap-2.5 shrink-0 group cursor-pointer"
           >
             <BrandLogo size="sm" />
-            <span class="text-[15px] font-semibold tracking-[-0.025em] text-[var(--tg-text)] select-none">
+            <span class="text-[14px] font-semibold tracking-[-0.025em] text-[var(--tg-text)] select-none">
               TG-SignPulse
             </span>
           </button>
 
-          <!-- Desktop Top Navigation: Flush bottom-indicator tabs -->
+          <span class="hidden md:block w-px h-4 bg-[var(--tg-border)] shrink-0"></span>
+
+          <!-- Desktop Top Navigation: Crisp flush bottom-indicator tabs -->
           <nav class="hidden md:flex items-center gap-1 h-full" :aria-label="locale === 'zh' ? '主导航' : 'Main Navigation'">
             <button
               v-for="item in navItems"
               :key="item.id"
               type="button"
+              :title="(item as any).title || item.label"
               @mouseenter="prefetchSection(item.id)"
               @focus="prefetchSection(item.id)"
               @click="navigateToSection(item.id)"
@@ -280,18 +284,37 @@ onUnmounted(() => {
               </span>
               <span
                 v-if="activeSection === item.id"
-                class="absolute bottom-0 inset-x-2 h-[2px] rounded-t-full bg-[var(--tg-accent)]"
+                class="absolute bottom-0 inset-x-2 h-[2px] bg-[var(--tg-accent)]"
               ></span>
             </button>
           </nav>
         </div>
 
-        <!-- Top-Right Utility Icons: Language + Theme Switch + GitHub Repo + Profile (Desktop & Mobile) -->
-        <div class="flex items-center gap-1 shrink-0">
+        <!-- Top-Right Utility Icons: Command Palette Trigger + Language + Theme + GitHub + Profile -->
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            @click="showCommandPalette = true"
+            class="hidden sm:inline-flex items-center gap-2 h-7.5 pl-2.5 pr-1.5 rounded bg-[var(--tg-bg)] hover:bg-[var(--tg-subtle)] border border-[var(--tg-border)] hover:border-[var(--tg-border-strong)] text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] transition-colors cursor-pointer"
+            :title="locale === 'zh' ? '全局命令与快速跳转 (Ctrl+K)' : 'Command Palette (Ctrl+K)'"
+          >
+            <Search class="w-3.5 h-3.5 shrink-0" />
+            <span class="hidden lg:inline whitespace-nowrap">{{ locale === 'zh' ? '搜索或跳转...' : 'Search...' }}</span>
+            <kbd class="tg-kbd">Ctrl K</kbd>
+          </button>
+          <button
+            type="button"
+            @click="showCommandPalette = true"
+            class="sm:hidden tg-dock-btn w-8 h-8 rounded inline-flex items-center justify-center cursor-pointer"
+            :aria-label="locale === 'zh' ? '打开命令面板' : 'Open command palette'"
+          >
+            <Search class="w-4 h-4" />
+          </button>
+          <span class="hidden sm:block w-px h-4 bg-[var(--tg-border)] mx-0.5"></span>
           <button
             type="button"
             @click="toggleLocale"
-            class="tg-dock-btn h-8 px-2 rounded-md inline-flex items-center justify-center gap-1 cursor-pointer"
+            class="tg-dock-btn h-8 px-2 rounded inline-flex items-center justify-center gap-1 cursor-pointer"
             :title="locale === 'zh' ? 'Switch to English' : '切换为中文'"
             :aria-label="locale === 'zh' ? 'Switch to English' : '切换为中文'"
           >
@@ -301,7 +324,7 @@ onUnmounted(() => {
           <button
             type="button"
             @click="toggleTheme"
-            class="tg-dock-btn w-8 h-8 rounded-md inline-flex items-center justify-center cursor-pointer"
+            class="tg-dock-btn w-8 h-8 rounded inline-flex items-center justify-center cursor-pointer"
             :title="isDark ? (locale === 'zh' ? '切换为亮色主题' : 'Switch to light theme') : (locale === 'zh' ? '切换为暗色主题' : 'Switch to dark theme')"
             :aria-label="isDark ? (locale === 'zh' ? '切换为亮色主题' : 'Switch to light theme') : (locale === 'zh' ? '切换为暗色主题' : 'Switch to dark theme')"
           >
@@ -312,7 +335,7 @@ onUnmounted(() => {
             :href="GITHUB_REPO_URL"
             target="_blank"
             rel="noopener noreferrer"
-            class="tg-dock-btn w-8 h-8 rounded-md inline-flex items-center justify-center"
+            class="tg-dock-btn w-8 h-8 rounded inline-flex items-center justify-center"
             :title="locale === 'zh' ? '访问 GitHub 仓库' : 'GitHub Repository'"
             :aria-label="locale === 'zh' ? '访问 GitHub 仓库' : 'GitHub Repository'"
           >
@@ -330,7 +353,7 @@ onUnmounted(() => {
             @mouseenter="prefetchSection('profile')"
             @focus="prefetchSection('profile')"
             @click="navigateToSection('profile')"
-            class="w-8 h-8 rounded-md inline-flex items-center justify-center border transition-colors cursor-pointer"
+            class="w-8 h-8 rounded inline-flex items-center justify-center border transition-colors cursor-pointer"
             :class="
               activeSection === 'profile'
                 ? 'bg-[var(--tg-accent-soft)] text-[var(--tg-accent)] border-[var(--tg-accent)]/35'
@@ -356,7 +379,7 @@ onUnmounted(() => {
 
       <div
         v-if="activeSection === 'accounts'"
-        class="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-3.5 sm:pt-5 pb-6 md:pb-8"
+        class="flex-1 min-h-0 overflow-y-auto overscroll-contain tg-page-scroll pt-3.5 pb-6"
       >
         <div class="tg-container">
           <AccountsView />
@@ -365,7 +388,7 @@ onUnmounted(() => {
 
       <div
         v-else-if="activeSection === 'logs'"
-        class="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-3.5 sm:pt-5 pb-6 md:pb-8"
+        class="flex-1 min-h-0 overflow-y-auto overscroll-contain tg-page-scroll pt-3.5 pb-6"
       >
         <div class="tg-container">
           <LogsView />
@@ -374,7 +397,7 @@ onUnmounted(() => {
 
       <div
         v-else-if="activeSection === 'settings'"
-        class="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-3.5 sm:pt-5 pb-6 md:pb-8"
+        class="flex-1 min-h-0 overflow-y-auto overscroll-contain tg-page-scroll pt-3.5 pb-6"
       >
         <div class="tg-container">
           <SettingsView />
@@ -383,7 +406,7 @@ onUnmounted(() => {
 
       <div
         v-else-if="activeSection === 'profile'"
-        class="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-3.5 sm:pt-5 pb-6 md:pb-8"
+        class="flex-1 min-h-0 overflow-y-auto overscroll-contain tg-page-scroll pt-3.5 pb-6"
       >
         <div class="tg-container">
           <ProfileView />
@@ -393,7 +416,7 @@ onUnmounted(() => {
 
     <!-- ==================== MOBILE FIXED BOTTOM BAR (< md, pinned outside scrollable main) ==================== -->
     <nav
-      class="md:hidden shrink-0 z-40 pb-safe bg-[var(--tg-header-bg)] backdrop-blur-md border-t border-[var(--tg-border)]"
+      class="md:hidden shrink-0 z-40 pb-safe bg-[var(--tg-header-bg)] border-t border-[var(--tg-border)]"
       :aria-label="locale === 'zh' ? '移动端导航' : 'Mobile Navigation'"
     >
       <div class="h-14 grid grid-cols-4 items-stretch">
@@ -410,7 +433,7 @@ onUnmounted(() => {
           "
         >
           <span
-            class="w-9 h-6 rounded-md inline-flex items-center justify-center transition-colors"
+            class="w-9 h-6 rounded inline-flex items-center justify-center transition-colors"
             :class="activeSection === item.id ? 'bg-[var(--tg-accent-soft)]' : ''"
           >
             <component

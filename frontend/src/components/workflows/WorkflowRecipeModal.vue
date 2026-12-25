@@ -66,7 +66,7 @@ const handleImportRecipeSubmit = async () => {
           v-model="recipePasteInput"
           rows="4"
           placeholder="tgsp-recipe:v1:..."
-          class="tg-input w-full p-2.5 rounded-md text-xs font-mono"
+          class="tg-input w-full p-2.5 rounded text-xs font-mono"
         ></textarea>
       </div>
       <div class="space-y-1">
@@ -75,14 +75,14 @@ const handleImportRecipeSubmit = async () => {
           v-model="recipeNameOverride"
           type="text"
           :placeholder="locale === 'zh' ? '留空使用配方默认名称' : 'Leave blank to keep recipe name'"
-          class="tg-input w-full h-8.5 px-2.5 rounded-md text-xs"
+          class="tg-input w-full h-8.5 px-2.5 rounded text-xs"
         />
       </div>
       <div class="flex justify-end gap-2 pt-2 border-t border-[var(--tg-border)]">
         <button
           type="button"
           @click="emit('close')"
-          class="tg-btn-secondary h-8 px-3 rounded-md text-xs"
+          class="tg-btn-secondary h-8 px-3 rounded text-xs"
         >
           {{ locale === 'zh' ? '取消' : 'Cancel' }}
         </button>
@@ -90,7 +90,7 @@ const handleImportRecipeSubmit = async () => {
           type="button"
           :disabled="recipeImporting || !recipePasteInput.trim()"
           @click="handleImportRecipeSubmit"
-          class="tg-accent-btn h-8 px-3.5 rounded-md text-xs disabled:opacity-50"
+          class="tg-accent-btn h-8 px-3.5 rounded text-xs disabled:opacity-50"
         >
           {{ recipeImporting ? (locale === 'zh' ? '导入中...' : 'Importing...') : (locale === 'zh' ? '立即导入' : 'Import') }}
         </button>

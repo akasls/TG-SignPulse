@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { getAuthToken } from '../../lib/jwt'
 import { ref, watch } from 'vue'
 import Modal from '../Modal.vue'
@@ -80,7 +80,7 @@ const handleSave = async () => {
 <template>
   <Modal :isOpen="isOpen" @close="$emit('close')" :title="t('editAccount.title')">
     <div class="space-y-4">
-      <div v-if="error" class="text-xs text-rose-400 bg-rose-500/10 p-2.5 rounded-md border border-rose-500/25">
+      <div v-if="error" class="text-xs text-rose-400 bg-rose-500/10 p-2.5 rounded border border-rose-500/25">
         {{ error }}
       </div>
 
@@ -90,7 +90,7 @@ const handleSave = async () => {
           v-model="form.new_account_name"
           type="text" 
           :placeholder="t('editAccount.namePlaceholder')"
-          class="tg-input w-full h-9 rounded-md px-3 text-xs"
+          class="tg-input w-full h-9 rounded px-3 text-xs"
         >
       </div>
 
@@ -100,7 +100,7 @@ const handleSave = async () => {
           v-model="form.remark"
           type="text" 
           :placeholder="t('editAccount.remarkPlaceholder')"
-          class="tg-input w-full h-9 rounded-md px-3 text-xs"
+          class="tg-input w-full h-9 rounded px-3 text-xs"
         >
       </div>
 
@@ -120,7 +120,7 @@ const handleSave = async () => {
           v-model="form.proxy"
           type="text" 
           placeholder="socks5://..."
-          class="tg-input w-full h-9 rounded-md px-3 text-xs font-mono"
+          class="tg-input w-full h-9 rounded px-3 text-xs font-mono"
         >
       </div>
     </div>
@@ -129,21 +129,21 @@ const handleSave = async () => {
       <div class="flex-1">
         <button 
           @click="$emit('relogin', account?.name)"
-          class="h-8 px-3 rounded-md text-xs text-rose-400 hover:bg-rose-500/10 transition-colors border border-rose-500/30"
+          class="h-8 px-3 rounded text-xs text-rose-400 hover:bg-rose-500/10 transition-colors border border-rose-500/30"
         >
           {{ t('editAccount.relogin') }}
         </button>
       </div>
       <button 
         @click="$emit('close')"
-        class="h-8 px-3.5 rounded-md text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
+        class="h-8 px-3.5 rounded text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
       >
         {{ t('editAccount.cancel') }}
       </button>
       <button 
         @click="handleSave"
         :disabled="loading"
-        class="h-8 px-4 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50"
+        class="h-8 px-4 rounded text-xs font-medium tg-accent-btn disabled:opacity-50"
       >
         {{ loading ? t('editAccount.saving') : t('editAccount.saveChanges') }}
       </button>

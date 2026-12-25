@@ -11,6 +11,7 @@ import contextlib
 import logging
 import os
 import secrets
+import threading
 import time
 from typing import Any, Dict, List, Optional
 
@@ -150,6 +151,39 @@ class TelegramService:
                 store[next_key] = next_value
 
     @staticmethod
+    async def _disconnect_with_timeout(client: Any, timeout: float = 5.0) -> None:
+        if client is None:
+            return
+        try:
+            await asyncio.wait_for(client.disconnect(), timeout=timeout)
+        except Exception:
+            pass
+
+    @staticmethod
+    async def _stop_or_disconnect_with_timeout(client: Any, timeout: float = 5.0) -> None:
+        if client is None:
+            return
+        try:
+            if getattr(client, "is_initialized", False):
+                await asyncio.wait_for(client.stop(), timeout=timeout)
+            elif getattr(client, "is_connected", False):
+                await asyncio.wait_for(client.disconnect(), timeout=timeout)
+        except Exception:
+            try:
+                if getattr(client, "is_connected", False):
+                    await asyncio.wait_for(client.disconnect(), timeout=timeout)
+            except Exception:
+                pass
+
+    @staticmethod
+    def _safe_file_exists_and_size(path) -> tuple[bool, int]:
+        try:
+            st = path.stat()
+            return True, int(st.st_size)
+        except OSError:
+            return False, 0
+
+    @staticmethod
     def _release_session_lock(session_data: Dict[str, Any]) -> None:
         """Release a pending login session's account lock at most once."""
         if not isinstance(session_data, dict) or session_data.get("lock_released"):
@@ -211,10 +245,7 @@ class TelegramService:
                 continue
             old_client = popped.get("client")
             if old_client is not None:
-                try:
-                    await old_client.disconnect()
-                except Exception:
-                    pass
+                await self._disconnect_with_timeout(old_client)
             self._release_session_lock(popped)
             reaped += 1
 
@@ -277,14 +308,13 @@ class TelegramService:
                     if account_name in pending_accounts:
                         continue
                     profile = get_account_profile(account_name)
+                    exists, size = self._safe_file_exists_and_size(session_file)
                     accounts.append(
                         {
                             "name": account_name,
                             "session_file": str(session_file),
-                            "exists": session_file.exists(),
-                            "size": session_file.stat().st_size
-                            if session_file.exists()
-                            else 0,
+                            "exists": exists,
+                            "size": size,
                             "remark": profile.get("remark"),
                             "proxy": profile.get("proxy"),
                             "tags": profile.get("tags", []),
@@ -300,14 +330,13 @@ class TelegramService:
                         continue
                     session_file = self.session_dir / f"{account_name}.session_string"
                     profile = get_account_profile(account_name)
+                    exists, size = self._safe_file_exists_and_size(session_file)
                     accounts.append(
                         {
                             "name": account_name,
                             "session_file": str(session_file),
-                            "exists": session_file.exists(),
-                            "size": session_file.stat().st_size
-                            if session_file.exists()
-                            else 0,
+                            "exists": exists,
+                            "size": size,
                             "remark": profile.get("remark"),
                             "proxy": profile.get("proxy"),
                             "tags": profile.get("tags", []),
@@ -324,15 +353,14 @@ class TelegramService:
                     if account_name in pending_accounts:
                         continue
                     seen_file_accounts.add(account_name)
+                    exists, size = self._safe_file_exists_and_size(session_file)
 
                     accounts.append(
                         {
                             "name": account_name,
                             "session_file": str(session_file),
-                            "exists": session_file.exists(),
-                            "size": session_file.stat().st_size
-                            if session_file.exists()
-                            else 0,
+                            "exists": exists,
+                            "size": size,
                             "remark": profile.get("remark"),
                             "proxy": profile.get("proxy"),
                             "tags": profile.get("tags", []),
@@ -346,14 +374,13 @@ class TelegramService:
                         continue
                     profile = get_account_profile(account_name)
                     seen_file_accounts.add(account_name)
+                    exists, size = self._safe_file_exists_and_size(session_str_file)
                     accounts.append(
                         {
                             "name": account_name,
                             "session_file": str(session_str_file),
-                            "exists": session_str_file.exists(),
-                            "size": session_str_file.stat().st_size
-                            if session_str_file.exists()
-                            else 0,
+                            "exists": exists,
+                            "size": size,
                             "remark": profile.get("remark"),
                             "proxy": profile.get("proxy"),
                             "tags": profile.get("tags", []),
@@ -674,7 +701,7 @@ class TelegramService:
                 no_updates=no_updates,
             )
         except Exception as e:
-            err_msg = str(e) or "client init failed"
+            err_msg = redact_sensitive_text(str(e) or "client init failed")
             set_account_status(
                 account_name,
                 status="error",
@@ -734,7 +761,7 @@ class TelegramService:
                 "needs_relogin": False,
             }
         except ConnectionError as e:
-            err_msg = str(e) or "网络连接失败"
+            err_msg = redact_sensitive_text(str(e) or "网络连接失败")
             set_account_status(
                 account_name,
                 status="error",
@@ -752,7 +779,7 @@ class TelegramService:
                 "needs_relogin": False,
             }
         except Exception as e:
-            err_text = str(e) or type(e).__name__
+            err_text = redact_sensitive_text(str(e) or type(e).__name__)
             err_upper = err_text.upper()
             err_lower = err_text.lower()
             if (
@@ -907,10 +934,7 @@ class TelegramService:
                 if popped:
                     old_client = popped.get("client")
                     if old_client is not None:
-                        try:
-                            await old_client.disconnect()
-                        except Exception:
-                            pass
+                        await self._disconnect_with_timeout(old_client)
                     self._release_session_lock(popped)
         for qr_id, qr_val in list(_qr_login_sessions.items()):
             if isinstance(qr_val, dict) and qr_val.get("account_name") == account_name:
@@ -1100,6 +1124,9 @@ class TelegramService:
         import gc
 
         account_name = self._normalize_account_name(account_name)
+        phone_number = str(phone_number or "").strip()
+        if not phone_number or len(phone_number) > 32:
+            raise ValueError("手机号格式无效，请使用国际格式（如 +8613800138000）")
 
         from pyrogram import Client
         from pyrogram.errors import FloodWait, PhoneNumberInvalid
@@ -1121,10 +1148,7 @@ class TelegramService:
                     continue
                 old_client = popped.get("client")
                 if old_client:
-                    try:
-                        await old_client.disconnect()
-                    except Exception:
-                        pass
+                    await self._disconnect_with_timeout(old_client)
                 self._release_session_lock(popped)
 
         if len(_login_sessions) >= _MAX_PENDING_LOGIN_SESSIONS:
@@ -1215,7 +1239,7 @@ class TelegramService:
 
         try:
             async with global_semaphore:
-                await client.connect()
+                await asyncio.wait_for(client.connect(), timeout=30.0)
 
                 self._accounts_cache = None
 
@@ -1226,7 +1250,9 @@ class TelegramService:
                     except Exception:
                         pass
 
-                sent_code = await client.send_code(phone_number)
+                sent_code = await asyncio.wait_for(
+                    client.send_code(phone_number), timeout=30.0
+                )
 
             session_key = f"{account_name}_{phone_number}"
             lock_state["lock_released"] = True
@@ -1247,41 +1273,40 @@ class TelegramService:
             }
 
         except PhoneNumberInvalid:
-            try:
-                await client.disconnect()
-            except Exception:
-                pass
+            await self._disconnect_with_timeout(client)
             _release_account_lock()
             raise ValueError("手机号格式无效，请使用国际格式（如 +8613800138000）")
         except FloodWait as e:
-            try:
-                await client.disconnect()
-            except Exception:
-                pass
+            await self._disconnect_with_timeout(client)
             _release_account_lock()
             raise ValueError(f"请求过于频繁，请等待 {e.value} 秒后重试")
+        except asyncio.TimeoutError:
+            await self._disconnect_with_timeout(client)
+            _release_account_lock()
+            raise ValueError("连接 Telegram 或发送验证码超时，请检查网络或代理")
+        except asyncio.CancelledError:
+            await self._disconnect_with_timeout(client)
+            _release_account_lock()
+            raise
         except Exception as e:
+            safe_err = redact_sensitive_text(str(e))
             logger.warning(
                 "start_login failed for %s: %s",
                 account_name,
-                redact_sensitive_text(str(e)),
+                safe_err,
             )
-            try:
-                await client.disconnect()
-            except Exception:
-                pass
+            await self._disconnect_with_timeout(client)
             _release_account_lock()
 
-            error_details = str(e)
             if (
-                "database is locked" in error_details
-                or "unable to open database file" in error_details
+                "database is locked" in safe_err
+                or "unable to open database file" in safe_err
             ):
                 raise ValueError(
-                    f"会话文件被占用，请稍后重试或重启程序。错误: {error_details}"
+                    f"会话文件被占用，请稍后重试或重启程序。错误: {safe_err}"
                 )
 
-            raise ValueError(f"发送验证码失败: {error_details}")
+            raise ValueError(f"发送验证码失败: {safe_err}")
 
     async def verify_login(
         self,
@@ -1316,10 +1341,19 @@ class TelegramService:
         )
 
         # 尝试从全局字典获取之前的 client
+        phone_number = str(phone_number or "").strip()
         session_key = f"{account_name}_{phone_number}"
         session_data = _login_sessions.get(session_key)
 
         if not session_data:
+            raise ValueError("登录会话已过期，请重新发送验证码")
+
+        created_at = float(session_data.get("created_at") or 0.0)
+        if created_at and (time.monotonic() - created_at) >= _LOGIN_SESSION_TTL_SECONDS:
+            popped = _login_sessions.pop(session_key, None)
+            if popped is not None:
+                await self._disconnect_with_timeout(popped.get("client"))
+                self._release_session_lock(popped)
             raise ValueError("登录会话已过期，请重新发送验证码")
 
         client = session_data["client"]
@@ -1439,44 +1473,37 @@ class TelegramService:
 
         except PhoneCodeInvalid:
             # 清理 session
-            try:
-                await client.disconnect()
-            except Exception:
-                pass
+            await self._disconnect_with_timeout(client)
             _login_sessions.pop(session_key, None)
             _release_account_lock()
             raise ValueError("验证码错误，请检查验证码是否正确")
         except PhoneCodeExpired:
             # 清理 session
-            try:
-                await client.disconnect()
-            except Exception:
-                pass
+            await self._disconnect_with_timeout(client)
             _login_sessions.pop(session_key, None)
             _release_account_lock()
             raise ValueError("验证码已过期，请重新获取")
+        except asyncio.CancelledError:
+            await self._disconnect_with_timeout(client)
+            _login_sessions.pop(session_key, None)
+            _release_account_lock()
+            raise
         except ValueError as e:
             # 如果是 2FA 错误，不清理 session，允许用户重试输入两步验证密码
-            err_msg = str(e)
+            err_msg = redact_sensitive_text(str(e))
             if "两步验证" not in err_msg and "2FA" not in err_msg:
-                try:
-                    await client.disconnect()
-                except Exception:
-                    pass
+                await self._disconnect_with_timeout(client)
                 _login_sessions.pop(session_key, None)
                 _release_account_lock()
-            raise e
+            raise ValueError(err_msg) from e
         except Exception as e:
             # 清理 session
-            try:
-                await client.disconnect()
-            except Exception:
-                pass
+            await self._disconnect_with_timeout(client)
             _login_sessions.pop(session_key, None)
             _release_account_lock()
 
             # 更详细的错误信息
-            error_msg = str(e)
+            error_msg = redact_sensitive_text(str(e))
             if "PHONE_CODE_INVALID" in error_msg:
                 raise ValueError("验证码错误，请检查验证码是否正确")
             elif "PHONE_CODE_EXPIRED" in error_msg:
@@ -1598,17 +1625,7 @@ class TelegramService:
             except Exception:
                 pass
         if client:
-            try:
-                if getattr(client, "is_initialized", False):
-                    await client.stop()
-                elif getattr(client, "is_connected", False):
-                    await client.disconnect()
-            except Exception:
-                try:
-                    if getattr(client, "is_connected", False):
-                        await client.disconnect()
-                except Exception:
-                    pass
+            await self._stop_or_disconnect_with_timeout(client)
         if not preserve_session:
             session_mode = get_session_mode()
             if session_mode == "file":
@@ -1658,6 +1675,9 @@ class TelegramService:
         import gc
 
         account_name = self._normalize_account_name(account_name)
+        phone_number = str(phone_number or "").strip()
+        if not phone_number or len(phone_number) > 32:
+            raise ValueError("手机号格式无效，请使用国际格式（如 +8613800138000）")
 
         from pyrogram import Client, handlers, raw
         from pyrogram.errors import FloodWait
@@ -1852,23 +1872,25 @@ class TelegramService:
                 popped = _qr_login_sessions.pop(login_id, None)
                 if popped:
                     self._release_session_lock(popped)
-            try:
-                await client.disconnect()
-            except Exception:
-                pass
+            await self._disconnect_with_timeout(client)
             _release_account_lock()
             raise ValueError(f"请求过于频繁，请等待 {e.value} 秒后重试")
+        except asyncio.CancelledError:
+            if "login_id" in locals():
+                popped = _qr_login_sessions.pop(login_id, None)
+                if popped:
+                    self._release_session_lock(popped)
+            await self._disconnect_with_timeout(client)
+            _release_account_lock()
+            raise
         except Exception as e:
             if "login_id" in locals():
                 popped = _qr_login_sessions.pop(login_id, None)
                 if popped:
                     self._release_session_lock(popped)
-            try:
-                await client.disconnect()
-            except Exception:
-                pass
+            await self._disconnect_with_timeout(client)
             _release_account_lock()
-            raise ValueError(f"获取二维码失败: {str(e)}")
+            raise ValueError(f"获取二维码失败: {redact_sensitive_text(str(e))}")
 
     async def get_qr_login_status(self, login_id: str) -> Dict[str, Any]:
         from pyrogram import raw, types
@@ -2591,24 +2613,18 @@ class TelegramService:
         """
 
         try:
-            if phone_code is None:
-                # 发送验证码
-                loop = asyncio.new_event_loop()
-                asyncio.set_event_loop(loop)
-                try:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                if phone_code is None:
+                    # 发送验证码
                     result = loop.run_until_complete(
                         self.start_login(account_name, phone_number, proxy)
                     )
-                finally:
-                    loop.close()
-            else:
-                # 验证登录
-                if not phone_code_hash:
-                    raise ValueError("缺少 phone_code_hash")
-
-                loop = asyncio.new_event_loop()
-                asyncio.set_event_loop(loop)
-                try:
+                else:
+                    # 验证登录
+                    if not phone_code_hash:
+                        raise ValueError("缺少 phone_code_hash")
                     result = loop.run_until_complete(
                         self.verify_login(
                             account_name,
@@ -2619,8 +2635,11 @@ class TelegramService:
                             proxy,
                         )
                     )
-                finally:
+            finally:
+                try:
                     loop.close()
+                finally:
+                    asyncio.set_event_loop(None)
 
             return result
         except Exception as e:
@@ -2630,10 +2649,13 @@ class TelegramService:
 
 # 创建全局实例
 _telegram_service: Optional[TelegramService] = None
+_telegram_service_lock = threading.Lock()
 
 
 def get_telegram_service() -> TelegramService:
     global _telegram_service
     if _telegram_service is None:
-        _telegram_service = TelegramService()
+        with _telegram_service_lock:
+            if _telegram_service is None:
+                _telegram_service = TelegramService()
     return _telegram_service

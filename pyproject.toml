@@ -25,7 +25,6 @@ dependencies = [
     "json_repair",
     "typing-extensions",
     "httpx[socks]",
-    "requests>=2.31",
     "fastapi>=0.109.2",
     "uvicorn[standard]",
     "sqlalchemy",
@@ -51,12 +50,6 @@ speedup = [
 ]
 browser = [
     "playwright>=1.45"
-]
-scripts = [
-    "curl_cffi",
-    "DrissionPage",
-    "ddddocr",
-    "pycryptodome",
 ]
 
 [project.urls]

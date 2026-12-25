@@ -10,7 +10,8 @@ import logging
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from backend.core.auth import get_current_user
@@ -53,9 +54,9 @@ def _apply_rate_limit(
 class LoginStartRequest(BaseModel):
     """开始登录请求"""
 
-    account_name: str
-    phone_number: str
-    proxy: Optional[str] = None
+    account_name: str = Field(..., min_length=1, max_length=64)
+    phone_number: str = Field(..., min_length=1, max_length=32)
+    proxy: Optional[str] = Field(default=None, max_length=512)
 
 
 class LoginStartResponse(BaseModel):
@@ -70,12 +71,12 @@ class LoginStartResponse(BaseModel):
 class LoginVerifyRequest(BaseModel):
     """验证登录请求"""
 
-    account_name: str
-    phone_number: str
-    phone_code: str
-    phone_code_hash: str
-    password: Optional[str] = None  # 2FA 密码
-    proxy: Optional[str] = None
+    account_name: str = Field(..., min_length=1, max_length=64)
+    phone_number: str = Field(..., min_length=1, max_length=32)
+    phone_code: str = Field(..., min_length=1, max_length=32)
+    phone_code_hash: str = Field(..., min_length=1, max_length=128)
+    password: Optional[str] = Field(default=None, max_length=256)  # 2FA 密码
+    proxy: Optional[str] = Field(default=None, max_length=512)
 
 
 class LoginVerifyResponse(BaseModel):
@@ -91,8 +92,8 @@ class LoginVerifyResponse(BaseModel):
 class QrLoginStartRequest(BaseModel):
     """扫码登录请求"""
 
-    account_name: str
-    proxy: Optional[str] = None
+    account_name: str = Field(..., min_length=1, max_length=64)
+    proxy: Optional[str] = Field(default=None, max_length=512)
 
 
 class QrLoginStartResponse(BaseModel):
@@ -144,7 +145,7 @@ class QrLoginStatusResponse(BaseModel):
 class QrLoginCancelRequest(BaseModel):
     """扫码登录取消请求"""
 
-    login_id: str
+    login_id: str = Field(..., min_length=1, max_length=128)
 
 
 class QrLoginCancelResponse(BaseModel):
@@ -157,8 +158,8 @@ class QrLoginCancelResponse(BaseModel):
 class QrLoginPasswordRequest(BaseModel):
     """扫码登录 2FA 密码请求"""
 
-    login_id: str
-    password: str
+    login_id: str = Field(..., min_length=1, max_length=128)
+    password: str = Field(..., min_length=1, max_length=256)
 
 
 class QrLoginPasswordResponse(BaseModel):
@@ -187,12 +188,12 @@ class DeleteAccountResponse(BaseModel):
 
 
 class AccountUpdateRequest(BaseModel):
-    new_account_name: Optional[str] = None
+    new_account_name: Optional[str] = Field(default=None, max_length=64)
     """更新账号备注/代理/标签"""
 
-    remark: Optional[str] = None
-    proxy: Optional[str] = None
-    tags: Optional[list[str]] = None
+    remark: Optional[str] = Field(default=None, max_length=200)
+    proxy: Optional[str] = Field(default=None, max_length=512)
+    tags: Optional[list[str]] = Field(default=None, max_length=30)
 
 
 class AccountBatchTagsRequest(BaseModel):
@@ -266,10 +267,10 @@ class SessionStringExportResponse(BaseModel):
 
 
 class SessionStringImportRequest(BaseModel):
-    account_name: str
-    session_string: str
-    remark: Optional[str] = None
-    proxy: Optional[str] = None
+    account_name: str = Field(..., min_length=1, max_length=64)
+    session_string: str = Field(..., min_length=1, max_length=8192)
+    remark: Optional[str] = Field(default=None, max_length=200)
+    proxy: Optional[str] = Field(default=None, max_length=512)
     overwrite: bool = False
 
 
@@ -315,7 +316,7 @@ async def start_account_login(
         return LoginStartResponse(**result)
 
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(e)))
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -366,7 +367,7 @@ async def verify_account_login(
         )
 
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(e)))
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -423,7 +424,7 @@ async def start_qr_login(
             expires_at=result["expires_at"],
         )
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(e)))
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -433,7 +434,8 @@ async def start_qr_login(
 
 @router.get("/qr/status", response_model=QrLoginStatusResponse)
 async def get_qr_login_status(
-    login_id: str, current_user: User = Depends(get_current_user)
+    login_id: str = Query(..., min_length=1, max_length=128),
+    current_user: User = Depends(get_current_user),
 ):
     """获取扫码登录状态"""
     try:
@@ -490,8 +492,12 @@ async def submit_qr_login_password(
             username=result.get("username"),
         )
     except ValueError as e:
-        logger.warning("qr_password_failed login_id=%s error=%s", request.login_id, e)
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        logger.warning(
+            "qr_password_failed login_id=%s error=%s",
+            redact_sensitive_text(str(request.login_id))[:64],
+            redact_sensitive_text(str(e)),
+        )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(e)))
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -513,7 +519,7 @@ async def cancel_qr_login(
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"取消扫码登录失败: {str(e)}",
+            detail=f"取消扫码登录失败: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -534,7 +540,7 @@ def list_accounts(current_user: User = Depends(get_current_user)):
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"获取账号列表失败: {str(e)}",
+            detail=f"获取账号列表失败: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -583,7 +589,7 @@ async def check_accounts_status(
                         "account_name": name,
                         "ok": False,
                         "status": "error",
-                        "message": str(exc) or "status check failed",
+                        "message": redact_sensitive_text(str(exc)) or "status check failed",
                         "code": "STATUS_CHECK_FAILED",
                         "checked_at": None,
                         "needs_relogin": False,
@@ -637,10 +643,11 @@ def get_recent_account_logs(
                 "id": idx + 1,
                 "account_name": item.get("account_name", ""),
                 "task_name": task_name,
-                "message": item.get("message")
-                or ("Task succeeded" if success else "Task failed"),
+                "message": redact_sensitive_text(
+                    str(item.get("message") or ("Task succeeded" if success else "Task failed"))
+                ),
                 "summary": f"Task: {task_name} {'success' if success else 'failed'}",
-                "bot_message": _extract_last_bot_message(item) or None,
+                "bot_message": redact_sensitive_text(_extract_last_bot_message(item)) or None,
                 "success": success,
                 "created_at": item.get("time", ""),
             }
@@ -772,7 +779,7 @@ def batch_unquarantine_accounts(
             except ValueError as exc:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"无效账号名: {exc}",
+                    detail=f"无效账号名: {redact_sensitive_text(str(exc))}",
                 )
             if name in seen_names:
                 continue
@@ -810,7 +817,7 @@ def import_account_session(
             account=AccountInfo(**acc),
         )
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(e)))
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -855,13 +862,13 @@ async def delete_account(
             )
 
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(e)))
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"删除账号失败: {str(e)}",
+            detail=f"删除账号失败: {redact_sensitive_text(str(e))}",
         )
 
 
@@ -873,7 +880,7 @@ def check_account_exists(
     try:
         account_name = validate_storage_name(account_name, field_name="account_name")
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(e)))
 
     exists = get_telegram_service().account_exists(account_name)
     return {"exists": exists, "account_name": account_name}
@@ -881,14 +888,25 @@ def check_account_exists(
 
 @router.post("/{account_name}/spambot-check")
 async def trigger_account_spambot_check(
-    account_name: str, current_user: User = Depends(get_current_user)
+    account_name: str,
+    http_request: Request,
+    current_user: User = Depends(get_current_user),
 ):
     """向 @SpamBot 探测账号双向限制状态并保存结果"""
     del current_user
     try:
         account_name = validate_storage_name(account_name, field_name="account_name")
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(e)))
+    _apply_rate_limit(
+        "accounts.spambot_check",
+        http_request,
+        "SpamBot 检测过于频繁，请稍后再试",
+        account_name,
+        max_attempts=6,
+        window_seconds=300,
+        block_seconds=300,
+    )
     from backend.services.anti_ban import check_account_spambot
 
     return await check_account_spambot(account_name)
@@ -903,7 +921,7 @@ def unquarantine_account(
     try:
         account_name = validate_storage_name(account_name, field_name="account_name")
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(e)))
     from backend.utils.tg_session import clear_account_quarantine
 
     clear_account_quarantine(account_name)
@@ -916,9 +934,12 @@ def _lookup_avatar_cache(
     """Check local avatar cache synchronously (intended for asyncio.to_thread)."""
     import time
 
-    avatar_cache_dir.mkdir(parents=True, exist_ok=True)
-    cache_file = avatar_cache_dir / f"{account_name}.jpg"
-    no_avatar_marker = avatar_cache_dir / f"{account_name}.no_avatar"
+    base_dir = avatar_cache_dir.resolve()
+    base_dir.mkdir(parents=True, exist_ok=True)
+    cache_file = (base_dir / f"{account_name}.jpg").resolve()
+    no_avatar_marker = (base_dir / f"{account_name}.no_avatar").resolve()
+    if cache_file.parent != base_dir or no_avatar_marker.parent != base_dir:
+        raise ValueError("Invalid avatar cache path")
     now = time.time()
 
     if no_avatar_marker.exists():
@@ -953,7 +974,7 @@ async def get_account_avatar(
     try:
         account_name = validate_storage_name(account_name, field_name="account_name")
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(e)))
 
     service = get_telegram_service()
     if not await asyncio.to_thread(service.account_exists, account_name):
@@ -1004,7 +1025,7 @@ async def update_account(
         if request.new_account_name:
             validate_storage_name(request.new_account_name, field_name="new_account_name")
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(e)))
 
     service = get_telegram_service()
     accounts = await asyncio.to_thread(service.list_accounts, True)
@@ -1023,6 +1044,19 @@ async def update_account(
         )
 
     try:
+        if request.proxy is not None and request.proxy.strip():
+            from urllib.parse import urlparse
+
+            try:
+                parsed_px = urlparse(request.proxy.strip())
+                px_scheme = (parsed_px.scheme or "").lower()
+                if px_scheme not in ("http", "https", "socks5", "socks5h", "socks4") or not parsed_px.hostname:
+                    raise ValueError("代理格式无效，仅支持 http / https / socks5 / socks4://host:port")
+            except ValueError as px_err:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="代理格式无效，仅支持 http / https / socks5 / socks4://host:port",
+                ) from px_err
         from backend.utils.tg_session import set_account_profile
 
         actual_account_name = str(current_account.get("name") or account_name).strip()
@@ -1080,7 +1114,7 @@ async def update_account(
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
+            detail=redact_sensitive_text(str(e)),
         )
     except Exception as e:
         raise HTTPException(
@@ -1132,7 +1166,7 @@ def get_account_custom_vars(
     try:
         safe_name = validate_storage_name(account_name, field_name="account_name")
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(exc))) from exc
     return {"account_name": safe_name, "vars": get_account_vars(safe_name)}
 
 
@@ -1148,11 +1182,18 @@ def update_account_custom_vars(
     try:
         safe_name = validate_storage_name(account_name, field_name="account_name")
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(exc))) from exc
     if not get_telegram_service().account_exists(safe_name):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Account {safe_name} not found",
+        )
+    if len(payload.vars) > 100 or any(
+        len(str(k)) > 64 or len(str(v)) > 1000 for k, v in payload.vars.items()
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="自定义变量数量或长度超出限制（最多 100 项，键<=64，值<=1000）",
         )
     set_account_profile(safe_name, vars=payload.vars)
     get_telegram_service().list_accounts(force_refresh=True)
@@ -1212,9 +1253,16 @@ def batch_update_account_proxy(
 
     clean_proxy = (payload.proxy or "").strip() or None
     if clean_proxy:
-        parsed = urlparse(clean_proxy)
-        scheme = (parsed.scheme or "").lower()
-        if scheme not in ("http", "https", "socks5", "socks5h", "socks4") or not parsed.hostname:
+        try:
+            parsed = urlparse(clean_proxy)
+            scheme = (parsed.scheme or "").lower()
+            host = parsed.hostname
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="代理格式无效，仅支持 http / https / socks5 / socks4://host:port",
+            ) from exc
+        if scheme not in ("http", "https", "socks5", "socks5h", "socks4") or not host:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="代理格式无效，仅支持 http / https / socks5 / socks4://host:port",
@@ -1409,7 +1457,7 @@ def get_account_logs(
     try:
         account_name = validate_storage_name(account_name, field_name="account_name")
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(e)))
 
     if limit < 1:
         limit = 1
@@ -1441,8 +1489,9 @@ def get_account_logs(
                 id=i + 1,
                 account_name=account_name,
                 task_name=item.get("task_name", "未知任务"),
-                message=item.get("message")
-                or ("执行成功" if item.get("success") else "执行失败"),
+                message=redact_sensitive_text(
+                    str(item.get("message") or ("执行成功" if item.get("success") else "执行失败"))
+                ),
                 success=item.get("success", False),
                 created_at=item.get("time", ""),
             )
@@ -1454,7 +1503,7 @@ def get_account_logs(
         task_name = logs[idx].task_name or "Unknown Task"
         success = bool(logs[idx].success)
         logs[idx].summary = f"Task: {task_name} {'success' if success else 'failed'}"
-        logs[idx].bot_message = _extract_last_bot_message(item) or None
+        logs[idx].bot_message = redact_sensitive_text(_extract_last_bot_message(item)) or None
 
     return logs
 
@@ -1467,7 +1516,7 @@ def clear_account_logs(
     try:
         account_name = validate_storage_name(account_name, field_name="account_name")
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(e)))
 
     if not get_telegram_service().account_exists(account_name):
         raise HTTPException(
@@ -1504,7 +1553,7 @@ def export_account_logs(
     try:
         account_name = validate_storage_name(account_name, field_name="account_name")
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(e)))
 
     history = get_sign_task_service().get_account_history_logs(account_name)
     try:
@@ -1532,7 +1581,7 @@ def export_account_logs(
         if item.get("message"):
             lines.append(f"Message: {item.get('message')}\n")
         lines.append("-" * 20 + "\n")
-    content = "".join(lines)
+    content = redact_sensitive_text("".join(lines))
 
     safe_name = re.sub(r"[^a-zA-Z0-9_\-\.]", "_", account_name) or "account"
     return Response(
@@ -1542,3 +1591,34 @@ def export_account_logs(
             "Content-Disposition": f'attachment; filename="{safe_name}_logs.txt"'
         },
     )
+
+
+@router.get("/{account_name}/chats")
+async def get_account_chats_route(
+    account_name: str,
+    force_refresh: bool = False,
+    current_user: User = Depends(get_current_user),
+):
+    del current_user
+    from backend.services.sign_tasks import get_sign_task_service
+
+    try:
+        account_name = validate_storage_name(account_name, field_name="account_name")
+        return await get_sign_task_service().get_account_chats(
+            account_name,
+            force_refresh=force_refresh,
+        )
+    except ValueError as e:
+        detail = str(e)
+        if (
+            "登录已失效" in detail
+            or "session_string" in detail
+            or "Session 文件不存在" in detail
+        ):
+            return JSONResponse(
+                status_code=status.HTTP_409_CONFLICT,
+                content={"detail": detail, "code": "ACCOUNT_SESSION_INVALID"},
+            )
+        raise HTTPException(status_code=400, detail=detail)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"获取对话列表失败: {redact_sensitive_text(str(e))}")

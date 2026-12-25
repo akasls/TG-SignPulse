@@ -242,7 +242,9 @@ watch(
       loadDynamicItems()
       await nextTick()
       inputRef.value?.focus()
-      requestAnimationFrame(() => inputRef.value?.focus())
+      requestAnimationFrame(() => {
+        if (props.isOpen) inputRef.value?.focus()
+      })
     }
   }
 )
@@ -298,13 +300,18 @@ onUnmounted(() => window.removeEventListener('keydown', handleGlobalKeydown))
     >
       <div
         v-if="isOpen"
-        class="fixed inset-0 z-[130] bg-slate-950/45 backdrop-blur-[2px] flex items-start justify-center pt-[12vh] px-4"
+        class="fixed inset-0 z-[130] bg-black/55 flex items-start justify-center pt-[12vh] px-4"
         @click.self="emit('close')"
       >
-        <div class="w-full max-w-lg rounded-md tg-glass overflow-hidden">
+        <div
+          role="dialog"
+          aria-modal="true"
+          :aria-label="locale === 'zh' ? '命令面板' : 'Command Palette'"
+          class="w-full max-w-lg rounded tg-glass overflow-hidden"
+        >
           <!-- Search Bar -->
           <div class="px-4 h-12 flex items-center gap-2.5 border-b border-[var(--tg-border)]">
-            <Search class="w-4 h-4 text-emerald-400 shrink-0" />
+            <Search class="w-4 h-4 text-[var(--tg-accent)] shrink-0" />
             <input
               ref="inputRef"
               v-model="query"
@@ -315,7 +322,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleGlobalKeydown))
             <button
               type="button"
               @click="emit('close')"
-              class="p-1 rounded-lg text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)]"
+              class="p-1 rounded text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] cursor-pointer"
               :aria-label="locale === 'zh' ? '关闭命令面板' : 'Close command palette'"
             >
               <X class="w-4 h-4" />
@@ -335,7 +342,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleGlobalKeydown))
                 type="button"
                 @mouseenter="activeIndex = idx"
                 @click="executeItem(item)"
-                class="w-full px-3 py-2 rounded-md text-left flex items-center justify-between gap-3 transition-colors"
+                class="w-full px-3 py-2 rounded text-left flex items-center justify-between gap-3 transition-colors"
                 :class="
                   idx === activeIndex
                     ? 'bg-[var(--tg-accent-soft)] text-[var(--tg-text)]'

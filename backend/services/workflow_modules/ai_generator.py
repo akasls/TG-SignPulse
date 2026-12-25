@@ -32,11 +32,25 @@ class WorkflowAIGeneratorMixin:
         raw_obj: Optional[Dict[str, Any]] = None
         mode = "local"
 
+        available_scripts: List[str] = []
+        try:
+            from backend.services.scripts import list_script_files
+
+            available_scripts = [str(f.get("path") or "") for f in list_script_files(include_non_runnable=False)[:30] if f.get("path")]
+        except Exception:
+            available_scripts = []
+
         ai_tools = self._get_ai_tools()
         if ai_tools is not None:
+            scripts_hint = (
+                "当前本地脚本库可用文件（最多前30个）：" + ", ".join(available_scripts) + "\n"
+                if available_scripts
+                else ""
+            )
             system_prompt = (
-                "你是 TG-SignPulse 的 Telegram 自动化工作流编排专家。"
+                "你是 TG-SignPulse 的通用自动化工作流编排专家（支持 Telegram 动作 + 本地 Python/JS/Shell 脚本 + HTTP/AI 混编）。"
                 "请把用户的白话需求转换成严格合法的 JSON 对象（不要输出任何 Markdown 代码块或额外解释）。\n"
+                f"{scripts_hint}"
                 "JSON 结构如下：\n"
                 "{\n"
                 '  "name": "简短中文任务名(<=24字)",\n'
@@ -140,6 +154,7 @@ class WorkflowAIGeneratorMixin:
             preferred_category=preferred_category,
         )
         warnings.extend(sanitize_warnings)
+
         return {
             "draft": draft,
             "mode": mode,

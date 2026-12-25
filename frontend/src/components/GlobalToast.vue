@@ -20,7 +20,7 @@ const { toasts, dismiss } = useToast()
           v-for="toast in toasts"
           :key="toast.id"
           @click="dismiss(toast.id)"
-          class="pointer-events-auto cursor-pointer flex items-center gap-2 pl-3 pr-2.5 py-2 rounded-md text-xs font-medium tg-glass"
+          class="pointer-events-auto cursor-pointer flex items-center gap-2 pl-3 pr-2.5 py-2 rounded text-xs font-medium tg-glass"
           :class="{
             'text-[var(--tg-text)]': toast.type === 'info',
             '!border-emerald-500/40 text-emerald-400': toast.type === 'success',

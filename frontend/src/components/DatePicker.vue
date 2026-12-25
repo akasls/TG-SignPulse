@@ -185,7 +185,7 @@ const displayValue = computed(() => {
       <button
         type="button"
         @click="toggle"
-        class="w-full flex items-center justify-between rounded-md tg-input"
+        class="w-full flex items-center justify-between rounded tg-input"
         :class="[
           size === 'sm' ? 'h-9 pl-2.5 text-xs' : 'h-9 sm:h-10 pl-3 text-sm',
           modelValue ? 'pr-12' : 'pr-2.5',
@@ -210,15 +210,15 @@ const displayValue = computed(() => {
         v-if="isOpen"
         ref="popoverRef"
         :style="popoverStyle"
-        class="z-[90] rounded-md tg-glass p-3"
+        class="z-[90] rounded tg-glass p-3"
       >
         <!-- Month navigation -->
         <div class="flex items-center justify-between mb-2">
-          <button type="button" @click="prevMonth" :aria-label="locale === 'zh' ? '上个月' : 'Previous month'" :title="locale === 'zh' ? '上个月' : 'Previous month'" class="p-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-md transition-colors">
+          <button type="button" @click="prevMonth" :aria-label="locale === 'zh' ? '上个月' : 'Previous month'" :title="locale === 'zh' ? '上个月' : 'Previous month'" class="p-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded transition-colors">
             <ChevronLeft class="w-4 h-4" />
           </button>
           <span class="text-xs font-semibold text-[var(--tg-text)]">{{ monthLabel }}</span>
-          <button type="button" @click="nextMonth" :aria-label="locale === 'zh' ? '下个月' : 'Next month'" :title="locale === 'zh' ? '下个月' : 'Next month'" class="p-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded-md transition-colors">
+          <button type="button" @click="nextMonth" :aria-label="locale === 'zh' ? '下个月' : 'Next month'" :title="locale === 'zh' ? '下个月' : 'Next month'" class="p-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] rounded transition-colors">
             <ChevronRight class="w-4 h-4" />
           </button>
         </div>
@@ -236,7 +236,7 @@ const displayValue = computed(() => {
             type="button"
             @click="selectDate(item.date)"
             :disabled="!item.day"
-            class="h-8 w-8 mx-auto flex items-center justify-center text-xs rounded-md transition-colors"
+            class="h-8 w-8 mx-auto flex items-center justify-center text-xs rounded transition-colors"
             :class="[
               !item.day ? 'invisible' : '',
               item.isSelected ? 'bg-emerald-600 text-white font-semibold' : '',

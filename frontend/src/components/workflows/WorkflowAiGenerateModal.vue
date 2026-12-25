@@ -29,12 +29,12 @@ const quickExamples = [
     en: 'Daily 08:00 send /checkin to @EmbyBot',
   },
   {
-    zh: '发 /sign 后点击「每日签到」并检查成功',
-    en: 'Send /sign, click Check In button, verify success',
-  },
-  {
     zh: '监控群内「红包」关键词并推送通知',
     en: 'Monitor group for giveaway keyword & push alert',
+  },
+  {
+    zh: '每天随机时段打开 @SignBot 点「签到」并验证回复',
+    en: 'Random window daily open @SignBot, click Check-in & verify',
   },
 ]
 
@@ -80,7 +80,7 @@ const handleGenerate = async () => {
             ? '说说你想自动做什么，如：每天 8 点给 @SignBot 发 /checkin...'
             : 'Describe what to automate, e.g. Daily 08:00 send /checkin to @SignBot...'
         "
-        class="w-full p-3 rounded-md text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60 resize-none leading-relaxed"
+        class="w-full p-3 rounded text-xs bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60 resize-none leading-relaxed"
       ></textarea>
 
       <div class="flex flex-wrap gap-1.5">
@@ -89,7 +89,7 @@ const handleGenerate = async () => {
           :key="idx"
           type="button"
           @click="promptText = locale === 'zh' ? ex.zh : ex.en"
-          class="px-2.5 py-1 rounded-lg text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] hover:bg-emerald-500/10 border border-[var(--tg-border)] hover:border-emerald-500/60/35 transition-colors text-left"
+          class="px-2.5 py-1 rounded text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] bg-[var(--tg-subtle)] hover:bg-emerald-500/10 border border-[var(--tg-border)] hover:border-emerald-500/45 transition-colors text-left"
         >
           {{ locale === 'zh' ? ex.zh : ex.en }}
         </button>
@@ -99,7 +99,7 @@ const handleGenerate = async () => {
       <button
         type="button"
         @click="emit('close')"
-        class="px-3.5 py-2 rounded-md text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
+        class="px-3.5 py-2 rounded text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors"
       >
         {{ locale === 'zh' ? '取消' : 'Cancel' }}
       </button>
@@ -107,7 +107,7 @@ const handleGenerate = async () => {
         type="button"
         @click="handleGenerate"
         :disabled="loading || !promptText.trim()"
-        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-45"
+        class="inline-flex items-center gap-1.5 px-4 py-2 rounded text-xs font-medium tg-accent-btn disabled:opacity-45"
       >
         <Loader2 v-if="loading" class="w-3.5 h-3.5 animate-spin" />
         <Sparkles v-else class="w-3.5 h-3.5" />

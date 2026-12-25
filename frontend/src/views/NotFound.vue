@@ -27,8 +27,8 @@ const openGithub = () => {
 
 <template>
   <div class="h-[100dvh] overflow-y-auto overscroll-contain tg-starry-bg flex flex-col items-center justify-center font-sans px-4">
-    <div class="w-full max-w-md p-8 rounded-lg tg-panel text-center">
-      <div class="w-14 h-14 bg-[var(--tg-accent-soft)] border border-[var(--tg-accent)]/25 mx-auto flex items-center justify-center text-[var(--tg-accent)] mb-6 rounded-lg">
+    <div class="w-full max-w-md p-8 rounded tg-panel text-center">
+      <div class="w-14 h-14 bg-[var(--tg-accent-soft)] border border-[var(--tg-accent)]/25 mx-auto flex items-center justify-center text-[var(--tg-accent)] mb-6 rounded">
         <FileQuestion class="w-8 h-8 stroke-[1.5]" />
       </div>
 
@@ -38,7 +38,7 @@ const openGithub = () => {
 
       <button
         @click="handleRedirect"
-        class="w-full inline-flex items-center justify-center gap-2 rounded-md tg-accent-btn py-2.5 px-4 text-sm font-medium"
+        class="w-full inline-flex items-center justify-center gap-2 rounded tg-accent-btn py-2.5 px-4 text-sm font-medium"
       >
         <ArrowLeft class="w-4 h-4" />
         <span>{{ isAuthed ? t('notFound.backHome') : t('notFound.goToLogin') }}</span>
@@ -46,10 +46,10 @@ const openGithub = () => {
 
       <!-- Footer icons -->
       <div class="flex items-center justify-center gap-3 mt-8 pt-6 border-t border-[var(--tg-border)]">
-        <button @click="openGithub" class="w-8 h-8 flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors rounded-md" title="GitHub" aria-label="GitHub">
+        <button @click="openGithub" class="w-8 h-8 flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors rounded" title="GitHub" aria-label="GitHub">
           <Github class="w-4 h-4" />
         </button>
-        <button @click="toggleLanguage" class="h-8 px-2 inline-flex items-center justify-center gap-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors rounded-md" :title="locale === 'zh' ? 'Switch to English' : '切换为中文'" :aria-label="locale === 'zh' ? 'Switch to English' : '切换为中文'">
+        <button @click="toggleLanguage" class="h-8 px-2 inline-flex items-center justify-center gap-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-subtle)] transition-colors rounded" :title="locale === 'zh' ? 'Switch to English' : '切换为中文'" :aria-label="locale === 'zh' ? 'Switch to English' : '切换为中文'">
           <Globe class="w-4 h-4" />
           <span class="text-[11px] font-mono font-medium leading-none">{{ locale === 'zh' ? '中' : 'EN' }}</span>
         </button>

@@ -610,7 +610,7 @@ async def _execute_tool(
 ) -> Dict[str, Any]:
     meta = _TOOL_MAP.get(name)
     if not meta:
-        return _tool_text_result({"error": f"Unknown tool: {name}"}, is_error=True)
+        return _tool_text_result({"error": f"Unknown tool: {redact_sensitive_text(name)[:128]}"}, is_error=True)
 
     required_scope = str(meta.get("scope") or "read")
     target_hint = str(arguments.get("workflow") or arguments.get("name") or "") if isinstance(arguments, dict) else ""
@@ -770,8 +770,8 @@ async def _execute_tool(
             result = _tool_text_result(await op_propose_workflow_heal(str(args.get("workflow") or "")[:200]))
         elif name == "apply_workflow_heal":
             steps_arg = args.get("steps")
-            if not isinstance(steps_arg, list) or not steps_arg:
-                raise ValueError("参数 `steps` 必须为非空步骤数组")
+            if not isinstance(steps_arg, list) or not steps_arg or len(steps_arg) > 100:
+                raise ValueError("参数 `steps` 必须为 1-100 项的非空步骤数组")
             result = _tool_text_result(
                 await op_apply_workflow_heal(str(args.get("workflow") or "")[:200], steps_arg)
             )
@@ -805,10 +805,17 @@ async def _execute_tool(
                 or not all(isinstance(a, str) and len(a.strip()) <= 64 for a in acc_names)
             ):
                 raise ValueError(f"参数 `account_names` 必须为 1-{_MAX_ACCOUNT_NAMES} 项的字符串数组")
-            if not isinstance(tags, list) or len(tags) > 30 or not all(isinstance(t, str) for t in tags):
-                raise ValueError("参数 `tags` 必须为不超过 30 项的字符串数组")
+            if (
+                not isinstance(tags, list)
+                or len(tags) > 30
+                or not all(isinstance(t, str) and len(t) <= 64 for t in tags)
+            ):
+                raise ValueError("参数 `tags` 必须为不超过 30 项的字符串数组（单项不超过 64 字符）")
+            mode_val = str(args.get("mode") or "add").strip().lower()
+            if mode_val not in ("add", "set", "remove"):
+                raise ValueError("参数 `mode` 仅支持 add / set / remove")
             result = _tool_text_result(
-                op_batch_update_account_tags(acc_names, tags, mode=str(args.get("mode") or "add"))
+                op_batch_update_account_tags(acc_names, tags, mode=mode_val)
             )
         elif name == "trigger_account_warmup":
             result = _tool_text_result(await op_trigger_account_warmup())
@@ -976,6 +983,8 @@ async def _handle_single_rpc(
 
     if method == "resources/read":
         uri = str(params.get("uri") or "").strip()
+        if len(uri) > 256:
+            return _jsonrpc_error(req_id, -32602, "Invalid param: uri too long"), headers
         try:
             if uri == "tg-signpulse://overview":
                 data = op_get_overview()
@@ -1009,4 +1018,4 @@ async def _handle_single_rpc(
 
     if not has_id:
         return None, headers
-    return _jsonrpc_error(req_id, -32601, f"Method not found: {method}"), headers
+    return _jsonrpc_error(req_id, -32601, f"Method not found: {redact_sensitive_text(method)[:128]}"), headers

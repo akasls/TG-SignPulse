@@ -17,6 +17,7 @@ from backend.services.proxy_pool import (
     bulk_import_proxies,
     check_all_proxies,
     check_proxy_node,
+    clear_assigned_proxies,
     delete_proxy_node,
     list_proxy_nodes,
     serialize_proxy_node,
@@ -98,6 +99,15 @@ def trigger_auto_assign_proxies(
         return auto_assign_proxies(db, account_names=payload.account_names)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/clear-assign")
+def trigger_clear_assigned_proxies(
+    payload: ProxyAutoAssign,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    return clear_assigned_proxies(account_names=payload.account_names)
 
 
 @router.post("/{node_id}/check")

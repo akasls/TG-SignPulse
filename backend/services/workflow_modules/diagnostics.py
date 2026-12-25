@@ -174,19 +174,10 @@ def validate_workflow_health_data(
     checks: List[Dict[str, str]] = []
     mode = str(wf.get("trigger_mode") or "manual")
     steps = [s for s in (wf.get("steps") or []) if s.get("enabled", True)]
-    from backend.services.workflows import is_local_only_workflow
-
-    local_only = is_local_only_workflow(wf)
 
     # 1. Accounts check
     bound = wf.get("account_names") or ["*"]
-    if local_only and ("*" in bound or "local" in bound or not all_accounts):
-        checks.append({
-            "level": "ok",
-            "title": "本地脚本运行模式（无需 Telegram 账号）",
-            "detail": "将直接由本机/容器脚本引擎单次调度执行，不占用 Telegram 连接。",
-        })
-    elif not all_accounts:
+    if not all_accounts:
         checks.append({
             "level": "error",
             "title": "未检测到已登录账号",
@@ -246,13 +237,7 @@ def validate_workflow_health_data(
             str(s.get("target") or s.get("bot_url") or s.get("targets") or "").strip()
             for s in steps
         )
-        if local_only:
-            checks.append({
-                "level": "ok",
-                "title": "本地脚本工作流（无需目标 Bot）",
-                "detail": "将按配置直接运行本地脚本节点。",
-            })
-        elif not targets and not has_step_target:
+        if not targets and not has_step_target:
             checks.append({
                 "level": "error",
                 "title": "缺少目标机器人或群组",
@@ -371,25 +356,6 @@ def validate_workflow_health_data(
                     "title": f"第 {idx} 步设置变量未填写变量名",
                     "detail": "请填写合法的变量名（如 points_total）。",
                 })
-        elif st == "run_script":
-            sp = str(s.get("script_path") or "").strip()
-            if not sp:
-                checks.append({
-                    "level": "error",
-                    "title": f"第 {idx} 步执行脚本未选择脚本文件",
-                    "detail": "请填写或选择脚本根目录下的相对路径（如 中转站签到/WONG中转站_签到.py）。",
-                })
-            else:
-                try:
-                    from backend.services.scripts import resolve_script_path
-
-                    resolve_script_path(sp, must_exist=True)
-                except Exception as exc:
-                    checks.append({
-                        "level": "error",
-                        "title": f"第 {idx} 步脚本文件不可用",
-                        "detail": str(exc),
-                    })
         elif st == "run_workflow":
             target_wf_id = str(s.get("target_workflow_id") or "").strip()
             if not target_wf_id:

@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { ref, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { Github, Globe, ShieldCheck, Eye, EyeOff, Sun, Moon } from 'lucide-vue-next'
@@ -70,7 +70,7 @@ const openGithub = () => {
 
 <template>
   <div class="h-[100dvh] overflow-y-auto tg-starry-bg flex flex-col items-center justify-center p-4">
-    <div class="w-full max-w-sm px-6 py-7 rounded-lg tg-panel">
+    <div class="w-full max-w-sm px-6 py-7 rounded tg-panel">
       <div class="mb-6 flex flex-col items-center">
         <BrandLogo size="lg" class="mb-3" />
         <h1 class="text-[17px] font-semibold tracking-[-0.025em] text-[var(--tg-text)] select-none">
@@ -87,7 +87,7 @@ const openGithub = () => {
             required
             autocomplete="username"
             :placeholder="t('login.usernamePlaceholder')"
-            class="tg-input w-full h-9.5 rounded-md text-sm px-3"
+            class="tg-input w-full h-9.5 rounded text-sm px-3"
           />
         </div>
         <div>
@@ -99,7 +99,7 @@ const openGithub = () => {
               required
               autocomplete="current-password"
               :placeholder="t('login.passwordPlaceholder')"
-              class="tg-input w-full h-9.5 rounded-md text-sm pl-3 pr-10"
+              class="tg-input w-full h-9.5 rounded text-sm pl-3 pr-10"
             />
             <button
               type="button"
@@ -123,7 +123,7 @@ const openGithub = () => {
             autocomplete="one-time-code"
             maxlength="12"
             :placeholder="locale === 'zh' ? '6 位动态码或一次性恢复码 (XXXX-XXXX)' : '6-digit code or recovery code (XXXX-XXXX)'"
-            class="tg-input w-full h-9.5 rounded-md text-sm px-3 tracking-wider text-left font-mono"
+            class="tg-input w-full h-9.5 rounded text-sm px-3 tracking-wider text-left font-mono"
           />
         </div>
         <div v-else class="flex justify-end">
@@ -137,14 +137,14 @@ const openGithub = () => {
           </button>
         </div>
 
-        <div v-if="errorMsg" class="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-md px-3 py-2">
+        <div v-if="errorMsg" class="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded px-3 py-2">
           {{ errorMsg }}
         </div>
 
         <button
           type="submit"
           :disabled="loading"
-          class="w-full h-10 mt-2 rounded-md text-sm font-medium tg-accent-btn disabled:opacity-50"
+          class="w-full h-10 mt-2 rounded text-sm font-medium tg-accent-btn disabled:opacity-50"
         >
           {{ loading ? t('login.authenticating') : t('login.signIn') }}
         </button>
@@ -152,14 +152,14 @@ const openGithub = () => {
 
       <!-- Footer icons -->
       <div class="flex items-center justify-center gap-2 mt-6 pt-4 border-t border-[var(--tg-border)]">
-        <button type="button" @click="toggleTheme" class="w-8 h-8 rounded-md flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-hover)] transition-colors" :title="isDark ? (locale === 'zh' ? '切换为亮色主题' : 'Switch to light theme') : (locale === 'zh' ? '切换为暗色主题' : 'Switch to dark theme')" :aria-label="isDark ? (locale === 'zh' ? '切换为亮色主题' : 'Switch to light theme') : (locale === 'zh' ? '切换为暗色主题' : 'Switch to dark theme')">
+        <button type="button" @click="toggleTheme" class="w-8 h-8 rounded flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-hover)] transition-colors" :title="isDark ? (locale === 'zh' ? '切换为亮色主题' : 'Switch to light theme') : (locale === 'zh' ? '切换为暗色主题' : 'Switch to dark theme')" :aria-label="isDark ? (locale === 'zh' ? '切换为亮色主题' : 'Switch to light theme') : (locale === 'zh' ? '切换为暗色主题' : 'Switch to dark theme')">
           <Sun v-if="isDark" class="w-4 h-4" />
           <Moon v-else class="w-4 h-4" />
         </button>
-        <button type="button" @click="openGithub" class="w-8 h-8 rounded-md flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-hover)] transition-colors" title="GitHub" aria-label="GitHub">
+        <button type="button" @click="openGithub" class="w-8 h-8 rounded flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-hover)] transition-colors" title="GitHub" aria-label="GitHub">
           <Github class="w-4 h-4" />
         </button>
-        <button type="button" @click="toggleLanguage" class="h-8 px-2 rounded-md inline-flex items-center justify-center gap-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-hover)] transition-colors" :title="locale === 'zh' ? 'Switch to English' : '切换为中文'" :aria-label="locale === 'zh' ? 'Switch to English' : '切换为中文'">
+        <button type="button" @click="toggleLanguage" class="h-8 px-2 rounded inline-flex items-center justify-center gap-1 text-[var(--tg-muted)] hover:text-[var(--tg-text)] hover:bg-[var(--tg-hover)] transition-colors" :title="locale === 'zh' ? 'Switch to English' : '切换为中文'" :aria-label="locale === 'zh' ? 'Switch to English' : '切换为中文'">
           <Globe class="w-4 h-4" />
           <span class="text-[11px] font-mono font-medium leading-none">{{ locale === 'zh' ? '中' : 'EN' }}</span>
         </button>

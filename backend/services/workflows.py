@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import inspect
 import json
 import logging
 import os
@@ -68,6 +69,7 @@ from backend.services.workflow_modules.history_index import (
     rebuild_workflow_history_index,
 )
 from backend.services.workflow_modules.history_cache import BoundedLRUCache
+from backend.services.workflow_modules.run_events import WorkflowRunNotifier
 from backend.services.workflow_modules.resilience import (
     detect_workflow_cycle,
     extract_flood_wait_seconds,  # noqa: F401
@@ -119,30 +121,7 @@ SUPPORTED_STEP_TYPES = {
     "run_workflow",
     "react_message",
     "loop",
-    "run_script",
 }
-
-LOCAL_ONLY_STEP_TYPES = {
-    "run_script",
-    "http_request",
-    "push_notify",
-    "set_var",
-    "condition",
-    "wait",
-    "loop",
-    "run_workflow",
-}
-
-
-def is_local_only_workflow(workflow: Optional[Dict[str, Any]]) -> bool:
-    """Return True when enabled steps run locally via run_script without Telegram client steps."""
-    if not isinstance(workflow, dict):
-        return False
-    enabled_steps = [s for s in (workflow.get("steps") or []) if s.get("enabled", True)]
-    if not enabled_steps:
-        return False
-    types = {str(s.get("type") or "") for s in enabled_steps}
-    return "run_script" in types and types.issubset(LOCAL_ONLY_STEP_TYPES)
 
 SUPPORTED_CATEGORIES = {"scheduled", "monitor", "workflow"}
 _WF_TEMPLATE_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_.]*)(?:\|(url|json))?\}")
@@ -941,41 +920,6 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
     elif step_type == "wait":
         seconds = str(step.get("seconds") or "2").strip() or "2"
         base.update({"seconds": seconds})
-    elif step_type == "run_script":
-        script_path = str(step.get("script_path") or "").strip().replace("\\", "/")
-        if not script_path:
-            raise ValueError("「执行脚本」节点需要填写脚本相对路径")
-        if script_path.startswith("/") or ".." in script_path.split("/"):
-            raise ValueError("「执行脚本」节点脚本路径必须为脚本根目录内的相对路径")
-        try:
-            timeout_seconds = max(5.0, min(float(step.get("timeout_seconds", 180) or 180), 1800.0))
-        except (TypeError, ValueError):
-            timeout_seconds = 180.0
-        extract_regex = str(step.get("extract_regex") or "").strip()
-        if extract_regex:
-            try:
-                validate_safe_regex(extract_regex)
-            except ValueError as exc:
-                raise ValueError(f"「执行脚本」提取正则无效: {exc}") from exc
-        vault_cat = str(step.get("vault_category") or "voucher").strip().lower()
-        if vault_cat not in ("voucher", "code", "link", "reward", "other"):
-            vault_cat = "voucher"
-        try:
-            vault_expire_days = max(0, min(int(step.get("vault_expire_days", 0) or 0), 3650))
-        except (TypeError, ValueError):
-            vault_expire_days = 0
-        base.update(
-            {
-                "script_path": script_path[:300],
-                "timeout_seconds": timeout_seconds,
-                "extra_env": str(step.get("extra_env") or "")[:8192],
-                "extract_regex": extract_regex,
-                "save_to_vault": bool(step.get("save_to_vault", False)),
-                "vault_category": vault_cat,
-                "vault_expire_days": vault_expire_days,
-                "optional": bool(step.get("optional", False)),
-            }
-        )
 
     return base
 
@@ -1075,6 +1019,16 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         self._history_lock = Lock()
         self._cached_ai_sig: Optional[tuple] = None
         self._cached_ai_tools: Optional[Any] = None
+        self._run_notifier = WorkflowRunNotifier()
+
+    def subscribe_run_updates(self, workflow_id: str) -> asyncio.Event:
+        return self._run_notifier.subscribe(workflow_id)
+
+    def unsubscribe_run_updates(self, workflow_id: str, event: asyncio.Event) -> None:
+        self._run_notifier.unsubscribe(workflow_id, event)
+
+    def notify_run_update(self, workflow_id: str) -> None:
+        self._run_notifier.notify(workflow_id)
 
     def _ensure_dir_once(self, path: Path) -> Path:
         key = str(path)
@@ -1136,6 +1090,30 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             self._store_cache_data = None
 
     @staticmethod
+    def _extract_run_error_summary(entry: Optional[Dict[str, Any]]) -> Optional[str]:
+        if not isinstance(entry, dict):
+            return None
+        if entry.get("success") is not False:
+            return None
+        from backend.core.logging_utils import redact_sensitive_text
+
+        for r in entry.get("account_results") or []:
+            if not isinstance(r, dict):
+                continue
+            if r.get("status") == "failed" and str(r.get("error") or "").strip():
+                acc = str(r.get("account_name") or "").strip()
+                err = redact_sensitive_text(str(r.get("error") or "").strip())
+                msg = f"{acc}: {err}" if acc else err
+                return msg[:160]
+        logs = entry.get("logs") or []
+        for line in reversed(logs[-30:]):
+            text = str(line or "").strip()
+            if any(k in text for k in ("ERROR", "FAILED", "失败", "超时", "异常", "报错")):
+                cleaned = re.sub(r"^\[\d{2}:\d{2}:\d{2}\]\s*", "", text)
+                return redact_sensitive_text(cleaned)[:160]
+        return None
+
+    @staticmethod
     def _build_history_summary(latest: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         if not isinstance(latest, dict):
             return None
@@ -1149,6 +1127,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "started_at": latest.get("started_at"),
             "finished_at": latest.get("finished_at"),
             "duration_ms": latest.get("duration_ms"),
+            "error_summary": WorkflowService._extract_run_error_summary(latest),
         }
 
     def _put_latest_history_cache_unlocked(
@@ -1301,6 +1280,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 "started_at": active.get("started_at"),
                 "finished_at": active.get("finished_at"),
                 "duration_ms": active.get("duration_ms"),
+                "error_summary": self._extract_run_error_summary(active),
             }
         elif history_stats is not None:
             last_run = self._get_latest_history_summary(
@@ -1392,6 +1372,12 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "queue_position": queue_position,
             "last_run": last_run,
         }
+
+    def list_workflows_raw(self) -> List[Dict[str, Any]]:
+        """Lightweight read-only workflow list without history/cooldown/monitor enrichment."""
+        with _WORKFLOW_STORE_LOCK:
+            data = self._load_store_unlocked(readonly=True)
+            return [dict(wf) for wf in data.get("workflows", []) if isinstance(wf, dict)]
 
     def list_workflows(self) -> List[Dict[str, Any]]:
         with _WORKFLOW_STORE_LOCK:
@@ -1764,6 +1750,13 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             self._save_store_unlocked(data)
             updated = dict(target)
 
+        if enabled is False:
+            try:
+                from backend.services.workflow_modules.cooldown import remove_cooldown_entries_for_workflow
+
+                remove_cooldown_entries_for_workflow(safe_id)
+            except Exception:
+                pass
         return self._enrich_workflow(updated)
 
     def rotate_webhook_secret(self, workflow_id: str) -> Optional[Dict[str, Any]]:
@@ -1874,6 +1867,12 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             except Exception:
                 pass
         delete_indexed_workflow_history(safe_id)
+        try:
+            from backend.services.workflow_modules.cooldown import remove_cooldown_entries_for_workflow
+
+            remove_cooldown_entries_for_workflow(safe_id)
+        except Exception:
+            pass
         return True
 
     def duplicate_workflow(self, workflow_id: str) -> Optional[Dict[str, Any]]:
@@ -2162,6 +2161,14 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 delete_indexed_workflow_history(wid)
             if queue_changed:
                 self._recompute_queue_positions()
+        if clean_action in ("delete", "disable"):
+            try:
+                from backend.services.workflow_modules.cooldown import remove_cooldown_entries_for_workflow
+
+                for wid in affected_ids:
+                    remove_cooldown_entries_for_workflow(wid)
+            except Exception:
+                pass
 
         affected_set = set(affected_ids)
         missing = [wid for wid in unique_ids if wid not in affected_set]
@@ -3888,15 +3895,15 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             self._run_scheduler_limit = limit
         return self._run_scheduler_sem
 
-    @staticmethod
-    def _emit_workflow_event(run_state: Dict[str, Any]) -> None:
+    def _emit_workflow_event(self, run_state: Dict[str, Any]) -> None:
+        wf_id = str(run_state.get("workflow_id") or "")
         try:
             from backend.api.routes.events import notify_workflow_event
 
             notify_workflow_event(
                 {
                     "type": "workflow_status",
-                    "workflow_id": str(run_state.get("workflow_id") or ""),
+                    "workflow_id": wf_id,
                     "run_id": str(run_state.get("run_id") or ""),
                     "state": str(run_state.get("state") or "idle"),
                     "queue_position": int(run_state.get("queue_position") or 0),
@@ -3911,6 +3918,8 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             )
         except Exception as exc:
             logger.debug("Failed to emit workflow SSE event: %s", exc)
+        if wf_id:
+            self.notify_run_update(wf_id)
 
     def _recompute_queue_positions(self) -> None:
         for idx, wf_id in enumerate(self._run_queue_order, start=1):
@@ -3960,27 +3969,17 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             prev_retry.cancel()
 
         raw_target_accounts = account_names if account_names else workflow.get("account_names", ["*"])
-        local_only = is_local_only_workflow(workflow)
-        if local_only and (
+        needs_account_scan = (
             not raw_target_accounts
-            or raw_target_accounts == ["*"]
-            or raw_target_accounts == ["local"]
-        ):
-            accounts = ["local"]
-        else:
-            needs_account_scan = (
-                not raw_target_accounts
-                or "*" in raw_target_accounts
-                or any(str(a or "").strip().lower().startswith("@tag:") for a in raw_target_accounts)
+            or "*" in raw_target_accounts
+            or any(str(a or "").strip().lower().startswith("@tag:") for a in raw_target_accounts)
+        )
+        if needs_account_scan:
+            accounts = await asyncio.to_thread(
+                self._resolve_execution_accounts, workflow, account_names
             )
-            if needs_account_scan:
-                accounts = await asyncio.to_thread(
-                    self._resolve_execution_accounts, workflow, account_names
-                )
-            else:
-                accounts = self._resolve_execution_accounts(workflow, account_names)
-            if not accounts and local_only:
-                accounts = ["local"]
+        else:
+            accounts = self._resolve_execution_accounts(workflow, account_names)
         if not accounts:
             raise ValueError("没有可用于执行的 Telegram 账号，请先在账号管理中登录账号")
 
@@ -4087,6 +4086,8 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         self._emit_workflow_event(run_state)
 
         async def _runner() -> None:
+            shared_run_state: Dict[str, Any] = {"run_once_results": {}, "run_once_locks": {}}
+
             def _append_log(line: str) -> None:
                 ts = time.strftime("%H:%M:%S")
                 entry = f"[{ts}] {line}"
@@ -4094,6 +4095,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 logs.append(entry)
                 if len(logs) > 1000:
                     run_state["logs"] = logs[-800:]
+                self.notify_run_update(safe_id)
 
             def _resolve_concurrency() -> int:
                 try:
@@ -4108,7 +4110,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 idx: int, acc: str, extra_vars_override: Optional[Dict[str, str]] = None
             ) -> None:
                 acc_result = run_state["account_results"][idx]
-                if acc != "local" and (len(accounts) > 1 or is_auto_retry):
+                if len(accounts) > 1 or is_auto_retry:
                     try:
                         from backend.utils.tg_session import is_account_quarantined
 
@@ -4136,6 +4138,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                     elif event_kind == "failed":
                         run_state["failed_step_id"] = sid
                         acc_result["failed_step_id"] = sid
+                    self.notify_run_update(safe_id)
 
                 def _resolve_account_timeout() -> float:
                     override = getattr(self, "_account_timeout_seconds", None)
@@ -4146,13 +4149,6 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                         val = float(raw)
                     except ValueError:
                         val = 300.0
-                    script_budget = sum(
-                        float(s.get("timeout_seconds") or 180.0)
-                        for s in enabled_steps
-                        if s.get("type") == "run_script"
-                    )
-                    if script_budget > 0:
-                        val = max(val, script_budget + 60.0)
                     return max(15.0, min(val, 1800.0))
 
                 account_timeout = _resolve_account_timeout()
@@ -4165,15 +4161,24 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                     else min(1800.0, account_timeout + 300.0)
                 )
                 try:
+                    exec_kwargs: Dict[str, Any] = {
+                        "account_name": acc,
+                        "workflow": workflow,
+                        "steps": enabled_steps,
+                        "log_fn": lambda msg, a=acc: _append_log(f"[{a}] {msg}"),
+                        "extra_vars": (extra_vars_override if extra_vars_override is not None else extra_vars),
+                        "step_callback": _on_step_event,
+                    }
+                    try:
+                        sig = inspect.signature(self._execute_for_account)
+                        if "_shared_run_state" in sig.parameters or any(
+                            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                        ):
+                            exec_kwargs["_shared_run_state"] = shared_run_state
+                    except (TypeError, ValueError):
+                        exec_kwargs["_shared_run_state"] = shared_run_state
                     ok, err_msg, completed, extracted = await asyncio.wait_for(
-                        self._execute_for_account(
-                            account_name=acc,
-                            workflow=workflow,
-                            steps=enabled_steps,
-                            log_fn=lambda msg, a=acc: _append_log(f"[{a}] {msg}"),
-                            extra_vars=(extra_vars_override if extra_vars_override is not None else extra_vars),
-                            step_callback=_on_step_event,
-                        ),
+                        self._execute_for_account(**exec_kwargs),
                         timeout=outer_timeout,
                     )
                 except asyncio.TimeoutError:
@@ -4199,27 +4204,26 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                     acc_result["error"] = err_msg
                     run_state["failed_count"] += 1
                     _append_log(f"[{acc}] 工作流执行失败: {err_msg}")
-                if acc != "local":
-                    try:
-                        from backend.services.config import get_config_service
-                        from backend.utils.tg_session import record_account_run_outcome
+                try:
+                    from backend.services.config import get_config_service
+                    from backend.utils.tg_session import record_account_run_outcome
 
-                        gcfg = get_config_service().get_global_settings() or {}
-                        breaker_th = max(0, int(gcfg.get("account_breaker_threshold", 3) if gcfg.get("account_breaker_threshold") is not None else 3))
-                        breaker_hrs = max(1, int(gcfg.get("account_breaker_cooldown_hours", 12) or 12))
-                        b_res = record_account_run_outcome(
-                            acc,
-                            ok=ok,
-                            error=err_msg,
-                            threshold=breaker_th,
-                            cooldown_hours=breaker_hrs,
+                    gcfg = get_config_service().get_global_settings() or {}
+                    breaker_th = max(0, int(gcfg.get("account_breaker_threshold", 3) if gcfg.get("account_breaker_threshold") is not None else 3))
+                    breaker_hrs = max(1, int(gcfg.get("account_breaker_cooldown_hours", 12) or 12))
+                    b_res = record_account_run_outcome(
+                        acc,
+                        ok=ok,
+                        error=err_msg,
+                        threshold=breaker_th,
+                        cooldown_hours=breaker_hrs,
+                    )
+                    if not ok and b_res.get("quarantined"):
+                        _append_log(
+                            f"[{acc}] ⚠️ 账号已触发自动熔断隔离（至 {b_res.get('quarantined_until')}），后续批量任务将自动跳过"
                         )
-                        if not ok and b_res.get("quarantined"):
-                            _append_log(
-                                f"[{acc}] ⚠️ 账号已触发自动熔断隔离（至 {b_res.get('quarantined_until')}），后续批量任务将自动跳过"
-                            )
-                    except Exception:
-                        pass
+                except Exception:
+                    pass
 
             concurrency = _resolve_concurrency()
             acquired_slot = False

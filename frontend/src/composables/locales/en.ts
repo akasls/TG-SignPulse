@@ -428,6 +428,8 @@ const en: Record<string, string> = {
     'workflows.legacySection': 'Legacy Sign Tasks',
     'workflows.step.set_var': 'Set Var',
     'workflows.step.run_workflow': 'Sub-Workflow',
+    'workflows.step.loop': 'Loop',
+    'workflows.step.react_message': 'React Message',
     'logs.lootVault': 'Loot Vault',
     'logs.joinHygiene': 'Join Hygiene',
     'logs.alphaRadar': 'Alpha Radar',

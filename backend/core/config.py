@@ -90,9 +90,29 @@ def get_default_secret_key(env: Optional[Mapping[str, str]] = None) -> str:
 
     generated = secrets.token_urlsafe(48)
     try:
-        secret_file.write_text(generated, encoding="utf-8")
+        fd = os.open(
+            str(secret_file),
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+            0o600,
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(generated)
+        except Exception:
+            try:
+                secret_file.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
         try:
             os.chmod(secret_file, 0o600)
+        except OSError:
+            pass
+    except FileExistsError:
+        try:
+            existing = secret_file.read_text(encoding="utf-8").strip()
+            if existing:
+                return existing
         except OSError:
             pass
     except OSError:
@@ -122,17 +142,23 @@ class Settings(BaseModel):
         return cls(
             app_name=_read_env(env, "APP_APP_NAME", "APP_NAME", default="tg-signer-panel"),
             host=_read_env(env, "APP_HOST", default="127.0.0.1"),
-            port=_read_int_env(env, "PORT", "APP_PORT", default=8080),
+            port=max(1, min(_read_int_env(env, "PORT", "APP_PORT", default=8080), 65535)),
             cors_allow_origins_raw=_read_env(
                 env,
                 "APP_CORS_ALLOW_ORIGINS",
                 default="http://127.0.0.1:8080,http://localhost:8080",
             ),
             secret_key=get_default_secret_key(env),
-            access_token_expire_hours=_read_int_env(
-                env,
-                "APP_ACCESS_TOKEN_EXPIRE_HOURS",
-                default=12,
+            access_token_expire_hours=max(
+                1,
+                min(
+                    _read_int_env(
+                        env,
+                        "APP_ACCESS_TOKEN_EXPIRE_HOURS",
+                        default=12,
+                    ),
+                    720,
+                ),
             ),
             timezone=_read_env(env, "TZ", "APP_TIMEZONE", default="Asia/Shanghai"),
             data_dir=_read_path_env(env, "APP_DATA_DIR") or get_initial_data_dir(),

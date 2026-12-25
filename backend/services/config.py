@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.core.config import get_settings
+from backend.core.logging_utils import redact_sensitive_text
 from backend.utils.names import validate_storage_name
 from backend.utils.secret_box import (
     chmod_private,
@@ -452,6 +453,8 @@ class ConfigService:
                 tg_cfg["api_hash"] = ""
             if "api_id" in tg_cfg:
                 tg_cfg["api_id"] = ""
+            if isinstance(global_cfg.get("captcha_base_url"), str) and global_cfg["captcha_base_url"]:
+                global_cfg["captcha_base_url"] = redact_sensitive_text(global_cfg["captcha_base_url"])
 
         all_configs["settings"] = {
             "global": global_cfg,
@@ -511,42 +514,6 @@ class ConfigService:
             all_configs["loot_redeem_rules"] = []
             all_configs["proxy_pool"] = []
 
-        # 导出本地脚本目录配置与脚本环境变量（脱敏模式下不导出明文值）
-        try:
-            from backend.services.scripts import get_scripts_config, list_script_envs
-
-            scfg = get_scripts_config()
-            all_configs["scripts_config"] = {
-                "scripts_dir": str(scfg.get("custom_scripts_dir") or ""),
-            }
-            raw_envs = list_script_envs(reveal=bool(include_secrets))
-            env_exports = []
-            for item in raw_envs:
-                if include_secrets:
-                    env_exports.append(
-                        {
-                            "name": item["name"],
-                            "value": item.get("value", ""),
-                            "remark": item.get("remark", ""),
-                            "enabled": bool(item.get("enabled", True)),
-                            "redacted": False,
-                        }
-                    )
-                else:
-                    env_exports.append(
-                        {
-                            "name": item["name"],
-                            "value_masked": item.get("value_masked", ""),
-                            "remark": item.get("remark", ""),
-                            "enabled": bool(item.get("enabled", True)),
-                            "redacted": True,
-                        }
-                    )
-            all_configs["script_envs"] = env_exports
-        except Exception:
-            all_configs["scripts_config"] = {}
-            all_configs["script_envs"] = []
-
         return json.dumps(all_configs, ensure_ascii=False, indent=2)
 
     def import_all_configs(
@@ -565,7 +532,6 @@ class ConfigService:
             "account_metadata_imported": 0,
             "redeem_rules_imported": 0,
             "proxies_imported": 0,
-            "script_envs_imported": 0,
             "settings_imported": 0,
             "errors": [],
         }
@@ -655,7 +621,7 @@ class ConfigService:
                     for err in wf_res.get("errors", []):
                         result["errors"].append(str(err))
                 except Exception as e:
-                    result["errors"].append(f"Failed to import workflows: {e}")
+                    result["errors"].append(f"Failed to import workflows: {redact_sensitive_text(str(e))}")
 
             # 导入账号非敏感元数据（仅恢复 remark / tags / vars，不触碰 session 或代理凭据）
             raw_acc_meta = data.get("account_metadata")
@@ -708,7 +674,7 @@ class ConfigService:
                             )
                             result["account_metadata_imported"] += 1
                 except Exception as e:
-                    result["errors"].append(f"Failed to import account metadata: {e}")
+                    result["errors"].append(f"Failed to import account metadata: {redact_sensitive_text(str(e))}")
 
             # 导入自动核销规则与代理池节点（跳过脱敏/掩码占位代理）
             raw_redeem_rules = data.get("loot_redeem_rules")
@@ -759,7 +725,7 @@ class ConfigService:
                                     existing_sigs.add(sig)
                                     result["redeem_rules_imported"] += 1
                                 except Exception as re_exc:
-                                    result["errors"].append(f"Skipped redeem rule: {re_exc}")
+                                    result["errors"].append(f"Skipped redeem rule: {redact_sensitive_text(str(re_exc))}")
                         if isinstance(raw_proxy_pool, list):
                             for entry in raw_proxy_pool[:200]:
                                 if not isinstance(entry, dict):
@@ -778,11 +744,11 @@ class ConfigService:
                                     )
                                     result["proxies_imported"] += 1
                                 except Exception as px_exc:
-                                    result["errors"].append(f"Skipped proxy node: {px_exc}")
+                                    result["errors"].append(f"Skipped proxy node: {redact_sensitive_text(str(px_exc))}")
                     finally:
                         db.close()
                 except Exception as e:
-                    result["errors"].append(f"Failed to import automation assets: {e}")
+                    result["errors"].append(f"Failed to import automation assets: {redact_sensitive_text(str(e))}")
 
             # 导入设置 (新增)
             settings_data = data.get("settings", {})
@@ -806,7 +772,7 @@ class ConfigService:
                     self.save_global_settings(merged_global)
                     result["settings_imported"] += 1
                 except Exception as e:
-                    result["errors"].append(f"Failed to import global settings: {e}")
+                    result["errors"].append(f"Failed to import global settings: {redact_sensitive_text(str(e))}")
 
             # 导入 AI 配置（跳过空密钥或掩码占位符，防止破坏现有已加密密钥）
             if isinstance(settings_data, dict) and isinstance(settings_data.get("ai"), dict):
@@ -827,7 +793,7 @@ class ConfigService:
                         )
                         result["settings_imported"] += 1
                 except Exception as e:
-                    result["errors"].append(f"Failed to import AI config: {e}")
+                    result["errors"].append(f"Failed to import AI config: {redact_sensitive_text(str(e))}")
 
             # 导入 Telegram 配置（拒绝掩码占位符覆盖真实 api_hash）
             if isinstance(settings_data, dict) and isinstance(settings_data.get("telegram"), dict):
@@ -844,37 +810,7 @@ class ConfigService:
                         self.save_telegram_config(raw_tg_id, raw_tg_hash)
                         result["settings_imported"] += 1
                 except Exception as e:
-                    result["errors"].append(f"Failed to import Telegram config: {e}")
-
-            # 导入脚本环境变量（跳过脱敏条目；绝不通过导入文件覆盖宿主机任意 scripts_dir 路径）
-            raw_script_envs = data.get("script_envs")
-            if isinstance(raw_script_envs, list) and raw_script_envs:
-                try:
-                    from backend.services.scripts import list_script_envs, upsert_script_env
-
-                    existing_env_names = {e["name"] for e in list_script_envs(reveal=False)}
-                    for entry in raw_script_envs[:300]:
-                        if not isinstance(entry, dict) or bool(entry.get("redacted", False)):
-                            continue
-                        ename = str(entry.get("name") or "").strip()
-                        eval_raw = str(entry.get("value") or "")
-                        if not ename or not eval_raw or is_masked_secret_placeholder(eval_raw):
-                            continue
-                        if not overwrite and ename in existing_env_names:
-                            continue
-                        try:
-                            upsert_script_env(
-                                name=ename,
-                                value=eval_raw,
-                                remark=str(entry.get("remark") or ""),
-                                enabled=bool(entry.get("enabled", True)),
-                            )
-                            existing_env_names.add(ename)
-                            result["script_envs_imported"] += 1
-                        except Exception as se_exc:
-                            result["errors"].append(f"Skipped script env {ename}: {se_exc}")
-                except Exception as e:
-                    result["errors"].append(f"Failed to import script envs: {e}")
+                    result["errors"].append(f"Failed to import Telegram config: {redact_sensitive_text(str(e))}")
 
             self._invalidate_config_caches()
 
@@ -1065,9 +1001,15 @@ class ConfigService:
                 max_tokens=16,
             )
 
+            choices = getattr(response, "choices", None) or []
+            reply_content = (
+                getattr(getattr(choices[0], "message", None), "content", "")
+                if choices
+                else ""
+            )
             return {
                 "success": True,
-                "message": f"连接成功！模型响应: {response.choices[0].message.content}",
+                "message": f"连接成功！模型响应: {reply_content}",
                 "model_used": model,
             }
         except Exception as e:
@@ -1229,6 +1171,8 @@ class ConfigService:
             if isinstance(data_dir_value, str):
                 data_dir_value = data_dir_value.strip()
             if data_dir_value:
+                if "\x00" in str(data_dir_value):
+                    raise ValueError("数据路径包含非法字符")
                 resolved = Path(str(data_dir_value)).expanduser()
                 resolved.mkdir(parents=True, exist_ok=True)
                 if not is_writable_dir(resolved):
@@ -1238,6 +1182,20 @@ class ConfigService:
             elif data_dir_value is None or data_dir_value == "":
                 clear_data_dir_override()
                 merged["data_dir"] = None
+
+            # Defense-in-depth SSRF validation for outbound URLs even on direct service / import calls
+            from backend.utils.url_safety import is_safe_outbound_url
+
+            for url_field, label in (
+                ("notify_bark_url", "Bark 推送地址"),
+                ("notify_webhook_url", "Webhook 推送地址"),
+                ("captcha_base_url", "打码平台地址"),
+            ):
+                if url_field in settings:
+                    raw_u = str(merged.get(url_field) or "").strip()
+                    if raw_u and not is_masked_secret_placeholder(raw_u):
+                        if not is_safe_outbound_url(raw_u, resolve_dns=False):
+                            raise ValueError(f"{label}不安全或格式无效")
 
             to_persist = dict(merged)
             for field in _GLOBAL_SECRET_FIELDS:
@@ -1348,8 +1306,8 @@ class ConfigService:
             是否成功保存
         """
         clean_id = str(api_id or "").strip()
-        if not clean_id:
-            raise ValueError("Telegram API ID 不能为空")
+        if not clean_id or not clean_id.isdigit() or int(clean_id) <= 0:
+            raise ValueError("Telegram API ID 必须为正整数")
 
         with self._cache_lock:
             raw_hash = str(api_hash or "").strip()

@@ -967,66 +967,7 @@ export const exportTaskLogsCsv = async (
   return res.blob();
 };
 
-// ============ 签到任务管理 ============
-
-export interface SignTaskChat {
-  chat_id: number;
-  name: string;
-  actions: any[];
-  delete_after?: number;
-  action_interval: number;
-  message_thread_id?: number;
-}
-
-export interface LastRunInfo {
-  time: string;
-  success: boolean;
-  message?: string;
-}
-
-export interface SignTask {
-  name: string;
-  account_name: string;
-  account_names?: string[];
-  sign_at: string;
-  chats: SignTaskChat[];
-  random_seconds: number;
-  sign_interval: number;
-  enabled: boolean;
-  last_run?: LastRunInfo | null;
-  execution_mode?: "fixed" | "range" | "listen";
-  range_start?: string;
-  range_end?: string;
-  notify_on_failure?: boolean;
-  task_group_id?: string;
-  last_run_account_name?: string;
-}
-
-export interface CreateSignTaskRequest {
-  name: string;
-  account_name: string;
-  account_names?: string[];
-  sign_at: string;
-  chats: SignTaskChat[];
-  random_seconds?: number;
-  sign_interval?: number;
-  execution_mode?: "fixed" | "range" | "listen";
-  range_start?: string;
-  range_end?: string;
-  notify_on_failure?: boolean;
-}
-
-export interface UpdateSignTaskRequest {
-  account_names?: string[];
-  sign_at?: string;
-  chats?: SignTaskChat[];
-  random_seconds?: number;
-  sign_interval?: number;
-  execution_mode?: "fixed" | "range" | "listen";
-  range_start?: string;
-  range_end?: string;
-  notify_on_failure?: boolean;
-}
+// ============ 账号会话查询 ============
 
 export interface ChatInfo {
   id: number;
@@ -1043,15 +984,6 @@ export interface ChatSearchResponse {
   offset: number;
 }
 
-export async function listSignTasks(token: string, accountName?: string, forceRefresh?: boolean): Promise<SignTask[]> {
-  const params = new URLSearchParams();
-  if (accountName) params.append('account_name', accountName);
-  if (forceRefresh) params.append('force_refresh', 'true');
-  if (!accountName) params.append('aggregate', 'true');
-  const url = `/sign-tasks${params.toString() ? `?${params.toString()}` : ''}`;
-  return request<SignTask[]>(url, {}, token);
-}
-
 export const getAccountChats = (
   token: string,
   accountName: string,
@@ -1059,7 +991,7 @@ export const getAccountChats = (
   signal?: AbortSignal
 ) =>
   request<ChatInfo[]>(
-    `/sign-tasks/chats/${encodeURIComponent(accountName)}${forceRefresh ? '?force_refresh=true' : ''}`,
+    `/accounts/${encodeURIComponent(accountName)}/chats${forceRefresh ? '?force_refresh=true' : ''}`,
     signal ? { signal } : {},
     token
   );
@@ -1087,8 +1019,7 @@ export type WorkflowStepType =
   | "set_var"
   | "run_workflow"
   | "react_message"
-  | "loop"
-  | "run_script";
+  | "loop";
 
 export type WorkflowCategory = "scheduled" | "monitor" | "workflow";
 
@@ -1235,10 +1166,6 @@ export interface WorkflowStep {
   auto_archive?: boolean;
   // switch_target
   auto_start?: boolean;
-  // run_script
-  script_path?: string;
-  timeout_seconds?: number;
-  extra_env?: string;
   // wait (legacy)
   seconds?: string;
 }
@@ -1254,6 +1181,7 @@ export interface WorkflowLastRun {
   started_at?: string | null;
   finished_at?: string | null;
   duration_ms?: number | null;
+  error_summary?: string | null;
 }
 
 export type WorkflowTriggerMode = "manual" | "daily" | "range" | "interval" | "monitor";
@@ -1702,6 +1630,7 @@ export interface AIGenerateWorkflowResult {
   mode: "ai" | "local" | string;
   summary: string;
   warnings: string[];
+  generated_scripts?: Array<{ path: string; content: string }>;
 }
 
 export const aiGenerateWorkflow = (
@@ -1842,19 +1771,6 @@ export const dryRunWorkflow = (
     {
       method: "POST",
       body: JSON.stringify(payload || {}),
-    },
-    token
-  );
-
-export const migrateLegacySignTask = (
-  token: string,
-  payload: { task_name: string; account_name?: string }
-) =>
-  request<WorkflowItem>(
-    "/workflows/migrate-legacy",
-    {
-      method: "POST",
-      body: JSON.stringify(payload),
     },
     token
   );
@@ -2299,6 +2215,13 @@ export const autoAssignProxies = (token: string, accountNames?: string[]) =>
     token
   );
 
+export const clearAssignedProxies = (token: string, accountNames?: string[]) =>
+  request<{ cleared_count: number; accounts: string[] }>(
+    "/proxies/clear-assign",
+    { method: "POST", body: JSON.stringify({ account_names: accountNames || null }) },
+    token
+  );
+
 export const updateProxyNode = (token: string, nodeId: number, payload: { name?: string; enabled?: boolean }) =>
   request<ProxyNodeItem>(`/proxies/${nodeId}`, { method: "PATCH", body: JSON.stringify(payload) }, token);
 
@@ -2486,242 +2409,5 @@ export const batchUnquarantineAccounts = (token: string, accountNames: string[] 
   request<{ released: number; accounts: string[] }>(
     "/accounts/batch-unquarantine",
     { method: "POST", body: JSON.stringify({ account_names: accountNames }) },
-    token
-  );
-
-// ============ 本地脚本管理与加密环境变量 ============
-
-export interface ScriptsConfig {
-  scripts_dir: string;
-  custom_scripts_dir: string;
-  exists: boolean;
-  python_executable: string;
-  python_version: string;
-  node_available: boolean;
-  shell_available: boolean;
-  script_count: number;
-  env_count: number;
-}
-
-export interface ScriptFileItem {
-  path: string;
-  name: string;
-  folder: string;
-  extension: string;
-  runnable: boolean;
-  size_bytes: number;
-  modified_at: string;
-}
-
-export interface ScriptFileDetail extends ScriptFileItem {
-  content: string;
-}
-
-export interface ScriptRunResult {
-  ok: boolean;
-  exit_code: number;
-  timed_out: boolean;
-  duration_ms: number;
-  output: string;
-  truncated: boolean;
-  error: string;
-  interpreter: string;
-  path: string;
-}
-
-export interface ScriptEnvItem {
-  id: string;
-  name: string;
-  remark: string;
-  enabled: boolean;
-  value_masked: string;
-  line_count: number;
-  has_value: boolean;
-  updated_at: string;
-}
-
-export const getScriptsConfig = (token: string) =>
-  request<ScriptsConfig>("/scripts/config", {}, token);
-
-export const updateScriptsConfig = (token: string, scripts_dir: string) =>
-  request<ScriptsConfig>(
-    "/scripts/config",
-    { method: "PUT", body: JSON.stringify({ scripts_dir }) },
-    token
-  );
-
-export const listScriptFiles = (token: string, includeNonRunnable = false) =>
-  request<{ scripts_dir: string; exists: boolean; items: ScriptFileItem[]; total: number }>(
-    `/scripts/files?include_non_runnable=${includeNonRunnable ? "true" : "false"}`,
-    {},
-    token
-  );
-
-export const readScriptFile = (token: string, path: string) =>
-  request<ScriptFileDetail>(`/scripts/file?path=${encodeURIComponent(path)}`, {}, token);
-
-export const saveScriptFile = (token: string, path: string, content: string) =>
-  request<ScriptFileDetail>(
-    "/scripts/file",
-    { method: "PUT", body: JSON.stringify({ path, content }) },
-    token
-  );
-
-export const deleteScriptFile = (token: string, path: string) =>
-  request<{ ok: boolean; path: string }>(
-    `/scripts/file?path=${encodeURIComponent(path)}`,
-    { method: "DELETE" },
-    token
-  );
-
-export const runScriptOnce = (
-  token: string,
-  payload: { path: string; timeout_seconds?: number; extra_env_text?: string }
-) =>
-  request<ScriptRunResult>(
-    "/scripts/run",
-    { method: "POST", body: JSON.stringify(payload) },
-    token
-  );
-
-export interface ScriptAsyncRunState {
-  run_id: string;
-  path: string;
-  status: "running" | "finished" | "cancelled" | "failed" | string;
-  ok: boolean | null;
-  exit_code: number | null;
-  timed_out: boolean;
-  duration_ms: number;
-  interpreter: string;
-  output: string;
-  line_count: number;
-  error: string;
-  started_at: string;
-  finished_at: string | null;
-}
-
-export const startScriptRun = (
-  token: string,
-  payload: { path: string; timeout_seconds?: number; extra_env_text?: string }
-) =>
-  request<ScriptAsyncRunState>(
-    "/scripts/run/start",
-    { method: "POST", body: JSON.stringify(payload) },
-    token
-  );
-
-export const getScriptRunStatus = (token: string, runId: string) =>
-  request<ScriptAsyncRunState>(`/scripts/run/${encodeURIComponent(runId)}`, {}, token);
-
-export const stopScriptRun = (token: string, runId: string) =>
-  request<ScriptAsyncRunState>(
-    `/scripts/run/${encodeURIComponent(runId)}/stop`,
-    { method: "POST" },
-    token
-  );
-
-export const uploadScriptFile = async (
-  token: string,
-  file: File,
-  folder = "",
-  relativePath = ""
-): Promise<ScriptFileDetail> => {
-  const form = new FormData();
-  form.append("file", file);
-  if (folder.trim()) {
-    form.append("folder", folder.trim());
-  }
-  if (relativePath.trim()) {
-    form.append("relative_path", relativePath.trim());
-  }
-  const resp = await fetch("/api/scripts/upload", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}` },
-    body: form,
-  });
-  if (!resp.ok) {
-    const data = await resp.json().catch(() => ({}));
-    throw new Error(data?.detail || `Upload failed (${resp.status})`);
-  }
-  return resp.json();
-};
-
-export const batchCreateWorkflowsFromScripts = (
-  token: string,
-  payload: {
-    paths: string[];
-    trigger_mode?: WorkflowTriggerMode;
-    start_time?: string;
-    window_minutes?: number;
-    stagger_minutes?: number;
-    timeout_seconds?: number;
-    enabled?: boolean;
-  }
-) =>
-  request<{
-    created: number;
-    skipped: number;
-    items: Array<{ id: string; name: string; path: string }>;
-    errors: string[];
-  }>("/scripts/batch-create-workflows", { method: "POST", body: JSON.stringify(payload) }, token);
-
-export const createWorkflowFromScript = (
-  token: string,
-  payload: {
-    path: string;
-    name?: string;
-    trigger_mode?: WorkflowTriggerMode;
-    schedule_time?: string;
-    range_start?: string;
-    range_end?: string;
-    timeout_seconds?: number;
-    extra_env_text?: string;
-    enabled?: boolean;
-  }
-) =>
-  request<WorkflowItem>(
-    "/scripts/create-workflow",
-    { method: "POST", body: JSON.stringify(payload) },
-    token
-  );
-
-export const listScriptEnvs = (token: string) =>
-  request<{ items: ScriptEnvItem[]; total: number }>("/scripts/envs", {}, token);
-
-export const createScriptEnv = (
-  token: string,
-  payload: { name: string; value: string; remark?: string; enabled?: boolean }
-) =>
-  request<ScriptEnvItem>(
-    "/scripts/envs",
-    { method: "POST", body: JSON.stringify(payload) },
-    token
-  );
-
-export const updateScriptEnv = (
-  token: string,
-  envId: string,
-  payload: { name: string; value?: string; remark?: string; enabled?: boolean }
-) =>
-  request<ScriptEnvItem>(
-    `/scripts/envs/${encodeURIComponent(envId)}`,
-    { method: "PUT", body: JSON.stringify(payload) },
-    token
-  );
-
-export const deleteScriptEnv = (token: string, envId: string) =>
-  request<{ ok: boolean; id: string }>(
-    `/scripts/envs/${encodeURIComponent(envId)}`,
-    { method: "DELETE" },
-    token
-  );
-
-export const batchImportScriptEnvs = (
-  token: string,
-  payload: { raw_text: string; overwrite?: boolean }
-) =>
-  request<{ imported: number; skipped: number; errors: string[] }>(
-    "/scripts/envs/batch-import",
-    { method: "POST", body: JSON.stringify(payload) },
     token
   );

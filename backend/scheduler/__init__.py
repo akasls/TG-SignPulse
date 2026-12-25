@@ -719,9 +719,13 @@ def _sync_jobs_locked() -> None:
             normalize_interval_minutes,
         )
 
-        wf_list = get_workflow_service().list_workflows()
+        wf_svc = get_workflow_service()
+        wf_list = wf_svc.list_workflows_raw() if hasattr(wf_svc, "list_workflows_raw") else wf_svc.list_workflows()
+        active_workflow_ids: set[str] = set()
         for wf in wf_list:
             wf_id = str(wf.get("id") or "").strip()
+            if wf_id and wf.get("enabled", True):
+                active_workflow_ids.add(wf_id)
             mode = str(wf.get("trigger_mode") or "manual").strip()
             if not wf_id or mode not in ("daily", "range", "interval") or not wf.get("enabled", True):
                 continue
@@ -792,6 +796,22 @@ def _sync_jobs_locked() -> None:
                     )
             except Exception as exc:
                 logger.warning("Error scheduling workflow %s: %s", wf_id, exc)
+
+        # Preserve dynamic one-shot cooldown jobs (wf-cd-<wf_id>-<account>) for enabled workflows;
+        # prune stale ones whose owning workflow was deleted or disabled.
+        valid_cd_prefixes = tuple(f"wf-cd-{wid}-" for wid in active_workflow_ids)
+        for job_id in list(existing_ids):
+            if not job_id.startswith("wf-cd-"):
+                continue
+            if valid_cd_prefixes and job_id.startswith(valid_cd_prefixes):
+                desired_ids.add(job_id)
+            else:
+                try:
+                    from backend.services.workflow_modules.cooldown import remove_cooldown_entry_and_job
+
+                    remove_cooldown_entry_and_job(job_id)
+                except Exception:
+                    _remove_job_safely(job_id)
     except Exception as exc:
         failed_prefixes.add("wf-")
         logger.warning("Error syncing workflow jobs: %s", exc)

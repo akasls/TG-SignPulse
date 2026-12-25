@@ -228,8 +228,9 @@ class ImportRecipeRequest(BaseModel):
 
 
 @router.get("")
-def list_workflows(current_user=Depends(get_current_user)):
-    return get_workflow_service().list_workflows()
+async def list_workflows(current_user=Depends(get_current_user)):
+    del current_user
+    return await asyncio.to_thread(get_workflow_service().list_workflows)
 
 
 @router.get("/templates")
@@ -680,13 +681,13 @@ async def nl_edit_workflow(
 
 
 @router.get("/{workflow_id}/diagnose")
-def diagnose_workflow(
+async def diagnose_workflow(
     workflow_id: str,
     current_user=Depends(get_current_user),
 ):
     del current_user
     try:
-        report = get_workflow_service().diagnose_workflow_failures(workflow_id)
+        report = await asyncio.to_thread(get_workflow_service().diagnose_workflow_failures, workflow_id)
         if not report:
             raise HTTPException(status_code=404, detail="工作流不存在")
         return report
@@ -868,13 +869,13 @@ def test_monitor_rule(
 
 
 @router.post("/{workflow_id}/validate")
-def validate_workflow_health(
+async def validate_workflow_health(
     workflow_id: str,
     current_user=Depends(get_current_user),
 ):
     del current_user
     try:
-        res = get_workflow_service().validate_workflow_health(workflow_id)
+        res = await asyncio.to_thread(get_workflow_service().validate_workflow_health, workflow_id)
         if not res:
             raise HTTPException(status_code=404, detail="工作流不存在")
         return res
@@ -885,7 +886,7 @@ def validate_workflow_health(
 
 
 @router.post("/{workflow_id}/dry-run")
-def dry_run_workflow(
+async def dry_run_workflow(
     workflow_id: str,
     payload: Optional[DryRunWorkflowRequest] = Body(default=None),
     current_user=Depends(get_current_user),
@@ -893,7 +894,8 @@ def dry_run_workflow(
     del current_user
     req = payload or DryRunWorkflowRequest()
     try:
-        res = get_workflow_service().simulate_workflow_dry_run(
+        res = await asyncio.to_thread(
+            get_workflow_service().simulate_workflow_dry_run,
             workflow_id,
             sample_reply=req.sample_reply,
             account_name=req.account_name,
@@ -1106,6 +1108,8 @@ async def workflow_logs_ws(
         return
     ws_id = id(websocket)
     _ACTIVE_WS_CONNECTIONS.add(ws_id)
+    wf_svc = get_workflow_service()
+    update_event = wf_svc.subscribe_run_updates(workflow_id)
     last_log_idx = 0
     last_snapshot_sig = None
     seen_activity = False
@@ -1113,7 +1117,7 @@ async def workflow_logs_ws(
 
     try:
         while True:
-            run_status = get_workflow_service().get_run_status(workflow_id)
+            run_status = wf_svc.get_run_status(workflow_id)
             logs = run_status.get("logs") or []
             state = run_status.get("state", "idle")
             queue_position = int(run_status.get("queue_position") or 0) if state == "queued" else 0
@@ -1177,12 +1181,17 @@ async def workflow_logs_ws(
                 )
                 break
 
-            await asyncio.sleep(0.5)
+            update_event.clear()
+            try:
+                await asyncio.wait_for(update_event.wait(), timeout=2.0)
+            except asyncio.TimeoutError:
+                pass
     except WebSocketDisconnect:
         pass
     except Exception:
         pass
     finally:
+        wf_svc.unsubscribe_run_updates(workflow_id, update_event)
         _ACTIVE_WS_CONNECTIONS.discard(ws_id)
         try:
             await websocket.close()

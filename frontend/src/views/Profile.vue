@@ -227,9 +227,9 @@ const handleLogout = async (allSessions = false) => {
 <template>
   <div class="w-full pb-4 space-y-3.5">
     <!-- Compact Identity & Session Control Bar -->
-    <section class="rounded-md tg-panel px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <section class="rounded tg-panel px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div class="flex items-center gap-3 min-w-0">
-        <div class="w-9 h-9 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-center text-xs font-mono font-semibold text-[var(--tg-text)] shrink-0">
+        <div class="w-9 h-9 rounded bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-center text-xs font-mono font-semibold text-[var(--tg-text)] shrink-0">
           {{ userInitials }}
         </div>
         <div class="min-w-0">
@@ -258,7 +258,7 @@ const handleLogout = async (allSessions = false) => {
         <button
           type="button"
           @click="handleLogout(true)"
-          class="flex-1 sm:flex-none tg-btn-secondary h-8 px-3 rounded-md text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          class="flex-1 sm:flex-none tg-btn-secondary h-8 px-3 rounded text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
           :title="locale === 'zh' ? '立即吊销所有设备的登录会话' : 'Revoke all sessions across devices'"
         >
           <span>{{ locale === 'zh' ? '注销全部设备' : 'Sign out all' }}</span>
@@ -266,7 +266,7 @@ const handleLogout = async (allSessions = false) => {
         <button
           type="button"
           @click="handleLogout(false)"
-          class="flex-1 sm:flex-none h-8 px-3 rounded-md text-xs font-medium text-rose-400 bg-rose-500/10 border border-rose-500/25 hover:bg-rose-500/20 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          class="flex-1 sm:flex-none h-8 px-3 rounded text-xs font-medium text-rose-400 bg-rose-500/10 border border-rose-500/25 hover:bg-rose-500/20 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
         >
           <LogOut class="w-3.5 h-3.5 shrink-0" />
           <span>{{ t('profile.logout') }}</span>
@@ -275,7 +275,7 @@ const handleLogout = async (allSessions = false) => {
     </section>
 
     <!-- Security Settings Card -->
-    <section class="rounded-md tg-panel overflow-hidden">
+    <section class="rounded tg-panel overflow-hidden">
       <div class="px-3.5 sm:px-5 pt-2 border-b border-[var(--tg-border)] flex items-center justify-between gap-2">
         <div class="flex items-center gap-1 overflow-x-auto no-scrollbar" role="tablist">
           <button
@@ -287,7 +287,7 @@ const handleLogout = async (allSessions = false) => {
             :class="profileTab === 'username' ? 'text-[var(--tg-text)] font-medium' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
           >
             <span>{{ t('profile.changeUsername') }}</span>
-            <span v-if="profileTab === 'username'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
+            <span v-if="profileTab === 'username'" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-[var(--tg-accent)]"></span>
           </button>
           <button
             type="button"
@@ -298,7 +298,7 @@ const handleLogout = async (allSessions = false) => {
             :class="profileTab === 'password' ? 'text-[var(--tg-text)] font-medium' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
           >
             <span>{{ t('profile.changePassword') }}</span>
-            <span v-if="profileTab === 'password'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
+            <span v-if="profileTab === 'password'" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-[var(--tg-accent)]"></span>
           </button>
           <button
             type="button"
@@ -310,7 +310,7 @@ const handleLogout = async (allSessions = false) => {
           >
             <ShieldCheck class="w-3.5 h-3.5 shrink-0" :class="profileTab === 'totp' ? 'text-[var(--tg-accent)]' : ''" />
             <span>{{ t('profile.totp') }}</span>
-            <span v-if="profileTab === 'totp'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
+            <span v-if="profileTab === 'totp'" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-[var(--tg-accent)]"></span>
           </button>
         </div>
       </div>
@@ -324,7 +324,7 @@ const handleLogout = async (allSessions = false) => {
               v-model="usernameForm.new_username"
               type="text"
               :placeholder="t('profile.newUsernamePlaceholder')"
-              class="tg-input w-full h-9 rounded-md px-3 text-xs"
+              class="tg-input w-full h-9 rounded px-3 text-xs"
             />
           </div>
           <div class="space-y-1.5">
@@ -333,14 +333,14 @@ const handleLogout = async (allSessions = false) => {
               v-model="usernameForm.password"
               type="password"
               :placeholder="t('profile.currentPasswordPlaceholder')"
-              class="tg-input w-full h-9 rounded-md px-3 text-xs"
+              class="tg-input w-full h-9 rounded px-3 text-xs"
             />
           </div>
           <button
             type="button"
             @click="handleUsernameChange"
             :disabled="profileLoading || !usernameForm.new_username.trim() || !usernameForm.password"
-            class="h-9 px-4 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50"
+            class="h-9 px-4 rounded text-xs font-medium tg-accent-btn disabled:opacity-50"
           >
             {{ profileLoading ? t('profile.changing') : t('profile.confirmChangeUsername') }}
           </button>
@@ -353,7 +353,7 @@ const handleLogout = async (allSessions = false) => {
             <input
               v-model="passwordForm.old_password"
               type="password"
-              class="tg-input w-full h-9 rounded-md px-3 text-xs"
+              class="tg-input w-full h-9 rounded px-3 text-xs"
             />
           </div>
           <div class="space-y-1.5">
@@ -361,14 +361,14 @@ const handleLogout = async (allSessions = false) => {
             <input
               v-model="passwordForm.new_password"
               type="password"
-              class="tg-input w-full h-9 rounded-md px-3 text-xs"
+              class="tg-input w-full h-9 rounded px-3 text-xs"
             />
           </div>
           <button
             type="button"
             @click="handlePasswordChange"
             :disabled="profileLoading || !passwordForm.old_password || !passwordForm.new_password"
-            class="h-9 px-4 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50"
+            class="h-9 px-4 rounded text-xs font-medium tg-accent-btn disabled:opacity-50"
           >
             {{ profileLoading ? t('profile.changing') : t('profile.confirmChangePassword') }}
           </button>
@@ -376,7 +376,7 @@ const handleLogout = async (allSessions = false) => {
 
         <!-- TOTP 2FA -->
         <div v-else class="space-y-3.5 max-w-lg">
-          <div v-if="newlyIssuedRecoveryCodes.length > 0" class="p-3 rounded-md bg-emerald-500/10 border border-emerald-500/30 space-y-2">
+          <div v-if="newlyIssuedRecoveryCodes.length > 0" class="p-3 rounded bg-emerald-500/10 border border-emerald-500/30 space-y-2">
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 text-xs font-medium text-emerald-400">
                 <KeyRound class="w-3.5 h-3.5" />
@@ -401,7 +401,7 @@ const handleLogout = async (allSessions = false) => {
           </div>
 
           <div v-if="totpEnabled" class="space-y-3">
-            <div class="flex items-center justify-between gap-2 p-2.5 rounded-md bg-emerald-500/10 border border-emerald-500/25">
+            <div class="flex items-center justify-between gap-2 p-2.5 rounded bg-emerald-500/10 border border-emerald-500/25">
               <div class="flex items-center gap-2">
                 <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
                 <span class="text-xs text-emerald-400 font-medium">{{ t('profile.totpEnabled') }}</span>
@@ -411,7 +411,7 @@ const handleLogout = async (allSessions = false) => {
               </span>
             </div>
 
-            <details class="rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] px-3 py-2">
+            <details class="rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] px-3 py-2">
               <summary class="text-xs text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none">
                 {{ locale === 'zh' ? '重新生成一次性恢复码' : 'Regenerate Recovery Codes' }}
               </summary>
@@ -420,13 +420,13 @@ const handleLogout = async (allSessions = false) => {
                   v-model="recoveryRegenPassword"
                   type="password"
                   :placeholder="t('profile.currentPasswordPlaceholder')"
-                  class="tg-input flex-1 h-8 rounded-md px-2.5 text-xs"
+                  class="tg-input flex-1 h-8 rounded px-2.5 text-xs"
                 />
                 <button
                   type="button"
                   @click="handleRegenerateRecoveryCodes"
                   :disabled="profileLoading || !recoveryRegenPassword"
-                  class="h-8 px-3 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50"
+                  class="h-8 px-3 rounded text-xs font-medium tg-accent-btn disabled:opacity-50"
                 >
                   {{ locale === 'zh' ? '重新生成' : 'Regenerate' }}
                 </button>
@@ -440,13 +440,13 @@ const handleLogout = async (allSessions = false) => {
                 type="text"
                 :placeholder="t('profile.totpCodePlaceholder')"
                 maxlength="6"
-                class="tg-input flex-1 h-9 rounded-md px-3 text-xs font-mono tracking-widest"
+                class="tg-input flex-1 h-9 rounded px-3 text-xs font-mono tracking-widest"
               />
               <button
                 type="button"
                 @click="handleDisableTOTP"
                 :disabled="profileLoading || !totpCode.trim()"
-                class="h-9 px-4 rounded-md text-xs font-medium text-rose-400 bg-rose-500/10 border border-rose-500/25 hover:bg-rose-500/20 disabled:opacity-50"
+                class="h-9 px-4 rounded text-xs font-medium text-rose-400 bg-rose-500/10 border border-rose-500/25 hover:bg-rose-500/20 disabled:opacity-50"
               >
                 {{ profileLoading ? t('settings.processing') : t('profile.disableTotp') }}
               </button>
@@ -454,16 +454,16 @@ const handleLogout = async (allSessions = false) => {
           </div>
 
           <div v-else class="space-y-3">
-            <div class="flex items-center gap-2 p-2.5 rounded-md bg-amber-500/10 border border-amber-500/25">
+            <div class="flex items-center gap-2 p-2.5 rounded bg-amber-500/10 border border-amber-500/25">
               <span class="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
               <span class="text-xs text-amber-400 font-medium">{{ t('profile.totpDisabled') }}</span>
             </div>
             <p class="text-xs text-[var(--tg-muted)]">{{ t('profile.totpScanHint') }}</p>
             <div class="flex flex-col sm:flex-row sm:items-center gap-3">
-              <div v-if="totpQrUrl" class="p-2 rounded-md bg-white border border-[var(--tg-border)] shrink-0 self-start">
+              <div v-if="totpQrUrl" class="p-2 rounded bg-white border border-[var(--tg-border)] shrink-0 self-start">
                 <img :src="totpQrUrl" :alt="locale === 'zh' ? '两步验证二维码' : 'TOTP QR Code'" class="w-28 h-28" />
               </div>
-              <div v-if="totpSecret" class="flex-1 min-w-0 p-3 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)]">
+              <div v-if="totpSecret" class="flex-1 min-w-0 p-3 rounded bg-[var(--tg-subtle)] border border-[var(--tg-border)]">
                 <p class="text-[10px] text-[var(--tg-muted)] mb-1">{{ t('profile.manualEntry') }}</p>
                 <code class="text-xs font-mono text-[var(--tg-text)] select-all break-all">{{ totpSecret }}</code>
               </div>
@@ -474,13 +474,13 @@ const handleLogout = async (allSessions = false) => {
                 type="text"
                 :placeholder="t('profile.totpCodePlaceholder')"
                 maxlength="6"
-                class="tg-input flex-1 min-w-0 h-9 rounded-md px-3 text-xs font-mono tracking-widest"
+                class="tg-input flex-1 min-w-0 h-9 rounded px-3 text-xs font-mono tracking-widest"
               />
               <button
                 type="button"
                 @click="handleEnableTOTP"
                 :disabled="profileLoading || !totpCode.trim()"
-                class="h-9 px-4 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50 shrink-0"
+                class="h-9 px-4 rounded text-xs font-medium tg-accent-btn disabled:opacity-50 shrink-0"
               >
                 {{ profileLoading ? t('profile.verifying') : t('profile.enableTotp') }}
               </button>

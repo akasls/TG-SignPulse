@@ -222,7 +222,7 @@ def create_agent_token(
         )
         return CreateAgentTokenResponse(**created)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(exc))) from exc
 
 
 @router.delete("/tokens/{token_id}")
@@ -240,7 +240,7 @@ def revoke_agent_token(
 @router.get("/audit-logs")
 def get_agent_audit_logs(
     limit: int = Query(50, ge=1, le=200),
-    channel: Optional[str] = None,
+    channel: Optional[str] = Query(default=None, max_length=32),
     current_user: User = Depends(get_current_user),
 ):
     del current_user
@@ -297,9 +297,9 @@ def agent_get_workflow(
     try:
         return op_get_workflow(workflow)
     except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail=redact_sensitive_text(str(exc))) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(str(exc))) from exc
 
 
 @router.get("/workflows/{workflow}/status")
@@ -310,9 +310,9 @@ def agent_workflow_status(
     try:
         return op_get_workflow_run_status(workflow)
     except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail=redact_sensitive_text(str(exc))) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(str(exc))) from exc
 
 
 @router.get("/workflows/{workflow}/history")
@@ -324,9 +324,9 @@ def agent_workflow_history(
     try:
         return op_get_workflow_history(workflow, limit=limit)
     except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail=redact_sensitive_text(str(exc))) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(str(exc))) from exc
 
 
 class AgentDryRunRequest(BaseModel):
@@ -342,9 +342,9 @@ def agent_validate_workflow(
     try:
         return op_validate_workflow(workflow)
     except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail=redact_sensitive_text(str(exc))) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(str(exc))) from exc
 
 
 @router.post("/workflows/{workflow}/dry-run")
@@ -361,9 +361,9 @@ def agent_dry_run_workflow(
             account_name=req.account_name,
         )
     except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail=redact_sensitive_text(str(exc))) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(str(exc))) from exc
 
 
 @router.post("/workflows/{workflow}/run")
@@ -402,11 +402,13 @@ async def agent_stop_workflow(
         record_agent_audit(channel="rest", action="stop_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=True)
         return res
     except LookupError as exc:
-        record_agent_audit(channel="rest", action="stop_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        safe_err = redact_sensitive_text(str(exc))
+        record_agent_audit(channel="rest", action="stop_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=safe_err)
+        raise HTTPException(status_code=404, detail=safe_err) from exc
     except ValueError as exc:
-        record_agent_audit(channel="rest", action="stop_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        safe_err = redact_sensitive_text(str(exc))
+        record_agent_audit(channel="rest", action="stop_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=safe_err)
+        raise HTTPException(status_code=400, detail=safe_err) from exc
 
 
 @router.post("/workflows/{workflow}/retry-failed")
@@ -419,11 +421,13 @@ async def agent_retry_failed(
         record_agent_audit(channel="rest", action="retry_failed_accounts", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=True)
         return res
     except LookupError as exc:
-        record_agent_audit(channel="rest", action="retry_failed_accounts", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        safe_err = redact_sensitive_text(str(exc))
+        record_agent_audit(channel="rest", action="retry_failed_accounts", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=safe_err)
+        raise HTTPException(status_code=404, detail=safe_err) from exc
     except ValueError as exc:
-        record_agent_audit(channel="rest", action="retry_failed_accounts", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        safe_err = redact_sensitive_text(str(exc))
+        record_agent_audit(channel="rest", action="retry_failed_accounts", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=safe_err)
+        raise HTTPException(status_code=400, detail=safe_err) from exc
 
 
 @router.post("/workflows/{workflow}/toggle")
@@ -437,11 +441,13 @@ async def agent_toggle_workflow(
         record_agent_audit(channel="rest", action="toggle_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=True, detail=f"enabled={payload.enabled}")
         return res
     except LookupError as exc:
-        record_agent_audit(channel="rest", action="toggle_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        safe_err = redact_sensitive_text(str(exc))
+        record_agent_audit(channel="rest", action="toggle_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=safe_err)
+        raise HTTPException(status_code=404, detail=safe_err) from exc
     except ValueError as exc:
-        record_agent_audit(channel="rest", action="toggle_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=str(exc))
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        safe_err = redact_sensitive_text(str(exc))
+        record_agent_audit(channel="rest", action="toggle_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=False, detail=safe_err)
+        raise HTTPException(status_code=400, detail=safe_err) from exc
 
 
 @router.post("/workflows/{workflow}/diagnose")
@@ -460,9 +466,9 @@ def agent_diagnose_workflow(
         record_agent_audit(channel="rest", action="diagnose_workflow", actor=ctx.subject, scope=ctx.scope, target=workflow, ok=True)
         return res
     except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail=redact_sensitive_text(str(exc))) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(str(exc))) from exc
 
 
 @router.post("/workflows", status_code=status.HTTP_201_CREATED)
@@ -555,7 +561,7 @@ def agent_points_ledger(
 
 
 class AgentApplyHealRequest(BaseModel):
-    steps: List[Dict[str, Any]] = Field(..., min_length=1)
+    steps: List[Dict[str, Any]] = Field(..., min_length=1, max_length=100)
 
 
 @router.get("/loot")
@@ -612,7 +618,7 @@ async def agent_cleanup_ephemeral_joins(
             ok=False,
             detail=redact_sensitive_text(str(exc)),
         )
-        raise
+        raise HTTPException(status_code=500, detail="Internal server error") from exc
 
 
 @router.get("/proxies")
@@ -643,7 +649,7 @@ async def agent_check_proxy_pool(ctx: AgentAuthContext = Depends(require_agent_s
             ok=False,
             detail=redact_sensitive_text(str(exc)),
         )
-        raise
+        raise HTTPException(status_code=500, detail="Internal server error") from exc
 
 
 @router.get("/alpha/drops")
@@ -664,9 +670,9 @@ async def agent_propose_workflow_heal(
     try:
         return await op_propose_workflow_heal(workflow)
     except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail=redact_sensitive_text(str(exc))) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(str(exc))) from exc
 
 
 @router.post("/workflows/{workflow}/heal/apply")
@@ -675,6 +681,8 @@ async def agent_apply_workflow_heal(
     payload: AgentApplyHealRequest,
     ctx: AgentAuthContext = Depends(require_agent_scope("write")),
 ):
+    if _exceeds_json_depth(payload.steps):
+        raise HTTPException(status_code=422, detail="Payload JSON nesting depth exceeds limit")
     try:
         res = await op_apply_workflow_heal(workflow, payload.steps)
         record_agent_audit(
@@ -687,6 +695,7 @@ async def agent_apply_workflow_heal(
         )
         return res
     except LookupError as exc:
+        safe_err = redact_sensitive_text(str(exc))
         record_agent_audit(
             channel="rest",
             action="apply_workflow_heal",
@@ -694,10 +703,11 @@ async def agent_apply_workflow_heal(
             scope=ctx.scope,
             target=workflow,
             ok=False,
-            detail=redact_sensitive_text(str(exc)),
+            detail=safe_err,
         )
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail=safe_err) from exc
     except ValueError as exc:
+        safe_err = redact_sensitive_text(str(exc))
         record_agent_audit(
             channel="rest",
             action="apply_workflow_heal",
@@ -705,9 +715,9 @@ async def agent_apply_workflow_heal(
             scope=ctx.scope,
             target=workflow,
             ok=False,
-            detail=redact_sensitive_text(str(exc)),
+            detail=safe_err,
         )
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=safe_err) from exc
 
 
 class AgentBatchUnquarantineRequest(BaseModel):
@@ -717,7 +727,7 @@ class AgentBatchUnquarantineRequest(BaseModel):
 class AgentBatchTagsRequest(BaseModel):
     account_names: List[str] = Field(..., min_length=1, max_length=200)
     tags: List[str] = Field(..., max_length=30)
-    mode: str = Field("add", description="add | set | remove")
+    mode: str = Field("add", max_length=16, description="add | set | remove")
 
 
 @router.post("/accounts/unquarantine")
@@ -738,6 +748,7 @@ def agent_batch_unquarantine_accounts(
         )
         return res
     except ValueError as exc:
+        safe_err = redact_sensitive_text(str(exc))
         record_agent_audit(
             channel="rest",
             action="unquarantine_accounts",
@@ -745,9 +756,9 @@ def agent_batch_unquarantine_accounts(
             scope=ctx.scope,
             target=",".join(req.account_names) or "all",
             ok=False,
-            detail=redact_sensitive_text(str(exc)),
+            detail=safe_err,
         )
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=safe_err) from exc
 
 
 @router.post("/accounts/batch-tags")
@@ -755,6 +766,10 @@ def agent_batch_update_account_tags(
     payload: AgentBatchTagsRequest,
     ctx: AgentAuthContext = Depends(require_agent_scope("write")),
 ):
+    if any(not isinstance(a, str) or len(a.strip()) > 64 for a in payload.account_names):
+        raise HTTPException(status_code=422, detail="account_names 项长度不能超过 64 字符")
+    if any(not isinstance(t, str) or len(t) > 64 for t in payload.tags):
+        raise HTTPException(status_code=422, detail="tags 项长度不能超过 64 字符")
     try:
         res = op_batch_update_account_tags(payload.account_names, payload.tags, mode=payload.mode)
         record_agent_audit(
@@ -767,6 +782,7 @@ def agent_batch_update_account_tags(
         )
         return res
     except ValueError as exc:
+        safe_err = redact_sensitive_text(str(exc))
         record_agent_audit(
             channel="rest",
             action="batch_update_account_tags",
@@ -774,9 +790,9 @@ def agent_batch_update_account_tags(
             scope=ctx.scope,
             target=",".join(payload.account_names[:5]),
             ok=False,
-            detail=redact_sensitive_text(str(exc)),
+            detail=safe_err,
         )
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=safe_err) from exc
 
 
 @router.post("/warmup/run")
@@ -802,7 +818,7 @@ async def agent_trigger_account_warmup(ctx: AgentAuthContext = Depends(require_a
             ok=False,
             detail=redact_sensitive_text(str(exc)),
         )
-        raise
+        raise HTTPException(status_code=500, detail="Internal server error") from exc
 
 
 @router.post("/catchup/run")
@@ -828,7 +844,7 @@ async def agent_trigger_daily_catchup(ctx: AgentAuthContext = Depends(require_ag
             ok=False,
             detail=redact_sensitive_text(str(exc)),
         )
-        raise
+        raise HTTPException(status_code=500, detail="Internal server error") from exc
 
 
 def _build_agent_openapi_schema(base_url: str) -> Dict[str, Any]:

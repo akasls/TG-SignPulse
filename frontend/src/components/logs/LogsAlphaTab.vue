@@ -159,13 +159,13 @@ defineExpose({
       <input
         v-model="alphaPasteText"
         :placeholder="locale === 'zh' ? '粘贴线报文本手动分析入库（自动提炼 Bot 入口与评分）...' : 'Paste drop message to analyze & ingest...'"
-        class="tg-input flex-1 h-8.5 px-3 rounded-md text-xs"
+        class="tg-input flex-1 h-8.5 px-3 rounded text-xs"
       />
       <button
         type="button"
         :disabled="alphaIngesting || !alphaPasteText.trim()"
         @click="handleIngestAlpha"
-        class="tg-accent-btn h-8.5 px-3 rounded-md text-xs disabled:opacity-50 shrink-0"
+        class="tg-accent-btn h-8.5 px-3 rounded text-xs disabled:opacity-50 shrink-0"
       >
         {{ alphaIngesting ? (locale === 'zh' ? '分析中...' : 'Analyzing...') : (locale === 'zh' ? '分析入库' : 'Ingest') }}
       </button>
@@ -221,7 +221,7 @@ defineExpose({
           <button
             type="button"
             @click="handleDeleteAlpha(drop)"
-            class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center hover:!text-rose-400"
+            class="tg-dock-btn w-7 h-7 rounded inline-flex items-center justify-center hover:!text-rose-400"
           >
             <Trash2 class="w-3.5 h-3.5" />
           </button>

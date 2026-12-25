@@ -4,56 +4,56 @@
 :root,
 .dark {
   color-scheme: dark;
-  --tg-bg: #090b10;
-  --tg-surface: #11141c;
-  --tg-surface-elevated: #161a24;
-  --tg-subtle: #171b25;
-  --tg-hover: rgba(255, 255, 255, 0.048);
-  --tg-border: rgba(255, 255, 255, 0.085);
-  --tg-border-strong: rgba(255, 255, 255, 0.16);
-  --tg-divider: rgba(255, 255, 255, 0.065);
-  --tg-text: #eef0f5;
-  --tg-muted: #8a93a4;
+  --tg-bg: #0b0d10;
+  --tg-surface: #12151a;
+  --tg-surface-elevated: #171b22;
+  --tg-subtle: #161a20;
+  --tg-hover: rgba(255, 255, 255, 0.045);
+  --tg-border: #232830;
+  --tg-border-strong: #343b46;
+  --tg-divider: #1d222a;
+  --tg-text: #eef1f5;
+  --tg-muted: #848d9a;
   --tg-accent: #10b981;
-  --tg-accent-hover: #14c98e;
-  --tg-accent-soft: rgba(16, 185, 129, 0.12);
-  --tg-track-off: rgba(255, 255, 255, 0.16);
-  --tg-canvas-bg: #0a0c12;
-  --tg-canvas-dot: rgba(255, 255, 255, 0.085);
-  --tg-node-bg: #141822;
-  --tg-node-shadow: 0 6px 20px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  --tg-shadow-panel: 0 2px 10px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.035);
-  --tg-shadow-float: 0 14px 36px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  --tg-header-bg: rgba(13, 16, 23, 0.86);
-  --tg-header-shadow: 0 1px 0 rgba(255, 255, 255, 0.04);
-  --tg-code-bg: #0c0f16;
+  --tg-accent-hover: #0ea572;
+  --tg-accent-soft: rgba(16, 185, 129, 0.14);
+  --tg-track-off: #2b313c;
+  --tg-canvas-bg: #0b0d10;
+  --tg-canvas-dot: rgba(255, 255, 255, 0.075);
+  --tg-node-bg: #13171d;
+  --tg-node-shadow: none;
+  --tg-shadow-panel: none;
+  --tg-shadow-float: 0 8px 24px rgba(0, 0, 0, 0.42);
+  --tg-header-bg: #0f1216;
+  --tg-header-shadow: none;
+  --tg-code-bg: #0b0d10;
 }
 
 :root.light {
   color-scheme: light;
-  --tg-bg: #f3f5f8;
+  --tg-bg: #f8f9fb;
   --tg-surface: #ffffff;
   --tg-surface-elevated: #ffffff;
   --tg-subtle: #f3f5f8;
-  --tg-hover: #eef1f5;
-  --tg-border: rgba(15, 23, 42, 0.09);
-  --tg-border-strong: rgba(15, 23, 42, 0.18);
-  --tg-divider: rgba(15, 23, 42, 0.065);
+  --tg-hover: #eceff4;
+  --tg-border: #e2e6ec;
+  --tg-border-strong: #c8d0db;
+  --tg-divider: #edf0f4;
   --tg-text: #0f172a;
   --tg-muted: #64748b;
   --tg-accent: #059669;
   --tg-accent-hover: #047857;
-  --tg-accent-soft: rgba(5, 150, 105, 0.09);
+  --tg-accent-soft: rgba(5, 150, 105, 0.1);
   --tg-track-off: #cbd5e1;
-  --tg-canvas-bg: #f6f8fa;
-  --tg-canvas-dot: rgba(15, 23, 42, 0.13);
+  --tg-canvas-bg: #f8f9fb;
+  --tg-canvas-dot: rgba(15, 23, 42, 0.1);
   --tg-node-bg: #ffffff;
-  --tg-node-shadow: 0 2px 6px rgba(15, 23, 42, 0.06), 0 8px 18px -6px rgba(15, 23, 42, 0.08);
-  --tg-shadow-panel: 0 1px 2px rgba(15, 23, 42, 0.045), 0 6px 20px -10px rgba(15, 23, 42, 0.075);
-  --tg-shadow-float: 0 12px 30px -6px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.05);
-  --tg-header-bg: rgba(255, 255, 255, 0.88);
-  --tg-header-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-  --tg-code-bg: #f8fafc;
+  --tg-node-shadow: none;
+  --tg-shadow-panel: none;
+  --tg-shadow-float: 0 8px 20px rgba(15, 23, 42, 0.1);
+  --tg-header-bg: #ffffff;
+  --tg-header-shadow: none;
+  --tg-code-bg: #ffffff;
 }
 
 html,
@@ -70,42 +70,64 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* Minimal thin scrollbar */
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]),
+summary {
+  cursor: pointer;
+}
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--tg-accent);
+  outline-offset: 1px;
+}
+
+/* Minimal flat scrollbar */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.24);
-  border-radius: 3px;
+  background: rgba(139, 148, 158, 0.28);
+  border-radius: 2px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.44);
+  background: rgba(139, 148, 158, 0.48);
 }
 
-/* Shared Content Grid Container (strictly aligned with top nav) */
+/* Full-Width Fluid Container (edge-aligned with top nav across every view) */
 .tg-container {
   width: 100%;
-  max-width: 1360px;
-  margin-left: auto;
-  margin-right: auto;
+  max-width: none;
   padding-left: 1rem;
   padding-right: 1rem;
 }
 @media (min-width: 640px) {
   .tg-container {
-    padding-left: 1.5rem;
-    padding-right: 1.5rem;
+    padding-left: 1.25rem;
+    padding-right: 1.25rem;
   }
 }
 @media (min-width: 1024px) {
   .tg-container {
+    padding-left: 1.5rem;
+    padding-right: 1.5rem;
+  }
+}
+@media (min-width: 1536px) {
+  .tg-container {
     padding-left: 2rem;
     padding-right: 2rem;
   }
+}
+
+/* Reserve consistent scrollbar gutter so pages never shift horizontally */
+.tg-page-scroll {
+  scrollbar-gutter: stable;
 }
 
 /* Safe area padding for mobile bottom navigation */
@@ -113,64 +135,35 @@ body {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* Signature Architectural App Background (balanced atmospheric depth + crisp precision dot matrix in BOTH themes) */
+/* Flat Solid App Background (no glow gradients) */
 .tg-starry-bg {
-  background-color: #090b10;
-  background-image:
-    radial-gradient(64% 42% at 50% -10%, rgba(16, 185, 129, 0.075) 0%, transparent 68%),
-    radial-gradient(46% 36% at 88% 96%, rgba(56, 189, 248, 0.045) 0%, transparent 68%),
-    radial-gradient(rgba(255, 255, 255, 0.075) 1px, transparent 1px);
-  background-size: 100% 100%, 100% 100%, 24px 24px;
+  background-color: var(--tg-bg);
+  background-image: none;
 }
 :root.light .tg-starry-bg {
-  background-color: #f3f5f8;
-  background-image:
-    radial-gradient(68% 42% at 50% -12%, rgba(16, 185, 129, 0.075) 0%, transparent 66%),
-    radial-gradient(48% 38% at 88% 98%, rgba(148, 163, 184, 0.14) 0%, transparent 68%),
-    radial-gradient(rgba(15, 23, 42, 0.1) 1px, transparent 1px);
-  background-size: 100% 100%, 100% 100%, 24px 24px;
+  background-color: var(--tg-bg);
+  background-image: none;
 }
 
-/* Workflow Canvas Dot Grid (crisp high-legibility drafting surface in BOTH themes) */
+/* Flat Precision Dot-Grid Canvas (zero radial spotlights) */
 .canvas-grid {
   background-color: var(--tg-canvas-bg);
-  background-image:
-    radial-gradient(60% 40% at 50% 0%, rgba(16, 185, 129, 0.045) 0%, transparent 65%),
-    radial-gradient(var(--tg-canvas-dot) 1px, transparent 1px);
-  background-size: 100% 100%, 22px 22px;
+  background-image: radial-gradient(var(--tg-canvas-dot) 1px, transparent 1px);
+  background-size: 20px 20px;
 }
 
-/* Clean Structural Panels (crisp hairline + grounded elevation) */
+/* Flat Structural Panels (solid surface, crisp 1px border, zero blur/shadow) */
 .tg-panel {
   background-color: var(--tg-surface);
   border: 1px solid var(--tg-border);
-  box-shadow: var(--tg-shadow-panel);
-}
-:root.dark .tg-panel,
-:root:not(.light) .tg-panel {
-  background-color: rgba(17, 20, 28, 0.92);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-}
-:root.light .tg-panel {
-  background-color: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  box-shadow: none;
 }
 
+/* Flat Elevated Overlay / Modal / Dropdown (solid, crisp border, subtle flat lift) */
 .tg-glass {
   background-color: var(--tg-surface-elevated);
-  border: 1px solid var(--tg-border);
+  border: 1px solid var(--tg-border-strong);
   box-shadow: var(--tg-shadow-float);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-}
-:root.dark .tg-glass,
-:root:not(.light) .tg-glass {
-  background-color: rgba(20, 24, 34, 0.95);
-}
-:root.light .tg-glass {
-  background-color: rgba(255, 255, 255, 0.97);
 }
 
 .tg-subtle-box {
@@ -178,30 +171,29 @@ body {
   border: 1px solid var(--tg-border);
 }
 
-/* Precision Primary Button (tactile top bevel + crisp contrast) */
+/* Flat Primary Button (solid fill, 1px border, zero shadow/bevel) */
 .tg-accent-btn {
   background-color: #10b981;
-  color: #03150e;
+  color: #041b12;
   font-weight: 600;
   white-space: nowrap;
   flex-shrink: 0;
-  border: 1px solid rgba(110, 231, 183, 0.25);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.24);
-  transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease, opacity 120ms ease;
+  border: 1px solid #0ea572;
+  box-shadow: none;
+  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
 }
 .tg-accent-btn:hover:not(:disabled) {
-  background-color: #16c78c;
-  border-color: rgba(167, 243, 208, 0.36);
+  background-color: #0ea572;
+  border-color: #059669;
 }
 .tg-accent-btn:active:not(:disabled) {
-  background-color: #0ea572;
-  transform: translateY(0.5px);
+  background-color: #059669;
 }
 :root.light .tg-accent-btn {
   background-color: #059669;
   color: #ffffff;
   border-color: #047857;
-  box-shadow: 0 1px 2px rgba(5, 150, 105, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  box-shadow: none;
 }
 :root.light .tg-accent-btn:hover:not(:disabled) {
   background-color: #047857;
@@ -210,19 +202,20 @@ body {
   background-color: #065f46;
 }
 
-/* Soft Tinted Secondary Action Button */
+/* Flat Tinted Secondary Action Button */
 .tg-btn-soft {
-  background-color: rgba(16, 185, 129, 0.11);
+  background-color: rgba(16, 185, 129, 0.1);
   color: #34d399;
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
-  border: 1px solid rgba(16, 185, 129, 0.24);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  box-shadow: none;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 .tg-btn-soft:hover:not(:disabled) {
-  background-color: rgba(16, 185, 129, 0.18);
-  border-color: rgba(16, 185, 129, 0.38);
+  background-color: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.45);
   color: #6ee7b7;
 }
 :root.light .tg-btn-soft {
@@ -236,7 +229,7 @@ body {
   color: #065f46;
 }
 
-/* Seamless Toolbar Ghost Button */
+/* Flat Toolbar Ghost Button */
 .tg-dock-btn {
   color: var(--tg-muted);
   white-space: nowrap;
@@ -248,7 +241,7 @@ body {
   background-color: var(--tg-hover);
 }
 
-/* Unified Neutral Secondary Button */
+/* Flat Neutral Secondary Button */
 .tg-btn-secondary {
   background-color: var(--tg-subtle);
   color: var(--tg-text);
@@ -256,29 +249,26 @@ body {
   white-space: nowrap;
   flex-shrink: 0;
   border: 1px solid var(--tg-border);
-  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.12);
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 80ms ease, opacity 120ms ease;
+  box-shadow: none;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 .tg-btn-secondary:hover:not(:disabled) {
   background-color: var(--tg-hover);
   border-color: var(--tg-border-strong);
 }
-.tg-btn-secondary:active:not(:disabled) {
-  transform: translateY(0.5px);
-}
 :root.light .tg-btn-secondary {
   background-color: #ffffff;
-  color: #1e293b;
-  border-color: rgba(15, 23, 42, 0.14);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  color: #1f2937;
+  border-color: #d0d7de;
+  box-shadow: none;
 }
 :root.light .tg-btn-secondary:hover:not(:disabled) {
-  background-color: #f8fafc;
-  border-color: rgba(15, 23, 42, 0.24);
-  color: #0f172a;
+  background-color: #f3f4f6;
+  border-color: #8c959f;
+  color: #111827;
 }
 
-/* Unified Compact Chip / Preset Tag */
+/* Flat Compact Chip / Filter Tag */
 .tg-chip {
   background-color: var(--tg-subtle);
   color: var(--tg-muted);
@@ -291,9 +281,9 @@ body {
   color: var(--tg-text);
 }
 .tg-chip-active {
-  background-color: rgba(16, 185, 129, 0.13);
+  background-color: rgba(16, 185, 129, 0.14);
   color: #34d399;
-  border: 1px solid rgba(52, 211, 153, 0.34);
+  border: 1px solid rgba(16, 185, 129, 0.4);
 }
 :root.light .tg-chip-active {
   background-color: #ecfdf5;
@@ -301,43 +291,110 @@ body {
   border-color: #6ee7b7;
 }
 
-/* Unified Crisp Input */
+/* Flat Crisp Input */
 .tg-input {
-  background-color: var(--tg-subtle);
+  background-color: var(--tg-bg);
   border: 1px solid var(--tg-border);
   color: var(--tg-text);
   outline: none;
-  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+  box-shadow: none;
+  transition: border-color 120ms ease, background-color 120ms ease;
 }
 .tg-input:hover:not(:disabled) {
   border-color: var(--tg-border-strong);
 }
 .tg-input:focus {
   border-color: var(--tg-accent);
-  box-shadow: 0 0 0 2.5px var(--tg-accent-soft);
+  box-shadow: 0 0 0 1px var(--tg-accent);
 }
 :root.light .tg-input {
   background-color: #ffffff;
-  border-color: rgba(15, 23, 42, 0.15);
-  color: #0f172a;
-  box-shadow: inset 0 1px 1px rgba(15, 23, 42, 0.025);
+  border-color: #d0d7de;
+  color: #111827;
+  box-shadow: none;
 }
 :root.light .tg-input:hover:not(:disabled) {
-  border-color: rgba(15, 23, 42, 0.26);
+  border-color: #8c959f;
 }
 :root.light .tg-input:focus {
-  background-color: #ffffff;
   border-color: #059669;
-  box-shadow: 0 0 0 2.5px rgba(5, 150, 105, 0.13);
+  box-shadow: 0 0 0 1px #059669;
 }
 
-/* Workflow Canvas Node Surface */
+/* Flat Workflow Canvas Node Surface (border-shift only, zero shadow) */
 .tg-node {
   background-color: var(--tg-node-bg);
-  box-shadow: var(--tg-node-shadow);
+  box-shadow: none;
+  transition: border-color 120ms ease, background-color 120ms ease;
 }
-:root.light .tg-node:hover {
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.09), 0 10px 24px -8px rgba(15, 23, 42, 0.1);
+.tg-node:hover {
+  border-color: var(--tg-border-strong);
+}
+
+/* Flat KPI Metric Card */
+.tg-kpi-card {
+  background-color: var(--tg-surface);
+  border: 1px solid var(--tg-border);
+  border-radius: 4px;
+  box-shadow: none;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.tg-kpi-card:hover {
+  border-color: var(--tg-border-strong);
+}
+
+/* Flat Tactile Toggle Switch */
+.tg-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 2rem;
+  height: 1.125rem;
+  border-radius: 9999px;
+  background-color: var(--tg-track-off);
+  border: 1px solid transparent;
+  transition: background-color 150ms ease, border-color 150ms ease;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+}
+.tg-switch::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  width: 0.825rem;
+  height: 0.825rem;
+  border-radius: 9999px;
+  background-color: #ffffff;
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.tg-switch[data-checked="true"] {
+  background-color: var(--tg-accent);
+}
+.tg-switch[data-checked="true"]::after {
+  transform: translateX(0.875rem);
+}
+.tg-switch:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--tg-accent-soft);
+}
+
+/* Flat Keyboard Shortcut Cap */
+.tg-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.15rem;
+  height: 1.15rem;
+  padding: 0 0.3rem;
+  border-radius: 2px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--tg-muted);
+  background-color: var(--tg-subtle);
+  border: 1px solid var(--tg-border);
+  box-shadow: none;
 }
 
 /* Animated Flowing SVG Edges */
@@ -351,21 +408,10 @@ body {
   animation: dashFlow 0.7s linear infinite;
 }
 
-/* Running Node Subtle Emerald Pulse */
-@keyframes pulseRingEmerald {
-  0% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.35);
-  }
-  70% {
-    box-shadow: 0 0 0 5px rgba(16, 185, 129, 0);
-  }
-  100% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
-  }
-}
+/* Flat Running Node Border Indicator (no neon glow halo) */
 .node-running-glow {
-  animation: pulseRingEmerald 1.5s infinite;
   border-color: #10b981 !important;
+  outline: 1px solid rgba(16, 185, 129, 0.55);
 }
 
 .no-scrollbar {
@@ -401,4 +447,16 @@ select optgroup {
 :root.light .text-blue-300,
 :root.light .text-blue-400 {
   color: #1d4ed8;
+}
+:root.light .text-cyan-300,
+:root.light .text-cyan-400 {
+  color: #0e7490;
+}
+:root.light .text-sky-300,
+:root.light .text-sky-400 {
+  color: #0369a1;
+}
+:root.light .text-violet-300,
+:root.light .text-violet-400 {
+  color: #6d28d9;
 }

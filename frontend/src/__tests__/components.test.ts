@@ -11,9 +11,12 @@ import ChatPickerModal from '../components/workflows/ChatPickerModal.vue'
 import { useTheme } from '../composables/useTheme'
 import WorkflowTriggerInspector from '../components/workflows/WorkflowTriggerInspector.vue'
 import WorkflowStepInspector from '../components/workflows/WorkflowStepInspector.vue'
+import WorkflowJsonPreviewModal from '../components/workflows/WorkflowJsonPreviewModal.vue'
 import WorkflowMobileFlowView from '../components/workflows/WorkflowMobileFlowView.vue'
 import WorkflowStarterCards from '../components/workflows/WorkflowStarterCards.vue'
 import WorkflowCanvasContextMenu from '../components/workflows/WorkflowCanvasContextMenu.vue'
+import WorkflowStudioSidebar from '../components/workflows/WorkflowStudioSidebar.vue'
+import WorkflowLogDrawer from '../components/workflows/WorkflowLogDrawer.vue'
 import { getStarterScenarios, allNodeMetas } from '../components/workflows/workflowNodeCatalog'
 import SettingsBackupSection from '../components/settings/SettingsBackupSection.vue'
 import SettingsAgentApiSection from '../components/settings/SettingsAgentApiSection.vue'
@@ -75,7 +78,6 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
             webhookTriggerUrl: 'http://127.0.0.1:8080/api/workflows/webhook/wf1/sec',
             rotatingWebhook: false,
             formatTargetChip: (raw: string) => raw,
-            workflowName: 'Emby 每日签到',
             monitorConfig: {
               listen_chats: '',
               keywords: '',
@@ -107,12 +109,9 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
       })
     )
 
-    // Task name appears at the top of the first trigger node inspector
-    const idxName = html.indexOf('任务名称')
-    const idxTrigger = html.indexOf('触发方式')
-    expect(idxName).toBeGreaterThan(-1)
-    expect(idxTrigger).toBeGreaterThan(idxName)
-    expect(html).toContain('Emby 每日签到')
+    // Trigger mode appears at the top without a duplicate task name input
+    expect(html).not.toContain('任务名称')
+    expect(html).toContain('触发方式')
     // Trigger mode is a combobox dropdown, not legacy presets
     expect(html).toContain('随机时段')
     expect(html).not.toContain('常用时间预设')
@@ -127,6 +126,7 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
     // Enable toggle is top-level; low-frequency advanced options stay collapsed by default
     expect(html).toContain('开启定时自动运行')
     expect(html).toContain('一键探测并自动生成步骤')
+    expect(html).not.toContain('允许被脚本调用')
     expect(html).toContain('<details')
     expect(html).not.toMatch(/<details[^>]*open/)
   })
@@ -231,6 +231,24 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
     expect(webappHtml).not.toContain('人工接管')
   })
 
+  it('renders WorkflowJsonPreviewModal with redacted JSON and flat backdrop', async () => {
+    const fakeKey = ['sk-proj', '1234567890abcdef123456'].join('-')
+    const ctx: Record<string, any> = {}
+    const app = createSSRApp({
+      render: () =>
+        h(WorkflowJsonPreviewModal, {
+          isOpen: true,
+          workflowName: 'Demo Flow',
+          jsonPayload: { name: 'Demo Flow', api_key: fakeKey },
+        }),
+    })
+    await renderToString(app, ctx)
+    const teleported = String(ctx.teleports?.body || '')
+    expect(teleported).toContain('Demo Flow')
+    expect(teleported).not.toContain('1234567890abcdef')
+    expect(teleported).not.toContain('backdrop-blur')
+  })
+
   it('redacts sensitive tokens and proxy credentials from diagnostic summaries', () => {
     // Construct synthetic test fixtures dynamically to avoid triggering static secret scanners
     const fakeBotToken = ['123456789', 'AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw'].join(':')
@@ -311,7 +329,7 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
 
   it('renders 3-second starter templates on empty WorkflowMobileFlowView and hides them when nodes exist', async () => {
     const scenarios = getStarterScenarios('range', 'scheduled').slice(0, 4)
-    expect(scenarios.length).toBe(4)
+    expect(scenarios.length).toBe(2)
     expect(scenarios.some((s) => s.id === 'sched_miniapp_sign')).toBe(true)
 
     const baseProps = {
@@ -401,6 +419,75 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
     )
     expect(canvasMenuHtml).toContain('粘贴节点')
     expect(canvasMenuHtml).toContain('一键自动对齐')
+  })
+
+  it('renders WorkflowStudioSidebar with all 11 Telegram nodes expanded and no collapse group', async () => {
+    const html = await renderToString(
+      createSSRApp({
+        render: () =>
+          h(WorkflowStudioSidebar, {
+            nodePalette: allNodeMetas,
+          }),
+      })
+    )
+    expect(html).not.toContain('<details')
+    expect(html).not.toContain('更多 TG')
+    expect(html).not.toContain('More TG')
+    // Previously collapsed Telegram nodes must be directly visible
+    expect(html).toContain('切换目标')
+    expect(html).toContain('转发消息')
+    expect(html).toContain('快捷回复')
+    expect(html).toContain('表情互动')
+    // Telegram group appears before Flow & Integration
+    const idxTg = html.indexOf('Telegram')
+    const idxFlow = html.indexOf('流程与集成')
+    expect(idxTg).toBeGreaterThan(-1)
+    expect(idxFlow).toBeGreaterThan(idxTg)
+  })
+
+  it('renders WorkflowLogDrawer in both logs and check modes cleanly', async () => {
+    const baseProps = {
+      workflowName: 'Daily Bot',
+      hasSelectedWorkflow: true,
+      isDebugging: false,
+      logErrorsOnly: false,
+      logAccountFilter: '',
+      drawerAccountOptions: ['acc1', 'acc2'],
+      runProgress: { done: 0, total: 0, percent: 0 },
+      liveLogs: ['[10:00:00] [acc1] ERROR timeout'],
+      filteredLiveLogs: ['[10:00:00] [acc1] ERROR timeout'],
+      recentHistoryLogs: [],
+      filteredRecentHistoryLogs: [],
+      loadingRecentLogs: false,
+      failedStepId: 'step_2',
+      hasFailedAccountsToRetry: true,
+      checkingHealth: false,
+      runningDryRun: false,
+      applyingPatchId: '',
+      healthReport: { ok: true, checks: [{ level: 'ok' as const, code: 'target', title: '目标已配置', detail: '' }] },
+      diagnosisReport: { workflow_id: 'wf1', analyzed_runs: 0, failed_samples: 0, healthy: true, findings: [] },
+      dryRunResult: null,
+      isLogErrorLine: (l: string) => l.includes('ERROR'),
+      formatLogTime: (s?: string) => s || '',
+    }
+
+    const logHtml = await renderToString(
+      createSSRApp({
+        render: () => h(WorkflowLogDrawer, { ...baseProps, variant: 'desktop' as const, drawerMode: 'logs' as const }),
+      })
+    )
+    expect(logHtml).toContain('Daily Bot')
+    expect(logHtml).toContain('定位报错')
+    expect(logHtml).toContain('重试失败')
+    expect(logHtml).toContain('ERROR timeout')
+
+    const checkHtml = await renderToString(
+      createSSRApp({
+        render: () => h(WorkflowLogDrawer, { ...baseProps, variant: 'mobile' as const, drawerMode: 'check' as const }),
+      })
+    )
+    expect(checkHtml).toContain('模拟演练')
+    expect(checkHtml).toContain('目标已配置')
   })
 
   it('renders BrandLogo emblem and toggles light/dark theme cleanly', async () => {

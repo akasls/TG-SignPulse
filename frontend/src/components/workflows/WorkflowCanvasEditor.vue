@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { getAuthToken } from '../../lib/jwt'
 import { ref, computed, watch, nextTick, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import {
@@ -21,12 +21,17 @@ import {
   Undo2,
   Redo2,
   Code2,
+  Copy,
   Compass,
+  PanelLeft,
+  Search,
+  ChevronDown,
 } from 'lucide-vue-next'
 import WorkflowMobileFlowView from './WorkflowMobileFlowView.vue'
 import WorkflowTriggerInspector from './WorkflowTriggerInspector.vue'
 import WorkflowStarterCards from './WorkflowStarterCards.vue'
 import WorkflowCanvasContextMenu from './WorkflowCanvasContextMenu.vue'
+import WorkflowStudioSidebar from './WorkflowStudioSidebar.vue'
 
 const ChatPickerModal = defineAsyncComponent(() => import('./ChatPickerModal.vue'))
 const WorkflowAiGenerateModal = defineAsyncComponent(() => import('./WorkflowAiGenerateModal.vue'))
@@ -737,20 +742,23 @@ const canvasRef = ref<HTMLElement | null>(null)
 const pan = ref({ x: 0, y: 0 })
 const zoom = ref(1)
 
-// Interaction state (desktop)
+// Interaction state (desktop) — keep pointer math scratch vars non-reactive to avoid drag/pan churn
 const draggingNodeId = ref<string | null>(null)
-const dragStartMouse = ref({ x: 0, y: 0 })
-const dragStartPos = ref({ x: 0, y: 0 })
-const didDragMove = ref(false)
+let dragStartMouse = { x: 0, y: 0 }
+let dragStartPos = { x: 0, y: 0 }
+let didDragMove = false
 
 const isPanning = ref(false)
-const panStartMouse = ref({ x: 0, y: 0 })
-const panStartOffset = ref({ x: 0, y: 0 })
+let panStartMouse = { x: 0, y: 0 }
+let panStartOffset = { x: 0, y: 0 }
 
 const connectingFrom = ref<string | null>(null)
 const connectingBranch = ref<'true' | 'false' | null>(null)
 const connectCursor = ref({ x: 0, y: 0 })
 const hoveredTargetId = ref<string | null>(null)
+let cachedCanvasRect: DOMRect | null = null
+let pointerMoveRafId: number | null = null
+let pendingPointerCoords: { clientX: number; clientY: number } | null = null
 
 // Node insertion popovers (desktop + mobile)
 const pickerContext = ref<
@@ -778,7 +786,7 @@ const contextMenu = ref<null | { x: number; y: number; nodeId: string | null }>(
 const copiedNodeSnapshot = ref<WorkflowStep | null>(null)
 
 const starterScenarios = computed<StarterScenario[]>(() =>
-  getStarterScenarios(triggerMode.value, category.value, locale.value).slice(0, 4)
+  getStarterScenarios(triggerMode.value, category.value, locale.value).slice(0, 6)
 )
 
 const applyStarterScenario = (scenario: StarterScenario) => {
@@ -853,6 +861,15 @@ const pasteCopiedNode = () => {
 }
 
 const showNodeNav = ref(false)
+const debugAccountMenuOpen = ref(false)
+const debugAccountMenuRef = ref<HTMLElement | null>(null)
+const handleDebugMenuPointerDown = (e: PointerEvent) => {
+  if (!debugAccountMenuOpen.value) return
+  const target = e.target as Node | null
+  if (debugAccountMenuRef.value && target && !debugAccountMenuRef.value.contains(target)) {
+    debugAccountMenuOpen.value = false
+  }
+}
 const showJsonModal = ref(false)
 
 const workflowJsonPreview = computed(() => ({
@@ -884,8 +901,7 @@ const focusStepOnCanvas = (stepId: string) => {
   const box = getNodeBox(stepId)
   const nextZoom = Math.max(0.85, Math.min(1.05, zoom.value))
   zoom.value = nextZoom
-  const inspectorReserve = window.innerWidth >= 1024 ? 276 : 0
-  const centerX = (el.clientWidth - inspectorReserve) / 2
+  const centerX = el.clientWidth / 2
   const centerY = el.clientHeight / 2
   pan.value = {
     x: Math.round(centerX - (box.x + box.w / 2) * nextZoom),
@@ -903,14 +919,6 @@ watch(
 
 const accountOptions = computed(() => {
   const opts: Array<{ label: string; value: string }> = []
-  const hasScriptNode =
-    nodes.value.some((n) => n.type === 'run_script') || selectedAccounts.value.includes('local')
-  if (hasScriptNode) {
-    opts.push({
-      label: locale.value === 'zh' ? '本地脚本引擎 (local)' : 'Local Runner (local)',
-      value: 'local',
-    })
-  }
   for (const tg of accountTags.value) {
     opts.push({
       label: locale.value === 'zh' ? `分组: #${tg}` : `Group: #${tg}`,
@@ -931,7 +939,6 @@ const nodePalette = computed<NodeMeta[]>(() => {
         'reply_message',
         'ai_reply',
         'condition',
-        'run_script',
         'http_request',
         'switch_target',
         'click_button',
@@ -951,7 +958,6 @@ const nodePalette = computed<NodeMeta[]>(() => {
         'open_webapp',
         'verify_group',
         'check_result',
-        'run_script',
         'set_var',
         'run_workflow',
         'condition',
@@ -971,11 +977,19 @@ const nodePalette = computed<NodeMeta[]>(() => {
   return ordered
 })
 
+const nodeById = computed(() => {
+  const map = new Map<string, WorkflowStep>()
+  for (const item of nodes.value) {
+    map.set(item.id, item)
+  }
+  return map
+})
+
 const getNodeBox = (id: string) => {
   if (id === 'trigger') {
     return { x: triggerPos.value.x, y: triggerPos.value.y, w: TRIGGER_W, h: TRIGGER_H }
   }
-  const n = nodes.value.find((item) => item.id === id)
+  const n = nodeById.value.get(id)
   return { x: n?.x ?? 0, y: n?.y ?? 0, w: NODE_W, h: NODE_H }
 }
 
@@ -1040,14 +1054,13 @@ const fitView = () => {
   const maxY = Math.max(...boxes.map((b) => b.y + b.h)) + 28
   const contentW = Math.max(200, maxX - minX)
   const contentH = Math.max(120, maxY - minY)
-  const inspectorReserve = selectedNodeId.value && window.innerWidth >= 1024 ? 276 : 0
-  const availW = Math.max(320, el.clientWidth - inspectorReserve - 56)
-  const availH = Math.max(220, el.clientHeight - 168)
+  const availW = Math.max(320, el.clientWidth - 56)
+  const availH = Math.max(220, el.clientHeight - 148)
   const nextZoom = Math.max(0.55, Math.min(1, Number(Math.min(availW / contentW, availH / contentH).toFixed(2))))
   zoom.value = nextZoom
   pan.value = {
     x: Math.round(28 - minX * nextZoom),
-    y: Math.round(Math.max(84, 72 + (availH - contentH * nextZoom) / 2) - minY * nextZoom),
+    y: Math.round(Math.max(72, 60 + (availH - contentH * nextZoom) / 2) - minY * nextZoom),
   }
 }
 
@@ -1418,9 +1431,44 @@ const handleEditorKeydown = (e: KeyboardEvent) => {
     }
     return
   }
+  if (mod && key === 'd' && !isTyping) {
+    if (selectedNodeId.value && selectedNodeId.value !== 'trigger') {
+      const target = nodes.value.find((n) => n.id === selectedNodeId.value)
+      if (target) {
+        e.preventDefault()
+        duplicateNode(target)
+      }
+    }
+    return
+  }
+  if (e.code === 'Space' && !isTyping && !e.repeat) {
+    spacePanning.value = true
+    return
+  }
+  if (key === 'f' && !mod && !e.altKey && !isTyping) {
+    e.preventDefault()
+    fitView()
+    return
+  }
+  if (e.key === '/' && !mod && !e.altKey && !isTyping) {
+    if (window.innerWidth >= 1024) {
+      e.preventDefault()
+      if (!showStudioSidebar.value) {
+        showStudioSidebar.value = true
+        nextTick(() => {
+          requestAnimationFrame(fitView)
+          studioSidebarRef.value?.focusSearch()
+        })
+      } else {
+        studioSidebarRef.value?.focusSearch()
+      }
+    }
+    return
+  }
   if (e.key === 'Escape') {
     pickerContext.value = null
     contextMenu.value = null
+    debugAccountMenuOpen.value = false
     return
   }
   if ((e.key === 'Delete' || e.key === 'Backspace') && !isTyping) {
@@ -1496,6 +1544,16 @@ const handleWindowResize = () => {
   }, 180)
 }
 
+const handleEditorKeyup = (e: KeyboardEvent) => {
+  if (e.code === 'Space') {
+    spacePanning.value = false
+  }
+}
+
+const handleWindowBlur = () => {
+  spacePanning.value = false
+}
+
 onMounted(() => {
   hydrating.value = true
   initCanvas()
@@ -1504,7 +1562,10 @@ onMounted(() => {
   }
   window.addEventListener('pointermove', onPointerMove)
   window.addEventListener('pointerup', onPointerUp)
+  document.addEventListener('pointerdown', handleDebugMenuPointerDown)
   window.addEventListener('keydown', handleEditorKeydown)
+  window.addEventListener('keyup', handleEditorKeyup)
+  window.addEventListener('blur', handleWindowBlur)
   window.addEventListener('beforeunload', handleBeforeUnload)
   window.addEventListener('tg-accounts-updated', refreshCanvasAccounts)
   window.addEventListener('resize', handleWindowResize)
@@ -1515,9 +1576,18 @@ onUnmounted(() => {
     clearTimeout(resizeFitTimer)
     resizeFitTimer = null
   }
+  if (pointerMoveRafId !== null) {
+    cancelAnimationFrame(pointerMoveRafId)
+    pointerMoveRafId = null
+  }
+  pendingPointerCoords = null
+  cachedCanvasRect = null
   window.removeEventListener('pointermove', onPointerMove)
   window.removeEventListener('pointerup', onPointerUp)
+  document.removeEventListener('pointerdown', handleDebugMenuPointerDown)
   window.removeEventListener('keydown', handleEditorKeydown)
+  window.removeEventListener('keyup', handleEditorKeyup)
+  window.removeEventListener('blur', handleWindowBlur)
   window.removeEventListener('beforeunload', handleBeforeUnload)
   window.removeEventListener('tg-accounts-updated', refreshCanvasAccounts)
   window.removeEventListener('resize', handleWindowResize)
@@ -1594,12 +1664,12 @@ const selectedNode = computed(() => {
   return nodes.value.find((n) => n.id === selectedNodeId.value) || null
 })
 
-const clientToWorld = (clientX: number, clientY: number) => {
-  const rect = canvasRef.value?.getBoundingClientRect()
-  if (!rect) return { x: 0, y: 0 }
+const clientToWorld = (clientX: number, clientY: number, rect?: DOMRect | null) => {
+  const targetRect = rect || canvasRef.value?.getBoundingClientRect()
+  if (!targetRect) return { x: 0, y: 0 }
   return {
-    x: (clientX - rect.left - pan.value.x) / zoom.value,
-    y: (clientY - rect.top - pan.value.y) / zoom.value,
+    x: (clientX - targetRect.left - pan.value.x) / zoom.value,
+    y: (clientY - targetRect.top - pan.value.y) / zoom.value,
   }
 }
 
@@ -1609,20 +1679,20 @@ const startCanvasPan = (e: PointerEvent) => {
   contextMenu.value = null
   selectedNodeId.value = null
   isPanning.value = true
-  panStartMouse.value = { x: e.clientX, y: e.clientY }
-  panStartOffset.value = { ...pan.value }
+  panStartMouse = { x: e.clientX, y: e.clientY }
+  panStartOffset = { ...pan.value }
 }
 
 const startNodeDrag = (id: string, e: PointerEvent) => {
-  if (e.button !== 0) return
+  if (e.button !== 0 || spacePanning.value) return
   e.stopPropagation()
   pickerContext.value = null
   contextMenu.value = null
   draggingNodeId.value = id
-  didDragMove.value = false
-  dragStartMouse.value = { x: e.clientX, y: e.clientY }
+  didDragMove = false
+  dragStartMouse = { x: e.clientX, y: e.clientY }
   const box = getNodeBox(id)
-  dragStartPos.value = { x: box.x, y: box.y }
+  dragStartPos = { x: box.x, y: box.y }
 }
 
 const startConnect = (sourceId: string, e: PointerEvent, branch?: 'true' | 'false') => {
@@ -1630,23 +1700,30 @@ const startConnect = (sourceId: string, e: PointerEvent, branch?: 'true' | 'fals
   pickerContext.value = null
   connectingFrom.value = sourceId
   connectingBranch.value = branch ?? null
-  connectCursor.value = clientToWorld(e.clientX, e.clientY)
+  cachedCanvasRect = canvasRef.value?.getBoundingClientRect() || null
+  connectCursor.value = clientToWorld(e.clientX, e.clientY, cachedCanvasRect)
 }
 
-const onPointerMove = (e: PointerEvent) => {
+const flushPendingPointerMove = () => {
+  pointerMoveRafId = null
+  const coords = pendingPointerCoords
+  if (!coords) return
+  pendingPointerCoords = null
   if (draggingNodeId.value) {
-    const dx = (e.clientX - dragStartMouse.value.x) / zoom.value
-    const dy = (e.clientY - dragStartMouse.value.y) / zoom.value
+    const dx = (coords.clientX - dragStartMouse.x) / zoom.value
+    const dy = (coords.clientY - dragStartMouse.y) / zoom.value
     if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
-      didDragMove.value = true
+      didDragMove = true
     }
-    const nx = Math.round(dragStartPos.value.x + dx)
-    const ny = Math.round(dragStartPos.value.y + dy)
+    const nx = Math.round(dragStartPos.x + dx)
+    const ny = Math.round(dragStartPos.y + dy)
     if (draggingNodeId.value === 'trigger') {
-      triggerPos.value = { x: nx, y: ny }
+      if (triggerPos.value.x !== nx || triggerPos.value.y !== ny) {
+        triggerPos.value = { x: nx, y: ny }
+      }
     } else {
-      const target = nodes.value.find((n) => n.id === draggingNodeId.value)
-      if (target) {
+      const target = nodeById.value.get(draggingNodeId.value)
+      if (target && (target.x !== nx || target.y !== ny)) {
         target.x = nx
         target.y = ny
       }
@@ -1655,15 +1732,24 @@ const onPointerMove = (e: PointerEvent) => {
   }
 
   if (isPanning.value) {
-    pan.value = {
-      x: panStartOffset.value.x + (e.clientX - panStartMouse.value.x),
-      y: panStartOffset.value.y + (e.clientY - panStartMouse.value.y),
+    const px = panStartOffset.x + (coords.clientX - panStartMouse.x)
+    const py = panStartOffset.y + (coords.clientY - panStartMouse.y)
+    if (pan.value.x !== px || pan.value.y !== py) {
+      pan.value = { x: px, y: py }
     }
     return
   }
 
   if (connectingFrom.value) {
-    connectCursor.value = clientToWorld(e.clientX, e.clientY)
+    connectCursor.value = clientToWorld(coords.clientX, coords.clientY, cachedCanvasRect)
+  }
+}
+
+const onPointerMove = (e: PointerEvent) => {
+  if (!draggingNodeId.value && !isPanning.value && !connectingFrom.value) return
+  pendingPointerCoords = { clientX: e.clientX, clientY: e.clientY }
+  if (pointerMoveRafId === null) {
+    pointerMoveRafId = requestAnimationFrame(flushPendingPointerMove)
   }
 }
 
@@ -1677,8 +1763,9 @@ const finishConnectOnNode = (targetId: string) => {
   connectingFrom.value = null
   connectingBranch.value = null
   hoveredTargetId.value = null
+  cachedCanvasRect = null
   if (wouldCreateCycle(src, targetId)) return
-  const srcNode = nodes.value.find((n) => n.id === src)
+  const srcNode = nodeById.value.get(src)
   if (srcNode?.type === 'condition' && (branch === 'true' || branch === 'false')) {
     pushUndoSnapshot()
     syncConditionBranchEdge(srcNode, branch, targetId)
@@ -1692,8 +1779,13 @@ const finishConnectOnNode = (targetId: string) => {
 }
 
 const onPointerUp = () => {
+  if (pointerMoveRafId !== null) {
+    cancelAnimationFrame(pointerMoveRafId)
+    pointerMoveRafId = null
+  }
+  flushPendingPointerMove()
   if (draggingNodeId.value) {
-    if (!didDragMove.value) {
+    if (!didDragMove) {
       selectedNodeId.value = draggingNodeId.value
     }
     draggingNodeId.value = null
@@ -1705,6 +1797,7 @@ const onPointerUp = () => {
     } else {
       connectingFrom.value = null
       connectingBranch.value = null
+      cachedCanvasRect = null
     }
   }
 }
@@ -1716,17 +1809,21 @@ const onWheel = (e: WheelEvent) => {
   zoom.value = Math.max(0.5, Math.min(1.5, Number((zoom.value + delta).toFixed(2))))
 }
 
-// Append a node quickly from the bottom dock (both desktop & mobile)
-const quickAppendStep = (type: WorkflowStepType) => {
+// Append a node quickly from the studio sidebar or bottom dock (both desktop & mobile)
+const quickAppendStep = (type: WorkflowStepType, preset?: Partial<WorkflowStep>) => {
   pushUndoSnapshot()
   pickerContext.value = null
   const ordered = getOrderedNodes()
   const lastId = ordered.length > 0 ? ordered[ordered.length - 1].id : 'trigger'
   const src = getNodeBox(lastId)
-  const created = createDefaultNode(type, src.x + COL_GAP, src.y, locale.value)
+  const created: WorkflowStep = {
+    ...createDefaultNode(type, src.x + COL_GAP, src.y, locale.value),
+    ...(preset || {}),
+  }
   nodes.value.push(created)
   edges.value.push({ id: `e_${lastId}_${created.id}`, source: lastId, target: created.id })
   selectedNodeId.value = created.id
+  isDirty.value = true
   requestAnimationFrame(fitView)
 }
 
@@ -1790,7 +1887,121 @@ const openInsertPicker = (edge: WorkflowEdge, midX: number, midY: number, e: Mou
   }
 }
 
-const selectNodeTypeFromPicker = (type: WorkflowStepType) => {
+// Canvas-First Flat Studio
+const studioSidebarRef = ref<InstanceType<typeof WorkflowStudioSidebar> | null>(null)
+const showStudioSidebar = ref(true)
+const isCanvasDragOver = ref(false)
+const spacePanning = ref(false)
+
+const getCanvasNodeTitle = (node: WorkflowStep): string => t(`workflows.step.${node.type}`)
+
+const getCanvasNodeSublabel = (node: WorkflowStep): string =>
+  locale.value === 'zh' ? getMeta(node.type).badge : getMeta(node.type).badgeEn
+
+const getCanvasNodeLine1 = (node: WorkflowStep): string => getNodeSummary(node).text
+
+const getCanvasNodeLine2 = (node: WorkflowStep): string =>
+  locale.value === 'zh' ? getMeta(node.type).hintZh : getMeta(node.type).hintEn
+
+const handleNodeDblClick = (node: WorkflowStep) => {
+  selectedNodeId.value = node.id
+}
+
+const toggleStudioSidebar = () => {
+  showStudioSidebar.value = !showStudioSidebar.value
+  nextTick(() => requestAnimationFrame(fitView))
+}
+
+const onCanvasDragOver = (e: DragEvent) => {
+  if (!e.dataTransfer?.types?.includes('application/x-tg-canvas-item')) return
+  e.preventDefault()
+  e.dataTransfer.dropEffect = 'copy'
+  isCanvasDragOver.value = true
+}
+
+const onCanvasDragLeave = (e: DragEvent) => {
+  const cur = e.currentTarget as HTMLElement | null
+  const rel = e.relatedTarget as Node | null
+  if (cur && rel && cur.contains(rel)) return
+  isCanvasDragOver.value = false
+}
+
+const onCanvasDrop = (e: DragEvent) => {
+  isCanvasDragOver.value = false
+  const raw = e.dataTransfer?.getData('application/x-tg-canvas-item')
+  if (!raw) return
+  e.preventDefault()
+  let payload: { kind?: string; type?: WorkflowStepType; path?: string } | null = null
+  try {
+    payload = JSON.parse(raw)
+  } catch {
+    return
+  }
+  if (!payload) return
+  const pt = clientToWorld(e.clientX, e.clientY)
+  const x = Math.round(pt.x - NODE_W / 2)
+  const y = Math.round(pt.y - NODE_H / 2)
+  const nodeType: WorkflowStepType | undefined = payload.kind === 'node' ? payload.type : undefined
+  if (!nodeType) return
+
+  pushUndoSnapshot()
+  pickerContext.value = null
+  const prevLeaves = [...leafNodeIds.value]
+  const created: WorkflowStep = createDefaultNode(nodeType, x, y, locale.value)
+  nodes.value.push(created)
+  if (nodes.value.length === 1) {
+    edges.value.push({ id: `e_trigger_${created.id}`, source: 'trigger', target: created.id })
+  } else if (prevLeaves.length === 1) {
+    const srcId = prevLeaves[0]
+    edges.value.push({ id: `e_${srcId}_${created.id}`, source: srcId, target: created.id })
+  }
+  selectedNodeId.value = created.id
+  isDirty.value = true
+}
+
+// Node Picker search state
+const pickerSearch = ref('')
+
+watch(pickerContext, (ctx) => {
+  if (ctx) {
+    pickerSearch.value = ''
+  }
+})
+
+const filteredPickerNodes = computed<NodeMeta[]>(() => {
+  const q = pickerSearch.value.trim().toLowerCase()
+  return nodePalette.value.filter((item) => {
+    if (!q) return true
+    const label = t(`workflows.step.${item.type}`).toLowerCase()
+    const hint = (locale.value === 'zh' ? item.hintZh : item.hintEn).toLowerCase()
+    return (
+      label.includes(q) ||
+      item.type.toLowerCase().includes(q) ||
+      item.badge.toLowerCase().includes(q) ||
+      item.badgeEn.toLowerCase().includes(q) ||
+      hint.includes(q)
+    )
+  })
+})
+
+const openQuickAddNodePicker = () => {
+  if (pickerContext.value) {
+    pickerContext.value = null
+    return
+  }
+  const ordered = getOrderedNodes()
+  const sourceId = ordered.length > 0 ? ordered[ordered.length - 1].id : 'trigger'
+  const box = getNodeBox(sourceId)
+  pickerContext.value = {
+    mode: 'append',
+    sourceId,
+    x: box.x + box.w + 48,
+    y: Math.max(24, box.y - 40),
+  }
+  focusStepOnCanvas(sourceId)
+}
+
+const selectNodeTypeFromPicker = (type: WorkflowStepType, preset?: Partial<WorkflowStep>) => {
   const ctx = pickerContext.value
   if (!ctx) return
   pickerContext.value = null
@@ -1799,7 +2010,10 @@ const selectNodeTypeFromPicker = (type: WorkflowStepType) => {
   if (ctx.mode === 'append') {
     const src = getNodeBox(ctx.sourceId)
     const yDelta = ctx.branch === 'true' ? -68 : ctx.branch === 'false' ? 68 : 0
-    const created = createDefaultNode(type, src.x + COL_GAP, Math.max(56, src.y + yDelta), locale.value)
+    const created: WorkflowStep = {
+      ...createDefaultNode(type, src.x + COL_GAP, Math.max(56, src.y + yDelta), locale.value),
+      ...(preset || {}),
+    }
     nodes.value.push(created)
     const srcNode = nodes.value.find((n) => n.id === ctx.sourceId)
     if (srcNode?.type === 'condition' && (ctx.branch === 'true' || ctx.branch === 'false')) {
@@ -1811,7 +2025,10 @@ const selectNodeTypeFromPicker = (type: WorkflowStepType) => {
   } else {
     const src = getNodeBox(ctx.sourceId)
     const yDelta = ctx.branch === 'true' ? -68 : ctx.branch === 'false' ? 68 : 0
-    const created = createDefaultNode(type, src.x + COL_GAP, Math.max(56, src.y + yDelta), locale.value)
+    const created: WorkflowStep = {
+      ...createDefaultNode(type, src.x + COL_GAP, Math.max(56, src.y + yDelta), locale.value),
+      ...(preset || {}),
+    }
     nodes.value.push(created)
     const downstream = new Set<string>()
     const queue = [ctx.targetId]
@@ -2099,13 +2316,6 @@ const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolea
         needsConfig: false,
       }
     }
-    case 'run_script': {
-      const sp = (node.script_path || '').trim()
-      return {
-        text: sp || (zh ? '点击选择本地脚本' : 'Select local script'),
-        needsConfig: !sp,
-      }
-    }
     case 'wait':
       return { text: zh ? `等 ${node.seconds || '2'} 秒` : `Wait ${node.seconds || '2'}s`, needsConfig: false }
   }
@@ -2128,7 +2338,9 @@ const triggerTargetDisplay = computed(() => {
       : `${first} +${targetBots.value.length - 1} more`
   }
   const raw = (targetBots.value[0] || targetBotInput.value || targetBot.value || '').trim()
-  if (!raw) return locale.value === 'zh' ? '点击设置目标' : 'Set target bot'
+  if (!raw) {
+    return locale.value === 'zh' ? '点击设置目标' : 'Set target bot'
+  }
   return formatTargetChip(raw)
 })
 
@@ -2332,11 +2544,38 @@ watch(
 
 <template>
   <div class="relative flex flex-col h-full w-full canvas-grid overflow-hidden">
-    <!-- ==================== SCHEME 3: SWISS GROUNDED EDITOR SUB-HEADER (Desktop & Mobile) ==================== -->
-    <div class="shrink-0 h-11 px-3 sm:px-4 border-b border-[var(--tg-border)] bg-[var(--tg-surface)] flex items-center justify-between gap-2 z-30">
-      <!-- Left: Back to List + Task Switcher Slot -->
-      <div class="flex items-center gap-1.5 min-w-0">
+    <!-- ==================== FLAT STUDIO SUB-HEADER (44px) ==================== -->
+    <div class="shrink-0 h-11 px-3 border-b border-[var(--tg-border)] bg-[var(--tg-surface)] flex items-center justify-between gap-2 z-30">
+      <!-- Left: Back + Editable Title + Library Toggle -->
+      <div class="flex items-center gap-2 min-w-0 flex-1">
         <slot name="switcher"></slot>
+        <div class="flex items-center gap-1.5 min-w-0 max-w-[260px] sm:max-w-[340px]">
+          <span
+            class="w-1.5 h-1.5 rounded-full shrink-0"
+            :class="isRunning ? 'bg-emerald-400 animate-pulse' : isDirty ? 'bg-amber-400' : 'bg-emerald-400/75'"
+          ></span>
+          <input
+            v-model="name"
+            @keydown.enter.prevent="($event.target as HTMLInputElement)?.blur()"
+            :placeholder="locale === 'zh' ? '未命名任务...' : 'Untitled workflow...'"
+            class="min-w-0 w-full h-7 px-2 rounded text-[13px] font-medium text-[var(--tg-text)] bg-transparent border border-transparent hover:border-[var(--tg-border)] focus:border-[var(--tg-accent)] focus:bg-[var(--tg-bg)] outline-none transition-colors truncate"
+            :title="locale === 'zh' ? '点击直接重命名任务' : 'Click to rename'"
+          />
+        </div>
+        <button
+          type="button"
+          @click="toggleStudioSidebar"
+          class="hidden lg:inline-flex items-center gap-1 h-7 px-2 rounded text-xs border transition-colors shrink-0 cursor-pointer"
+          :class="
+            showStudioSidebar
+              ? 'bg-[var(--tg-subtle)] text-[var(--tg-text)] border-[var(--tg-border-strong)]'
+              : 'tg-dock-btn border-transparent'
+          "
+          :title="showStudioSidebar ? (locale === 'zh' ? '折叠组件库 (/)' : 'Hide library (/)') : (locale === 'zh' ? '展开组件库 (/)' : 'Show library (/)')"
+        >
+          <PanelLeft class="w-3.5 h-3.5" />
+          <span>{{ locale === 'zh' ? '组件库' : 'Library' }}</span>
+        </button>
       </div>
 
       <!-- Right: Undo/Redo + AI + Save + Debug -->
@@ -2346,7 +2585,7 @@ watch(
             type="button"
             @click="handleUndo"
             :disabled="undoStack.length === 0"
-            class="tg-dock-btn inline-flex items-center justify-center w-7 h-7 rounded-lg text-xs disabled:opacity-30"
+            class="tg-dock-btn inline-flex items-center justify-center w-7 h-7 rounded text-xs disabled:opacity-30"
             :title="locale === 'zh' ? '撤销 (Ctrl+Z)' : 'Undo (Ctrl+Z)'"
             :aria-label="locale === 'zh' ? '撤销' : 'Undo'"
           >
@@ -2356,7 +2595,7 @@ watch(
             type="button"
             @click="handleRedo"
             :disabled="redoStack.length === 0"
-            class="tg-dock-btn inline-flex items-center justify-center w-7 h-7 rounded-lg text-xs disabled:opacity-30"
+            class="tg-dock-btn inline-flex items-center justify-center w-7 h-7 rounded text-xs disabled:opacity-30"
             :title="locale === 'zh' ? '重做 (Ctrl+Y)' : 'Redo (Ctrl+Y)'"
             :aria-label="locale === 'zh' ? '重做' : 'Redo'"
           >
@@ -2366,8 +2605,18 @@ watch(
 
         <button
           type="button"
+          @click="openQuickAddNodePicker"
+          class="hidden md:inline-flex lg:hidden tg-dock-btn items-center justify-center gap-1 h-7.5 px-2.5 rounded text-xs font-medium"
+          :title="locale === 'zh' ? '添加节点' : 'Add node'"
+        >
+          <Plus class="w-3.5 h-3.5 text-emerald-400" />
+          <span>{{ locale === 'zh' ? '节点' : 'Node' }}</span>
+        </button>
+
+        <button
+          type="button"
           @click="showAiModal = true"
-          class="tg-dock-btn inline-flex items-center justify-center gap-1.5 h-7.5 px-2 sm:px-2.5 rounded-md text-xs font-medium"
+          class="tg-dock-btn inline-flex items-center justify-center gap-1.5 h-7.5 px-2 sm:px-2.5 rounded text-xs font-medium"
           :title="locale === 'zh' ? 'AI 一句话建任务' : 'AI Flow Generator'"
         >
           <Sparkles class="w-3.5 h-3.5 text-emerald-400" />
@@ -2378,8 +2627,8 @@ watch(
           type="button"
           @click="submit(false)"
           :disabled="saving"
-          class="tg-btn-secondary inline-flex items-center gap-1.5 h-7.5 px-2.5 sm:px-3 rounded-md text-xs disabled:opacity-50"
-          :class="isDirty ? '!border-amber-500/45 !text-amber-200' : ''"
+          class="tg-btn-secondary inline-flex items-center gap-1.5 h-7.5 px-2.5 sm:px-3 rounded text-xs disabled:opacity-50"
+          :class="isDirty ? '!border-amber-500/45 !text-amber-400' : ''"
           :title="isDirty ? (locale === 'zh' ? '有未保存的更改 (Ctrl+S)' : 'Unsaved changes (Ctrl+S)') : (locale === 'zh' ? '保存 (Ctrl+S)' : 'Save (Ctrl+S)')"
         >
           <Save class="w-3.5 h-3.5 hidden sm:block" :class="isDirty ? 'text-amber-400' : 'text-[var(--tg-muted)]'" />
@@ -2391,40 +2640,92 @@ watch(
           v-if="props.isRunning"
           type="button"
           @click="emit('stop-debug')"
-          class="inline-flex items-center gap-1.5 h-7.5 px-3 rounded-md text-xs font-medium bg-rose-500/18 text-rose-300 border border-rose-500/35 hover:bg-rose-500/25 transition-colors"
+          class="inline-flex items-center gap-1.5 h-7.5 px-3 rounded text-xs font-medium bg-rose-500/18 text-rose-300 border border-rose-500/35 hover:bg-rose-500/25 transition-colors"
           :title="locale === 'zh' ? '停止当前调试运行' : 'Stop debug run'"
         >
           <Square class="w-2.5 h-2.5 fill-current" />
           <span>{{ locale === 'zh' ? '停止' : 'Stop' }}</span>
         </button>
-        <button
+        <div
           v-else
-          type="button"
-          @click="submit(true)"
-          :disabled="saving"
-          class="inline-flex items-center gap-1.5 h-7.5 px-3 sm:px-3.5 rounded-md text-xs tg-accent-btn disabled:opacity-50"
-          :title="locale === 'zh' ? '保存并试运行调试' : 'Save & debug run'"
+          ref="debugAccountMenuRef"
+          class="relative inline-flex items-stretch shrink-0"
         >
-          <Play class="w-3 h-3 fill-current" />
-          <span>{{ locale === 'zh' ? '调试' : 'Debug' }}</span>
-        </button>
+          <button
+            type="button"
+            @click="debugAccountMenuOpen = false; submit(true)"
+            :disabled="saving"
+            class="inline-flex items-center gap-1.5 h-7.5 px-3 sm:px-3.5 text-xs tg-accent-btn disabled:opacity-50"
+            :class="triggerMode !== 'monitor' && accountOptions.length > 1 ? 'rounded-l' : 'rounded'"
+            :title="locale === 'zh' ? '保存并试运行调试' : 'Save & debug run'"
+          >
+            <Play class="w-3 h-3 fill-current" />
+            <span>{{ locale === 'zh' ? '调试' : 'Debug' }}</span>
+          </button>
+          <button
+            v-if="triggerMode !== 'monitor' && accountOptions.length > 1"
+            type="button"
+            :disabled="saving"
+            @click="debugAccountMenuOpen = !debugAccountMenuOpen"
+            class="h-7.5 w-6 rounded-r border-l border-emerald-950/25 tg-accent-btn inline-flex items-center justify-center disabled:opacity-50"
+            :title="locale === 'zh' ? '选择单个账号试跑' : 'Debug with a single account'"
+            :aria-label="locale === 'zh' ? '选择调试账号' : 'Pick debug account'"
+            :aria-expanded="debugAccountMenuOpen"
+          >
+            <ChevronDown class="w-3 h-3" />
+          </button>
+          <div
+            v-if="debugAccountMenuOpen"
+            role="menu"
+            class="absolute right-0 top-full mt-1.5 z-50 w-52 max-h-64 overflow-y-auto rounded tg-glass p-1 text-xs space-y-0.5"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              @click="debugAccountMenuOpen = false; submit(true)"
+              class="w-full px-2.5 py-1.5 rounded text-left text-[var(--tg-text)] hover:bg-[var(--tg-hover)] flex items-center gap-2"
+            >
+              <Play class="w-3 h-3 text-emerald-400 shrink-0" />
+              <span class="truncate font-medium">{{ locale === 'zh' ? '全部绑定账号调试' : 'All bound accounts' }}</span>
+            </button>
+            <div class="my-1 border-t border-[var(--tg-border)]"></div>
+            <button
+              v-for="acc in accountOptions"
+              :key="`dbg_${acc.value}`"
+              type="button"
+              role="menuitem"
+              @click="debugAccountMenuOpen = false; submit(true, [acc.value])"
+              class="w-full px-2.5 py-1.5 rounded text-left text-[var(--tg-text)] hover:bg-[var(--tg-hover)] font-mono truncate"
+            >
+              {{ acc.label }}
+            </button>
+          </div>
+        </div>
       </div>
     </div>
 
     <!-- Floating Error Toast Banner -->
     <div
       v-if="errorMsg"
-      class="absolute top-14 left-1/2 -translate-x-1/2 z-40 max-w-lg px-4 py-2 rounded-md text-xs text-rose-400 bg-[var(--tg-surface)] border border-rose-500/40 shadow-lg flex items-center gap-3"
+      class="absolute top-14 left-1/2 -translate-x-1/2 z-40 max-w-lg px-4 py-2 rounded text-xs text-rose-400 tg-glass !border-rose-500/45 flex items-center gap-3"
     >
       <span>{{ errorMsg }}</span>
-      <button type="button" @click="errorMsg = ''" :aria-label="locale === 'zh' ? '关闭错误提示' : 'Dismiss error'" class="text-rose-400 hover:text-rose-200 shrink-0">
+      <button type="button" @click="errorMsg = ''" :aria-label="locale === 'zh' ? '关闭错误提示' : 'Dismiss error'" class="text-rose-400 hover:text-rose-300 shrink-0">
         <X class="w-3.5 h-3.5" />
       </button>
     </div>
 
-    <!-- Main Grounded Canvas + Docked Right Inspector Stage -->
+    <!-- ==================== UNIFIED CANVAS-FIRST AUTOMATION STUDIO ==================== -->
     <div class="relative flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-      <!-- ==================== MOBILE VERTICAL FLOW (< md · Scheme A Dark Glow) ==================== -->
+      <!-- Left Persistent Node Studio Sidebar (lg+) -->
+      <WorkflowStudioSidebar
+        v-if="showStudioSidebar"
+        ref="studioSidebarRef"
+        :nodePalette="nodePalette"
+        @append-node="quickAppendStep($event)"
+      />
+
+      <!-- ==================== MOBILE VERTICAL FLOW (< md) ==================== -->
       <WorkflowMobileFlowView
         :orderedNodes="orderedNodes"
         :nodePalette="nodePalette"
@@ -2451,15 +2752,21 @@ watch(
         @apply-starter="applyStarterScenario"
       />
 
-      <!-- ==================== DESKTOP N8N DOT-GRID CANVAS (md+) ==================== -->
+      <!-- ==================== DESKTOP FLAT DOT-GRID CANVAS (md+) ==================== -->
       <div
         ref="canvasRef"
         @pointerdown="startCanvasPan"
         @dblclick.self="fitView"
         @contextmenu="openCanvasContextMenu"
         @wheel="onWheel"
-        class="hidden md:block relative flex-1 overflow-hidden select-none canvas-grid"
-        :class="isPanning ? 'cursor-grabbing' : 'cursor-grab'"
+        @dragover="onCanvasDragOver"
+        @dragleave="onCanvasDragLeave"
+        @drop="onCanvasDrop"
+        class="hidden md:block relative flex-1 min-w-0 overflow-hidden select-none canvas-grid transition-shadow"
+        :class="[
+          isPanning ? 'cursor-grabbing' : spacePanning ? 'cursor-grab' : 'cursor-default',
+          isCanvasDragOver ? 'ring-2 ring-inset ring-emerald-500/60 bg-emerald-500/[0.03]' : '',
+        ]"
       >
         <!-- Transformed World Layer -->
         <div
@@ -2580,11 +2887,11 @@ watch(
           <!-- Trigger Start Node -->
           <div
             @pointerdown="startNodeDrag('trigger', $event)"
-            class="absolute rounded-md tg-node border transition-all cursor-pointer flex flex-col justify-between p-2.5 pt-3 z-20"
+            class="absolute rounded tg-node border transition-all cursor-pointer flex flex-col justify-between p-2.5 pt-3 z-20"
             :class="[
               isRunning ? 'node-running-glow' : '',
               selectedNodeId === 'trigger'
-                ? 'border-emerald-500 ring-1 ring-emerald-500/25'
+                ? 'border-emerald-500 ring-2 ring-emerald-500/20'
                 : 'border-[var(--tg-border)] hover:border-[var(--tg-border-strong)]',
             ]"
             :style="{
@@ -2594,10 +2901,10 @@ watch(
               height: `${TRIGGER_H}px`,
             }"
           >
-            <div class="absolute inset-x-0 top-0 h-[2px] rounded-t-md bg-amber-500/75 pointer-events-none"></div>
+            <div class="absolute inset-x-0 top-0 h-[2px] bg-amber-500 pointer-events-none"></div>
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
-                <div class="w-7 h-7 rounded-md flex items-center justify-center shrink-0 bg-amber-500/15 text-amber-400 border border-amber-500/35">
+                <div class="w-7 h-7 rounded flex items-center justify-center shrink-0 bg-amber-500/15 text-amber-400 border border-amber-500/35">
                   <component :is="triggerIcon" class="w-3.5 h-3.5" />
                 </div>
                 <div class="min-w-0">
@@ -2621,25 +2928,26 @@ watch(
             />
           </div>
 
-          <!-- Task Nodes (Scheme A Dark Glow Cards) -->
+          <!-- Task Nodes (Modern Elevated Cards) -->
           <div
             v-for="node in nodes"
             :key="node.id"
             @pointerdown="startNodeDrag(node.id, $event)"
+            @dblclick.stop="handleNodeDblClick(node)"
             @contextmenu="openNodeContextMenu(node.id, $event)"
             @pointerenter="connectingFrom && (hoveredTargetId = node.id)"
             @pointerleave="hoveredTargetId === node.id && (hoveredTargetId = null)"
-            class="group absolute rounded-md tg-node border transition-all cursor-pointer flex flex-col justify-between p-2.5 pt-3 z-20"
+            class="group absolute rounded tg-node border transition-all cursor-pointer flex flex-col justify-between p-2.5 pt-3 z-20"
             :class="[
               activeStepId === node.id
-                ? 'node-running-glow border-emerald-500 ring-1 ring-emerald-500/35'
+                ? 'node-running-glow border-emerald-500 ring-2 ring-emerald-500/30'
                 : failedStepId === node.id
-                  ? 'border-rose-500 ring-1 ring-rose-500/35'
+                  ? 'border-rose-500 ring-2 ring-rose-500/30'
                   : isRunning && !activeStepId && node.enabled !== false
                     ? 'node-running-glow'
                     : '',
               selectedNodeId === node.id
-                ? 'border-emerald-500 ring-1 ring-emerald-500/25'
+                ? 'border-emerald-500 ring-2 ring-emerald-500/20'
                 : completedStepIds?.includes(node.id) && failedStepId !== node.id
                   ? 'border-emerald-500/45'
                   : 'border-[var(--tg-border)] hover:border-[var(--tg-border-strong)]',
@@ -2655,8 +2963,8 @@ watch(
           >
             <!-- Category Top Edge Accent -->
             <div
-              class="absolute inset-x-0 top-0 h-[2px] rounded-t-md pointer-events-none opacity-80"
-              :style="{ background: getMeta(node.type).hex }"
+              class="absolute inset-x-0 top-0 h-[2px] pointer-events-none"
+              :style="{ backgroundColor: getMeta(node.type).hex }"
             ></div>
             <!-- Left Input Port -->
             <div
@@ -2667,7 +2975,7 @@ watch(
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
                 <div
-                  class="w-7 h-7 rounded-md flex items-center justify-center shrink-0"
+                  class="w-7 h-7 rounded flex items-center justify-center shrink-0"
                   :style="{
                     background: `${getMeta(node.type).hex}20`,
                     color: getMeta(node.type).hex,
@@ -2678,10 +2986,10 @@ watch(
                 </div>
                 <div class="min-w-0">
                   <div class="text-xs font-semibold text-[var(--tg-text)] leading-tight truncate">
-                    {{ t(`workflows.step.${node.type}`) }}
+                    {{ getCanvasNodeTitle(node) }}
                   </div>
                   <div class="text-[10px] font-mono text-[var(--tg-muted)] mt-0.5 flex items-center gap-1.5">
-                    <span>{{ locale === 'zh' ? getMeta(node.type).badge : getMeta(node.type).badgeEn }}</span>
+                    <span>{{ getCanvasNodeSublabel(node) }}</span>
                     <span
                       v-if="nodeTargetBadge(node)"
                       class="text-emerald-400 truncate max-w-[78px]"
@@ -2724,20 +3032,29 @@ watch(
                 class="text-[11px] font-mono truncate"
                 :class="getNodeSummary(node).needsConfig ? 'text-amber-400' : 'text-[var(--tg-text)]/85'"
               >
-                {{ getNodeSummary(node).text }}
+                {{ getCanvasNodeLine1(node) }}
               </div>
-              <div class="text-[11px] text-[var(--tg-muted)] truncate">
-                {{ locale === 'zh' ? getMeta(node.type).hintZh : getMeta(node.type).hintEn }}
+              <div class="text-[10.5px] text-[var(--tg-muted)] truncate">
+                {{ getCanvasNodeLine2(node) }}
               </div>
             </div>
 
-            <!-- Quick Hover Actions -->
-            <div class="hidden group-hover:flex items-center gap-0.5 absolute -top-3 right-2 rounded-lg bg-[var(--tg-surface)] border border-[var(--tg-border)] px-1 py-0.5 shadow-md">
+            <!-- Quick Hover Actions (Flat) -->
+            <div class="hidden group-hover:flex items-center gap-0.5 absolute -top-3.5 right-2 rounded bg-[var(--tg-surface)] border border-[var(--tg-border-strong)] px-1 py-0.5">
+              <button
+                type="button"
+                @pointerdown.stop
+                @click.stop="duplicateNode(node)"
+                class="p-0.5 text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer"
+                :title="locale === 'zh' ? '复制节点 (Ctrl+D)' : 'Duplicate (Ctrl+D)'"
+              >
+                <Copy class="w-3 h-3" />
+              </button>
               <button
                 type="button"
                 @pointerdown.stop
                 @click.stop="node.enabled = !node.enabled"
-                class="p-0.5 text-[var(--tg-muted)] hover:text-emerald-400"
+                class="p-0.5 text-[var(--tg-muted)] hover:text-emerald-400 cursor-pointer"
                 :title="node.enabled ? t('workflows.disableStep') : t('workflows.enableStep')"
               >
                 <Power class="w-3 h-3" />
@@ -2746,7 +3063,7 @@ watch(
                 type="button"
                 @pointerdown.stop
                 @click.stop="deleteNode(node.id)"
-                class="p-0.5 text-[var(--tg-muted)] hover:text-rose-400"
+                class="p-0.5 text-[var(--tg-muted)] hover:text-rose-400 cursor-pointer"
                 :title="t('workflows.delete')"
               >
                 <Trash2 class="w-3 h-3" />
@@ -2755,18 +3072,14 @@ watch(
 
             <!-- Per-Step Delay Badge Right Below Node -->
             <button
+              v-if="node.delay_after"
               type="button"
               @pointerdown.stop
               @click.stop="selectedNodeId = node.id"
-              class="absolute -bottom-5 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono border whitespace-nowrap transition-opacity"
-              :class="
-                node.delay_after
-                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/35 opacity-100'
-                  : 'bg-[var(--tg-surface)]/95 text-[var(--tg-muted)] border-dashed border-[var(--tg-border)] opacity-0 group-hover:opacity-100 hover:text-[var(--tg-text)]'
-              "
+              class="absolute -bottom-5 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono border whitespace-nowrap bg-amber-500/15 text-amber-300 border-amber-500/35"
             >
               <Clock class="w-2.5 h-2.5" />
-              <span>{{ node.delay_after ? (locale === 'zh' ? `延迟 ${node.delay_after}s` : `Delay ${node.delay_after}s`) : (locale === 'zh' ? '+ 延迟' : '+ Delay') }}</span>
+              <span>{{ locale === 'zh' ? `延迟 ${node.delay_after}s` : `Delay ${node.delay_after}s` }}</span>
             </button>
 
             <!-- Right Output Port(s): Dual True/False Ports for Condition, Single Port for Regular Nodes -->
@@ -2826,7 +3139,7 @@ watch(
             type="button"
             @pointerdown.stop
             @click="openAppendPicker(stub.nodeId, $event, stub.branch)"
-            class="absolute -translate-y-1/2 h-6 px-2 rounded-md border border-dashed text-[10px] font-semibold inline-flex items-center gap-0.5 bg-[var(--tg-surface)] shadow-xs transition-all z-20"
+            class="absolute -translate-y-1/2 h-6 px-2 rounded border border-dashed text-[10px] font-semibold inline-flex items-center gap-0.5 bg-[var(--tg-surface)] shadow-xs transition-all z-20"
             :class="
               stub.branch === 'true'
                 ? 'border-emerald-500/50 text-emerald-400 hover:border-solid hover:bg-emerald-500/15'
@@ -2842,38 +3155,71 @@ watch(
             <span>{{ stub.branch === 'true' ? (locale === 'zh' ? '是' : 'True') : (locale === 'zh' ? '否' : 'False') }}</span>
           </button>
 
-          <!-- Floating Node Picker Popover (All steps shown directly, no collapsed section) -->
+          <!-- Unified Node Picker Popover -->
           <div
             v-if="pickerContext"
             @pointerdown.stop
             @wheel.stop
-            class="absolute z-40 w-[440px] max-w-[90vw] rounded-md tg-glass py-1.5 overflow-hidden"
+            class="absolute z-40 w-[464px] max-w-[92vw] rounded tg-glass py-1.5 overflow-hidden"
             :style="{ left: `${pickerContext.x}px`, top: `${pickerContext.y}px` }"
           >
-            <div class="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--tg-muted)] border-b border-[var(--tg-border)] flex items-center justify-between">
-              <span>{{ t('workflows.canvas.addNode') }}</span>
-              <span class="font-mono text-[10px] opacity-70">{{ nodePalette.length }}</span>
-            </div>
-            <div class="max-h-[460px] overflow-y-auto p-1.5 grid grid-cols-2 gap-1">
+            <div class="px-2.5 pt-1 pb-2 border-b border-[var(--tg-border)] flex items-center gap-2">
+              <div class="relative flex-1 min-w-0">
+                <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  v-model="pickerSearch"
+                  :placeholder="locale === 'zh' ? '搜索 Telegram 或流程节点...' : 'Search Telegram or flow nodes...'"
+                  class="tg-input w-full h-8 pl-8 pr-7 rounded text-xs"
+                  autofocus
+                />
+                <button
+                  v-if="pickerSearch"
+                  type="button"
+                  @click="pickerSearch = ''"
+                  class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded inline-flex items-center justify-center text-[var(--tg-muted)] hover:text-[var(--tg-text)]"
+                >
+                  <X class="w-3 h-3" />
+                </button>
+              </div>
               <button
-                v-for="item in nodePalette"
-                :key="item.type"
                 type="button"
-                @click="selectNodeTypeFromPicker(item.type)"
-                class="w-full text-left px-2.5 py-2 rounded-md flex items-start gap-2 hover:bg-[var(--tg-subtle)] border border-transparent hover:border-[var(--tg-border)] transition-colors"
+                @click="pickerContext = null"
+                class="tg-dock-btn w-7 h-7 rounded inline-flex items-center justify-center shrink-0"
+                :aria-label="locale === 'zh' ? '关闭节点面板' : 'Close picker'"
               >
-                <div class="w-6.5 h-6.5 flex items-center justify-center shrink-0 mt-0.5" :class="item.iconClass">
-                  <component :is="item.icon" class="w-3.5 h-3.5" />
-                </div>
-                <div class="min-w-0 flex-1">
-                  <div class="text-xs font-medium text-[var(--tg-text)] truncate">
-                    {{ t(`workflows.step.${item.type}`) }}
-                  </div>
-                  <div class="text-[10px] text-[var(--tg-muted)] leading-snug mt-0.5 line-clamp-2">
-                    {{ locale === 'zh' ? item.hintZh : item.hintEn }}
-                  </div>
-                </div>
+                <X class="w-3.5 h-3.5" />
               </button>
+            </div>
+
+            <div class="max-h-[420px] overflow-y-auto p-1.5 space-y-2">
+              <div v-if="filteredPickerNodes.length > 0" class="grid grid-cols-2 gap-1">
+                <button
+                  v-for="item in filteredPickerNodes"
+                  :key="item.type"
+                  type="button"
+                  @click="selectNodeTypeFromPicker(item.type)"
+                  class="w-full text-left px-2.5 py-2 rounded flex items-start gap-2 hover:bg-[var(--tg-subtle)] border border-transparent hover:border-[var(--tg-border)] transition-colors"
+                >
+                  <div class="w-6.5 h-6.5 flex items-center justify-center shrink-0 mt-0.5" :class="item.iconClass">
+                    <component :is="item.icon" class="w-3.5 h-3.5" />
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="text-xs font-medium text-[var(--tg-text)] truncate">
+                      {{ t(`workflows.step.${item.type}`) }}
+                    </div>
+                    <div class="text-[10px] text-[var(--tg-muted)] leading-snug mt-0.5 line-clamp-2">
+                      {{ locale === 'zh' ? item.hintZh : item.hintEn }}
+                    </div>
+                  </div>
+                </button>
+              </div>
+
+              <div
+                v-if="filteredPickerNodes.length === 0"
+                class="py-8 text-center text-xs text-[var(--tg-muted)]"
+              >
+                {{ locale === 'zh' ? '无匹配节点' : 'No matching nodes' }}
+              </div>
             </div>
           </div>
         </div>
@@ -2895,12 +3241,12 @@ watch(
           @fit-view="fitView(); contextMenu = null"
         />
 
-        <!-- ==================== CLEAN BOTTOM-LEFT ZOOM CONTROLS ==================== -->
+        <!-- ==================== MODERN FLOATING CENTER ZOOM & CANVAS DOCK ==================== -->
         <div
           @pointerdown.stop
-          class="absolute bottom-3.5 left-3.5 z-30 flex items-center pointer-events-none"
+          class="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center pointer-events-none"
         >
-          <div class="pointer-events-auto h-8.5 p-1 flex items-center gap-0.5 tg-glass rounded-md text-xs text-[var(--tg-text)]">
+          <div class="pointer-events-auto h-8 px-1 flex items-center gap-0.5 tg-glass rounded text-xs text-[var(--tg-text)]">
             <button
               type="button"
               @click="zoom = Math.max(0.5, Number((zoom - 0.1).toFixed(2)))"
@@ -2914,7 +3260,7 @@ watch(
               type="button"
               @click="fitView"
               class="tg-dock-btn h-6.5 px-1.5 rounded font-mono text-[11px] min-w-[40px] inline-flex items-center justify-center"
-              :title="locale === 'zh' ? '点击重置缩放与居中' : 'Click to reset zoom & fit view'"
+              :title="locale === 'zh' ? '点击重置缩放与居中 (F)' : 'Fit view (F)'"
             >
               {{ Math.round(zoom * 100) }}%
             </button>
@@ -2955,7 +3301,7 @@ watch(
               </button>
               <div
                 v-if="showNodeNav"
-                class="absolute left-0 bottom-10 w-56 max-h-60 overflow-y-auto tg-glass rounded-md p-1.5 shadow-2xl space-y-0.5 z-50"
+                class="absolute left-0 bottom-10 w-56 max-h-60 overflow-y-auto tg-glass rounded p-1.5 space-y-0.5 z-50"
               >
                 <div class="px-2 py-1 text-[10px] font-medium text-[var(--tg-muted)] border-b border-[var(--tg-border)] mb-1">
                   {{ locale === 'zh' ? '点击跳转定位节点' : 'Jump to Node' }}
@@ -3002,7 +3348,7 @@ watch(
             <button
               type="button"
               @click="showJsonModal = true; showNodeNav = false"
-              class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center"
+              class="tg-dock-btn w-7 h-7 rounded inline-flex items-center justify-center"
               :title="locale === 'zh' ? '查看 / 复制工作流 JSON 源码' : 'View / Copy Workflow JSON'"
               :aria-label="locale === 'zh' ? '查看工作流 JSON' : 'View Workflow JSON'"
             >
@@ -3027,13 +3373,13 @@ watch(
       <div
         v-if="selectedNodeId"
         @click="selectedNodeId = null"
-        class="fixed inset-0 bg-slate-950/50 backdrop-blur-[2px] z-40 lg:hidden"
+        class="fixed inset-0 bg-black/55 z-40 lg:hidden"
       ></div>
 
       <!-- Docked Full-Height Right Inspector (lg+) / Bottom Sheet (< lg) -->
       <aside
         v-if="selectedNodeId"
-        class="fixed inset-x-0 bottom-0 z-50 max-h-[82vh] pb-safe rounded-t-lg border-t shadow-2xl tg-glass lg:static lg:inset-auto lg:max-h-none lg:h-full lg:w-[312px] lg:shrink-0 lg:rounded-none lg:pb-0 lg:border-t-0 lg:border-l lg:border-[var(--tg-border)] lg:bg-[var(--tg-surface)] lg:shadow-none flex flex-col overflow-hidden"
+        class="fixed inset-x-0 bottom-0 z-50 max-h-[82vh] pb-safe rounded-t border-t tg-glass lg:static lg:inset-auto lg:max-h-none lg:h-full lg:w-[320px] lg:shrink-0 lg:rounded-none lg:pb-0 lg:border-t-0 lg:border-l lg:border-[var(--tg-border)] lg:bg-[var(--tg-surface)] lg:shadow-none flex flex-col overflow-hidden"
       >
         <!-- Mobile Drag Handle Indicator -->
         <div class="flex justify-center pt-2 pb-0.5 lg:hidden bg-[var(--tg-surface)]">
@@ -3051,8 +3397,8 @@ watch(
           :webhookTriggerUrl="webhookTriggerUrl"
           :rotatingWebhook="rotatingWebhook"
           :autoProbeLoading="autoProbeLoading"
+          :hasSteps="nodes.length > 0"
           :formatTargetChip="formatTargetChip"
-          v-model:workflowName="name"
           v-model:monitorConfig="monitorConfig"
           v-model:rangeStart="rangeStart"
           v-model:rangeEnd="rangeEnd"

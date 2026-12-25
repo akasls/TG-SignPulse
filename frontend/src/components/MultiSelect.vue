@@ -64,8 +64,20 @@ const handleClickOutside = (e: MouseEvent) => {
   }
 }
 
-onMounted(() => document.addEventListener('click', handleClickOutside))
-onUnmounted(() => document.removeEventListener('click', handleClickOutside))
+const handleKeydown = (e: KeyboardEvent) => {
+  if (e.key === 'Escape' && isOpen.value) {
+    isOpen.value = false
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('click', handleClickOutside)
+  document.addEventListener('keydown', handleKeydown)
+})
+onUnmounted(() => {
+  document.removeEventListener('click', handleClickOutside)
+  document.removeEventListener('keydown', handleKeydown)
+})
 
 const selectedLabel = computed(() => {
   if (props.allMode) return t('multiSelect.allAccounts')
@@ -93,7 +105,9 @@ const selectedItems = computed(() => {
       type="button"
       @click="toggle"
       :disabled="disabled"
-      class="w-full flex items-center justify-between h-9 px-3 rounded-md text-xs border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-400/60 disabled:opacity-50 disabled:cursor-not-allowed"
+      role="combobox"
+      :aria-expanded="isOpen"
+      class="w-full flex items-center justify-between h-8.5 px-2.5 rounded text-xs tg-input disabled:opacity-50 disabled:cursor-not-allowed"
     >
       <span class="truncate" :class="allMode ? 'text-emerald-400 font-medium' : ''">
         {{ selectedLabel }}
@@ -115,7 +129,7 @@ const selectedItems = computed(() => {
         <button
           type="button"
           @click.stop="removeSelected(item.value)"
-          class="hover:text-white transition-colors"
+          class="hover:text-[var(--tg-text)] transition-colors"
           :aria-label="locale === 'zh' ? `移除 ${item.label}` : `Remove ${item.label}`"
         >
           <X class="w-2.5 h-2.5" />
@@ -125,13 +139,14 @@ const selectedItems = computed(() => {
 
     <div
       v-if="isOpen"
-      class="absolute z-[60] w-full mt-1 rounded-md bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl py-1 max-h-60 overflow-y-auto"
+      role="listbox"
+      class="absolute z-[60] w-full mt-1 rounded tg-glass py-1 max-h-60 overflow-y-auto"
     >
       <!-- All Accounts toggle -->
       <button
         type="button"
         @click.stop="toggleAllMode"
-        class="w-full text-left px-3 py-2 text-xs hover:bg-[var(--tg-subtle)] flex items-center justify-between border-b border-[var(--tg-border)] mb-1"
+        class="w-full text-left px-3 py-2 text-xs hover:bg-[var(--tg-hover)] flex items-center justify-between border-b border-[var(--tg-border)] mb-1"
         :class="allMode ? 'text-emerald-300 bg-emerald-500/15' : 'text-[var(--tg-text)]'"
       >
         <span class="truncate font-medium">{{ t('multiSelect.allAccounts') }}</span>
@@ -149,7 +164,7 @@ const selectedItems = computed(() => {
         :key="opt.value"
         type="button"
         @click.stop="select(opt.value)"
-        class="w-full text-left px-3 py-2 text-xs hover:bg-[var(--tg-subtle)] flex items-center justify-between gap-2 transition-colors"
+        class="w-full text-left px-3 py-2 text-xs hover:bg-[var(--tg-hover)] flex items-center justify-between gap-2 transition-colors"
         :class="
           !allMode && modelValue.includes(opt.value)
             ? 'text-emerald-300 bg-emerald-500/12'

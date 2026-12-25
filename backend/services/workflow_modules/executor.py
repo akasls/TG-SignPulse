@@ -161,6 +161,7 @@ class WorkflowExecutorMixin:
         step_callback: Optional[Callable[[str, str], None]] = None,
         _call_stack: Optional[List[str]] = None,
         _reuse_client: Any = None,
+        _shared_run_state: Optional[Dict[str, Any]] = None,
     ) -> tuple[bool, str, int, str]:
         (
             _ANTI_BOT_CAPTCHA_MARKERS,
@@ -170,11 +171,8 @@ class WorkflowExecutorMixin:
             normalize_target_bots,
         ) = _wf_helpers()
         completed = 0
-        is_local_runner = account_name == "local"
         if _reuse_client is not None:
             client = _reuse_client
-        elif is_local_runner:
-            client = None
         else:
             try:
                 from backend.services.anti_ban import check_and_consume_daily_budget
@@ -207,7 +205,9 @@ class WorkflowExecutorMixin:
             "account_name": account_name,
             "workflow_id": str((workflow or {}).get("id") or ""),
             "workflow_name": str((workflow or {}).get("name") or ""),
+            "workflow": workflow or {},
             "call_stack": list(_call_stack) if _call_stack else ([str((workflow or {}).get("id") or "")] if (workflow or {}).get("id") else []),
+            "_shared_run_state": _shared_run_state,
         }
 
         try:
@@ -216,13 +216,6 @@ class WorkflowExecutorMixin:
                 account_timeout = max(0.05, float(timeout_override))
             else:
                 account_timeout = _resolve_timeout_seconds("WORKFLOW_ACCOUNT_TIMEOUT_SECONDS", 300.0, minimum=30.0)
-                script_budget = sum(
-                    float(s.get("timeout_seconds") or 180.0)
-                    for s in steps
-                    if s.get("type") == "run_script"
-                )
-                if script_budget > 0:
-                    account_timeout = min(1800.0, max(account_timeout, script_budget + 60.0))
             lock_override = getattr(self, "_account_lock_timeout_seconds", None)
             if lock_override is not None:
                 lock_wait_timeout = max(0.05, float(lock_override))
@@ -232,7 +225,7 @@ class WorkflowExecutorMixin:
                 )
 
             lock_acquired = False
-            if _reuse_client is None and not is_local_runner:
+            if _reuse_client is None:
                 lock_wait_t0: Optional[float] = None
                 if account_lock.locked():
                     lock_wait_t0 = time.monotonic()
@@ -255,7 +248,7 @@ class WorkflowExecutorMixin:
 
             try:
                 async with contextlib.AsyncExitStack() as _exec_stack:
-                    if _reuse_client is None and not is_local_runner:
+                    if _reuse_client is None:
                         await _exec_stack.enter_async_context(get_global_semaphore())
                     await _exec_stack.enter_async_context(asyncio.timeout(account_timeout))
                     if _reuse_client is None and client is not None:
@@ -642,8 +635,6 @@ class WorkflowExecutorMixin:
             return f"表情互动 ({step.get('emojis', '👍')})"
         if t == "loop":
             return f"循环控制 (≤{step.get('max_iterations', 3)}次)"
-        if t == "run_script":
-            return f"执行脚本 ({step.get('script_path', '')})"
         return str(t)
 
     async def _resolve_peer_or_me(
@@ -748,6 +739,7 @@ class WorkflowExecutorMixin:
             "account_name": account_name,
             "workflow_id": str((wf or {}).get("id") or ""),
             "workflow_name": str((wf or {}).get("name") or ""),
+            "workflow": wf or {},
         }
         try:
             for vk, vv in get_account_vars(account_name).items():
@@ -4036,87 +4028,6 @@ class WorkflowExecutorMixin:
             if target_sid and target_sid != sid:
                 ctx["next_step_id"] = target_sid
                 log_fn(f"循环第 {next_iter}/{max_iters} 次，跳转至节点 {target_sid}")
-            return
-
-        if step_type == "run_script":
-            from backend.services.scripts import parse_extra_env_text, run_script_subprocess
-
-            script_path = str(step.get("script_path") or "").strip()
-            timeout_sec = max(5.0, min(float(step.get("timeout_seconds", 180) or 180), 1800.0))
-            raw_extra = _render_wf_template(str(step.get("extra_env") or ""), ctx.get("trigger_vars"))
-            extra_env = parse_extra_env_text(raw_extra)
-            extra_env.setdefault("TG_WORKFLOW_NAME", str(ctx.get("workflow_name") or ""))
-            extra_env.setdefault("TG_ACCOUNT_NAME", str(ctx.get("account_name") or "local"))
-            if ctx.get("last_reply"):
-                extra_env.setdefault("TG_LAST_REPLY", str(ctx.get("last_reply") or "")[:4000])
-
-            log_fn(f"开始执行本地脚本: {script_path}（超时 {timeout_sec:g}s）")
-            streamed = 0
-
-            def _on_script_line(line_text: str) -> None:
-                nonlocal streamed
-                if streamed < 80:
-                    log_fn(f"[脚本] {line_text}")
-                    streamed += 1
-
-            res = await run_script_subprocess(
-                script_path,
-                timeout_seconds=timeout_sec,
-                extra_env=extra_env,
-                on_output=_on_script_line,
-            )
-            out_text = str(res.get("output") or "")
-            tv = ctx.setdefault("trigger_vars", {})
-            tv["script_output"] = out_text[-8000:]
-            tv["script_exit_code"] = str(res.get("exit_code", -1))
-            if out_text:
-                ctx["last_reply"] = out_text[-4000:]
-                tv["last_reply"] = out_text[-4000:]
-                tv["text"] = out_text[-4000:]
-
-            extract_regex = str(step.get("extract_regex") or "").strip()
-            extracted_val = ""
-            if extract_regex and out_text:
-                m = re.search(extract_regex, out_text, flags=re.I | re.M)
-                if m:
-                    extracted_val = (m.group(1) if m.groups() else m.group(0)).strip()
-                    if extracted_val:
-                        ctx.setdefault("extracted_values", []).append(extracted_val)
-                        tv["extracted"] = extracted_val
-                        log_fn(f"脚本输出提取成功: {extracted_val}")
-
-            if bool(step.get("save_to_vault", False)) and (extracted_val or out_text.strip()):
-                try:
-                    from backend.core.database import get_session_local
-                    from backend.services.loot_vault import save_loot_item
-
-                    loot_val = extracted_val or out_text.strip().splitlines()[-1][:300]
-                    db = get_session_local()()
-                    try:
-                        save_loot_item(
-                            db,
-                            value=loot_val,
-                            category=str(step.get("vault_category") or "voucher"),
-                            workflow_id=str(ctx.get("workflow_id") or ""),
-                            workflow_name=str(ctx.get("workflow_name") or ""),
-                            account_name=str(ctx.get("account_name") or "local"),
-                            source_target=script_path,
-                            note=out_text[-400:],
-                            expire_days=int(step.get("vault_expire_days") or 0),
-                        )
-                        log_fn(f"脚本产出已存入战利品库: {loot_val[:80]}")
-                    finally:
-                        db.close()
-                except Exception as vault_exc:
-                    log_fn(f"脚本战利品入库跳过: {vault_exc}")
-
-            if not res.get("ok"):
-                err = str(res.get("error") or f"脚本执行失败 (exit={res.get('exit_code')})")
-                if bool(step.get("optional", False)):
-                    log_fn(f"可选脚本节点失败（已忽略）: {err}")
-                    return
-                raise RuntimeError(err)
-            log_fn(f"本地脚本执行成功（{res.get('interpreter')}, {res.get('duration_ms')}ms）")
             return
 
         raise ValueError(f"未知节点类型: {step_type}")

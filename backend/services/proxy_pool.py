@@ -485,6 +485,21 @@ def auto_assign_proxies(
     return {"assigned_count": len(assigned), "pool_size": len(pool_urls), "assignments": assigned}
 
 
+def clear_assigned_proxies(account_names: Optional[List[str]] = None) -> Dict[str, Any]:
+    """Unbind proxies from the specified accounts (or all accounts if omitted)."""
+    targets = (
+        [str(a).strip() for a in account_names if str(a).strip()]
+        if account_names
+        else list_account_names()
+    )
+    cleared_accounts: List[str] = []
+    for acc in targets:
+        if get_account_proxy(acc):
+            set_account_profile(acc, proxy="")
+            cleared_accounts.append(acc)
+    return {"cleared_count": len(cleared_accounts), "accounts": cleared_accounts}
+
+
 def _find_pool_candidates(db: Session, *, exclude_urls: Optional[set[str]] = None) -> List[str]:
     rows = (
         db.query(ProxyNode)

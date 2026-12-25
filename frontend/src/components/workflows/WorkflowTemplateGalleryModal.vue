@@ -110,7 +110,7 @@ const handleUseTemplate = async (tpl: WorkflowTemplate) => {
             :key="tab.id"
             type="button"
             @click="categoryFilter = tab.id as any"
-            class="h-7 px-2.5 rounded-md border text-[11px] transition-colors cursor-pointer"
+            class="h-7 px-2.5 rounded border text-[11px] transition-colors cursor-pointer"
             :class="
               categoryFilter === tab.id
                 ? 'border-[var(--tg-accent)] bg-[var(--tg-accent)]/15 text-[var(--tg-accent)] font-medium'
@@ -124,7 +124,7 @@ const handleUseTemplate = async (tpl: WorkflowTemplate) => {
           v-model="targetInput"
           type="text"
           :placeholder="locale === 'zh' ? '可选：预填目标 @Bot 或监控群' : 'Optional: target @Bot or chat'"
-          class="tg-input h-7.5 px-2.5 rounded-md text-xs sm:w-56"
+          class="tg-input h-7.5 px-2.5 rounded text-xs sm:w-56"
         />
       </div>
 
@@ -135,7 +135,7 @@ const handleUseTemplate = async (tpl: WorkflowTemplate) => {
         <div
           v-for="tpl in filteredTemplates"
           :key="tpl.id"
-          class="rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)]/50 p-3 flex flex-col gap-2 hover:border-[var(--tg-border-strong)] transition-colors"
+          class="rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)]/50 p-3 flex flex-col gap-2 hover:border-[var(--tg-border-strong)] transition-colors"
         >
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
@@ -165,7 +165,7 @@ const handleUseTemplate = async (tpl: WorkflowTemplate) => {
               type="button"
               :disabled="Boolean(creatingId)"
               @click="handleUseTemplate(tpl)"
-              class="tg-accent-btn h-7 px-2.5 rounded-md text-[11px] shrink-0 disabled:opacity-50"
+              class="tg-accent-btn h-7 px-2.5 rounded text-[11px] shrink-0 disabled:opacity-50"
             >
               {{
                 creatingId === tpl.id

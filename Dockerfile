@@ -17,7 +17,6 @@ RUN npm run build
 FROM python:3.12-slim-bookworm AS backend-builder
 
 ARG INSTALL_BROWSER=false
-ARG INSTALL_SCRIPT_DEPS=false
 
 WORKDIR /build
 
@@ -33,10 +32,11 @@ COPY tools/ ./tools/
 
 RUN python -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir --upgrade pip wheel \
-    && EXTRAS="speedup" \
-    && if [ "$INSTALL_BROWSER" = "true" ]; then EXTRAS="${EXTRAS},browser"; fi \
-    && if [ "$INSTALL_SCRIPT_DEPS" = "true" ]; then EXTRAS="${EXTRAS},scripts"; fi \
-    && /opt/venv/bin/pip install --no-cache-dir ".[${EXTRAS}]"
+    && if [ "$INSTALL_BROWSER" = "true" ]; then \
+         /opt/venv/bin/pip install --no-cache-dir ".[speedup,browser]"; \
+       else \
+         /opt/venv/bin/pip install --no-cache-dir ".[speedup]"; \
+       fi
 
 # ==========================================
 # Stage 3: Minimal Production Runtime (Non-Root, Graceful SIGTERM)
@@ -44,7 +44,6 @@ RUN python -m venv /opt/venv \
 FROM python:3.12-slim-bookworm
 
 ARG INSTALL_BROWSER=false
-ARG INSTALL_SCRIPT_DEPS=false
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -66,20 +65,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && chown -R appuser:appuser /app /data /web
 
 COPY --from=backend-builder --chown=appuser:appuser /opt/venv /opt/venv
-RUN if [ "$INSTALL_BROWSER" = "true" ] || [ "$INSTALL_SCRIPT_DEPS" = "true" ]; then \
-      apt-get update \
-      && if [ "$INSTALL_SCRIPT_DEPS" = "true" ]; then apt-get install -y --no-install-recommends nodejs libgomp1; fi \
-      && if [ "$INSTALL_BROWSER" = "true" ]; then \
-           apt-get install -y --no-install-recommends libatomic1 \
-           && mkdir -p /opt/pw-browsers \
-           && /opt/venv/bin/playwright install --with-deps chromium \
-           && CHROME_BIN=$(find /opt/pw-browsers -type f \( -name chrome -o -name headless_shell \) | head -n 1) \
-           && if [ -n "$CHROME_BIN" ]; then \
-                ln -sf "$CHROME_BIN" /usr/local/bin/chromium \
-                && ln -sf "$CHROME_BIN" /usr/local/bin/google-chrome; \
-              fi \
-           && chown -R appuser:appuser /opt/pw-browsers; \
+RUN if [ "$INSTALL_BROWSER" = "true" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+      && mkdir -p /opt/pw-browsers \
+      && /opt/venv/bin/playwright install --with-deps chromium \
+      && CHROME_BIN=$(find /opt/pw-browsers -type f \( -name chrome -o -name headless_shell \) | head -n 1) \
+      && if [ -n "$CHROME_BIN" ]; then \
+           ln -sf "$CHROME_BIN" /usr/local/bin/chromium \
+           && ln -sf "$CHROME_BIN" /usr/local/bin/google-chrome; \
          fi \
+      && chown -R appuser:appuser /opt/pw-browsers \
       && rm -rf /var/lib/apt/lists/*; \
     fi
 COPY --chown=appuser:appuser backend/ ./backend/

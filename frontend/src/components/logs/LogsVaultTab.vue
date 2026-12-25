@@ -227,19 +227,19 @@ defineExpose({
     </div>
     <template v-else>
       <div class="px-3.5 py-3 border-b border-[var(--tg-border)] grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <div class="px-3 py-2 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
+        <div class="px-3 py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
           <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '未使用' : 'Unused' }}</div>
           <div class="text-base font-semibold font-mono tabular-nums text-emerald-400">{{ lootSummary.unused }}</div>
         </div>
-        <div class="px-3 py-2 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
+        <div class="px-3 py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
           <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '24h内过期' : 'Expiring Soon' }}</div>
           <div class="text-base font-semibold font-mono tabular-nums text-amber-400">{{ lootSummary.expiring_soon }}</div>
         </div>
-        <div class="px-3 py-2 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
+        <div class="px-3 py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
           <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '已核销' : 'Used' }}</div>
           <div class="text-base font-semibold font-mono tabular-nums text-[var(--tg-text)]">{{ lootSummary.used }}</div>
         </div>
-        <div class="px-3 py-2 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
+        <div class="px-3 py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
           <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '已过期' : 'Expired' }}</div>
           <div class="text-base font-semibold font-mono tabular-nums text-rose-400">{{ lootSummary.expired }}</div>
         </div>
@@ -249,7 +249,7 @@ defineExpose({
           v-model="lootSearchQuery"
           @keydown.enter="loadVault(false)"
           :placeholder="locale === 'zh' ? '搜索卡密/备注/来源...' : 'Search code/note...'"
-          class="col-span-2 lg:col-span-1 tg-input h-9 rounded-md px-3 text-xs w-full"
+          class="col-span-2 lg:col-span-1 tg-input h-9 rounded px-3 text-xs w-full"
         />
         <CustomSelect
           v-model="lootStatusFilter"
@@ -283,7 +283,7 @@ defineExpose({
           <button
             type="button"
             @click="showAddLootModal = true"
-            class="inline-flex items-center gap-1 px-2.5 h-8 rounded-md text-xs tg-accent-btn"
+            class="inline-flex items-center gap-1 px-2.5 h-8 rounded text-xs tg-accent-btn"
           >
             <Plus class="w-3.5 h-3.5 shrink-0" />
             <span>{{ locale === 'zh' ? '添加' : 'Add' }}</span>
@@ -291,7 +291,7 @@ defineExpose({
           <button
             type="button"
             @click="handleExportLootCsv"
-            class="inline-flex items-center gap-1 px-2.5 h-8 rounded-md text-xs tg-btn-secondary"
+            class="inline-flex items-center gap-1 px-2.5 h-8 rounded text-xs tg-btn-secondary"
           >
             <Download class="w-3.5 h-3.5 shrink-0" />
             <span>CSV</span>
@@ -329,7 +329,7 @@ defineExpose({
             <button
               type="button"
               @click="handleCopyLoot(item.value)"
-              class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center"
+              class="tg-dock-btn w-7 h-7 rounded inline-flex items-center justify-center"
               :title="locale === 'zh' ? '复制' : 'Copy'"
             >
               <Copy class="w-3.5 h-3.5" />
@@ -337,7 +337,7 @@ defineExpose({
             <button
               type="button"
               @click="handleToggleLootStatus(item)"
-              class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center"
+              class="tg-dock-btn w-7 h-7 rounded inline-flex items-center justify-center"
               :class="item.status === 'used' ? 'text-emerald-400' : ''"
               :title="item.status === 'used' ? (locale === 'zh' ? '标记为未使用' : 'Mark unused') : (locale === 'zh' ? '标记为已使用' : 'Mark used')"
             >
@@ -346,7 +346,7 @@ defineExpose({
             <button
               type="button"
               @click="handleDeleteLoot(item)"
-              class="tg-dock-btn w-7 h-7 rounded-md inline-flex items-center justify-center hover:!text-rose-400"
+              class="tg-dock-btn w-7 h-7 rounded inline-flex items-center justify-center hover:!text-rose-400"
               :title="locale === 'zh' ? '删除' : 'Delete'"
             >
               <Trash2 class="w-3.5 h-3.5" />
@@ -354,7 +354,7 @@ defineExpose({
           </div>
         </div>
       </div>
-      <details :open="redeemRules.length > 0" class="mx-3.5 my-3 rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] p-3 space-y-2.5">
+      <details :open="redeemRules.length > 0" class="mx-3.5 my-3 rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] p-3 space-y-2.5">
         <summary class="text-[11px] font-medium text-[var(--tg-text)] cursor-pointer select-none">
           {{ t('logs.autoRedeem') }} ({{ redeemRules.length }})
         </summary>
@@ -392,7 +392,7 @@ defineExpose({
       <div class="space-y-3 text-xs">
         <div class="space-y-1">
           <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '卡密 / 兑换码 / 链接' : 'Code / Link / Value' }}</label>
-          <textarea v-model="lootDraft.value" rows="2" class="tg-input w-full p-2.5 rounded-md font-mono text-xs"></textarea>
+          <textarea v-model="lootDraft.value" rows="2" class="tg-input w-full p-2.5 rounded font-mono text-xs"></textarea>
         </div>
         <div class="grid grid-cols-2 gap-2">
           <div class="space-y-1">
@@ -411,16 +411,16 @@ defineExpose({
           </div>
           <div class="space-y-1">
             <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '有效天数 (0=永不过期)' : 'Expires In Days (0=never)' }}</label>
-            <input v-model.number="lootDraft.expire_days" type="number" min="0" max="3650" class="tg-input w-full h-9 px-2.5 rounded-md font-mono text-xs" />
+            <input v-model.number="lootDraft.expire_days" type="number" min="0" max="3650" class="tg-input w-full h-9 px-2.5 rounded font-mono text-xs" />
           </div>
         </div>
         <div class="space-y-1">
           <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '备注（选填）' : 'Note (Optional)' }}</label>
-          <input v-model="lootDraft.note" type="text" class="tg-input w-full h-9 px-2.5 rounded-md text-xs" />
+          <input v-model="lootDraft.note" type="text" class="tg-input w-full h-9 px-2.5 rounded text-xs" />
         </div>
         <div class="flex justify-end gap-2 pt-2 border-t border-[var(--tg-border)]">
-          <button type="button" @click="showAddLootModal = false" class="tg-btn-secondary h-8 px-3 rounded-md text-xs">{{ locale === 'zh' ? '取消' : 'Cancel' }}</button>
-          <button type="button" :disabled="lootSaving || !lootDraft.value.trim()" @click="handleAddLoot" class="tg-accent-btn h-8 px-3.5 rounded-md text-xs disabled:opacity-50">{{ locale === 'zh' ? '保存' : 'Save' }}</button>
+          <button type="button" @click="showAddLootModal = false" class="tg-btn-secondary h-8 px-3 rounded text-xs">{{ locale === 'zh' ? '取消' : 'Cancel' }}</button>
+          <button type="button" :disabled="lootSaving || !lootDraft.value.trim()" @click="handleAddLoot" class="tg-accent-btn h-8 px-3.5 rounded text-xs disabled:opacity-50">{{ locale === 'zh' ? '保存' : 'Save' }}</button>
         </div>
       </div>
     </Modal>

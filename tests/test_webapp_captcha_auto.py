@@ -1950,7 +1950,7 @@ async def test_detect_telegram_bot_chat_id_endpoint(monkeypatch, tmp_path):
     monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
 
     res = await config_route.detect_telegram_bot_chat_id(
-        request=config_route.DetectBotChatIdRequest(telegram_bot_token="123456:FAKE_TOKEN"),
+        request=config_route.DetectBotChatIdRequest(telegram_bot_token="123456:FAKE_TOKEN_0123456789ABCDEFGH"),
         current_user=None,
     )
     assert res.ok is True
@@ -1962,7 +1962,7 @@ async def test_detect_telegram_bot_chat_id_endpoint(monkeypatch, tmp_path):
     # Empty updates returns actionable Chinese hint
     payload_holder["response"] = {"ok": True, "result": []}
     res_empty = await config_route.detect_telegram_bot_chat_id(
-        request=config_route.DetectBotChatIdRequest(telegram_bot_token="123456:FAKE_TOKEN"),
+        request=config_route.DetectBotChatIdRequest(telegram_bot_token="123456:FAKE_TOKEN_0123456789ABCDEFGH"),
         current_user=None,
     )
     assert res_empty.ok is False

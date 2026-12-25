@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { getAuthToken } from '../../lib/jwt'
 import { ref, onMounted } from 'vue'
 import { History, RotateCcw, Trash2, Archive, HardDrive, Sparkles, ShieldCheck, Database } from 'lucide-vue-next'
@@ -337,7 +337,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="rounded-md tg-panel p-4 sm:p-5 space-y-5">
+  <section class="rounded tg-panel p-4 sm:p-5 space-y-5">
     <div class="border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-2.5">
       <div class="flex items-center gap-2 min-w-0">
         <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.dataManagement') }}</h2>
@@ -350,13 +350,13 @@ onMounted(() => {
         <button
           @click="handleExport"
           :disabled="dataLoading"
-          class="flex-1 sm:flex-none h-8 px-3.5 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-50"
+          class="flex-1 sm:flex-none h-8 px-3.5 rounded text-xs font-medium tg-accent-btn disabled:opacity-50"
         >
           {{ dataLoading ? t('settings.processing') : t('settings.exportJson') }}
         </button>
 
         <label
-          class="flex-1 sm:flex-none inline-flex items-center justify-center h-8 px-3.5 rounded-md text-xs font-medium tg-btn-secondary cursor-pointer"
+          class="flex-1 sm:flex-none inline-flex items-center justify-center h-8 px-3.5 rounded text-xs font-medium tg-btn-secondary cursor-pointer"
           :class="dataLoading ? 'opacity-50 pointer-events-none' : ''"
         >
           <span>{{ t('settings.importJson') }}</span>
@@ -387,13 +387,13 @@ onMounted(() => {
             maxlength="80"
             :placeholder="locale === 'zh' ? '快照备注（可选，如：批量修改前）' : 'Optional note (e.g. before edits)'"
             @keydown.enter.prevent="handleCreateSnapshot"
-            class="tg-input flex-1 sm:w-64 h-8 rounded-md px-3 text-xs"
+            class="tg-input flex-1 sm:w-64 h-8 rounded px-3 text-xs"
           />
           <button
             type="button"
             @click="handleCreateSnapshot"
             :disabled="snapshotCreating"
-            class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-medium tg-accent-btn shrink-0 disabled:opacity-50"
+            class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded text-xs font-medium tg-accent-btn shrink-0 disabled:opacity-50"
           >
             <Archive class="w-3.5 h-3.5" />
             <span>{{ snapshotCreating ? (locale === 'zh' ? '创建中...' : 'Saving...') : (locale === 'zh' ? '创建快照' : 'Create Snapshot') }}</span>
@@ -407,12 +407,12 @@ onMounted(() => {
 
       <div
         v-else-if="snapshots.length === 0"
-        class="rounded-md border border-dashed border-[var(--tg-border)] bg-[var(--tg-subtle)]/60 px-4 py-5 text-center text-xs text-[var(--tg-muted)]"
+        class="rounded border border-dashed border-[var(--tg-border)] bg-[var(--tg-subtle)]/60 px-4 py-5 text-center text-xs text-[var(--tg-muted)]"
       >
         {{ locale === 'zh' ? '暂无配置快照' : 'No snapshots' }}
       </div>
 
-      <div v-else class="divide-y divide-[var(--tg-border)] rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)]/40 overflow-hidden">
+      <div v-else class="divide-y divide-[var(--tg-border)] rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)]/40 overflow-hidden">
         <div
           v-for="snap in snapshots"
           :key="snap.id"
@@ -423,7 +423,7 @@ onMounted(() => {
               <span class="text-xs font-medium text-[var(--tg-text)] truncate">
                 {{ snap.label || (locale === 'zh' ? '手动配置快照' : 'Manual Snapshot') }}
               </span>
-              <span class="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)]">
+              <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[var(--tg-muted)]">
                 {{ snap.id }}
               </span>
             </div>
@@ -440,7 +440,7 @@ onMounted(() => {
               type="button"
               @click="handleRestoreSnapshot(snap)"
               :disabled="snapshotRestoringId === snap.id"
-              class="tg-btn-secondary inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-[11px] disabled:opacity-50"
+              class="tg-btn-secondary inline-flex items-center gap-1 h-7 px-2.5 rounded text-[11px] disabled:opacity-50"
             >
               <RotateCcw class="w-3 h-3" />
               <span>{{ snapshotRestoringId === snap.id ? (locale === 'zh' ? '回滚中...' : 'Restoring...') : (locale === 'zh' ? '一键回滚' : 'Restore') }}</span>
@@ -449,7 +449,7 @@ onMounted(() => {
               type="button"
               @click="handleDeleteSnapshot(snap)"
               :aria-label="locale === 'zh' ? '删除快照' : 'Delete snapshot'"
-              class="h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--tg-muted)] hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+              class="h-7 w-7 inline-flex items-center justify-center rounded text-[var(--tg-muted)] hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
             >
               <Trash2 class="w-3.5 h-3.5" />
             </button>
@@ -483,7 +483,7 @@ onMounted(() => {
           type="button"
           @click="handleTriggerSqliteBackup"
           :disabled="sqliteBackingUp"
-          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-medium tg-btn-secondary disabled:opacity-50"
+          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded text-xs font-medium tg-btn-secondary disabled:opacity-50"
         >
           <Database class="w-3.5 h-3.5 shrink-0" />
           <span>{{ sqliteBackingUp ? (locale === 'zh' ? '热备中...' : 'Backing up...') : (locale === 'zh' ? '立即热备' : 'Backup Now') }}</span>
@@ -491,7 +491,7 @@ onMounted(() => {
       </div>
       <div
         v-if="sqliteBackups.length > 0"
-        class="rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)]/40 divide-y divide-[var(--tg-border)] max-h-44 overflow-y-auto"
+        class="rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)]/40 divide-y divide-[var(--tg-border)] max-h-44 overflow-y-auto"
       >
         <div
           v-for="item in sqliteBackups"
@@ -509,7 +509,7 @@ onMounted(() => {
               type="button"
               @click="handleRestoreSqliteBackup(item)"
               :disabled="sqliteRestoringFile === item.filename"
-              class="tg-btn-secondary inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-[11px] disabled:opacity-50"
+              class="tg-btn-secondary inline-flex items-center gap-1 h-7 px-2.5 rounded text-[11px] disabled:opacity-50"
             >
               <RotateCcw class="w-3 h-3" />
               <span>{{ sqliteRestoringFile === item.filename ? (locale === 'zh' ? '恢复中...' : 'Restoring...') : (locale === 'zh' ? '恢复' : 'Restore') }}</span>
@@ -519,7 +519,7 @@ onMounted(() => {
               @click="handleDeleteSqliteBackup(item)"
               :disabled="sqliteDeletingFile === item.filename"
               :aria-label="locale === 'zh' ? '删除热备' : 'Delete backup'"
-              class="h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--tg-muted)] hover:text-rose-400 hover:bg-rose-500/10 transition-colors disabled:opacity-50"
+              class="h-7 w-7 inline-flex items-center justify-center rounded text-[var(--tg-muted)] hover:text-rose-400 hover:bg-rose-500/10 transition-colors disabled:opacity-50"
             >
               <Trash2 class="w-3.5 h-3.5" />
             </button>
@@ -549,7 +549,7 @@ onMounted(() => {
           type="button"
           @click="handleStorageCleanup"
           :disabled="storageCleaning"
-          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-medium tg-btn-secondary disabled:opacity-50"
+          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded text-xs font-medium tg-btn-secondary disabled:opacity-50"
         >
           <Sparkles class="w-3.5 h-3.5 shrink-0" />
           <span>{{ storageCleaning ? (locale === 'zh' ? '瘦身中...' : 'Cleaning...') : (locale === 'zh' ? '清理缓存并压缩数据库' : 'Clean Cache & Vacuum DB') }}</span>
@@ -572,7 +572,7 @@ onMounted(() => {
         <div
           v-for="cat in storageStats.categories"
           :key="cat.key"
-          class="px-2.5 py-2 rounded-md bg-[var(--tg-subtle)]/70 border border-[var(--tg-border)] flex flex-col gap-0.5"
+          class="px-2.5 py-2 rounded bg-[var(--tg-subtle)]/70 border border-[var(--tg-border)] flex flex-col gap-0.5"
         >
           <div class="flex items-center gap-1.5 text-[11px] text-[var(--tg-muted)]">
             <span class="w-2 h-2 rounded-full shrink-0" :class="storageBarColor(cat.key)" />

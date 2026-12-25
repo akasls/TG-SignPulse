@@ -18,12 +18,14 @@ import {
   Workflow,
   SmilePlus,
   Repeat,
-  Terminal,
 } from 'lucide-vue-next'
 import type { WorkflowCategory, WorkflowStep, WorkflowStepType, WorkflowTriggerMode } from '../../lib/api'
 
+export type NodeGroup = 'telegram' | 'integration' | 'flow'
+
 export interface NodeMeta {
   type: WorkflowStepType
+  group: NodeGroup
   icon: any
   badge: string
   badgeEn: string
@@ -50,6 +52,7 @@ const NODE_ICON_CLS = 'rounded-md text-blue-400 bg-blue-500/15 border border-blu
 export const allNodeMetas: NodeMeta[] = [
   {
     type: 'smart_checkin',
+    group: 'telegram',
     icon: Sparkles,
     badge: '智能签到',
     badgeEn: 'Smart',
@@ -61,6 +64,7 @@ export const allNodeMetas: NodeMeta[] = [
   },
   {
     type: 'send_message',
+    group: 'telegram',
     icon: Send,
     badge: '发消息',
     badgeEn: 'Send',
@@ -72,6 +76,7 @@ export const allNodeMetas: NodeMeta[] = [
   },
   {
     type: 'verify_group',
+    group: 'telegram',
     icon: ShieldCheck,
     badge: '过验证',
     badgeEn: 'Verify',
@@ -83,6 +88,7 @@ export const allNodeMetas: NodeMeta[] = [
   },
   {
     type: 'click_button',
+    group: 'telegram',
     icon: MousePointerClick,
     badge: '点按钮',
     badgeEn: 'Button',
@@ -94,6 +100,7 @@ export const allNodeMetas: NodeMeta[] = [
   },
   {
     type: 'react_message',
+    group: 'telegram',
     icon: SmilePlus,
     badge: '表情',
     badgeEn: 'React',
@@ -105,6 +112,7 @@ export const allNodeMetas: NodeMeta[] = [
   },
   {
     type: 'loop',
+    group: 'flow',
     icon: Repeat,
     badge: '循环',
     badgeEn: 'Loop',
@@ -116,6 +124,7 @@ export const allNodeMetas: NodeMeta[] = [
   },
   {
     type: 'condition',
+    group: 'flow',
     icon: GitBranch,
     badge: '条件',
     badgeEn: 'Branch',
@@ -127,6 +136,7 @@ export const allNodeMetas: NodeMeta[] = [
   },
   {
     type: 'check_result',
+    group: 'telegram',
     icon: CheckCircle2,
     badge: '验结果',
     badgeEn: 'Check',
@@ -138,6 +148,7 @@ export const allNodeMetas: NodeMeta[] = [
   },
   {
     type: 'push_notify',
+    group: 'integration',
     icon: Bell,
     badge: '通知',
     badgeEn: 'Notify',
@@ -149,6 +160,7 @@ export const allNodeMetas: NodeMeta[] = [
   },
   {
     type: 'switch_target',
+    group: 'telegram',
     icon: ArrowRightLeft,
     badge: '切目标',
     badgeEn: 'Target',
@@ -160,6 +172,7 @@ export const allNodeMetas: NodeMeta[] = [
   },
   {
     type: 'join_chat',
+    group: 'telegram',
     icon: UserPlus,
     badge: '加群',
     badgeEn: 'Join',
@@ -171,6 +184,7 @@ export const allNodeMetas: NodeMeta[] = [
   },
   {
     type: 'forward_message',
+    group: 'telegram',
     icon: Forward,
     badge: '转发',
     badgeEn: 'Forward',
@@ -182,6 +196,7 @@ export const allNodeMetas: NodeMeta[] = [
   },
   {
     type: 'reply_message',
+    group: 'telegram',
     icon: Reply,
     badge: '回复',
     badgeEn: 'Reply',
@@ -193,6 +208,7 @@ export const allNodeMetas: NodeMeta[] = [
   },
   {
     type: 'ai_reply',
+    group: 'integration',
     icon: Sparkles,
     badge: 'AI',
     badgeEn: 'AI',
@@ -204,6 +220,7 @@ export const allNodeMetas: NodeMeta[] = [
   },
   {
     type: 'http_request',
+    group: 'integration',
     icon: Globe,
     badge: '接口',
     badgeEn: 'HTTP',
@@ -215,6 +232,7 @@ export const allNodeMetas: NodeMeta[] = [
   },
   {
     type: 'open_webapp',
+    group: 'telegram',
     icon: AppWindow,
     badge: '小程序验证',
     badgeEn: 'MiniApp',
@@ -226,6 +244,7 @@ export const allNodeMetas: NodeMeta[] = [
   },
   {
     type: 'set_var',
+    group: 'flow',
     icon: Database,
     badge: '设变量',
     badgeEn: 'SetVar',
@@ -237,6 +256,7 @@ export const allNodeMetas: NodeMeta[] = [
   },
   {
     type: 'run_workflow',
+    group: 'flow',
     icon: Workflow,
     badge: '子工作流',
     badgeEn: 'SubFlow',
@@ -246,22 +266,12 @@ export const allNodeMetas: NodeMeta[] = [
     hintZh: '级联触发另一个子工作流（如积分达标自动提现/兑换），防循环且限 3 层',
     hintEn: 'Chain another sub-workflow (e.g. auto-redeem on threshold), depth-capped at 3',
   },
-  {
-    type: 'run_script',
-    icon: Terminal,
-    badge: '执行脚本',
-    badgeEn: 'Script',
-    hex: '#10B981',
-    colorBar: 'bg-emerald-500',
-    iconClass: 'rounded-md text-emerald-400 bg-emerald-500/15 border border-emerald-500/30',
-    hintZh: '运行脚本目录内的自写 Python / Node.js / Shell 脚本，自动注入加密环境变量',
-    hintEn: 'Run a local Python / Node.js / Shell script with encrypted environment variables',
-  },
 ]
 
 export const legacyNodeMeta: Record<string, NodeMeta> = {
   start_bot: {
     type: 'start_bot',
+    group: 'telegram',
     icon: Bot,
     badge: '启动',
     badgeEn: 'Start',
@@ -273,6 +283,7 @@ export const legacyNodeMeta: Record<string, NodeMeta> = {
   },
   auto_join_required: {
     type: 'auto_join_required',
+    group: 'telegram',
     icon: Sparkles,
     badge: '加群',
     badgeEn: 'Join',
@@ -284,6 +295,7 @@ export const legacyNodeMeta: Record<string, NodeMeta> = {
   },
   wait: {
     type: 'wait',
+    group: 'telegram',
     icon: Clock,
     badge: '等待',
     badgeEn: 'Wait',
@@ -502,18 +514,6 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140, loc:
         break_match_mode: 'contains',
         iteration_delay: '1',
       }
-    case 'run_script':
-      return {
-        ...base,
-        script_path: '',
-        timeout_seconds: 180,
-        extra_env: '',
-        extract_regex: '',
-        save_to_vault: false,
-        vault_category: 'voucher',
-        vault_expire_days: 0,
-        optional: false,
-      }
   }
 }
 
@@ -562,14 +562,6 @@ export function getStarterScenarios(
           { ...createDefaultNode('reply_message', 296, 140, loc), text: '{group1}', quote_trigger: true },
         ],
       },
-      {
-        id: 'mon_ai',
-        titleZh: 'AI 总结福利并推送',
-        titleEn: 'AI summarize & push',
-        descZh: '用 AI 提取消息重点/兑换码并推送到通知中心',
-        descEn: 'Summarize matched message with AI and push alert',
-        buildSteps: () => [createDefaultNode('ai_reply', 296, 140, loc)],
-      },
     ]
   }
   if (category === 'scheduled' || triggerMode === 'daily' || triggerMode === 'range' || triggerMode === 'interval') {
@@ -583,29 +575,6 @@ export function getStarterScenarios(
         buildSteps: () => [
           { ...createDefaultNode('click_button', 296, 140, loc), button_text: checkinBtn },
           createDefaultNode('check_result', 296 + COL_GAP, 140, loc),
-        ],
-      },
-      {
-        id: 'sched_msg_sign',
-        titleZh: '发送命令签到',
-        titleEn: 'Send Command Check-in',
-        descZh: '定时发送 /checkin 或自定义消息 → 验证结果',
-        descEn: 'Send /checkin on schedule -> Verify result',
-        buildSteps: () => [
-          { ...createDefaultNode('send_message', 296, 140, loc), text: '/checkin' },
-          createDefaultNode('check_result', 296 + COL_GAP, 140, loc),
-        ],
-      },
-      {
-        id: 'sched_verify_sign',
-        titleZh: '带验证的 Bot 签到',
-        titleEn: 'Check-in with Smart Verify',
-        descZh: '点击签到 → 智能过算术/AI验证码 → 验证结果',
-        descEn: 'Click check-in -> Auto-solve captcha -> Check result',
-        buildSteps: () => [
-          { ...createDefaultNode('click_button', 296, 140, loc), button_text: checkinBtn },
-          createDefaultNode('verify_group', 296 + COL_GAP, 140, loc),
-          createDefaultNode('check_result', 296 + COL_GAP * 2, 140, loc),
         ],
       },
       {

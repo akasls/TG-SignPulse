@@ -63,7 +63,7 @@ onUnmounted(() => {
     class="fixed inset-x-0 top-0 z-[120] p-4 flex justify-center pointer-events-none"
   >
     <div
-      class="pointer-events-auto w-full max-w-lg rounded-lg border border-rose-500/35 bg-[var(--tg-surface)]/95 backdrop-blur-md shadow-xl p-4 flex flex-col gap-2.5 text-sm"
+      class="pointer-events-auto w-full max-w-lg rounded tg-glass border-rose-500/40 p-4 flex flex-col gap-2.5 text-sm"
     >
       <div class="font-semibold text-rose-400">
         {{
@@ -89,14 +89,14 @@ onUnmounted(() => {
         <button
           type="button"
           @click="dismissError"
-          class="tg-btn-secondary h-8 px-3 rounded-md text-xs cursor-pointer"
+          class="tg-btn-secondary h-8 px-3 rounded text-xs cursor-pointer"
         >
           {{ locale === 'zh' ? '忽略' : 'Dismiss' }}
         </button>
         <button
           type="button"
           @click="reloadPage"
-          class="tg-accent-btn h-8 px-3 rounded-md text-xs cursor-pointer"
+          class="tg-accent-btn h-8 px-3 rounded text-xs cursor-pointer"
         >
           {{ locale === 'zh' ? '刷新页面' : 'Reload' }}
         </button>

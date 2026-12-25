@@ -23,10 +23,12 @@ _REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(/api/workflows/webhook/[^/\s]+/)[A-Za-z0-9\-_]{12,}"), r"\1[REDACTED_SECRET]"),
     # Telegram Mini App signed initData / tgWebAppData
     (re.compile(r"((?:tgWebAppData|initData)=)[^&#\s\"']+", re.IGNORECASE), r"\1[REDACTED_INIT_DATA]"),
-    # CAPTCHA / API key query parameters
-    (re.compile(r"([?&](?:key|api_key|apikey|clientKey)=)[^&#\s\"']+", re.IGNORECASE), r"\1[REDACTED]"),
-    # JSON clientKey / apiKey / api_key fields
-    (re.compile(r'("(?:clientKey|apiKey|api_key)"\s*:\s*")[^"]+(")', re.IGNORECASE), r"\1[REDACTED]\2"),
+    # CAPTCHA / API key / token query parameters
+    (re.compile(r"([?&](?:key|api_key|apikey|clientKey|token|access_token|bot_token|secret|password|auth)=)[^&#\s\"']+", re.IGNORECASE), r"\1[REDACTED]"),
+    # Sensitive header values in logs (preserve already-specific redacted markers)
+    (re.compile(r"((?:X-API-Key|Proxy-Authorization)\s*:\s*)(?!(?:tgsp_|sk-)?\[REDACTED)[^\s,;\"']+", re.IGNORECASE), r"\1[REDACTED]"),
+    # JSON credential / secret fields (preserve already-specific redacted markers)
+    (re.compile(r'("(?:clientKey|apiKey|api_key|api_hash|session_string|telegram_bot_token|webhook_secret|totp_secret|password|phone_code_hash)"\s*:\s*")(?!(?:tgsp_|sk-|enc:v1:)?\[REDACTED)[^"]+(")', re.IGNORECASE), r"\1[REDACTED]\2"),
 )
 
 
@@ -34,7 +36,7 @@ def redact_sensitive_text(text: str) -> str:
     """Mask tokens, API keys, proxy passwords, and webhook secrets in log text."""
     if not text:
         return text
-    out = text
+    out = str(text)
     for pattern, repl in _REDACTION_PATTERNS:
         out = pattern.sub(repl, out)
     return out

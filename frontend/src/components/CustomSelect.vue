@@ -60,9 +60,9 @@ const hasSelection = computed(() =>
 )
 
 const sizeClasses = computed(() => {
-  if (props.size === 'xs') return 'h-8 px-2.5 text-xs rounded-md gap-1.5'
-  if (props.size === 'sm') return 'h-9 px-2.5 text-xs rounded-md gap-2'
-  return 'h-9 sm:h-10 px-3 text-sm rounded-md gap-2'
+  if (props.size === 'xs') return 'h-8 px-2.5 text-xs rounded gap-1.5'
+  if (props.size === 'sm') return 'h-9 px-2.5 text-xs rounded gap-2'
+  return 'h-9 sm:h-10 px-3 text-sm rounded gap-2'
 })
 
 const optionSizeClasses = computed(() => {
@@ -287,7 +287,7 @@ onUnmounted(() => {
           ref="panelRef"
           role="listbox"
           :style="panelStyle"
-          class="z-[220] rounded-md tg-glass py-1 overflow-y-auto overscroll-contain"
+          class="z-[220] rounded tg-glass py-1 overflow-y-auto overscroll-contain"
           :class="[openUpward ? 'origin-bottom' : 'origin-top', panelClass]"
         >
           <button

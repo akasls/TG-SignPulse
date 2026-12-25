@@ -148,6 +148,53 @@ def _remove_cooldown_entry(job_id: str) -> None:
             _save_cooldown_store_locked(store)
 
 
+def remove_cooldown_entries_for_workflow(workflow_id: str) -> list[str]:
+    """Remove all persisted cooldown entries and APScheduler jobs for a deleted/disabled workflow."""
+    clean_wf = str(workflow_id or "").strip()
+    if not clean_wf:
+        return []
+    removed_ids: list[str] = []
+    with _COOLDOWN_LOCK:
+        store = _load_cooldown_store_locked()
+        for job_id, item in list(store.items()):
+            if str(item.get("workflow_id") or "").strip() == clean_wf:
+                store.pop(job_id, None)
+                removed_ids.append(job_id)
+        if removed_ids:
+            _save_cooldown_store_locked(store)
+
+    if removed_ids:
+        try:
+            from backend import scheduler as sched_mod
+
+            sched = getattr(sched_mod, "scheduler", None)
+            if sched is not None:
+                for job_id in removed_ids:
+                    try:
+                        sched.remove_job(job_id)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+    return removed_ids
+
+
+def remove_cooldown_entry_and_job(job_id: str) -> None:
+    """Remove a single stale cooldown entry and its APScheduler job."""
+    _remove_cooldown_entry(job_id)
+    try:
+        from backend import scheduler as sched_mod
+
+        sched = getattr(sched_mod, "scheduler", None)
+        if sched is not None:
+            try:
+                sched.remove_job(job_id)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
 def get_all_pending_cooldowns() -> Dict[str, str]:
     """Return {workflow_id: earliest_pending_iso} for all workflows in one pass."""
     now = datetime.now(timezone.utc)

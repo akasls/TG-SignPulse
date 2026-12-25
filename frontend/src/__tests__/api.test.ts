@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { clearReadCache, createWorkflow, getRuntimeStatus, listWorkflows } from '../lib/api'
+import {
+  clearReadCache,
+  createWorkflow,
+  getRuntimeStatus,
+  listWorkflows,
+  updateWorkflow,
+} from '../lib/api'
 
 describe('api client caching, deduplication, and timeout handling', () => {
   beforeEach(() => {
@@ -86,5 +92,31 @@ describe('api client caching, deduplication, and timeout handling', () => {
     await expect(listWorkflows('tok_timeout')).rejects.toMatchObject({
       code: 'REQUEST_TIMEOUT',
     })
+  })
+
+  it('invalidates workflow cache after updateWorkflow mutation', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/workflows/wf_1') && (init?.method === 'PUT' || init?.method === 'PATCH')) {
+        return new Response(
+          JSON.stringify({ id: 'wf_1', name: 'Demo', enabled: false }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      return new Response(JSON.stringify([{ id: 'wf_1', name: 'Demo', enabled: true }]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await listWorkflows('tok_cache')
+    await listWorkflows('tok_cache')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    const updated = await updateWorkflow('tok_cache', 'wf_1', { enabled: false })
+    expect(updated.enabled).toBe(false)
+
+    await listWorkflows('tok_cache')
+    expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 })

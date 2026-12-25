@@ -110,8 +110,8 @@ class InMemoryRateLimiter:
 
     def _prune_expired_locked(self, now: float) -> None:
         over_capacity = (
-            len(self._attempts) > self._MAX_ATTEMPT_BUCKETS
-            or len(self._blocked_until) > self._MAX_BLOCKED_BUCKETS
+            len(self._attempts) >= self._MAX_ATTEMPT_BUCKETS
+            or len(self._blocked_until) >= self._MAX_BLOCKED_BUCKETS
         )
         if not over_capacity:
             if now - self._last_prune < self._MIN_PRUNE_INTERVAL:
@@ -318,11 +318,14 @@ def compose_rate_limit_key(request: Request, *parts: str) -> str:
 
 
 _rate_limiter: InMemoryRateLimiter | None = None
+_rate_limiter_lock = Lock()
 
 
 def get_rate_limiter() -> InMemoryRateLimiter:
     global _rate_limiter
     if _rate_limiter is None:
-        persist_file = get_settings().resolve_base_dir() / ".rate_limit_blocks.json"
-        _rate_limiter = InMemoryRateLimiter(persist_path=persist_file)
+        with _rate_limiter_lock:
+            if _rate_limiter is None:
+                persist_file = get_settings().resolve_base_dir() / ".rate_limit_blocks.json"
+                _rate_limiter = InMemoryRateLimiter(persist_path=persist_file)
     return _rate_limiter

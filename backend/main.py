@@ -87,11 +87,10 @@ async def lifespan(app_instance: FastAPI):
         ensure_admin(db)
     await init_scheduler(sync_on_startup=False)
 
-    # Pre-export session strings from .session files to avoid SQLite locks during task execution
-    _pre_export_session_strings()
-
     async def _post_startup() -> None:
         try:
+            # Pre-export session strings off the startup critical path
+            await asyncio.to_thread(_pre_export_session_strings)
             await sync_jobs()
             from backend.services.keyword_monitor import get_keyword_monitor_service
 

@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { getAuthToken } from '../../lib/jwt'
 import { ref, computed, onMounted } from 'vue'
 import { Bot, Copy, KeyRound, Plus, Trash2 } from 'lucide-vue-next'
@@ -168,7 +168,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="rounded-md tg-panel p-4 sm:p-5 space-y-4">
+  <section class="rounded tg-panel p-4 sm:p-5 space-y-4">
     <div class="border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-2.5">
       <div class="flex items-center gap-2 min-w-0">
         <Bot class="w-4 h-4 text-emerald-400 shrink-0" />
@@ -179,7 +179,7 @@ onMounted(() => {
       <button
         type="button"
         @click="copyText(mcpConfigJson, locale === 'zh' ? '已复制 MCP 客户端配置 JSON' : 'MCP config copied')"
-        class="inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded-md text-[11px] tg-btn-secondary shrink-0"
+        class="inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded text-[11px] tg-btn-secondary shrink-0"
       >
         <Copy class="w-3 h-3" />
         <span>{{ locale === 'zh' ? '复制 MCP 配置' : 'Copy MCP Config' }}</span>
@@ -188,7 +188,7 @@ onMounted(() => {
 
     <!-- Endpoints Grid -->
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-      <div class="p-2.5 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-between gap-2 min-w-0">
+      <div class="p-2.5 rounded bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-between gap-2 min-w-0">
         <div class="min-w-0">
           <div class="text-[10px] text-[var(--tg-muted)]">MCP (Streamable HTTP)</div>
           <div class="text-[11px] font-mono text-[var(--tg-text)] truncate" :title="mcpEndpoint">{{ mcpEndpoint }}</div>
@@ -202,7 +202,7 @@ onMounted(() => {
           <Copy class="w-3.5 h-3.5" />
         </button>
       </div>
-      <div class="p-2.5 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-between gap-2 min-w-0">
+      <div class="p-2.5 rounded bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-between gap-2 min-w-0">
         <div class="min-w-0">
           <div class="text-[10px] text-[var(--tg-muted)]">Agent REST API</div>
           <div class="text-[11px] font-mono text-[var(--tg-text)] truncate" :title="restBaseUrl">{{ restBaseUrl }}</div>
@@ -216,7 +216,7 @@ onMounted(() => {
           <Copy class="w-3.5 h-3.5" />
         </button>
       </div>
-      <div class="p-2.5 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-between gap-2 min-w-0">
+      <div class="p-2.5 rounded bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-between gap-2 min-w-0">
         <div class="min-w-0">
           <div class="text-[10px] text-[var(--tg-muted)]">OpenAPI 3.1 Schema</div>
           <div class="text-[11px] font-mono text-[var(--tg-text)] truncate" :title="openApiUrl">{{ openApiUrl }}</div>
@@ -235,7 +235,7 @@ onMounted(() => {
     <!-- Newly Created One-Time Token Box -->
     <div
       v-if="newlyCreatedToken"
-      class="p-3 rounded-md bg-emerald-500/10 border border-emerald-500/35 space-y-2"
+      class="p-3 rounded bg-emerald-500/10 border border-emerald-500/35 space-y-2"
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-1.5 text-xs font-medium text-emerald-300">
@@ -258,7 +258,7 @@ onMounted(() => {
           <button
             type="button"
             @click="copyText(newlyCreatedToken, locale === 'zh' ? '已复制 API 密钥' : 'API key copied')"
-            class="flex-1 sm:flex-none h-8 px-3 rounded-md text-xs font-medium tg-accent-btn inline-flex items-center justify-center gap-1"
+            class="flex-1 sm:flex-none h-8 px-3 rounded text-xs font-medium tg-accent-btn inline-flex items-center justify-center gap-1"
           >
             <Copy class="w-3 h-3" />
             <span>{{ locale === 'zh' ? '复制密钥' : 'Copy Key' }}</span>
@@ -266,7 +266,7 @@ onMounted(() => {
           <button
             type="button"
             @click="copyText(mcpConfigJson, locale === 'zh' ? '已复制含密钥的 MCP JSON 配置' : 'MCP JSON copied')"
-            class="flex-1 sm:flex-none h-8 px-3 rounded-md text-xs tg-btn-soft inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
+            class="flex-1 sm:flex-none h-8 px-3 rounded text-xs tg-btn-soft inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
           >
             <span>{{ locale === 'zh' ? '复制 MCP JSON' : 'Copy MCP JSON' }}</span>
           </button>
@@ -284,7 +284,7 @@ onMounted(() => {
           maxlength="64"
           @keydown.enter.prevent="handleCreate"
           :placeholder="locale === 'zh' ? '如：Cursor / Claude / 巡检助手' : 'e.g. Cursor / Claude'"
-          class="tg-input w-full h-9 px-3 rounded-md text-xs"
+          class="tg-input w-full h-9 px-3 rounded text-xs"
         />
       </div>
       <div class="md:col-span-3 space-y-1">
@@ -317,7 +317,7 @@ onMounted(() => {
           type="button"
           @click="handleCreate"
           :disabled="creating"
-          class="w-full h-9 px-3 rounded-md text-xs font-medium tg-accent-btn inline-flex items-center justify-center gap-1 disabled:opacity-50"
+          class="w-full h-9 px-3 rounded text-xs font-medium tg-accent-btn inline-flex items-center justify-center gap-1 disabled:opacity-50"
         >
           <Plus class="w-3.5 h-3.5" />
           <span>{{ creating ? '...' : (locale === 'zh' ? '生成' : 'Create') }}</span>
@@ -331,11 +331,11 @@ onMounted(() => {
     </div>
     <div
       v-else-if="tokens.length === 0"
-      class="rounded-md border border-dashed border-[var(--tg-border)] bg-[var(--tg-subtle)]/50 px-3 py-4 text-center text-xs text-[var(--tg-muted)]"
+      class="rounded border border-dashed border-[var(--tg-border)] bg-[var(--tg-subtle)]/50 px-3 py-4 text-center text-xs text-[var(--tg-muted)]"
     >
       {{ locale === 'zh' ? '暂无 API 密钥' : 'No API keys' }}
     </div>
-    <div v-else class="divide-y divide-[var(--tg-border)] rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)]/40 overflow-hidden">
+    <div v-else class="divide-y divide-[var(--tg-border)] rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)]/40 overflow-hidden">
       <div
         v-for="item in tokens"
         :key="item.id"
@@ -367,7 +367,7 @@ onMounted(() => {
         <button
           type="button"
           @click="handleRevoke(item)"
-          class="h-7 px-2.5 rounded-md text-[11px] text-rose-400 bg-rose-500/10 border border-rose-500/20 hover:bg-rose-500/20 inline-flex items-center gap-1 shrink-0 transition-colors"
+          class="h-7 px-2.5 rounded text-[11px] text-rose-400 bg-rose-500/10 border border-rose-500/20 hover:bg-rose-500/20 inline-flex items-center gap-1 shrink-0 transition-colors"
           :title="locale === 'zh' ? '立即吊销密钥' : 'Revoke key'"
         >
           <Trash2 class="w-3 h-3" />
@@ -377,7 +377,7 @@ onMounted(() => {
     </div>
 
     <!-- Collapsible Quick Config Snippet -->
-    <details class="rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)]/50 px-3 py-2">
+    <details class="rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)]/50 px-3 py-2">
       <summary class="text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none">
         {{ locale === 'zh' ? '查看 MCP 配置示例与 20 个内置工具清单' : 'View MCP Config Snippet & 20 Built-in Tools' }}
       </summary>
@@ -392,7 +392,7 @@ onMounted(() => {
     </details>
 
     <!-- Collapsible Agent Audit Log -->
-    <details class="rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)]/50 px-3 py-2">
+    <details class="rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)]/50 px-3 py-2">
       <summary class="text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none flex items-center justify-between">
         <span>{{ locale === 'zh' ? `AI 调用审计记录 (${auditLogs.length})` : `AI Agent Audit Log (${auditLogs.length})` }}</span>
       </summary>

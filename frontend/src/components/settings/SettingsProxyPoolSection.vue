@@ -123,7 +123,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <details :open="proxyNodes.length > 0" class="rounded-md border border-[var(--tg-border)] bg-[var(--tg-subtle)] p-3 space-y-2.5">
+  <details :open="proxyNodes.length > 0" class="rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] p-3 space-y-2.5">
     <summary class="text-[11px] font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none flex items-center justify-between">
       <span>{{ t('settings.proxyPool') }} ({{ proxySummary.healthy }}/{{ proxySummary.total }})</span>
     </summary>
@@ -133,14 +133,14 @@ onMounted(() => {
           v-model="proxyImportText"
           rows="2"
           :placeholder="locale === 'zh' ? '每行一个：socks5://user:pass@host:port 或 host:port:user:pass' : 'One per line: socks5://user:pass@host:port or host:port:user:pass'"
-          class="tg-input flex-1 p-2 rounded-md text-[11px] font-mono"
+          class="tg-input flex-1 p-2 rounded text-[11px] font-mono"
         ></textarea>
         <div class="flex sm:flex-col gap-1.5 shrink-0">
           <button
             type="button"
             :disabled="proxyPoolLoading || !proxyImportText.trim()"
             @click="handleImportProxies"
-            class="tg-btn-secondary h-7.5 px-2.5 rounded-md text-[11px] disabled:opacity-40"
+            class="tg-btn-secondary h-7.5 px-2.5 rounded text-[11px] disabled:opacity-40"
           >
             {{ locale === 'zh' ? '导入' : 'Import' }}
           </button>
@@ -148,7 +148,7 @@ onMounted(() => {
             type="button"
             :disabled="proxyCheckingAll || proxyNodes.length === 0"
             @click="handleCheckAllProxies"
-            class="tg-btn-secondary h-7.5 px-2.5 rounded-md text-[11px] disabled:opacity-40"
+            class="tg-btn-secondary h-7.5 px-2.5 rounded text-[11px] disabled:opacity-40"
           >
             {{ proxyCheckingAll ? (locale === 'zh' ? '测活中...' : 'Checking...') : (locale === 'zh' ? '全部测活' : 'Check All') }}
           </button>
@@ -156,7 +156,7 @@ onMounted(() => {
             type="button"
             :disabled="proxyAssigning || proxyNodes.length === 0"
             @click="handleAutoAssignProxies"
-            class="tg-btn-secondary h-7.5 px-2.5 rounded-md text-[11px] disabled:opacity-40"
+            class="tg-btn-secondary h-7.5 px-2.5 rounded text-[11px] disabled:opacity-40"
           >
             {{ locale === 'zh' ? '均衡分配' : 'Auto Assign' }}
           </button>

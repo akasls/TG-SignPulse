@@ -13,13 +13,16 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import os
+import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.core.config import get_settings
+from backend.core.logging_utils import redact_sensitive_text
 from backend.utils.account_locks import get_account_lock
 from backend.utils.memory import trim_memory
 from backend.utils.names import validate_storage_name
@@ -235,19 +238,19 @@ class WebChatService:
     ):
         self._client_factory = client_factory
         if idle_ttl_seconds is not None:
-            self._idle_ttl = max(float(idle_ttl_seconds), 1.0)
+            raw_ttl = float(idle_ttl_seconds)
+            self._idle_ttl = max(raw_ttl, 1.0) if math.isfinite(raw_ttl) else IDLE_DISCONNECT_SECONDS
         else:
             self._idle_ttl = self._load_configured_idle_ttl()
         self._reaper_interval = max(float(reaper_interval_seconds), 0.1)
         self._active: Optional[_ActiveChatSession] = None
         self._pool_lock = asyncio.Lock()
         self._reaper_task: Optional[asyncio.Task] = None
-        # Tiny bounded in-memory thumbnail cache (max 80 small ~5KB thumbs, zero disk I/O)
+        # Tiny bounded in-memory thumbnail cache (max 80 thumbs / 2 MB total, zero disk I/O)
         self._avatar_cache: "OrderedDict[str, bytes]" = OrderedDict()
         self._avatar_cache_max = 80
-        # Tiny bounded in-memory preview cache for <=1MB media (max 20 entries, zero disk I/O)
-        self._media_cache: "OrderedDict[str, Tuple[bytes, str, str]]" = OrderedDict()
-        self._media_cache_max = 20
+        self._avatar_cache_max_bytes = 2 * 1024 * 1024
+        self._avatar_cache_bytes = 0
 
     @staticmethod
     def _load_configured_idle_ttl() -> float:
@@ -262,7 +265,10 @@ class WebChatService:
         return IDLE_DISCONNECT_SECONDS
 
     def set_idle_ttl(self, seconds: float) -> None:
-        self._idle_ttl = max(15.0, min(float(seconds), 1800.0))
+        val = float(seconds)
+        if not math.isfinite(val):
+            return
+        self._idle_ttl = max(15.0, min(val, 1800.0))
 
     def _get_effective_proxy(self, account_name: str) -> Optional[str]:
         proxy = get_account_proxy(account_name)
@@ -365,6 +371,9 @@ class WebChatService:
                         return
         except asyncio.CancelledError:
             pass
+        finally:
+            if self._reaper_task is asyncio.current_task():
+                self._reaper_task = None
 
     @staticmethod
     async def _disconnect_client_safely(client: Any) -> None:
@@ -387,7 +396,7 @@ class WebChatService:
         session = self._active
         self._active = None
         self._avatar_cache.clear()
-        self._media_cache.clear()
+        self._avatar_cache_bytes = 0
         if session is None:
             return
         if session.in_use > 0:
@@ -399,7 +408,11 @@ class WebChatService:
             if session.started or getattr(client, "is_connected", False):
                 await self._disconnect_client_safely(client)
         except Exception as exc:
-            logger.debug("Ignoring error while closing webchat client %s: %s", session.account_name, exc)
+            logger.debug(
+                "Ignoring error while closing webchat client %s: %s",
+                session.account_name,
+                redact_sensitive_text(str(exc)),
+            )
         finally:
             trim_memory()
 
@@ -457,6 +470,9 @@ class WebChatService:
                                         k in err_upper
                                         for k in (
                                             "AUTH_KEY_UNREGISTERED",
+                                            "AUTH_KEY_DUPLICATED",
+                                            "AUTH_KEY_INVALID",
+                                            "AUTH_KEY_PERM_EMPTY",
                                             "SESSION_REVOKED",
                                             "USER_DEACTIVATED",
                                             "UNAUTHORIZED",
@@ -471,18 +487,24 @@ class WebChatService:
                             f"连接账号 {safe_account} 超时，请检查网络或代理设置"
                         ) from exc
                 else:
-                    start_fn = getattr(client, "start", None)
-                    if callable(start_fn):
-                        await start_fn()
-                    elif hasattr(client, "__aenter__"):
-                        await client.__aenter__()
-                    session.started = True
-                    if hasattr(client, "get_me"):
-                        try:
-                            me = await client.get_me()
-                            session.me_id = getattr(me, "id", None)
-                        except Exception:
-                            session.me_id = None
+                    try:
+                        async with asyncio.timeout(20.0):
+                            start_fn = getattr(client, "start", None)
+                            if callable(start_fn):
+                                await start_fn()
+                            elif hasattr(client, "__aenter__"):
+                                await client.__aenter__()
+                            session.started = True
+                            if hasattr(client, "get_me"):
+                                try:
+                                    me = await client.get_me()
+                                    session.me_id = getattr(me, "id", None)
+                                except Exception:
+                                    session.me_id = None
+                    except TimeoutError as exc:
+                        raise ValueError(
+                            f"连接账号 {safe_account} 超时，请检查网络或代理设置"
+                        ) from exc
             except Exception:
                 await self._disconnect_client_safely(client)
                 raise
@@ -513,7 +535,7 @@ class WebChatService:
                     logger.debug(
                         "Ignoring error while closing deferred webchat client %s: %s",
                         session.account_name,
-                        exc,
+                        redact_sensitive_text(str(exc)),
                     )
                 finally:
                     trim_memory()
@@ -652,7 +674,11 @@ class WebChatService:
                     async with asyncio.timeout(20.0):
                         buf = await download_fn(clean_file_id, in_memory=True)
                 except Exception as exc:
-                    logger.debug("Avatar download skipped for %s: %s", safe_account, exc)
+                    logger.debug(
+                        "Avatar download skipped for %s: %s",
+                        safe_account,
+                        redact_sensitive_text(str(exc)),
+                    )
                     return None
 
                 if buf is None:
@@ -666,10 +692,18 @@ class WebChatService:
                 if not raw_bytes or len(raw_bytes) > 512 * 1024:
                     return None
 
+                old_bytes = self._avatar_cache.pop(cache_key, None)
+                if old_bytes is not None:
+                    self._avatar_cache_bytes = max(0, self._avatar_cache_bytes - len(old_bytes))
                 self._avatar_cache[cache_key] = raw_bytes
+                self._avatar_cache_bytes += len(raw_bytes)
                 self._avatar_cache.move_to_end(cache_key)
-                while len(self._avatar_cache) > self._avatar_cache_max:
-                    self._avatar_cache.popitem(last=False)
+                while (
+                    len(self._avatar_cache) > self._avatar_cache_max
+                    or self._avatar_cache_bytes > self._avatar_cache_max_bytes
+                ) and self._avatar_cache:
+                    _ev_key, evicted_val = self._avatar_cache.popitem(last=False)
+                    self._avatar_cache_bytes = max(0, self._avatar_cache_bytes - len(evicted_val))
                 return raw_bytes
 
     async def _iter_dialogs_compat(
@@ -814,10 +848,13 @@ class WebChatService:
 
 
 _web_chat_service: Optional[WebChatService] = None
+_web_chat_service_lock = threading.Lock()
 
 
 def get_web_chat_service() -> WebChatService:
     global _web_chat_service
     if _web_chat_service is None:
-        _web_chat_service = WebChatService()
+        with _web_chat_service_lock:
+            if _web_chat_service is None:
+                _web_chat_service = WebChatService()
     return _web_chat_service

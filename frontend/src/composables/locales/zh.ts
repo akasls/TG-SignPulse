@@ -428,6 +428,8 @@ const zh: Record<string, string> = {
     'workflows.legacySection': '历史签到任务（旧版）',
     'workflows.step.set_var': '设变量',
     'workflows.step.run_workflow': '子工作流',
+    'workflows.step.loop': '循环执行',
+    'workflows.step.react_message': '消息互动',
     'logs.lootVault': '战利品库',
     'logs.joinHygiene': '临时群清理',
     'logs.alphaRadar': '线报雷达',

@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { getAuthToken } from '../lib/jwt'
 import { ref, onMounted, onUnmounted, watch, computed, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -84,6 +84,7 @@ const detailLoading = ref(false)
 
 const accountOptions = computed(() => [
   { label: t('logs.allAccounts'), value: '' },
+  { label: locale.value === 'zh' ? '本地脚本引擎 (local)' : 'Local Script (local)', value: 'local' },
   ...accountsList.value.map(a => ({ label: a, value: a }))
 ])
 
@@ -596,7 +597,7 @@ onUnmounted(() => {
 <template>
   <div class="w-full space-y-3.5">
     <!-- Single Integrated Panel: Top Tabs + Actions inside the Logs component -->
-    <div class="rounded-md tg-panel overflow-hidden">
+    <div class="rounded tg-panel overflow-hidden">
       <div class="px-3.5 py-2 border-b border-[var(--tg-border)] flex flex-col md:flex-row md:items-center justify-between gap-2.5">
         <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
           <button
@@ -608,7 +609,7 @@ onUnmounted(() => {
             <FileText class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'tasks' ? 'text-[var(--tg-accent)]' : ''" />
             <span>{{ t('logs.taskLogs') }}</span>
             <span v-if="logs.length > 0" class="font-mono tabular-nums text-[11px] opacity-65">{{ logs.length }}</span>
-            <span v-if="activeTab === 'tasks'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
+            <span v-if="activeTab === 'tasks'" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-[var(--tg-accent)]"></span>
           </button>
           <button
             type="button"
@@ -619,7 +620,7 @@ onUnmounted(() => {
             <Coins class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'ledger' ? 'text-amber-500' : ''" />
             <span>{{ locale === 'zh' ? '积分账本' : 'Ledger' }}</span>
             <span v-if="ledgerItems.length > 0" class="font-mono tabular-nums text-[11px] opacity-65">{{ ledgerItems.length }}</span>
-            <span v-if="activeTab === 'ledger'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
+            <span v-if="activeTab === 'ledger'" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-[var(--tg-accent)]"></span>
           </button>
           <button
             type="button"
@@ -630,7 +631,7 @@ onUnmounted(() => {
             <Gift class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'vault' ? 'text-emerald-400' : ''" />
             <span>{{ t('logs.lootVault') }}</span>
             <span v-if="lootSummary.unused > 0" class="font-mono tabular-nums text-[11px] opacity-65">{{ lootSummary.unused }}</span>
-            <span v-if="activeTab === 'vault'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
+            <span v-if="activeTab === 'vault'" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-[var(--tg-accent)]"></span>
           </button>
           <button
             type="button"
@@ -641,7 +642,7 @@ onUnmounted(() => {
             <UserMinus class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'hygiene' ? 'text-sky-400' : ''" />
             <span>{{ t('logs.joinHygiene') }}</span>
             <span v-if="hygieneSummary.due > 0" class="font-mono tabular-nums text-[11px] text-amber-400">{{ hygieneSummary.due }}</span>
-            <span v-if="activeTab === 'hygiene'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
+            <span v-if="activeTab === 'hygiene'" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-[var(--tg-accent)]"></span>
           </button>
           <button
             type="button"
@@ -651,7 +652,7 @@ onUnmounted(() => {
           >
             <Radar class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'alpha' ? 'text-violet-400' : ''" />
             <span>{{ t('logs.alphaRadar') }}</span>
-            <span v-if="activeTab === 'alpha'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
+            <span v-if="activeTab === 'alpha'" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-[var(--tg-accent)]"></span>
           </button>
           <button
             type="button"
@@ -662,7 +663,7 @@ onUnmounted(() => {
             <ShieldCheck class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'login' ? 'text-[var(--tg-accent)]' : ''" />
             <span>{{ t('logs.auditLogs') }}</span>
             <span v-if="loginLogs.length > 0" class="font-mono tabular-nums text-[11px] opacity-65">{{ loginLogs.length }}</span>
-            <span v-if="activeTab === 'login'" class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"></span>
+            <span v-if="activeTab === 'login'" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-[var(--tg-accent)]"></span>
           </button>
         </div>
 
@@ -675,7 +676,7 @@ onUnmounted(() => {
             type="button"
             @click="handleClearLogs"
             :disabled="activeTab === 'tasks' ? logs.length === 0 : loginLogs.length === 0"
-            class="inline-flex items-center gap-1 px-2.5 h-8 rounded-md text-xs tg-btn-secondary !text-[var(--tg-muted)] hover:!border-rose-500/40 hover:!text-rose-400 disabled:opacity-40 disabled:cursor-not-allowed"
+            class="inline-flex items-center gap-1 px-2.5 h-8 rounded text-xs tg-btn-secondary !text-[var(--tg-muted)] hover:!border-rose-500/40 hover:!text-rose-400 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Trash2 class="w-3.5 h-3.5 shrink-0" />
             <span class="hidden sm:inline">{{ locale === 'zh' ? '清空' : 'Clear' }}</span>
@@ -689,7 +690,7 @@ onUnmounted(() => {
           v-model="filterTask"
           type="text"
           :placeholder="t('logs.taskName')"
-          class="col-span-2 lg:col-span-1 tg-input h-9 rounded-md px-3 text-xs w-full placeholder:text-[var(--tg-muted)]"
+          class="col-span-2 lg:col-span-1 tg-input h-9 rounded px-3 text-xs w-full placeholder:text-[var(--tg-muted)]"
         >
         <CustomSelect v-model="filterAccount" size="sm" :options="accountOptions" />
         <CustomSelect v-model="filterStatus" size="sm" :options="statusOptions" />
@@ -701,22 +702,22 @@ onUnmounted(() => {
       <!-- Integrated Summary Row for Points Ledger -->
       <div v-if="activeTab === 'ledger'" class="px-3.5 py-3 border-b border-[var(--tg-border)] space-y-2.5">
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <div class="px-3.5 py-2.5 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
+          <div class="px-3.5 py-2.5 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
             <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '追踪账本项' : 'Tracked' }}</div>
             <div class="text-base font-semibold font-mono tabular-nums text-[var(--tg-text)] mt-0.5">{{ ledgerSummary.count }}</div>
           </div>
-          <div class="px-3.5 py-2.5 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
+          <div class="px-3.5 py-2.5 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
             <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '累计成功打卡' : 'Success' }}</div>
             <div class="text-base font-semibold font-mono tabular-nums text-emerald-400 mt-0.5">{{ ledgerSummary.totalSuccess }}</div>
           </div>
-          <div class="px-3.5 py-2.5 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
+          <div class="px-3.5 py-2.5 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
             <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '最高连签天数' : 'Best Streak' }}</div>
             <div class="text-base font-semibold font-mono tabular-nums text-amber-400 flex items-center gap-1 mt-0.5">
               <Flame class="w-3.5 h-3.5" />
               <span>{{ ledgerSummary.maxStreak }} {{ locale === 'zh' ? '天' : 'd' }}</span>
             </div>
           </div>
-          <div class="px-3.5 py-2.5 rounded-md bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
+          <div class="px-3.5 py-2.5 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
             <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '僵尸/异常任务' : 'Zombie Bots' }}</div>
             <div class="text-base font-semibold font-mono tabular-nums text-rose-400 mt-0.5">{{ ledgerSummary.zombies }}</div>
           </div>
@@ -732,8 +733,8 @@ onUnmounted(() => {
             :key="pill.id"
             type="button"
             @click="ledgerHealthFilter = pill.id"
-            class="h-6 px-2.5 rounded-full text-[11px] border transition-colors"
-            :class="ledgerHealthFilter === pill.id ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300' : 'border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
+            class="h-6 px-2.5 rounded text-[11px] font-medium transition-colors cursor-pointer"
+            :class="ledgerHealthFilter === pill.id ? 'tg-chip-active' : 'tg-chip'"
           >
             {{ pill.label }}
           </button>
@@ -771,7 +772,9 @@ onUnmounted(() => {
               <!-- Desktop Row (md+) -->
               <div class="hidden md:grid md:grid-cols-12 gap-3 items-center text-xs">
                 <div class="col-span-2 font-mono text-[11px] text-[var(--tg-muted)] truncate">{{ log.time }}</div>
-                <div class="col-span-2 font-mono text-[var(--tg-text)]/85 truncate">{{ log.account }}</div>
+                <div class="col-span-2 min-w-0">
+                  <span class="font-mono text-[var(--tg-text)]/85 truncate block">{{ log.account }}</span>
+                </div>
                 <div class="col-span-2 text-[var(--tg-text)] font-medium truncate">{{ log.task }}</div>
                 <div class="col-span-5 flex items-center gap-2 min-w-0">
                   <span
@@ -789,8 +792,9 @@ onUnmounted(() => {
                   <button
                     type="button"
                     @click="handleDeleteTaskLog(log, $event)"
-                    class="opacity-0 group-hover:opacity-100 p-1 rounded text-[var(--tg-muted)] hover:text-rose-400 hover:bg-rose-500/10 transition-all"
+                    class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 rounded text-[var(--tg-muted)] hover:text-rose-400 hover:bg-rose-500/10 transition-all cursor-pointer"
                     :title="locale === 'zh' ? '删除该条记录' : 'Delete'"
+                    :aria-label="locale === 'zh' ? '删除该条记录' : 'Delete'"
                   >
                     <Trash2 class="w-3.5 h-3.5" />
                   </button>
@@ -812,8 +816,9 @@ onUnmounted(() => {
                     <button
                       type="button"
                       @click="handleDeleteTaskLog(log, $event)"
-                      class="p-1 rounded text-[var(--tg-muted)] hover:text-rose-400"
+                      class="p-1 rounded text-[var(--tg-muted)] hover:text-rose-400 cursor-pointer"
                       :title="locale === 'zh' ? '删除该条记录' : 'Delete'"
+                      :aria-label="locale === 'zh' ? '删除该条记录' : 'Delete'"
                     >
                       <Trash2 class="w-3.5 h-3.5" />
                     </button>
@@ -839,7 +844,7 @@ onUnmounted(() => {
               type="button"
               :disabled="loadingMoreTasks"
               @click="loadTaskLogs(true)"
-              class="h-8 px-4 rounded-md text-xs tg-btn-secondary disabled:opacity-50"
+              class="h-8 px-4 rounded text-xs tg-btn-secondary disabled:opacity-50"
             >
               {{ loadingMoreTasks ? (locale === 'zh' ? '加载中...' : 'Loading...') : (locale === 'zh' ? '加载更多' : 'Load More') }}
             </button>
@@ -855,11 +860,11 @@ onUnmounted(() => {
           </p>
         </div>
 
-        <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+        <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
           <div
             v-for="item in ledgerCards"
             :key="`${item.account_name}_${item.workflow_id}`"
-            class="p-4 rounded-md bg-[var(--tg-subtle)]/70 border border-[var(--tg-border)] flex flex-col justify-between gap-3"
+            class="p-4 rounded bg-[var(--tg-subtle)]/70 border border-[var(--tg-border)] flex flex-col justify-between gap-3"
           >
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
@@ -990,8 +995,9 @@ onUnmounted(() => {
                   <button
                     type="button"
                     @click="handleDeleteLoginLog(log.id)"
-                    class="opacity-0 group-hover:opacity-100 p-1 rounded text-[var(--tg-muted)] hover:text-rose-400 hover:bg-rose-500/10 transition-all"
+                    class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 rounded text-[var(--tg-muted)] hover:text-rose-400 hover:bg-rose-500/10 transition-all cursor-pointer"
                     :title="locale === 'zh' ? '删除该条记录' : 'Delete'"
+                    :aria-label="locale === 'zh' ? '删除该条记录' : 'Delete'"
                   >
                     <Trash2 class="w-3.5 h-3.5" />
                   </button>
@@ -1011,7 +1017,7 @@ onUnmounted(() => {
                     <button
                       type="button"
                       @click="handleDeleteLoginLog(log.id)"
-                      class="p-1 rounded text-[var(--tg-muted)] hover:text-rose-400"
+                      class="p-1 rounded text-[var(--tg-muted)] hover:text-rose-400 cursor-pointer"
                       :title="locale === 'zh' ? '删除该条记录' : 'Delete'"
                       :aria-label="locale === 'zh' ? '删除该条记录' : 'Delete'"
                     >
@@ -1030,7 +1036,7 @@ onUnmounted(() => {
               type="button"
               :disabled="loadingMoreLogins"
               @click="loadLoginLogs(true)"
-              class="h-8 px-4 rounded-md text-xs tg-btn-secondary disabled:opacity-50"
+              class="h-8 px-4 rounded text-xs tg-btn-secondary disabled:opacity-50"
             >
               {{ loadingMoreLogins ? (locale === 'zh' ? '加载中...' : 'Loading...') : (locale === 'zh' ? '加载更多' : 'Load More') }}
             </button>
@@ -1051,7 +1057,7 @@ onUnmounted(() => {
             <button
               type="button"
               @click="copyDiagnosticSummary"
-              class="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-xs tg-btn-secondary"
+              class="inline-flex items-center gap-1 h-7 px-2.5 rounded text-xs tg-btn-secondary"
               :title="locale === 'zh' ? '自动脱敏后复制排错摘要' : 'Copy redacted diagnostic summary'"
             >
               <Copy class="w-3 h-3" />
@@ -1061,7 +1067,7 @@ onUnmounted(() => {
               v-if="selectedLog.status === 'error'"
               type="button"
               @click="goToTaskPage"
-              class="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-xs tg-btn-secondary"
+              class="inline-flex items-center gap-1 h-7 px-2.5 rounded text-xs tg-btn-secondary"
             >
               <span>{{ locale === 'zh' ? '去任务页排查' : 'Open Tasks' }}</span>
               <ArrowUpRight class="w-3 h-3" />
@@ -1085,22 +1091,22 @@ onUnmounted(() => {
           <!-- Last target message -->
           <div v-if="logDetail?.last_target_message" class="mb-3">
             <div class="text-xs text-[var(--tg-muted)] mb-1 font-semibold">{{ t('taskLogs.lastResponse') }}</div>
-            <div class="p-2.5 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-xs whitespace-pre-wrap break-all max-h-40 overflow-y-auto text-[var(--tg-text)]">{{ logDetail.last_target_message }}</div>
+            <div class="p-2.5 rounded bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-xs whitespace-pre-wrap break-all max-h-40 overflow-y-auto text-[var(--tg-text)]">{{ logDetail.last_target_message }}</div>
           </div>
 
           <!-- Flow logs (detailed execution log) -->
           <div v-if="logDetail?.flow_logs && logDetail.flow_logs.length > 0" class="mb-3">
             <div class="text-xs text-[var(--tg-muted)] mb-1 font-semibold">{{ t('taskLogs.logDetail') }}</div>
-            <div class="p-3 rounded-md bg-[var(--tg-code-bg)] text-[var(--tg-text)] border border-[var(--tg-border)] text-xs font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto">
+            <div class="p-3 rounded bg-[var(--tg-code-bg)] text-[var(--tg-text)] border border-[var(--tg-border)] text-xs font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto">
               <div v-for="(line, i) in logDetail.flow_logs" :key="i">{{ line }}</div>
-              <div v-if="logDetail.flow_truncated" class="text-slate-400 italic mt-1">{{ t('taskLogs.truncated') }}</div>
+              <div v-if="logDetail.flow_truncated" class="text-[var(--tg-muted)] italic mt-1">{{ t('taskLogs.truncated') }}</div>
             </div>
           </div>
 
           <!-- Summary / fallback message -->
           <div v-else-if="!detailLoading">
             <div class="text-xs text-[var(--tg-muted)] mb-1">{{ t('logs.execInfo') }}</div>
-            <div class="p-2.5 rounded-md bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-xs font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto text-[var(--tg-text)]">{{ logDetail?.message || selectedLog.text || t('logs.noDetail') }}</div>
+            <div class="p-2.5 rounded bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-xs font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto text-[var(--tg-text)]">{{ logDetail?.message || selectedLog.text || t('logs.noDetail') }}</div>
           </div>
         </div>
       </div>

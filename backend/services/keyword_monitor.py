@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Union
 
 from backend.core.config import get_settings
+from backend.core.logging_utils import redact_sensitive_text
 from backend.services.push_notifications import send_keyword_push
 from backend.utils.account_locks import get_account_lock
 from backend.utils.memory import trim_memory
@@ -85,6 +86,11 @@ _SKIP_LOG_TTL_SECONDS = 3600.0
 _MAX_REGEX_CACHE_ENTRIES = 256
 _MAX_REGEX_SCAN_TEXT_LEN = 8192
 _MAX_FLOODWAIT_RETRY_SECONDS = 60
+_MAX_TASK_LOG_KEYS = 200
+_MAX_WF_RR_CURSORS = 500
+_MAX_PHOTO_DOWNLOAD_BYTES = 15 * 1024 * 1024
+_MAX_CONTINUE_ACTION_TIMEOUT = 300.0
+_MAX_CONTINUE_HISTORY_LIMIT = 100
 
 
 def _prune_timestamp_cache(
@@ -763,6 +769,9 @@ class KeywordMonitorService:
                             self._wf_rr_daily_used.pop(sk, None)
 
                     chosen: Optional[tuple[str, Any]] = None
+                    if wf_id not in self._wf_rr_cursor and len(self._wf_rr_cursor) >= _MAX_WF_RR_CURSORS:
+                        oldest_wf_id = next(iter(self._wf_rr_cursor))
+                        self._wf_rr_cursor.pop(oldest_wf_id, None)
                     start_idx = self._wf_rr_cursor.get(wf_id, 0) % len(pool_entries)
                     for offset in range(len(pool_entries)):
                         cand_idx = (start_idx + offset) % len(pool_entries)
@@ -861,20 +870,20 @@ class KeywordMonitorService:
                     attempt,
                     max_retries,
                     type(exc).__name__,
-                    exc,
+                    redact_sensitive_text(str(exc)),
                 )
                 if attempt >= max_retries:
                     raise
+                await asyncio.sleep(backoff)
                 try:
-                    await self._ensure_client_ready(client)
+                    await asyncio.wait_for(self._ensure_client_ready(client), timeout=15.0)
                 except Exception as reconnect_exc:
                     logger.warning(
                         "%s reconnect failed: %s: %s",
                         operation,
                         type(reconnect_exc).__name__,
-                        reconnect_exc,
+                        redact_sensitive_text(str(reconnect_exc)),
                     )
-                await asyncio.sleep(backoff)
 
     def _task_key(self, account_name: str, task_name: str) -> tuple[str, str]:
         return account_name, task_name
@@ -910,14 +919,21 @@ class KeywordMonitorService:
     ) -> None:
         key = self._task_key(account_name, task_name)
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        if key not in self._task_logs and len(self._task_logs) >= _MAX_TASK_LOG_KEYS:
+            oldest_key = min(
+                self._task_logs.keys(),
+                key=lambda k: str((self._task_status.get(k) or {}).get("updated_at") or ""),
+            )
+            self._task_logs.pop(oldest_key, None)
+            self._task_status.pop(oldest_key, None)
         logs = self._task_logs.setdefault(key, [])
-        logs.append(f"{timestamp} - {line}")
+        logs.append(f"{timestamp} - {redact_sensitive_text(str(line))}")
         if len(logs) > 1000:
             del logs[:-1000]
 
         status = self._task_status.setdefault(key, {})
         status["updated_at"] = datetime.now().isoformat(timespec="seconds")
-        status["message"] = line
+        status["message"] = redact_sensitive_text(str(line))
         if active is not None:
             status["active"] = active
 
@@ -1262,18 +1278,18 @@ class KeywordMonitorService:
                 if attempt >= max_retries:
                     logger.warning(
                         "Keyword monitor button callback did not respond after retries: %s",
-                        exc,
+                        redact_sensitive_text(str(exc)),
                     )
                     return False
+                await asyncio.sleep(min(2**attempt, 6))
                 try:
-                    await self._ensure_client_ready(client)
+                    await asyncio.wait_for(self._ensure_client_ready(client), timeout=15.0)
                 except Exception as reconnect_exc:
                     logger.warning(
                         "Keyword monitor callback reconnect failed: %s: %s",
                         type(reconnect_exc).__name__,
-                        reconnect_exc,
+                        redact_sensitive_text(str(reconnect_exc)),
                     )
-                await asyncio.sleep(min(2**attempt, 6))
             except Exception as exc:
                 if _is_callback_data_invalid(exc):
                     logger.warning(
@@ -1505,15 +1521,22 @@ class KeywordMonitorService:
         return False
 
     async def _download_photo_bytes(self, client: Any, message: Message) -> bytes:
-        image_buffer = await client.download_media(message.photo.file_id, in_memory=True)
+        image_buffer = await asyncio.wait_for(
+            client.download_media(message.photo.file_id, in_memory=True),
+            timeout=30.0,
+        )
         if image_buffer is None:
             raise RuntimeError("Failed to download photo media (empty buffer)")
         if isinstance(image_buffer, (bytes, bytearray)):
-            return bytes(image_buffer)
-        if hasattr(image_buffer, "getvalue"):
-            return bytes(image_buffer.getvalue())
-        image_buffer.seek(0)
-        return image_buffer.read()
+            raw = bytes(image_buffer)
+        elif hasattr(image_buffer, "getvalue"):
+            raw = bytes(image_buffer.getvalue())
+        else:
+            image_buffer.seek(0)
+            raw = image_buffer.read()
+        if len(raw) > _MAX_PHOTO_DOWNLOAD_BYTES:
+            raise RuntimeError(f"Downloaded photo exceeds size limit ({_MAX_PHOTO_DOWNLOAD_BYTES} bytes)")
+        return raw
 
     async def _execute_ai_action(
         self,
@@ -1658,12 +1681,19 @@ class KeywordMonitorService:
             )
             return True
 
-        action_timeout = timeout or _read_positive_float_env(
-            "KEYWORD_MONITOR_CONTINUE_ACTION_TIMEOUT", DEFAULT_CONTINUE_TIMEOUT, 1.0
+        action_timeout = min(
+            timeout
+            or _read_positive_float_env(
+                "KEYWORD_MONITOR_CONTINUE_ACTION_TIMEOUT", DEFAULT_CONTINUE_TIMEOUT, 1.0
+            ),
+            _MAX_CONTINUE_ACTION_TIMEOUT,
         )
         deadline = time.perf_counter() + action_timeout
-        limit = _read_positive_int_env(
-            "KEYWORD_MONITOR_CONTINUE_HISTORY_LIMIT", DEFAULT_HISTORY_LIMIT, 1
+        limit = min(
+            _read_positive_int_env(
+                "KEYWORD_MONITOR_CONTINUE_HISTORY_LIMIT", DEFAULT_HISTORY_LIMIT, 1
+            ),
+            _MAX_CONTINUE_HISTORY_LIMIT,
         )
 
         while time.perf_counter() < deadline:
@@ -1877,12 +1907,15 @@ class KeywordMonitorService:
             text = _message_text(message)
             if not text:
                 return
+            chat = getattr(message, "chat", None)
+            if chat is None:
+                return
             message_thread_id = self._message_thread_id(message)
             same_chat_rules = [
                 rule
                 for rule in self._rules
                 if rule.account_name == account_name
-                and rule.chat_id == message.chat.id
+                and rule.chat_id == chat.id
             ]
             if not same_chat_rules:
                 return
@@ -2018,14 +2051,15 @@ class KeywordMonitorService:
                             ),
                         )
                     except Exception as exc:
+                        safe_exc = redact_sensitive_text(str(exc))
                         logger.warning(
                             "Failed to forward keyword match to %r: %s",
                             forward_chat_id,
-                            exc,
+                            safe_exc,
                         )
                         self._append_rule_log(
                             rule,
-                            f"关键词命中消息转发失败：目标 Chat={forward_chat_id}，错误={exc}",
+                            f"关键词命中消息转发失败：目标 Chat={forward_chat_id}，错误={safe_exc}",
                         )
 
                 if push_channel not in {"forward", "continue"}:
@@ -2057,15 +2091,16 @@ class KeywordMonitorService:
                             f"关键词命中通知已处理：推送方式={push_channel}",
                         )
                     except Exception as exc:
+                        safe_exc = redact_sensitive_text(str(exc))
                         logger.warning(
                             "Failed to push keyword match for task %s via %s: %s",
                             rule.task_name,
                             push_channel,
-                            exc,
+                            safe_exc,
                         )
                         self._append_rule_log(
                             rule,
-                            f"关键词命中通知失败（{push_channel}）：{exc}",
+                            f"关键词命中通知失败（{push_channel}）：{safe_exc}",
                         )
                 if continue_enabled:
                     try:
@@ -2077,14 +2112,15 @@ class KeywordMonitorService:
                             variables=variables,
                         )
                     except Exception as exc:
+                        safe_exc = redact_sensitive_text(str(exc))
                         logger.warning(
                             "Failed to run continue actions for task %s: %s",
                             rule.task_name,
-                            exc,
+                            safe_exc,
                         )
                         self._append_rule_log(
                             rule,
-                            f"关键词命中后续动作执行失败：{exc}",
+                            f"关键词命中后续动作执行失败：{safe_exc}",
                         )
         except Exception as exc:
             logger.warning("Keyword monitor handling failed: %s", exc, exc_info=True)
@@ -2316,10 +2352,16 @@ class KeywordMonitorService:
                         MessageHandler(handler, msg_filter)
                     )
                     try:
-                        await client.__aenter__()
+                        await asyncio.wait_for(client.__aenter__(), timeout=30.0)
                     except Exception:
                         try:
                             client.remove_handler(*handler_ref)
+                        except Exception:
+                            pass
+                        try:
+                            await asyncio.wait_for(
+                                client.__aexit__(None, None, None), timeout=5.0
+                            )
                         except Exception:
                             pass
                         logger.warning(

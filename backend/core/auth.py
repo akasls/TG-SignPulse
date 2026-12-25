@@ -109,8 +109,13 @@ def _save_revocations_locked() -> None:
         pass
 
 
+_MAX_JWT_LENGTH = 4096
+
+
 def _decode_jwt(token: str) -> dict:
     """Decode and strictly validate an HS256 JWT with mandatory expiration."""
+    if not isinstance(token, str) or not token or len(token) > _MAX_JWT_LENGTH:
+        raise JWTError("Invalid JWT token length")
     payload = jwt.decode(
         token,
         get_settings().secret_key,
@@ -507,7 +512,7 @@ async def authenticate_websocket(
         return None
 
     raw_token = str(auth_msg.get("token") or "").strip()
-    if not raw_token:
+    if not raw_token or len(raw_token) > _MAX_JWT_LENGTH:
         await _safe_close()
         return None
 

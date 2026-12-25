@@ -48,12 +48,15 @@ onUnmounted(() => {
     <Transition name="modal">
       <div v-if="isOpen" data-tg-modal="open" class="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4">
         <!-- Backdrop -->
-        <div class="absolute inset-0 bg-black/45 dark:bg-black/70 backdrop-blur-[2px]" @click="$emit('close')"></div>
+        <div class="absolute inset-0 bg-black/55" @click="$emit('close')"></div>
 
         <!-- Modal Panel -->
         <div
+          role="dialog"
+          aria-modal="true"
+          :aria-label="title"
           :class="[
-            'relative w-full max-h-[90dvh] rounded-t-lg sm:rounded-md tg-glass overflow-hidden flex flex-col',
+            'relative w-full max-h-[90dvh] rounded-t sm:rounded tg-glass overflow-hidden flex flex-col',
             maxWidthClass || 'max-w-md',
           ]"
         >

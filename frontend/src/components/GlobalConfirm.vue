@@ -23,11 +23,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         class="fixed inset-0 z-[150] flex items-center justify-center p-4"
       >
         <div
-          class="absolute inset-0 bg-black/45 dark:bg-black/65 backdrop-blur-[2px]"
+          class="absolute inset-0 bg-black/55"
           @click="respond(false)"
         ></div>
 
-        <div class="relative w-full max-w-sm rounded-md tg-glass p-5 space-y-4">
+        <div class="relative w-full max-w-sm rounded tg-glass p-5 space-y-4">
           <div class="space-y-1.5">
             <h3 class="text-sm font-semibold text-[var(--tg-text)]">
               {{ confirmState.title || (locale === 'zh' ? '请确认操作' : 'Confirm Action') }}
@@ -41,14 +41,14 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
             <button
               type="button"
               @click="respond(false)"
-              class="px-3.5 py-1.5 rounded-md text-xs tg-btn-secondary cursor-pointer"
+              class="px-3.5 py-1.5 rounded text-xs tg-btn-secondary cursor-pointer"
             >
               {{ confirmState.cancelText || (locale === 'zh' ? '取消' : 'Cancel') }}
             </button>
             <button
               type="button"
               @click="respond(true)"
-              class="px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer"
+              class="px-3.5 py-1.5 rounded text-xs font-medium transition-colors cursor-pointer"
               :class="
                 confirmState.danger
                   ? 'bg-rose-600 hover:bg-rose-700 text-white'

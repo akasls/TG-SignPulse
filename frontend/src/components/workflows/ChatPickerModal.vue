@@ -368,7 +368,7 @@ const avatarBgForType = (type: string) => {
           <input
             v-model="query"
             :placeholder="locale === 'zh' ? '搜索名称、@用户名或 ID...' : 'Search name, @username, ID...'"
-            class="tg-input w-full h-8 pl-8 pr-3 rounded-md text-xs"
+            class="tg-input w-full h-8 pl-8 pr-3 rounded text-xs"
           />
         </div>
 
@@ -376,7 +376,7 @@ const avatarBgForType = (type: string) => {
           type="button"
           @click="loadChats({ reloadFolders: true })"
           :disabled="loading || !selectedAccount"
-          class="tg-btn-secondary h-8 px-2.5 rounded-md disabled:opacity-40 inline-flex items-center justify-center"
+          class="tg-btn-secondary h-8 px-2.5 rounded disabled:opacity-40 inline-flex items-center justify-center"
           :title="locale === 'zh' ? '刷新会话与分组' : 'Refresh'"
         >
           <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': loading }" />
@@ -398,7 +398,7 @@ const avatarBgForType = (type: string) => {
           <span>{{ locale === 'zh' ? '全部会话' : 'All Chats' }}</span>
           <span
             v-if="selectedScope === 'all'"
-            class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"
+            class="absolute bottom-0 inset-x-1.5 h-[2px] bg-[var(--tg-accent)]"
           ></span>
         </button>
         <button
@@ -418,7 +418,7 @@ const avatarBgForType = (type: string) => {
           <span>{{ folder.title }}</span>
           <span
             v-if="selectedScope === folder.id"
-            class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"
+            class="absolute bottom-0 inset-x-1.5 h-[2px] bg-[var(--tg-accent)]"
           ></span>
         </button>
         <button
@@ -435,7 +435,7 @@ const avatarBgForType = (type: string) => {
           <span>{{ locale === 'zh' ? '已归档' : 'Archived' }}</span>
           <span
             v-if="selectedScope === 'archived'"
-            class="absolute bottom-0 inset-x-1.5 h-[2px] rounded-t-full bg-[var(--tg-accent)]"
+            class="absolute bottom-0 inset-x-1.5 h-[2px] bg-[var(--tg-accent)]"
           ></span>
         </button>
       </div>
@@ -453,7 +453,7 @@ const avatarBgForType = (type: string) => {
           :key="tab.id"
           type="button"
           @click="typeFilter = tab.id as any"
-          class="px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer"
+          class="px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer"
           :class="typeFilter === tab.id ? 'tg-chip-active' : 'tg-chip'"
         >
           {{ tab.label }}
@@ -461,7 +461,7 @@ const avatarBgForType = (type: string) => {
       </div>
 
       <!-- Dialogs List -->
-      <div class="rounded-md border border-[var(--tg-border)] overflow-hidden max-h-80 overflow-y-auto divide-y divide-[var(--tg-divider)] bg-[var(--tg-surface)]">
+      <div class="rounded border border-[var(--tg-border)] overflow-hidden max-h-80 overflow-y-auto divide-y divide-[var(--tg-divider)] bg-[var(--tg-surface)]">
         <div v-if="loading" class="flex items-center justify-center py-10 text-xs text-[var(--tg-muted)] gap-2">
           <Loader2 class="w-4 h-4 animate-spin text-[var(--tg-accent)]" />
           <span>{{ locale === 'zh' ? '正在按需读取会话列表...' : 'Loading dialogs...' }}</span>
@@ -478,7 +478,7 @@ const avatarBgForType = (type: string) => {
               type="button"
               :disabled="resolvingTarget"
               @click="handleResolveQueryTarget"
-              class="tg-btn-soft h-7.5 px-3 rounded-md text-xs inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+              class="tg-btn-soft h-7.5 px-3 rounded text-xs inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
             >
               <Loader2 v-if="resolvingTarget" class="w-3 h-3 animate-spin" />
               <span>{{ resolvingTarget ? (locale === 'zh' ? '正在解析...' : 'Resolving...') : (locale === 'zh' ? `直接解析「${query.trim()}」` : `Resolve "${query.trim()}"`) }}</span>
@@ -530,14 +530,14 @@ const avatarBgForType = (type: string) => {
     </div>
 
     <template v-if="multi" #footer>
-      <button type="button" @click="emit('close')" class="tg-btn-secondary px-3.5 py-1.5 rounded-md text-xs">
+      <button type="button" @click="emit('close')" class="tg-btn-secondary px-3.5 py-1.5 rounded text-xs">
         {{ locale === 'zh' ? '取消' : 'Cancel' }}
       </button>
       <button
         type="button"
         @click="confirmMulti"
         :disabled="pickedValues.length === 0"
-        class="px-4 py-1.5 rounded-md text-xs font-medium tg-accent-btn disabled:opacity-40"
+        class="px-4 py-1.5 rounded text-xs font-medium tg-accent-btn disabled:opacity-40"
       >
         {{ locale === 'zh' ? `添加已选 (${pickedValues.length})` : `Add (${pickedValues.length})` }}
       </button>

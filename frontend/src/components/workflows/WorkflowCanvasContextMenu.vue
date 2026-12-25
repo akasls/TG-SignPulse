@@ -27,7 +27,7 @@ const emit = defineEmits<{
   <div
     @pointerdown.stop
     @click.stop
-    class="absolute z-50 w-44 rounded-md tg-glass p-1 text-xs space-y-0.5"
+    class="absolute z-50 w-44 rounded tg-glass p-1 text-xs space-y-0.5"
     :style="{ left: `${x}px`, top: `${y}px` }"
   >
     <template v-if="nodeId">
