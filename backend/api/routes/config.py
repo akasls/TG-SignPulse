@@ -1107,8 +1107,6 @@ async def test_push_notification(
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=redact_sensitive_text(str(e)))
     except Exception as e:
-        from backend.core.logging_utils import redact_sensitive_text
-
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"测试推送失败: {redact_sensitive_text(str(e))}",

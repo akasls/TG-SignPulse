@@ -1675,9 +1675,6 @@ class TelegramService:
         import gc
 
         account_name = self._normalize_account_name(account_name)
-        phone_number = str(phone_number or "").strip()
-        if not phone_number or len(phone_number) > 32:
-            raise ValueError("手机号格式无效，请使用国际格式（如 +8613800138000）")
 
         from pyrogram import Client, handlers, raw
         from pyrogram.errors import FloodWait
