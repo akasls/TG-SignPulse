@@ -1085,6 +1085,8 @@ class ConfigService:
                 "daily_catchup_time": "21:30",
                 "proxy_strict_no_direct": False,
                 "proxy_auto_failover": True,
+                "proxy_health_check_enabled": False,
+                "proxy_health_check_interval_hours": 6,
                 "spambot_check_enabled": False,
                 "humanize_typing": False,
                 "daily_account_action_budget": 0,
@@ -1491,6 +1493,65 @@ class ConfigService:
             return False
         target.unlink()
         return True
+
+    def _global_vars_path(self) -> Path:
+        return Path(get_settings().resolve_data_dir()) / "global_vars.json"
+
+    def get_global_vars(self) -> Dict[str, str]:
+        """Load and decrypt global shared variables ({global.<key>}) with stat-based caching."""
+        path = self._global_vars_path()
+        if not path.exists():
+            return {}
+        try:
+            st = path.stat()
+            sig = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            sig = None
+        cached = getattr(self, "_global_vars_cache", None)
+        if sig is not None and cached is not None and cached[0] == sig:
+            return dict(cached[1])
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        src = raw.get("vars") if isinstance(raw.get("vars"), dict) else raw
+        out: Dict[str, str] = {}
+        for k, v in src.items():
+            key = str(k or "").strip()
+            if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]{0,31}$", key):
+                continue
+            val_str = str(v if v is not None else "")
+            if is_encrypted_secret(val_str):
+                out[key] = decrypt_secret(val_str, purpose="tg-global-vars") or ""
+            else:
+                out[key] = val_str
+        if sig is not None:
+            self._global_vars_cache = (sig, dict(out))
+        return out
+
+    def save_global_vars(self, vars_map: Dict[str, Any]) -> Dict[str, str]:
+        """Validate, encrypt, and atomically persist global shared variables."""
+        if len(vars_map or {}) > 100:
+            raise ValueError("全局变量最多支持 100 项")
+        cleaned: Dict[str, str] = {}
+        encrypted: Dict[str, str] = {}
+        for raw_k, raw_v in (vars_map or {}).items():
+            key = str(raw_k or "").strip()
+            if not key:
+                continue
+            if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]{0,31}$", key):
+                raise ValueError(f"变量名「{key}」仅支持字母、数字与下划线且以字母或下划线开头")
+            val = str(raw_v if raw_v is not None else "").strip()[:1000]
+            cleaned[key] = val
+            encrypted[key] = encrypt_secret(val, purpose="tg-global-vars") if val else ""
+        path = self._global_vars_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(path, {"vars": encrypted})
+        chmod_private(path)
+        self._global_vars_cache = None
+        return cleaned
 
 
 # 创建全局实例

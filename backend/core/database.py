@@ -86,6 +86,20 @@ def ensure_schema_migrations(engine: Optional[Engine] = None) -> None:
                         text("ALTER TABLE users ADD COLUMN totp_recovery_codes TEXT")
                     )
 
+            if "proxy_nodes" in tables:
+                p_cols = {
+                    row[1]
+                    for row in conn.execute(text("PRAGMA table_info(proxy_nodes)")).fetchall()
+                }
+                if p_cols:
+                    for col_name in ("check_count", "success_count", "flood_count"):
+                        if col_name not in p_cols:
+                            conn.execute(
+                                text(
+                                    f"ALTER TABLE proxy_nodes ADD COLUMN {col_name} INTEGER NOT NULL DEFAULT 0"
+                                )
+                            )
+
             index_ddls = (
                 (
                     "login_logs",

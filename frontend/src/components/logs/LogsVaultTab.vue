@@ -226,60 +226,85 @@ defineExpose({
       <svg class="animate-spin w-6 h-6 text-emerald-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
     </div>
     <template v-else>
-      <div class="px-3.5 py-3 border-b border-[var(--tg-border)] grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <div class="px-3 py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
-          <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '未使用' : 'Unused' }}</div>
-          <div class="text-base font-semibold font-mono tabular-nums text-emerald-400">{{ lootSummary.unused }}</div>
+      <div class="px-2.5 sm:px-3.5 py-2.5 sm:py-3 border-b border-[var(--tg-border)] grid grid-cols-4 gap-1.5 sm:gap-2.5">
+        <div class="px-2 py-1.5 sm:px-3 sm:py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)] min-w-0">
+          <div class="text-[10px] sm:text-[11px] text-[var(--tg-muted)] truncate">{{ locale === 'zh' ? '未使用' : 'Unused' }}</div>
+          <div class="text-sm sm:text-base font-semibold font-mono tabular-nums text-emerald-400">{{ lootSummary.unused }}</div>
         </div>
-        <div class="px-3 py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
-          <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '24h内过期' : 'Expiring Soon' }}</div>
-          <div class="text-base font-semibold font-mono tabular-nums text-amber-400">{{ lootSummary.expiring_soon }}</div>
+        <div class="px-2 py-1.5 sm:px-3 sm:py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)] min-w-0">
+          <div class="text-[10px] sm:text-[11px] text-[var(--tg-muted)] truncate">{{ locale === 'zh' ? '即将过期' : 'Soon' }}</div>
+          <div class="text-sm sm:text-base font-semibold font-mono tabular-nums text-amber-400">{{ lootSummary.expiring_soon }}</div>
         </div>
-        <div class="px-3 py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
-          <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '已核销' : 'Used' }}</div>
-          <div class="text-base font-semibold font-mono tabular-nums text-[var(--tg-text)]">{{ lootSummary.used }}</div>
+        <div class="px-2 py-1.5 sm:px-3 sm:py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)] min-w-0">
+          <div class="text-[10px] sm:text-[11px] text-[var(--tg-muted)] truncate">{{ locale === 'zh' ? '已核销' : 'Used' }}</div>
+          <div class="text-sm sm:text-base font-semibold font-mono tabular-nums text-[var(--tg-text)]">{{ lootSummary.used }}</div>
         </div>
-        <div class="px-3 py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
-          <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '已过期' : 'Expired' }}</div>
-          <div class="text-base font-semibold font-mono tabular-nums text-rose-400">{{ lootSummary.expired }}</div>
+        <div class="px-2 py-1.5 sm:px-3 sm:py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)] min-w-0">
+          <div class="text-[10px] sm:text-[11px] text-[var(--tg-muted)] truncate">{{ locale === 'zh' ? '已过期' : 'Expired' }}</div>
+          <div class="text-sm sm:text-base font-semibold font-mono tabular-nums text-rose-400">{{ lootSummary.expired }}</div>
         </div>
       </div>
-      <div class="px-3.5 py-2.5 border-b border-[var(--tg-border)] grid grid-cols-2 lg:grid-cols-5 gap-2 items-center">
-        <input
-          v-model="lootSearchQuery"
-          @keydown.enter="loadVault(false)"
-          :placeholder="locale === 'zh' ? '搜索卡密/备注/来源...' : 'Search code/note...'"
-          class="col-span-2 lg:col-span-1 tg-input h-9 rounded px-3 text-xs w-full"
-        />
-        <CustomSelect
-          v-model="lootStatusFilter"
-          size="sm"
-          :options="[
-            { label: locale === 'zh' ? '全部状态' : 'All Status', value: '' },
-            { label: locale === 'zh' ? '未使用' : 'Unused', value: 'unused' },
-            { label: locale === 'zh' ? '已使用' : 'Used', value: 'used' },
-            { label: locale === 'zh' ? '已过期' : 'Expired', value: 'expired' },
-          ]"
-        />
-        <CustomSelect
-          v-model="lootCategoryFilter"
-          size="sm"
-          :options="[
-            { label: locale === 'zh' ? '全部分类' : 'All Categories', value: '' },
-            { label: locale === 'zh' ? '卡券/兑换码' : 'Voucher', value: 'voucher' },
-            { label: locale === 'zh' ? '激活码/CDK' : 'Code', value: 'code' },
-            { label: locale === 'zh' ? '链接' : 'Link', value: 'link' },
-            { label: locale === 'zh' ? '奖励' : 'Reward', value: 'reward' },
-            { label: locale === 'zh' ? '其他' : 'Other', value: 'other' },
-          ]"
-        />
-        <CustomSelect
-          :modelValue="filterAccount"
-          @update:modelValue="(v: string | number) => emit('update:filterAccount', String(v))"
-          size="sm"
-          :options="accountOptions"
-        />
-        <div class="col-span-2 lg:col-span-1 flex items-center justify-end gap-1.5">
+      <div class="px-2.5 sm:px-3.5 py-2 sm:py-2.5 border-b border-[var(--tg-border)] flex flex-col lg:flex-row lg:items-center gap-1.5 sm:gap-2">
+        <div class="flex items-center gap-1.5 lg:flex-1 min-w-0">
+          <input
+            v-model="lootSearchQuery"
+            @keydown.enter="loadVault(false)"
+            :placeholder="locale === 'zh' ? '搜索卡密/备注/来源...' : 'Search code/note...'"
+            class="tg-input h-8 sm:h-9 rounded px-2.5 sm:px-3 text-xs flex-1 min-w-0"
+          />
+          <div class="flex items-center gap-1.5 shrink-0 lg:hidden">
+            <button
+              type="button"
+              @click="showAddLootModal = true"
+              class="inline-flex items-center gap-1 px-2.5 h-8 rounded text-xs tg-accent-btn"
+            >
+              <Plus class="w-3.5 h-3.5 shrink-0" />
+              <span>{{ locale === 'zh' ? '添加' : 'Add' }}</span>
+            </button>
+            <button
+              type="button"
+              @click="handleExportLootCsv"
+              class="inline-flex items-center gap-1 px-2 h-8 rounded text-xs tg-btn-secondary"
+              :title="'CSV'"
+            >
+              <Download class="w-3.5 h-3.5 shrink-0" />
+            </button>
+          </div>
+        </div>
+        <div class="grid grid-cols-3 lg:flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <CustomSelect
+            v-model="lootStatusFilter"
+            size="sm"
+            className="w-full lg:w-28"
+            :options="[
+              { label: locale === 'zh' ? '全部状态' : 'All Status', value: '' },
+              { label: locale === 'zh' ? '未使用' : 'Unused', value: 'unused' },
+              { label: locale === 'zh' ? '已使用' : 'Used', value: 'used' },
+              { label: locale === 'zh' ? '已过期' : 'Expired', value: 'expired' },
+            ]"
+          />
+          <CustomSelect
+            v-model="lootCategoryFilter"
+            size="sm"
+            className="w-full lg:w-28"
+            :options="[
+              { label: locale === 'zh' ? '全部分类' : 'All Categories', value: '' },
+              { label: locale === 'zh' ? '卡券/兑换码' : 'Voucher', value: 'voucher' },
+              { label: locale === 'zh' ? '激活码/CDK' : 'Code', value: 'code' },
+              { label: locale === 'zh' ? '链接' : 'Link', value: 'link' },
+              { label: locale === 'zh' ? '奖励' : 'Reward', value: 'reward' },
+              { label: locale === 'zh' ? '其他' : 'Other', value: 'other' },
+            ]"
+          />
+          <CustomSelect
+            :modelValue="filterAccount"
+            @update:modelValue="(v: string | number) => emit('update:filterAccount', String(v))"
+            size="sm"
+            className="w-full lg:w-32"
+            :options="accountOptions"
+          />
+        </div>
+        <div class="hidden lg:flex items-center justify-end gap-1.5 shrink-0">
           <button
             type="button"
             @click="showAddLootModal = true"

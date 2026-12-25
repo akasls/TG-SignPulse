@@ -13,9 +13,11 @@ import {
   clearLoginAuditLogs,
   deleteLoginAuditLog,
   getPointsLedger,
+  getDailyTaskStats,
   listAccounts,
   updateWorkflow,
   type PointsLedgerItem,
+  type DailyLogStatItem,
   type LootSummary,
   type EphemeralJoinSummary,
 } from '../lib/api'
@@ -58,6 +60,41 @@ const translateLoginDetail = (detail: string | null | undefined, success: boolea
 }
 
 const activeTab = ref<'tasks' | 'ledger' | 'vault' | 'hygiene' | 'alpha' | 'login'>('tasks')
+const trendDays = ref<7 | 14>(7)
+const dailyStats = ref<DailyLogStatItem[]>([])
+
+const loadDailyStats = async () => {
+  const token = getAuthToken()
+  if (!token) return
+  try {
+    dailyStats.value = await getDailyTaskStats(token, trendDays.value)
+  } catch {
+    dailyStats.value = []
+  }
+}
+
+const trendSummary = computed(() => {
+  const total = dailyStats.value.reduce((acc, d) => acc + d.total, 0)
+  const ok = dailyStats.value.reduce((acc, d) => acc + d.success, 0)
+  const maxDay = Math.max(1, ...dailyStats.value.map((d) => d.total))
+  const rate = total > 0 ? Math.round((ok / total) * 100) : null
+  return { total, ok, maxDay, rate }
+})
+
+const topGainers = computed(() =>
+  [...ledgerItems.value]
+    .filter((x) => (x.delta ?? 0) > 0 || (x.avg_daily_delta ?? 0) > 0)
+    .sort((a, b) => (b.avg_daily_delta ?? b.delta ?? 0) - (a.avg_daily_delta ?? a.delta ?? 0))
+    .slice(0, 5)
+)
+
+const zombieAlerts = computed(() =>
+  ledgerItems.value.filter((x) => x.health_status === 'zombie').slice(0, 5)
+)
+
+watch(trendDays, () => {
+  loadDailyStats()
+})
 
 const filterTask = ref('')
 const filterAccount = ref('')
@@ -573,6 +610,7 @@ onMounted(() => {
   applyRouteQuery()
   initialized = true
   loadAccounts()
+  loadDailyStats()
   loadLogs().finally(() => {
     scheduleAutoRefresh()
   })
@@ -598,8 +636,8 @@ onUnmounted(() => {
   <div class="w-full space-y-3.5">
     <!-- Single Integrated Panel: Top Tabs + Actions inside the Logs component -->
     <div class="rounded tg-panel overflow-hidden">
-      <div class="px-3.5 py-2 border-b border-[var(--tg-border)] flex flex-col md:flex-row md:items-center justify-between gap-2.5">
-        <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
+      <div class="px-2.5 sm:px-3.5 py-1.5 sm:py-2 border-b border-[var(--tg-border)] flex items-center justify-between gap-2">
+        <div class="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar">
           <button
             type="button"
             @click="activeTab = 'tasks'"
@@ -667,8 +705,8 @@ onUnmounted(() => {
           </button>
         </div>
 
-        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-          <div v-if="activeTab === 'ledger'" class="w-40">
+        <div class="flex items-center gap-1.5 shrink-0">
+          <div v-if="activeTab === 'ledger'" class="w-28 sm:w-40">
             <CustomSelect v-model="filterAccount" size="xs" :options="accountOptions" />
           </div>
           <button
@@ -684,42 +722,107 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- Integrated Filter Row for Task Logs -->
-      <div v-if="activeTab === 'tasks'" class="px-3.5 py-2.5 border-b border-[var(--tg-border)] grid grid-cols-2 lg:grid-cols-4 gap-2 items-center">
+      <!-- Slim 7/14-Day Execution Trend Strip -->
+      <div
+        v-if="activeTab === 'tasks' && dailyStats.length > 0 && trendSummary.total > 0"
+        class="px-2.5 sm:px-3.5 py-2 border-b border-[var(--tg-border)] bg-[var(--tg-subtle)]/35 space-y-1.5"
+      >
+        <div class="flex items-center justify-between gap-2 text-[11px]">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="font-medium text-[var(--tg-text)]">{{ locale === 'zh' ? '执行趋势' : 'Run Trend' }}</span>
+            <span class="font-mono text-[var(--tg-muted)]">
+              {{ trendSummary.ok }}/{{ trendSummary.total }}
+              <template v-if="trendSummary.rate !== null"> · <span :class="trendSummary.rate >= 80 ? 'text-emerald-400' : 'text-amber-400'">{{ trendSummary.rate }}%</span></template>
+            </span>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button
+              v-for="dOpt in ([7, 14] as const)"
+              :key="`tr_${dOpt}`"
+              type="button"
+              @click="trendDays = dOpt"
+              class="px-1.5 py-0.5 rounded text-[10px] font-mono border cursor-pointer"
+              :class="trendDays === dOpt ? 'border-[var(--tg-accent)] bg-[var(--tg-accent-soft)] text-[var(--tg-accent)]' : 'border-[var(--tg-border)] text-[var(--tg-muted)]'"
+            >
+              {{ dOpt }}d
+            </button>
+          </div>
+        </div>
+        <div class="grid gap-1 items-end h-10" :style="{ gridTemplateColumns: `repeat(${dailyStats.length}, minmax(0, 1fr))` }">
+          <div
+            v-for="day in dailyStats"
+            :key="`ds_${day.date}`"
+            class="h-full flex flex-col items-center justify-end gap-0.5 min-w-0"
+            :title="`${day.date}: ${day.success}✓ / ${day.failed}✗`"
+          >
+            <div v-if="day.total > 0" class="w-full flex flex-col justify-end overflow-hidden rounded-t-sm" :style="{ height: `${Math.max(4, Math.round((day.total / trendSummary.maxDay) * 26))}px` }">
+              <div v-if="day.failed > 0" class="w-full bg-rose-500/80" :style="{ height: `${Math.max(2, Math.round((day.failed / day.total) * 100))}%` }"></div>
+              <div v-if="day.success > 0" class="w-full bg-emerald-500/80 flex-1"></div>
+            </div>
+            <div v-else class="w-full h-0.5 bg-[var(--tg-border)]/60"></div>
+            <span class="text-[8px] sm:text-[9px] font-mono text-[var(--tg-muted)] truncate w-full text-center leading-none">
+              {{ day.label }}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Integrated Filter Row for Task Logs (compact 2x2 grid on mobile) -->
+      <div v-if="activeTab === 'tasks'" class="px-2.5 sm:px-3.5 py-2 sm:py-2.5 border-b border-[var(--tg-border)] grid grid-cols-2 lg:grid-cols-4 gap-1.5 sm:gap-2 items-center">
         <input
           v-model="filterTask"
           type="text"
           :placeholder="t('logs.taskName')"
-          class="col-span-2 lg:col-span-1 tg-input h-9 rounded px-3 text-xs w-full placeholder:text-[var(--tg-muted)]"
+          class="tg-input h-9 rounded px-3 text-xs w-full placeholder:text-[var(--tg-muted)]"
         >
         <CustomSelect v-model="filterAccount" size="sm" :options="accountOptions" />
         <CustomSelect v-model="filterStatus" size="sm" :options="statusOptions" />
-        <div class="col-span-2 lg:col-span-1">
-          <DatePicker v-model="filterDate" size="sm" />
-        </div>
+        <DatePicker v-model="filterDate" size="sm" />
       </div>
 
-      <!-- Integrated Summary Row for Points Ledger -->
-      <div v-if="activeTab === 'ledger'" class="px-3.5 py-3 border-b border-[var(--tg-border)] space-y-2.5">
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <div class="px-3.5 py-2.5 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
-            <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '追踪账本项' : 'Tracked' }}</div>
-            <div class="text-base font-semibold font-mono tabular-nums text-[var(--tg-text)] mt-0.5">{{ ledgerSummary.count }}</div>
+      <!-- Integrated Summary Row for Points Ledger (1 compact horizontal row on mobile) -->
+      <div v-if="activeTab === 'ledger'" class="px-2.5 sm:px-3.5 py-2.5 sm:py-3 border-b border-[var(--tg-border)] space-y-2 sm:space-y-2.5">
+        <div class="grid grid-cols-4 gap-1.5 sm:gap-2.5">
+          <div class="px-2 py-1.5 sm:px-3.5 sm:py-2.5 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)] min-w-0">
+            <div class="text-[10px] sm:text-[11px] text-[var(--tg-muted)] truncate">{{ locale === 'zh' ? '追踪账本' : 'Tracked' }}</div>
+            <div class="text-sm sm:text-base font-semibold font-mono tabular-nums text-[var(--tg-text)] mt-0.5">{{ ledgerSummary.count }}</div>
           </div>
-          <div class="px-3.5 py-2.5 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
-            <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '累计成功打卡' : 'Success' }}</div>
-            <div class="text-base font-semibold font-mono tabular-nums text-emerald-400 mt-0.5">{{ ledgerSummary.totalSuccess }}</div>
+          <div class="px-2 py-1.5 sm:px-3.5 sm:py-2.5 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)] min-w-0">
+            <div class="text-[10px] sm:text-[11px] text-[var(--tg-muted)] truncate">{{ locale === 'zh' ? '累计打卡' : 'Success' }}</div>
+            <div class="text-sm sm:text-base font-semibold font-mono tabular-nums text-emerald-400 mt-0.5">{{ ledgerSummary.totalSuccess }}</div>
           </div>
-          <div class="px-3.5 py-2.5 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
-            <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '最高连签天数' : 'Best Streak' }}</div>
-            <div class="text-base font-semibold font-mono tabular-nums text-amber-400 flex items-center gap-1 mt-0.5">
-              <Flame class="w-3.5 h-3.5" />
-              <span>{{ ledgerSummary.maxStreak }} {{ locale === 'zh' ? '天' : 'd' }}</span>
+          <div class="px-2 py-1.5 sm:px-3.5 sm:py-2.5 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)] min-w-0">
+            <div class="text-[10px] sm:text-[11px] text-[var(--tg-muted)] truncate">{{ locale === 'zh' ? '最高连签' : 'Streak' }}</div>
+            <div class="text-sm sm:text-base font-semibold font-mono tabular-nums text-amber-400 flex items-center gap-0.5 sm:gap-1 mt-0.5">
+              <Flame class="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              <span class="truncate">{{ ledgerSummary.maxStreak }}{{ locale === 'zh' ? '天' : 'd' }}</span>
             </div>
           </div>
-          <div class="px-3.5 py-2.5 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
-            <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '僵尸/异常任务' : 'Zombie Bots' }}</div>
-            <div class="text-base font-semibold font-mono tabular-nums text-rose-400 mt-0.5">{{ ledgerSummary.zombies }}</div>
+          <div class="px-2 py-1.5 sm:px-3.5 sm:py-2.5 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)] min-w-0">
+            <div class="text-[10px] sm:text-[11px] text-[var(--tg-muted)] truncate">{{ locale === 'zh' ? '僵尸/异常' : 'Zombie' }}</div>
+            <div class="text-sm sm:text-base font-semibold font-mono tabular-nums text-rose-400 mt-0.5">{{ ledgerSummary.zombies }}</div>
+          </div>
+        </div>
+        <div v-if="topGainers.length > 0 || zombieAlerts.length > 0" class="grid grid-cols-1 md:grid-cols-2 gap-2 pt-0.5">
+          <div v-if="topGainers.length > 0" class="p-2 rounded border border-emerald-500/20 bg-emerald-500/[0.04] flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span class="text-emerald-400 font-medium shrink-0">{{ locale === 'zh' ? '收益榜:' : 'Top Gainers:' }}</span>
+            <span
+              v-for="g in topGainers"
+              :key="`tg_${g.account_name}_${g.workflow_id}`"
+              class="px-1.5 py-0.5 rounded font-mono text-[10px] bg-[var(--tg-surface)] border border-emerald-500/25 text-[var(--tg-text)]"
+            >
+              {{ g.workflow_name }} <span class="text-emerald-400">+{{ (g.avg_daily_delta ?? g.delta ?? 0).toFixed(1).replace(/\.0$/, '') }}{{ g.unit }}</span>
+            </span>
+          </div>
+          <div v-if="zombieAlerts.length > 0" class="p-2 rounded border border-rose-500/20 bg-rose-500/[0.04] flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span class="text-rose-400 font-medium shrink-0">{{ locale === 'zh' ? '掉队/僵尸:' : 'Zombies:' }}</span>
+            <span
+              v-for="z in zombieAlerts"
+              :key="`zb_${z.account_name}_${z.workflow_id}`"
+              class="px-1.5 py-0.5 rounded font-mono text-[10px] bg-[var(--tg-surface)] border border-rose-500/25 text-rose-300"
+            >
+              {{ z.workflow_name }} ({{ z.account_name }})
+            </span>
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-1.5">
@@ -767,7 +870,7 @@ onUnmounted(() => {
               v-for="log in logs"
               :key="log.id"
               @click="openLogDetail(log)"
-              class="group px-3.5 sm:px-4 py-2.5 hover:bg-[var(--tg-hover)] transition-colors cursor-pointer"
+              class="group px-3 sm:px-4 py-2 sm:py-2.5 hover:bg-[var(--tg-hover)] transition-colors cursor-pointer"
             >
               <!-- Desktop Row (md+) -->
               <div class="hidden md:grid md:grid-cols-12 gap-3 items-center text-xs">
@@ -802,7 +905,7 @@ onUnmounted(() => {
               </div>
 
               <!-- Mobile Card Row (< md, zero horizontal scroll) -->
-              <div class="md:hidden space-y-1.5">
+              <div class="md:hidden space-y-1">
                 <div class="flex items-center justify-between gap-2">
                   <div class="flex items-center gap-2 min-w-0">
                     <span
@@ -860,7 +963,7 @@ onUnmounted(() => {
           </p>
         </div>
 
-        <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
+        <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
           <div
             v-for="item in ledgerCards"
             :key="`${item.account_name}_${item.workflow_id}`"

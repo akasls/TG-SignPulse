@@ -74,6 +74,7 @@ class TelegramControlBotService:
                 "/hygiene - 查看临时加群状态并一键清理到期群\n"
                 "/heal <任务名或ID> - 生成 AI 自愈修复方案并一键应用\n"
                 "/spambot [账号名] - 查看或探测 @SpamBot 双向状态\n"
+                "/proxies - 查看代理池健康度并一键测活或重分配\n"
                 "/ram - 立即释放空闲会话与内存",
                 None,
             )
@@ -251,6 +252,33 @@ class TelegramControlBotService:
                 f"检查 {res.get('checked', 0)} · 成功 {res.get('warmed', 0)} · 跳过 {res.get('skipped', 0)} · 失败 {res.get('failed', 0)}",
                 None,
             )
+
+        if cmd == "/proxies":
+            from backend.core.database import get_session_local
+            from backend.services.proxy_pool import list_proxy_nodes
+
+            db = get_session_local()()
+            try:
+                pool = list_proxy_nodes(db)
+            finally:
+                db.close()
+            summary = pool.get("summary") or {}
+            items = list(pool.get("items") or [])
+            if not items:
+                return "当前代理池为空，可在系统设置中批量导入。", None
+            items.sort(key=lambda x: int(x.get("health_score") if x.get("health_score") is not None else 70))
+            lines = [
+                f"🌐 代理池健康概览：共 {summary.get('total', 0)} 个 · 健康 {summary.get('healthy', 0)} · 异常 {summary.get('degraded', 0)} · 失效 {summary.get('dead', 0)}",
+            ]
+            for node in items[:6]:
+                lat = f" · {node['latency_ms']}ms" if node.get("latency_ms") is not None else ""
+                lines.append(
+                    f"• {node.get('masked_url')} ({node.get('health_score', 70)}分{lat} · 绑{node.get('assigned_count', 0)}号)"
+                )
+            kb_row = [{"text": "🔄 全部测活", "callback_data": "cb:proxy_check_all"}]
+            if (summary.get("degraded", 0) or 0) > 0 or (summary.get("dead", 0) or 0) > 0:
+                kb_row.append({"text": "🔀 重分配异常账号", "callback_data": "cb:proxy_reassign"})
+            return "\n".join(lines), {"inline_keyboard": [kb_row]}
 
         if cmd == "/ram":
             from backend.api.routes.config import _get_process_rss_mb
@@ -437,6 +465,26 @@ class TelegramControlBotService:
                 clear_account_quarantine(acc_clean)
                 toast = f"已解除 {acc_clean}"
                 reply = f"🔓 已解除账号 {acc_clean} 的隔离状态。"
+            elif data == "cb:proxy_check_all":
+                from backend.services.proxy_pool import check_all_proxies
+
+                res = await check_all_proxies()
+                toast = f"测活 {res.get('checked', 0)} 个"
+                reply = f"🔄 代理池测活完成：共 {res.get('checked', 0)} · 健康 {res.get('healthy', 0)} · 失效 {res.get('dead', 0)}。"
+            elif data == "cb:proxy_reassign":
+                from backend.core.database import get_session_local
+                from backend.services.proxy_pool import reassign_degraded_proxies
+
+                db = get_session_local()()
+                try:
+                    rr = reassign_degraded_proxies(db)
+                    toast = f"已重分配 {rr.get('reassigned_count', 0)} 号"
+                    reply = f"🔀 已将 {rr.get('reassigned_count', 0)} 个异常代理账号切换至健康节点。"
+                except ValueError as exc:
+                    toast = "无可用代理"
+                    reply = f"重分配失败：{redact_sensitive_text(str(exc))}"
+                finally:
+                    db.close()
             elif data.startswith("cb:heal_apply:"):
                 wf_id = data.split(":", 2)[2].strip()
                 cached = self._pending_heal_proposals.pop(wf_id, None)

@@ -13,8 +13,10 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
 from backend.core.auth import get_current_user
+from backend.core.database import get_db
 from backend.core.logging_utils import redact_sensitive_text
 from backend.core.rate_limit import compose_rate_limit_key, get_rate_limiter
 from backend.models.user import User
@@ -216,6 +218,8 @@ class AccountDiagnosticItem(BaseModel):
     success_rate: Optional[int] = None
     has_proxy: bool = False
     proxy_label: str = ""
+    proxy_health_score: Optional[int] = None
+    proxy_degraded: bool = False
     session_size_kb: float = 0.0
     warnings: list[str] = []
 
@@ -796,6 +800,110 @@ def batch_unquarantine_accounts(
     return {"released": len(released), "accounts": released}
 
 
+class BatchSessionImportRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=200000)
+    overwrite: bool = False
+    auto_assign_proxy: bool = False
+
+
+@router.post("/import-sessions-batch")
+def import_account_sessions_batch(
+    request: BatchSessionImportRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """批量导入多行 Pyrogram Session String：账号名 | SessionString | 可选代理 | 可选#标签 | 可选备注"""
+    del current_user
+    import re
+    from backend.services.proxy_pool import auto_assign_proxies
+    from backend.utils.tg_session import set_account_profile
+
+    lines = [
+        ln.strip()
+        for ln in str(request.text or "").splitlines()
+        if ln.strip() and not ln.strip().startswith("#")
+    ]
+    if not lines:
+        raise HTTPException(status_code=400, detail="未检测到有效的导入行")
+
+    svc = get_telegram_service()
+    imported: list[str] = []
+    skipped: list[str] = []
+    errors: list[str] = []
+
+    for line_no, raw_line in enumerate(lines[:100], start=1):
+        sep = "|" if "|" in raw_line else ("\t" if "\t" in raw_line else None)
+        if sep is None:
+            errors.append(f"第 {line_no} 行格式无效（需使用 | 或 Tab 分隔账号名与 Session）")
+            continue
+        parts = [p.strip() for p in raw_line.split(sep)]
+        if len(parts) < 2 or not parts[0] or not parts[1]:
+            errors.append(f"第 {line_no} 行缺少账号名或 Session")
+            continue
+
+        acc_name = parts[0]
+        sess_str = parts[1]
+        proxy_val: Optional[str] = None
+        tags: list[str] = []
+        remark_val: Optional[str] = None
+
+        for extra in parts[2:]:
+            if not extra:
+                continue
+            if extra.startswith("#") or ("," in extra and all(t.strip().startswith("#") for t in extra.split(",") if t.strip())):
+                for raw_tg in re.split(r"[,，\s]+", extra):
+                    clean_tg = raw_tg.strip().lstrip("#")[:24]
+                    if clean_tg and clean_tg not in tags:
+                        tags.append(clean_tg)
+            elif "://" in extra and proxy_val is None:
+                proxy_val = extra
+            elif remark_val is None:
+                remark_val = extra
+
+        try:
+            svc.import_account_session_string(
+                account_name=acc_name,
+                session_string=sess_str,
+                remark=remark_val,
+                proxy=proxy_val,
+                overwrite=request.overwrite,
+            )
+            if tags:
+                try:
+                    set_account_profile(acc_name, tags=tags)
+                except Exception:
+                    pass
+            imported.append(acc_name)
+        except ValueError as exc:
+            err_txt = str(exc)
+            if "已存在" in err_txt or "exists" in err_txt.lower():
+                skipped.append(acc_name)
+            else:
+                errors.append(f"第 {line_no} 行 ({acc_name}) 导入失败: {redact_sensitive_text(err_txt)[:80]}")
+        except Exception:
+            errors.append(f"第 {line_no} 行 ({acc_name}) 导入失败：Session 无效或存储错误")
+
+    proxy_assigned_count = 0
+    proxy_note = ""
+    if request.auto_assign_proxy and imported:
+        try:
+            pa = auto_assign_proxies(db, account_names=imported)
+            proxy_assigned_count = int(pa.get("assigned_count", 0))
+        except ValueError as exc:
+            proxy_note = redact_sensitive_text(str(exc))
+
+    return {
+        "imported_count": len(imported),
+        "skipped_count": len(skipped),
+        "error_count": len(errors),
+        "imported": imported,
+        "skipped": skipped,
+        "errors": errors[:20],
+        "proxy_assigned_count": proxy_assigned_count,
+        "proxy_note": proxy_note,
+    }
+
+
 @router.post("/import-session", response_model=SessionStringImportResponse)
 def import_account_session(
     request: SessionStringImportRequest,
@@ -1356,6 +1464,25 @@ def get_accounts_diagnostics(current_user: User = Depends(get_current_user)):
     sess_dir = getattr(service, "session_dir", None) or getattr(service, "sessions_dir", None)
     sess_dir_path = Path(sess_dir) if sess_dir is not None else None
 
+    proxy_health_map: dict[str, tuple[int, bool]] = {}
+    try:
+        from backend.core.database import get_session_local
+        from backend.models.proxy_node import ProxyNode
+        from backend.services.proxy_pool import compute_proxy_health, decrypt_proxy_url
+
+        _pdb = get_session_local()()
+        try:
+            for pnode in _pdb.query(ProxyNode).all():
+                dec = decrypt_proxy_url(str(pnode.url or ""))
+                if not dec:
+                    continue
+                hscore, _srate, hdeg = compute_proxy_health(pnode)
+                proxy_health_map[dec] = (hscore, bool(hdeg or not pnode.enabled))
+        finally:
+            _pdb.close()
+    except Exception:
+        pass
+
     result: dict[str, AccountDiagnosticItem] = {}
     for acc in accounts:
         name = str(acc.get("name") or "")
@@ -1396,6 +1523,11 @@ def get_accounts_diagnostics(current_user: User = Depends(get_current_user)):
             except Exception:
                 pass
 
+        proxy_health_score: Optional[int] = None
+        proxy_degraded = False
+        if raw_proxy and raw_proxy in proxy_health_map:
+            proxy_health_score, proxy_degraded = proxy_health_map[raw_proxy]
+
         warnings: list[str] = []
         if acc.get("needs_relogin") or acc.get("status") == "invalid":
             warnings.append("登录已失效需重登")
@@ -1403,6 +1535,8 @@ def get_accounts_diagnostics(current_user: User = Depends(get_current_user)):
             warnings.append(f"近 7 天成功率偏低 ({rate}%)")
         if bound == 0:
             warnings.append("暂未绑定启用任务")
+        if proxy_degraded:
+            warnings.append("proxy_degraded")
 
         result[name] = AccountDiagnosticItem(
             account_name=name,
@@ -1413,6 +1547,8 @@ def get_accounts_diagnostics(current_user: User = Depends(get_current_user)):
             success_rate=rate,
             has_proxy=bool(raw_proxy),
             proxy_label=proxy_label,
+            proxy_health_score=proxy_health_score,
+            proxy_degraded=proxy_degraded,
             session_size_kb=size_kb,
             warnings=warnings,
         )

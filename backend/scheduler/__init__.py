@@ -387,6 +387,40 @@ async def _job_account_warmup() -> None:
             )
     except Exception as exc:
         logger.warning("Scheduler: 账号轻保活任务失败: %s", exc)
+
+
+async def _job_proxy_pool_check() -> None:
+    """定时静默测活代理池，并在启用故障切换时自动重分配失效账号"""
+    try:
+        from backend.core.database import get_session_local
+        from backend.services.config import get_config_service
+        from backend.services.proxy_pool import check_all_proxies, reassign_degraded_proxies
+
+        settings = get_config_service().get_global_settings()
+        if not settings.get("proxy_health_check_enabled"):
+            return
+        res = await check_all_proxies()
+        logger.info(
+            "Scheduler: 代理池定时测活完成 checked=%d healthy=%d dead=%d",
+            res.get("checked", 0),
+            res.get("healthy", 0),
+            res.get("dead", 0),
+        )
+        if settings.get("proxy_auto_failover", True) and res.get("dead", 0) > 0:
+            db = get_session_local()()
+            try:
+                rr = reassign_degraded_proxies(db)
+                if rr.get("reassigned_count", 0) > 0:
+                    logger.info(
+                        "Scheduler: 代理故障自动重分配 %d 个账号",
+                        rr.get("reassigned_count", 0),
+                    )
+            except ValueError as exc:
+                logger.warning("Scheduler: 代理自动重分配跳过: %s", exc)
+            finally:
+                db.close()
+    except Exception as exc:
+        logger.warning("Scheduler: 代理池定时测活失败: %s", exc)
     finally:
         trim_memory()
 
@@ -886,6 +920,21 @@ def _sync_jobs_locked() -> None:
                 )
             except Exception as exc:
                 logger.warning("Error scheduling account warmup job: %s", exc)
+
+        if global_cfg.get("proxy_health_check_enabled"):
+            job_id = "sys-proxy-pool-check"
+            desired_ids.add(job_id)
+            try:
+                p_hours = max(1, min(72, int(global_cfg.get("proxy_health_check_interval_hours") or 6)))
+                trigger = IntervalTrigger(hours=p_hours, timezone=tz)
+                _upsert_scheduled_job(
+                    existing_jobs,
+                    job_id=job_id,
+                    func=_job_proxy_pool_check,
+                    trigger=trigger,
+                )
+            except Exception as exc:
+                logger.warning("Error scheduling proxy pool health check job: %s", exc)
 
     # remove obsolete jobs (never prune subsystems whose source failed to load)
     for job_id in existing_ids - desired_ids:

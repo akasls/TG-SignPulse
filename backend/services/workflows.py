@@ -120,6 +120,8 @@ SUPPORTED_STEP_TYPES = {
     "set_var",
     "run_workflow",
     "react_message",
+    "vote_poll",
+    "comment_post",
     "loop",
 }
 
@@ -894,6 +896,46 @@ def normalize_step(step: Dict[str, Any]) -> Dict[str, Any]:
                 "optional": bool(step.get("optional", True)),
             }
         )
+    elif step_type == "vote_poll":
+        target = str(step.get("target") or "").strip()
+        if target and target.lower() != "me":
+            parse_bot_url(target)
+        try:
+            option_index = max(1, min(int(step.get("option_index", 1) or 1), 10))
+        except (TypeError, ValueError):
+            option_index = 1
+        strategy = str(step.get("strategy") or "match_or_first").strip().lower()
+        if strategy not in ("match_or_first", "match_only", "first", "random", "most_voted"):
+            strategy = "match_or_first"
+        base.update(
+            {
+                "target": target,
+                "option_text": str(step.get("option_text") or "").strip()[:200],
+                "option_index": option_index,
+                "strategy": strategy,
+                "vote_trigger_message": bool(step.get("vote_trigger_message", False)),
+                "optional": bool(step.get("optional", True)),
+            }
+        )
+    elif step_type == "comment_post":
+        target = str(step.get("target") or "").strip()
+        if target and target.lower() != "me":
+            parse_bot_url(target)
+        use_ai = bool(step.get("use_ai", False))
+        comment_text = str(step.get("text") or "").strip()[:1000]
+        ai_prompt = str(step.get("ai_prompt") or "").strip()[:500]
+        if enabled and not use_ai and not comment_text:
+            raise ValueError("「频道评论跟评」节点需要填写评论内容或开启 AI 拟人评论")
+        base.update(
+            {
+                "target": target,
+                "text": comment_text,
+                "use_ai": use_ai,
+                "ai_prompt": ai_prompt,
+                "comment_trigger_message": bool(step.get("comment_trigger_message", False)),
+                "optional": bool(step.get("optional", True)),
+            }
+        )
     elif step_type == "loop":
         try:
             max_iterations = max(1, min(int(step.get("max_iterations", 3) or 3), 20))
@@ -1633,6 +1675,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             if target is None:
                 return None
 
+            prev_snapshot = copy.deepcopy(target)
             if name is not None:
                 clean_name = str(name).strip()
                 if not clean_name:
@@ -1749,6 +1792,58 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             target["updated_at"] = utc_now_iso()
             self._save_store_unlocked(data)
             updated = dict(target)
+
+        # Record lightweight snapshot for rollback when substantive config changes
+        try:
+            from backend.services.workflow_modules.versions import (
+                record_workflow_version,
+                summarize_workflow_diff,
+            )
+
+            meaningful_change = any(
+                k is not None
+                for k in (
+                    name,
+                    description,
+                    account_names,
+                    account_interval,
+                    shuffle_accounts,
+                    max_accounts_per_run,
+                    referral_mode,
+                    referral_var,
+                    auto_reschedule_cooldown,
+                    snipe_enabled,
+                    snipe_time,
+                    target_bot,
+                    target_bots,
+                    target_interval,
+                    continue_on_target_error,
+                    auto_start_target,
+                    steps,
+                    edges,
+                    trigger_mode,
+                    schedule_time,
+                    daily_times,
+                    range_start,
+                    range_end,
+                    interval_minutes,
+                    quiet_hours,
+                    schedule_days,
+                    retry_failed_after_minutes,
+                    max_consecutive_failures,
+                    webhook_enabled,
+                    monitor_config,
+                    category,
+                )
+            )
+            if meaningful_change:
+                record_workflow_version(
+                    prev_snapshot,
+                    reason="update",
+                    summary=summarize_workflow_diff(prev_snapshot, updated),
+                )
+        except Exception:
+            pass
 
         if enabled is False:
             try:
@@ -1873,7 +1968,54 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             remove_cooldown_entries_for_workflow(safe_id)
         except Exception:
             pass
+        try:
+            from backend.services.workflow_modules.versions import delete_workflow_versions
+
+            delete_workflow_versions(safe_id)
+        except Exception:
+            pass
         return True
+
+    def list_workflow_versions(self, workflow_id: str) -> List[Dict[str, Any]]:
+        safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
+        from backend.services.workflow_modules.versions import list_workflow_versions as _list_vers
+
+        return _list_vers(safe_id)
+
+    def rollback_workflow_version(self, workflow_id: str, version_id: str) -> Optional[Dict[str, Any]]:
+        safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
+        from backend.services.workflow_modules.versions import (
+            SNAPSHOT_FIELDS,
+            get_workflow_version,
+            record_workflow_version,
+        )
+
+        ver = get_workflow_version(safe_id, version_id)
+        if ver is None or not isinstance(ver.get("snapshot"), dict):
+            return None
+        snap = ver["snapshot"]
+        with _WORKFLOW_STORE_LOCK:
+            data = self._load_store_unlocked()
+            workflows = data.get("workflows", [])
+            target = next((w for w in workflows if w.get("id") == safe_id), None)
+            if target is None:
+                return None
+            record_workflow_version(
+                copy.deepcopy(target),
+                reason="before_rollback",
+                summary=f"回滚至 {str(ver.get('created_at') or '')[:19]} 前快照",
+            )
+            for field in SNAPSHOT_FIELDS:
+                if field in snap:
+                    target[field] = copy.deepcopy(snap[field])
+            # Re-validate steps/edges safely
+            if target.get("steps"):
+                target["steps"] = [normalize_step(s) for s in target["steps"]]
+                target["edges"] = normalize_edges(target.get("edges"), target["steps"])
+            target["updated_at"] = utc_now_iso()
+            self._save_store_unlocked(data)
+            restored = dict(target)
+        return self._enrich_workflow(restored)
 
     def duplicate_workflow(self, workflow_id: str) -> Optional[Dict[str, Any]]:
         existing = self.get_workflow(workflow_id)
@@ -2196,54 +2338,110 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
         return f"{norm // 60:02d}:{norm % 60:02d}"
 
     def get_schedule_overview(self) -> Dict[str, Any]:
-        """Return 24-hour firing distribution and burst-conflict analysis for enabled scheduled workflows."""
+        """Return 24-hour firing distribution, cooldown slots, quiet hours, and burst-conflict analysis."""
         workflows = self.list_workflows()
         hours: List[Dict[str, Any]] = [
             {"hour": h, "label": f"{h:02d}:00", "count": 0, "workflow_ids": []}
             for h in range(24)
         ]
         items: List[Dict[str, Any]] = []
+        interval_count = 0
+
+        global_quiet_hours = ""
+        try:
+            from backend.services.config import get_config_service
+
+            global_quiet_hours = str(
+                (get_config_service().get_global_settings() or {}).get("notify_quiet_hours") or ""
+            ).strip()
+        except Exception:
+            pass
+
+        cooldown_slots: List[Dict[str, str]] = []
+        try:
+            from backend.services.workflow_modules.cooldown import get_all_pending_cooldowns
+
+            wf_name_map = {str(w.get("id") or ""): str(w.get("name") or "") for w in workflows}
+            for wf_id, run_at in sorted(get_all_pending_cooldowns().items(), key=lambda kv: kv[1]):
+                cooldown_slots.append(
+                    {
+                        "workflow_id": wf_id,
+                        "workflow_name": wf_name_map.get(wf_id, wf_id),
+                        "run_at": str(run_at),
+                    }
+                )
+        except Exception:
+            pass
 
         for wf in workflows:
             if wf.get("enabled") is False:
                 continue
             mode = str(wf.get("trigger_mode") or "manual")
+            if mode == "interval":
+                interval_count += 1
+                continue
             if mode not in ("daily", "range"):
                 continue
-
-            start_str = str(
-                wf.get("schedule_time") if mode == "daily" else wf.get("range_start") or "08:00"
-            )
-            end_str = str(
-                wf.get("schedule_time") if mode == "daily" else wf.get("range_end") or start_str
-            )
-            start_min = self._hhmm_to_minutes(start_str)
-            end_min = self._hhmm_to_minutes(end_str)
-            start_hour = start_min // 60
-            hours[start_hour]["count"] += 1
-            hours[start_hour]["workflow_ids"].append(wf["id"])
 
             targets = list(wf.get("target_bots") or [])
             if not targets and wf.get("target_bot"):
                 targets = [wf["target_bot"]]
 
-            items.append(
-                {
-                    "id": wf["id"],
-                    "name": wf.get("name", ""),
-                    "trigger_mode": mode,
-                    "schedule_time": wf.get("schedule_time", "08:00"),
-                    "range_start": wf.get("range_start", "08:00"),
-                    "range_end": wf.get("range_end", "09:00"),
-                    "schedule_days": list(wf.get("schedule_days") or []),
-                    "next_run_at": wf.get("next_run_at"),
-                    "start_minute": start_min,
-                    "end_minute": end_min,
-                    "hour": start_hour,
-                    "accounts_count": len(wf.get("account_names") or []),
-                    "targets_count": len(targets),
-                }
-            )
+            if mode == "daily":
+                slots = normalize_daily_times(
+                    wf.get("daily_times"),
+                    str(wf.get("schedule_time") or "08:00"),
+                    strict=False,
+                )
+                for slot_time in slots:
+                    start_min = self._hhmm_to_minutes(slot_time)
+                    start_hour = start_min // 60
+                    hours[start_hour]["count"] += 1
+                    if wf["id"] not in hours[start_hour]["workflow_ids"]:
+                        hours[start_hour]["workflow_ids"].append(wf["id"])
+                    items.append(
+                        {
+                            "id": wf["id"],
+                            "name": wf.get("name", ""),
+                            "trigger_mode": mode,
+                            "schedule_time": slot_time,
+                            "range_start": wf.get("range_start", "08:00"),
+                            "range_end": wf.get("range_end", "09:00"),
+                            "schedule_days": list(wf.get("schedule_days") or []),
+                            "next_run_at": wf.get("next_run_at"),
+                            "start_minute": start_min,
+                            "end_minute": start_min,
+                            "hour": start_hour,
+                            "accounts_count": len(wf.get("account_names") or []),
+                            "targets_count": len(targets),
+                        }
+                    )
+            else:
+                start_str = str(wf.get("range_start") or "08:00")
+                end_str = str(wf.get("range_end") or start_str)
+                start_min = self._hhmm_to_minutes(start_str)
+                end_min = self._hhmm_to_minutes(end_str)
+                start_hour = start_min // 60
+                hours[start_hour]["count"] += 1
+                if wf["id"] not in hours[start_hour]["workflow_ids"]:
+                    hours[start_hour]["workflow_ids"].append(wf["id"])
+                items.append(
+                    {
+                        "id": wf["id"],
+                        "name": wf.get("name", ""),
+                        "trigger_mode": mode,
+                        "schedule_time": wf.get("schedule_time", "08:00"),
+                        "range_start": start_str,
+                        "range_end": end_str,
+                        "schedule_days": list(wf.get("schedule_days") or []),
+                        "next_run_at": wf.get("next_run_at"),
+                        "start_minute": start_min,
+                        "end_minute": end_min,
+                        "hour": start_hour,
+                        "accounts_count": len(wf.get("account_names") or []),
+                        "targets_count": len(targets),
+                    }
+                )
 
         items.sort(key=lambda x: (x["start_minute"], x["name"]))
 
@@ -2274,6 +2472,9 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "total_scheduled": len(items),
             "daily_count": len(daily_items),
             "range_count": len(items) - len(daily_items),
+            "interval_count": interval_count,
+            "global_quiet_hours": global_quiet_hours,
+            "cooldown_slots": cooldown_slots,
             "peak_hour": peak_hour["hour"] if peak_hour["count"] > 0 else None,
             "peak_count": peak_hour["count"],
             "hours": hours,
@@ -2281,7 +2482,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
             "items": items,
         }
 
-    def stagger_schedules(self, gap_minutes: int = 5) -> Dict[str, Any]:
+    def stagger_schedules(self, gap_minutes: int = 5, *, dry_run: bool = False) -> Dict[str, Any]:
         """Spread colliding enabled daily workflows apart by at least gap_minutes to prevent FloodWait/RAM spikes."""
         safe_gap = max(2, min(int(gap_minutes or 5), 60))
         changes: List[Dict[str, Any]] = []
@@ -2308,14 +2509,15 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 new_hhmm = self._minutes_to_hhmm(target_min)
                 old_hhmm = str(wf.get("schedule_time") or "08:00")
                 if new_hhmm != old_hhmm:
-                    wf["schedule_time"] = new_hhmm
-                    existing_dts = normalize_daily_times(wf.get("daily_times"), old_hhmm, strict=False)
-                    if existing_dts:
-                        existing_dts[0] = new_hhmm
-                        wf["daily_times"] = sorted(dict.fromkeys(existing_dts))
-                    else:
-                        wf["daily_times"] = [new_hhmm]
-                    wf["updated_at"] = now
+                    if not dry_run:
+                        wf["schedule_time"] = new_hhmm
+                        existing_dts = normalize_daily_times(wf.get("daily_times"), old_hhmm, strict=False)
+                        if existing_dts:
+                            existing_dts[0] = new_hhmm
+                            wf["daily_times"] = sorted(dict.fromkeys(existing_dts))
+                        else:
+                            wf["daily_times"] = [new_hhmm]
+                        wf["updated_at"] = now
                     changes.append(
                         {
                             "id": wf.get("id", ""),
@@ -2325,12 +2527,13 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                         }
                     )
 
-            if changes:
+            if changes and not dry_run:
                 data["workflows"] = workflows
                 self._save_store_unlocked(data)
 
         return {
             "gap_minutes": safe_gap,
+            "dry_run": bool(dry_run),
             "updated_count": len(changes),
             "changes": changes,
         }
@@ -4078,6 +4281,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                     "finished_at": None,
                     "duration_ms": None,
                     "failed_step_id": None,
+                    "step_timings": [],
                 }
                 for acc in accounts
             ],
@@ -4129,15 +4333,28 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 acc_start_mono = time.monotonic()
                 _append_log(f"─── [{idx + 1}/{len(accounts)}] 账号 {acc} 开始执行 ───")
 
+                step_start_mono: Dict[str, float] = {}
+
                 def _on_step_event(event_kind: str, sid: str) -> None:
                     if event_kind == "running":
                         run_state["current_step_id"] = sid
+                        step_start_mono[sid] = time.monotonic()
                     elif event_kind == "done":
                         if sid not in run_state["completed_step_ids"]:
                             run_state["completed_step_ids"].append(sid)
+                        started_m = step_start_mono.pop(sid, None)
+                        dur_ms = int((time.monotonic() - started_m) * 1000) if started_m is not None else 0
+                        timings = acc_result.setdefault("step_timings", [])
+                        if len(timings) < 100:
+                            timings.append({"step_id": sid, "status": "success", "duration_ms": dur_ms})
                     elif event_kind == "failed":
                         run_state["failed_step_id"] = sid
                         acc_result["failed_step_id"] = sid
+                        started_m = step_start_mono.pop(sid, None)
+                        dur_ms = int((time.monotonic() - started_m) * 1000) if started_m is not None else 0
+                        timings = acc_result.setdefault("step_timings", [])
+                        if len(timings) < 100:
+                            timings.append({"step_id": sid, "status": "failed", "duration_ms": dur_ms})
                     self.notify_run_update(safe_id)
 
                 def _resolve_account_timeout() -> float:
@@ -4189,6 +4406,11 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                     if stalled_sid:
                         run_state["failed_step_id"] = stalled_sid
                         acc_result["failed_step_id"] = stalled_sid
+                        started_m = step_start_mono.pop(stalled_sid, None)
+                        dur_ms = int((time.monotonic() - started_m) * 1000) if started_m is not None else 0
+                        timings = acc_result.setdefault("step_timings", [])
+                        if len(timings) < 100:
+                            timings.append({"step_id": stalled_sid, "status": "failed", "duration_ms": dur_ms})
                     err_msg = f"单账号执行超时（超过 {account_timeout:g} 秒），已自动中止防止阻塞"
                 acc_result["steps_completed"] = completed
                 acc_result["extracted"] = extracted
@@ -4222,6 +4444,21 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                         _append_log(
                             f"[{acc}] ⚠️ 账号已触发自动熔断隔离（至 {b_res.get('quarantined_until')}），后续批量任务将自动跳过"
                         )
+                except Exception:
+                    pass
+                try:
+                    from backend.services.proxy_pool import record_proxy_runtime_outcome
+
+                    eff_proxy = self._get_effective_proxy(acc)
+                    if eff_proxy:
+                        err_l = (err_msg or "").lower()
+                        is_flood = "flood" in err_l or "限流" in err_l
+                        is_net_err = (not ok) and (
+                            is_flood
+                            or any(k in err_l for k in ("proxy", "代理", "timeout", "超时", "connection", "connect", "network"))
+                        )
+                        if ok or is_net_err:
+                            record_proxy_runtime_outcome(eff_proxy, ok=ok, flood_wait=is_flood)
                 except Exception:
                     pass
 

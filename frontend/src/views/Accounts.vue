@@ -19,12 +19,14 @@ import {
   Tag,
   ShieldCheck,
   Globe,
+  MoreHorizontal,
 } from 'lucide-vue-next'
 import {
   listAccounts,
   deleteAccount,
   checkAccountsStatus,
   importAccountSessionString,
+  importAccountSessionsBatch,
   getAccountsDiagnostics,
   updateAccountVars,
   checkAccountSpambot,
@@ -109,6 +111,8 @@ const handleSaveAccountVars = async () => {
 }
 const showAddMenu = ref(false)
 const addMenuRef = ref<HTMLElement | null>(null)
+const showBatchMenu = ref(false)
+const batchMenuRef = ref<HTMLElement | null>(null)
 const initialMethod = ref<'code' | 'qr'>('code')
 const initialAccountName = ref('')
 const editingAccount = ref<any>(null)
@@ -349,6 +353,11 @@ const importForm = ref({
   proxy: '',
   overwrite: false,
 })
+const batchImportForm = ref({
+  text: '',
+  overwrite: false,
+  auto_assign_proxy: true,
+})
 
 let avatarAbortController: AbortController | null = null
 let loadAccountsSeq = 0
@@ -384,6 +393,9 @@ const getAccountErrorMessage = (acc: any): string => {
 }
 
 const localizeDiagnosticWarning = (warning: string): string => {
+  if (warning === 'proxy_degraded') {
+    return locale.value === 'zh' ? '代理健康度偏低' : 'Degraded proxy'
+  }
   if (locale.value === 'zh') return warning
   if (warning === '登录已失效需重登') return 'Session expired'
   if (warning === '暂未绑定启用任务') return 'No active tasks'
@@ -552,11 +564,15 @@ const handleOutsideMenuClick = (e: MouseEvent) => {
   if (showAddMenu.value && addMenuRef.value && !addMenuRef.value.contains(e.target as Node)) {
     showAddMenu.value = false
   }
+  if (showBatchMenu.value && batchMenuRef.value && !batchMenuRef.value.contains(e.target as Node)) {
+    showBatchMenu.value = false
+  }
 }
 
 const handleEscapeKey = (e: KeyboardEvent) => {
-  if (e.key === 'Escape' && showAddMenu.value) {
-    showAddMenu.value = false
+  if (e.key === 'Escape') {
+    if (showAddMenu.value) showAddMenu.value = false
+    if (showBatchMenu.value) showBatchMenu.value = false
   }
 }
 
@@ -697,6 +713,11 @@ const openImportSessionModal = () => {
     proxy: '',
     overwrite: false,
   }
+  batchImportForm.value = {
+    text: '',
+    overwrite: false,
+    auto_assign_proxy: true,
+  }
   showImportModal.value = true
 }
 
@@ -722,6 +743,44 @@ const handleImportSession = async () => {
     window.dispatchEvent(new CustomEvent('tg-accounts-updated'))
   } catch (e: any) {
     toast.error(e.message || (locale.value === 'zh' ? '导入失败' : 'Import failed'))
+  } finally {
+    importLoading.value = false
+  }
+}
+
+const handleImportSessionsBatch = async () => {
+  const token = getAuthToken()
+  if (!token) return
+  if (!batchImportForm.value.text.trim()) {
+    toast.error(locale.value === 'zh' ? '请先粘贴批量 Session 文本' : 'Paste batch session lines first')
+    return
+  }
+  importLoading.value = true
+  try {
+    const res = await importAccountSessionsBatch(token, {
+      text: batchImportForm.value.text,
+      overwrite: batchImportForm.value.overwrite,
+      auto_assign_proxy: batchImportForm.value.auto_assign_proxy,
+    })
+    const zh = locale.value === 'zh'
+    const proxySuffix = res.proxy_assigned_count > 0
+      ? (zh ? ` · 分配代理 ${res.proxy_assigned_count}` : `, ${res.proxy_assigned_count} proxies assigned`)
+      : ''
+    const msg = zh
+      ? `批量导入完成：成功 ${res.imported_count} · 跳过 ${res.skipped_count} · 失败 ${res.error_count}${proxySuffix}`
+      : `Batch import done: ${res.imported_count} imported, ${res.skipped_count} skipped, ${res.error_count} failed${proxySuffix}`
+    if (res.error_count > 0 && res.imported_count === 0) {
+      toast.error(res.errors?.[0] ? `${msg}（${res.errors[0]}）` : msg)
+    } else {
+      toast.success(msg)
+    }
+    if (res.imported_count > 0) {
+      showImportModal.value = false
+      await loadAccounts()
+      window.dispatchEvent(new CustomEvent('tg-accounts-updated'))
+    }
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '批量导入失败' : 'Batch import failed'))
   } finally {
     importLoading.value = false
   }
@@ -764,103 +823,175 @@ const goTasks = (name: string) => {
 </script>
 
 <template>
-  <div class="relative w-full space-y-4">
-    <!-- Single Integrated Toolbar: Search + Filters (left) + Account Actions (right) -->
+  <div class="relative w-full space-y-2.5 sm:space-y-4">
+    <!-- Single Integrated Toolbar: Search + Filters + Account Actions -->
     <div
       v-if="!pageLoading"
-      class="rounded tg-panel px-3.5 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5"
+      class="rounded tg-panel px-2.5 sm:px-3.5 py-2 sm:py-2.5 flex flex-wrap xl:flex-nowrap items-center gap-2"
     >
-      <div class="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 min-w-0">
-        <div class="relative w-full sm:w-56 shrink-0">
-          <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            v-model="searchQuery"
-            :placeholder="locale === 'zh' ? '搜索账号名、备注或 #标签...' : 'Search name, remark, or #tag...'"
-            class="tg-input w-full h-8 pl-8 pr-2.5 rounded text-xs"
-          />
-        </div>
-        <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
-          <button
-            v-for="sf in statusFilterTabs"
-            :key="sf.id"
-            type="button"
-            @click="statusFilter = sf.id"
-            class="relative h-8 px-2.5 text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-            :class="
-              statusFilter === sf.id
-                ? sf.id === 'error'
-                  ? 'text-rose-300 font-medium'
-                  : 'text-[var(--tg-text)] font-medium'
-                : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
-            "
-          >
-            <span>{{ locale === 'zh' ? sf.zh : sf.en }}<template v-if="sf.count > 0"> <span class="font-mono tabular-nums text-[11px] opacity-70">{{ sf.count }}</span></template></span>
-            <span
-              v-if="statusFilter === sf.id"
-              class="absolute bottom-0 inset-x-1.5 h-[2px]"
-              :class="sf.id === 'error' ? 'bg-rose-500' : 'bg-[var(--tg-accent)]'"
-            ></span>
-          </button>
-        </div>
+      <!-- 1. Search Input -->
+      <div class="order-1 relative flex-1 min-w-0 sm:flex-none sm:w-52 shrink-0">
+        <Search class="w-3.5 h-3.5 text-[var(--tg-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          v-model="searchQuery"
+          :placeholder="locale === 'zh' ? '搜索账号名、备注或 #标签...' : 'Search name, remark, or #tag...'"
+          class="tg-input w-full h-8 pl-8 pr-2.5 rounded text-xs"
+        />
       </div>
 
-      <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
+      <!-- 2. Status Filter Tabs -->
+      <div class="order-3 w-full sm:w-auto sm:order-2 xl:flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar">
         <button
-          v-if="quarantinedAccountsCount > 0"
+          v-for="sf in statusFilterTabs"
+          :key="sf.id"
           type="button"
-          @click="handleBatchUnquarantine"
-          :disabled="batchReleasing"
-          class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded text-xs border border-rose-500/35 bg-rose-500/12 text-rose-300 hover:bg-rose-500/20 transition-colors disabled:opacity-50"
+          @click="statusFilter = sf.id"
+          class="relative h-7.5 sm:h-8 px-2.5 text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          :class="
+            statusFilter === sf.id
+              ? sf.id === 'error'
+                ? 'text-rose-300 font-medium'
+                : 'text-[var(--tg-text)] font-medium'
+              : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+          "
         >
-          <ShieldCheck class="w-3.5 h-3.5 shrink-0" />
-          <span>{{ t('accounts.batchUnquarantine') }} ({{ quarantinedAccountsCount }})</span>
+          <span>{{ locale === 'zh' ? sf.zh : sf.en }}<template v-if="sf.count > 0"> <span class="font-mono tabular-nums text-[11px] opacity-70">{{ sf.count }}</span></template></span>
+          <span
+            v-if="statusFilter === sf.id"
+            class="absolute bottom-0 inset-x-1.5 h-[2px]"
+            :class="sf.id === 'error' ? 'bg-rose-500' : 'bg-[var(--tg-accent)]'"
+          ></span>
         </button>
-        <button
-          v-if="filteredAccounts.length > 0"
-          type="button"
-          @click="showBatchTagPanel = !showBatchTagPanel; if (showBatchTagPanel) showBatchProxyPanel = false"
-          class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded text-xs tg-btn-secondary"
-          :class="showBatchTagPanel ? '!border-[var(--tg-accent)] text-[var(--tg-accent)]' : ''"
-        >
-          <Tag class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
-          <span>{{ t('accounts.batchTag') }}</span>
-        </button>
-        <button
-          v-if="filteredAccounts.length > 0"
-          type="button"
-          @click="showBatchProxyPanel = !showBatchProxyPanel; if (showBatchProxyPanel) showBatchTagPanel = false"
-          class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded text-xs tg-btn-secondary"
-          :class="showBatchProxyPanel ? '!border-[var(--tg-accent)] text-[var(--tg-accent)]' : ''"
-        >
-          <Globe class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
-          <span>{{ locale === 'zh' ? '批量代理' : 'Batch Proxy' }}</span>
-        </button>
-        <button
-          type="button"
-          @click="showBatchVarsModal = true"
-          class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded text-xs tg-btn-secondary"
-        >
-          <SlidersHorizontal class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
-          <span>{{ t('accounts.batchVars') }}</span>
-        </button>
-        <button
-          v-if="accounts.length > 0"
-          type="button"
-          @click="handleBatchCheckAll"
-          :disabled="batchChecking"
-          class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded text-xs tg-btn-secondary disabled:opacity-50"
-        >
-          <CheckCheck class="w-3.5 h-3.5 text-emerald-400" :class="{ 'animate-pulse': batchChecking }" />
-          <span>{{ batchChecking ? (locale === 'zh' ? '检测中...' : 'Checking...') : (locale === 'zh' ? '检测状态' : 'Check All') }}</span>
-        </button>
-        <div ref="addMenuRef" class="relative flex-1 sm:flex-none">
+      </div>
+
+      <!-- 3. Actions Group (mobile: compact ⋯ batch menu + Add; sm+: inline batch buttons + Add) -->
+      <div class="order-2 sm:order-3 flex items-center gap-1.5 shrink-0">
+        <!-- Desktop/Tablet Inline Batch Buttons -->
+        <div class="hidden sm:flex items-center gap-1.5 shrink-0">
+          <button
+            v-if="quarantinedAccountsCount > 0"
+            type="button"
+            @click="handleBatchUnquarantine"
+            :disabled="batchReleasing"
+            class="inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded text-xs border border-rose-500/35 bg-rose-500/12 text-rose-300 hover:bg-rose-500/20 transition-colors disabled:opacity-50"
+          >
+            <ShieldCheck class="w-3.5 h-3.5 shrink-0" />
+            <span>{{ t('accounts.batchUnquarantine') }} ({{ quarantinedAccountsCount }})</span>
+          </button>
+          <button
+            v-if="filteredAccounts.length > 0"
+            type="button"
+            @click="showBatchTagPanel = !showBatchTagPanel; if (showBatchTagPanel) showBatchProxyPanel = false"
+            class="inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded text-xs tg-btn-secondary"
+            :class="showBatchTagPanel ? '!border-[var(--tg-accent)] text-[var(--tg-accent)]' : ''"
+          >
+            <Tag class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
+            <span>{{ t('accounts.batchTag') }}</span>
+          </button>
+          <button
+            v-if="filteredAccounts.length > 0"
+            type="button"
+            @click="showBatchProxyPanel = !showBatchProxyPanel; if (showBatchProxyPanel) showBatchTagPanel = false"
+            class="inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded text-xs tg-btn-secondary"
+            :class="showBatchProxyPanel ? '!border-[var(--tg-accent)] text-[var(--tg-accent)]' : ''"
+          >
+            <Globe class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
+            <span>{{ locale === 'zh' ? '批量代理' : 'Batch Proxy' }}</span>
+          </button>
+          <button
+            type="button"
+            @click="showBatchVarsModal = true"
+            class="inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded text-xs tg-btn-secondary"
+          >
+            <SlidersHorizontal class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
+            <span>{{ t('accounts.batchVars') }}</span>
+          </button>
+          <button
+            v-if="accounts.length > 0"
+            type="button"
+            @click="handleBatchCheckAll"
+            :disabled="batchChecking"
+            class="inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded text-xs tg-btn-secondary disabled:opacity-50"
+          >
+            <CheckCheck class="w-3.5 h-3.5 text-emerald-400" :class="{ 'animate-pulse': batchChecking }" />
+            <span>{{ batchChecking ? (locale === 'zh' ? '检测中...' : 'Checking...') : (locale === 'zh' ? '检测状态' : 'Check All') }}</span>
+          </button>
+        </div>
+
+        <!-- Mobile Compact Batch Actions Dropdown -->
+        <div ref="batchMenuRef" class="sm:hidden relative shrink-0">
+          <button
+            type="button"
+            @click="showBatchMenu = !showBatchMenu"
+            aria-haspopup="menu"
+            :aria-expanded="showBatchMenu"
+            :aria-label="locale === 'zh' ? '批量操作' : 'Batch actions'"
+            class="tg-btn-secondary h-8 w-8 rounded inline-flex items-center justify-center"
+            :class="showBatchMenu ? '!border-emerald-500/50 !text-[var(--tg-text)]' : ''"
+          >
+            <MoreHorizontal class="w-4 h-4" />
+          </button>
+          <transition enter-active-class="transition duration-150 ease-out" enter-from-class="opacity-0 scale-95" enter-to-class="opacity-100 scale-100" leave-active-class="transition duration-100 ease-in" leave-from-class="opacity-100 scale-100" leave-to-class="opacity-0 scale-95">
+            <div v-if="showBatchMenu" role="menu" class="absolute right-0 mt-1.5 w-44 rounded tg-glass p-1 z-50 flex flex-col gap-0.5 text-xs">
+              <button
+                v-if="quarantinedAccountsCount > 0"
+                type="button"
+                :disabled="batchReleasing"
+                @click="showBatchMenu = false; handleBatchUnquarantine()"
+                class="flex items-center gap-2 px-2.5 py-2 rounded text-left text-rose-300 hover:bg-rose-500/12 disabled:opacity-50"
+              >
+                <ShieldCheck class="w-3.5 h-3.5 shrink-0" />
+                <span>{{ t('accounts.batchUnquarantine') }} ({{ quarantinedAccountsCount }})</span>
+              </button>
+              <button
+                v-if="filteredAccounts.length > 0"
+                type="button"
+                @click="showBatchMenu = false; showBatchTagPanel = !showBatchTagPanel; if (showBatchTagPanel) showBatchProxyPanel = false"
+                class="flex items-center gap-2 px-2.5 py-2 rounded text-left text-[var(--tg-text)] hover:bg-[var(--tg-hover)]"
+              >
+                <Tag class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" />
+                <span>{{ t('accounts.batchTag') }}</span>
+              </button>
+              <button
+                v-if="filteredAccounts.length > 0"
+                type="button"
+                @click="showBatchMenu = false; showBatchProxyPanel = !showBatchProxyPanel; if (showBatchProxyPanel) showBatchTagPanel = false"
+                class="flex items-center gap-2 px-2.5 py-2 rounded text-left text-[var(--tg-text)] hover:bg-[var(--tg-hover)]"
+              >
+                <Globe class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" />
+                <span>{{ locale === 'zh' ? '批量代理' : 'Batch Proxy' }}</span>
+              </button>
+              <button
+                type="button"
+                @click="showBatchMenu = false; showBatchVarsModal = true"
+                class="flex items-center gap-2 px-2.5 py-2 rounded text-left text-[var(--tg-text)] hover:bg-[var(--tg-hover)]"
+              >
+                <SlidersHorizontal class="w-3.5 h-3.5 text-[var(--tg-muted)] shrink-0" />
+                <span>{{ t('accounts.batchVars') }}</span>
+              </button>
+              <button
+                v-if="accounts.length > 0"
+                type="button"
+                :disabled="batchChecking"
+                @click="showBatchMenu = false; handleBatchCheckAll()"
+                class="flex items-center gap-2 px-2.5 py-2 rounded text-left text-[var(--tg-text)] hover:bg-[var(--tg-hover)] disabled:opacity-50"
+              >
+                <CheckCheck class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span>{{ batchChecking ? (locale === 'zh' ? '检测中...' : 'Checking...') : (locale === 'zh' ? '检测全部状态' : 'Check All') }}</span>
+              </button>
+            </div>
+          </transition>
+        </div>
+
+        <div ref="addMenuRef" class="relative shrink-0">
           <button
             type="button"
             @click="showAddMenu = !showAddMenu"
-            class="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 h-8 px-3.5 rounded text-xs font-medium tg-accent-btn"
+            class="inline-flex items-center justify-center gap-1 sm:gap-1.5 h-8 px-2.5 sm:px-3.5 rounded text-xs font-medium tg-accent-btn whitespace-nowrap"
           >
             <Plus class="w-3.5 h-3.5 transition-transform duration-150" :class="{ 'rotate-45': showAddMenu }" />
-            <span>{{ locale === 'zh' ? '添加账号' : 'Add Account' }}</span>
+            <span class="sm:hidden">{{ locale === 'zh' ? '添加' : 'Add' }}</span>
+            <span class="hidden sm:inline">{{ locale === 'zh' ? '添加账号' : 'Add Account' }}</span>
           </button>
           <transition enter-active-class="transition duration-150 ease-out" enter-from-class="opacity-0 scale-95" enter-to-class="opacity-100 scale-100" leave-active-class="transition duration-100 ease-in" leave-from-class="opacity-100 scale-100" leave-to-class="opacity-0 scale-95">
             <div v-if="showAddMenu" class="absolute right-0 mt-1.5 w-44 rounded tg-glass p-1 z-50 flex flex-col gap-0.5">
@@ -964,16 +1095,16 @@ const goTasks = (name: string) => {
       </div>
     </div>
 
-    <!-- Quick Tag Filter Strip -->
+    <!-- Quick Tag Filter Strip (single scrollable row on mobile) -->
     <div
       v-if="allAccountTags.length > 0"
-      class="flex flex-wrap items-center gap-1.5 px-1 text-[11px]"
+      class="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap px-0.5 text-[11px]"
     >
-      <span class="text-[var(--tg-muted)] mr-0.5">{{ locale === 'zh' ? '标签筛选:' : 'Tags:' }}</span>
+      <span class="text-[var(--tg-muted)] mr-0.5 shrink-0 whitespace-nowrap">{{ locale === 'zh' ? '标签:' : 'Tags:' }}</span>
       <button
         type="button"
         @click="tagFilter = ''"
-        class="px-2 py-0.5 rounded border transition-colors cursor-pointer"
+        class="px-2 py-0.5 rounded border transition-colors cursor-pointer shrink-0 whitespace-nowrap"
         :class="
           !tagFilter
             ? 'border-[var(--tg-accent)] bg-[var(--tg-accent)]/15 text-[var(--tg-accent)] font-medium'
@@ -987,7 +1118,7 @@ const goTasks = (name: string) => {
         :key="`tf_${tg}`"
         type="button"
         @click="tagFilter = tagFilter.toLowerCase() === tg.toLowerCase() ? '' : tg"
-        class="px-2 py-0.5 rounded border transition-colors cursor-pointer"
+        class="px-2 py-0.5 rounded border transition-colors cursor-pointer shrink-0 whitespace-nowrap"
         :class="
           tagFilter.toLowerCase() === tg.toLowerCase()
             ? 'border-[var(--tg-accent)] bg-[var(--tg-accent)]/15 text-[var(--tg-accent)] font-medium'
@@ -1013,14 +1144,14 @@ const goTasks = (name: string) => {
       {{ locale === 'zh' ? '无匹配账号' : 'No matching accounts' }}
     </div>
 
-    <!-- Account Grid (full-width fluid cards, crisp flat style) -->
-    <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3 pb-4">
+    <!-- Account Grid (adaptive centered cards, crisp flat style) -->
+    <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 pb-4">
       <div
         v-for="acc in filteredAccounts" :key="acc.id"
-        class="group relative flex flex-col p-4 rounded tg-panel hover:border-[var(--tg-border-strong)] transition-all"
+        class="group relative flex flex-col p-3 sm:p-4 rounded tg-panel hover:border-[var(--tg-border-strong)] transition-all"
         :class="acc.status === 'error' ? '!border-rose-500/40' : ''"
       >
-        <div class="flex justify-between items-start gap-2 mb-3">
+        <div class="flex justify-between items-start gap-2 mb-2 sm:mb-3">
           <div class="flex items-center gap-2.5 min-w-0 flex-1">
             <div class="w-9 h-9 shrink-0 rounded bg-[var(--tg-subtle)] flex items-center justify-center text-xs text-emerald-400 font-semibold font-mono border border-[var(--tg-border)] overflow-hidden">
               <img 
@@ -1102,9 +1233,14 @@ const goTasks = (name: string) => {
           <span
             v-if="diagnosticsMap[acc.name].has_proxy"
             :title="diagnosticsMap[acc.name].proxy_label"
-            class="px-1.5 py-0.5 rounded bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-text)]/80 truncate max-w-[140px]"
+            class="px-1.5 py-0.5 rounded border truncate max-w-[140px]"
+            :class="
+              diagnosticsMap[acc.name].proxy_degraded
+                ? 'bg-amber-500/12 border-amber-500/30 text-amber-300'
+                : 'bg-[var(--tg-subtle)] border-[var(--tg-border)] text-[var(--tg-text)]/80'
+            "
           >
-            {{ diagnosticsMap[acc.name].proxy_label || 'Proxy' }}
+            {{ diagnosticsMap[acc.name].proxy_label || 'Proxy' }}<template v-if="diagnosticsMap[acc.name].proxy_health_score !== null && diagnosticsMap[acc.name].proxy_health_score !== undefined"> · {{ diagnosticsMap[acc.name].proxy_health_score }}</template>
           </span>
           <span
             v-if="diagnosticsMap[acc.name].warnings?.length"
@@ -1143,7 +1279,7 @@ const goTasks = (name: string) => {
         </div>
 
         <!-- Actions -->
-        <div class="mt-auto pt-3 border-t border-[var(--tg-divider)] space-y-2">
+        <div class="mt-auto pt-2.5 sm:pt-3 border-t border-[var(--tg-divider)] space-y-2">
           <div class="grid grid-cols-4 gap-1.5">
             <button @click="handleCheck(acc.name)" :disabled="checkingAccount === acc.name" class="tg-btn-secondary flex items-center justify-center gap-1 h-7.5 px-1.5 rounded text-[11px] disabled:opacity-50" :title="t('accounts.checkStatus')">
               <svg v-if="checkingAccount === acc.name" class="animate-spin w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
@@ -1183,6 +1319,7 @@ const goTasks = (name: string) => {
     <!-- Management Modals -->
     <AccountManageModals
       :importForm="importForm"
+      :batchImportForm="batchImportForm"
       :importLoading="importLoading"
       :varsTargetAccount="varsTargetAccount"
       :varsRows="varsRows"
@@ -1190,6 +1327,7 @@ const goTasks = (name: string) => {
       v-model:showImportModal="showImportModal"
       v-model:showVarsModal="showVarsModal"
       @import-session="handleImportSession"
+      @import-sessions-batch="handleImportSessionsBatch"
       @add-var-row="addVarRow"
       @remove-var-row="removeVarRow"
       @save-account-vars="handleSaveAccountVars"

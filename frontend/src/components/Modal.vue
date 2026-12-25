@@ -60,11 +60,6 @@ onUnmounted(() => {
             maxWidthClass || 'max-w-md',
           ]"
         >
-          <!-- Mobile Drag Handle -->
-          <div class="flex justify-center pt-2 pb-0.5 sm:hidden shrink-0">
-            <div class="w-9 h-1 rounded-full bg-[var(--tg-border-strong)]"></div>
-          </div>
-
           <!-- Header -->
           <div class="flex items-center justify-between gap-2 px-3.5 sm:px-5 h-11 sm:h-12 border-b border-[var(--tg-border)] bg-[var(--tg-subtle)]/50 shrink-0">
             <div class="flex items-center gap-2 sm:gap-3 min-w-0">

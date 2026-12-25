@@ -364,6 +364,72 @@ const jumpToRoute = (path?: string) => {
   emit('close')
   router.push(path)
 }
+
+interface StepAvgBar {
+  stepId: string
+  label: string
+  avgMs: number
+  failCount: number
+  pct: number
+  isSlowest: boolean
+}
+
+const stepLabelById = computed(() => {
+  const map = new Map<string, string>()
+  ;(props.workflow?.steps || []).forEach((s, idx) => {
+    const num = `#${String(idx + 1).padStart(2, '0')}`
+    map.set(s.id, `${num} ${t(`workflows.step.${s.type}`)}`)
+  })
+  return map
+})
+
+const buildMatrixData = (results?: WorkflowAccountResult[]) => {
+  const list = results || []
+  const stepOrder: string[] = []
+  const seen = new Set<string>()
+  const byStep = new Map<string, { sum: number; count: number; fails: number }>()
+  for (const ar of list) {
+    for (const tm of ar.step_timings || []) {
+      if (!seen.has(tm.step_id)) {
+        seen.add(tm.step_id)
+        stepOrder.push(tm.step_id)
+      }
+      const bucket = byStep.get(tm.step_id) || { sum: 0, count: 0, fails: 0 }
+      bucket.sum += Math.max(0, Number(tm.duration_ms || 0))
+      bucket.count += 1
+      if (tm.status === 'failed') bucket.fails += 1
+      byStep.set(tm.step_id, bucket)
+    }
+  }
+  if (stepOrder.length === 0) return null
+  const avgItems = stepOrder.map((sid) => {
+    const b = byStep.get(sid)!
+    return {
+      stepId: sid,
+      label: stepLabelById.value.get(sid) || sid,
+      avgMs: Math.round(b.sum / Math.max(1, b.count)),
+      failCount: b.fails,
+    }
+  })
+  const maxMs = Math.max(1, ...avgItems.map((x) => x.avgMs))
+  const bars: StepAvgBar[] = avgItems.map((x) => ({
+    ...x,
+    pct: Math.max(6, Math.round((x.avgMs / maxMs) * 100)),
+    isSlowest: x.avgMs === maxMs && avgItems.length > 1,
+  }))
+  const rows = list.map((ar) => {
+    const cells = new Map<string, { status: string; duration_ms: number }>()
+    for (const tm of ar.step_timings || []) {
+      cells.set(tm.step_id, { status: tm.status, duration_ms: tm.duration_ms })
+    }
+    return { account_name: ar.account_name, status: ar.status, cells }
+  })
+  return { stepOrder, bars, rows }
+}
+
+const liveMatrix = computed(() => buildMatrixData(accountResults.value))
+
+const formatMs = (ms: number) => (ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`)
 </script>
 
 <template>
@@ -428,6 +494,63 @@ const jumpToRoute = (path?: string) => {
             <Clock v-else class="w-3.5 h-3.5" />
             <span class="font-mono">{{ item.account_name }}</span>
             <span class="text-[10px] opacity-75">({{ item.steps_completed }}/{{ item.steps_total }})</span>
+          </div>
+        </div>
+
+        <!-- Account × Step Status Matrix & Avg Duration Bars -->
+        <div v-if="liveMatrix" class="p-3 rounded bg-[var(--tg-subtle)]/60 border border-[var(--tg-border)] space-y-2.5">
+          <div class="space-y-1.5">
+            <div class="text-[11px] font-medium text-[var(--tg-muted)]">
+              {{ locale === 'zh' ? '单步平均耗时' : 'Step Avg Duration' }}
+            </div>
+            <div v-for="bar in liveMatrix.bars" :key="`lbar_${bar.stepId}`" class="flex items-center gap-2 text-[11px]">
+              <span class="w-32 truncate text-[var(--tg-text)] shrink-0">{{ bar.label }}</span>
+              <div class="flex-1 h-2 rounded-sm bg-[var(--tg-border)]/50 overflow-hidden">
+                <div
+                  class="h-full rounded-sm"
+                  :class="bar.failCount > 0 ? 'bg-rose-500' : bar.isSlowest ? 'bg-amber-500' : 'bg-emerald-500'"
+                  :style="{ width: `${bar.pct}%` }"
+                ></div>
+              </div>
+              <span class="w-12 text-right font-mono text-[10px] text-[var(--tg-muted)] shrink-0">{{ formatMs(bar.avgMs) }}</span>
+            </div>
+          </div>
+          <div class="overflow-x-auto no-scrollbar pt-1 border-t border-[var(--tg-divider)]">
+            <div class="inline-flex flex-col gap-1 min-w-full">
+              <div class="flex items-center gap-1 text-[10px] font-mono text-[var(--tg-muted)]">
+                <span class="w-24 shrink-0 truncate">{{ locale === 'zh' ? '账号 \\ 步骤' : 'Acct \\ Step' }}</span>
+                <span
+                  v-for="(sid, sIdx) in liveMatrix.stepOrder"
+                  :key="`lmh_${sid}`"
+                  class="w-7 text-center shrink-0"
+                  :title="stepLabelById.get(sid) || sid"
+                >
+                  #{{ sIdx + 1 }}
+                </span>
+              </div>
+              <div
+                v-for="row in liveMatrix.rows"
+                :key="`lmr_${row.account_name}`"
+                class="flex items-center gap-1 text-[10px]"
+              >
+                <span class="w-24 shrink-0 truncate font-mono text-[var(--tg-text)]">{{ row.account_name }}</span>
+                <span
+                  v-for="sid in liveMatrix.stepOrder"
+                  :key="`lmc_${row.account_name}_${sid}`"
+                  class="w-7 h-5 rounded-sm shrink-0 inline-flex items-center justify-center font-mono text-[9px]"
+                  :class="
+                    row.cells.get(sid)?.status === 'success'
+                      ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                      : row.cells.get(sid)?.status === 'failed'
+                        ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                        : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] border border-[var(--tg-border)]'
+                  "
+                  :title="`${stepLabelById.get(sid) || sid}: ${row.cells.get(sid) ? `${row.cells.get(sid)!.status} (${formatMs(row.cells.get(sid)!.duration_ms)})` : '—'}`"
+                >
+                  {{ row.cells.get(sid)?.status === 'success' ? '✓' : row.cells.get(sid)?.status === 'failed' ? '✗' : '·' }}
+                </span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -566,6 +689,30 @@ const jumpToRoute = (path?: string) => {
               <span>{{ diagnosis.routeLabel }}</span>
               <ArrowUpRight class="w-3 h-3" />
             </button>
+          </div>
+
+          <!-- Per-Run Compact Step Matrix (when step_timings recorded) -->
+          <div
+            v-if="buildMatrixData(item.account_results)"
+            class="p-2.5 rounded bg-[var(--tg-surface)]/80 border border-[var(--tg-border)] space-y-2"
+          >
+            <div class="space-y-1">
+              <div
+                v-for="bar in buildMatrixData(item.account_results)!.bars"
+                :key="`hbar_${item.run_id}_${bar.stepId}`"
+                class="flex items-center gap-2 text-[10px]"
+              >
+                <span class="w-28 truncate text-[var(--tg-muted)] shrink-0">{{ bar.label }}</span>
+                <div class="flex-1 h-1.5 rounded-sm bg-[var(--tg-border)]/50 overflow-hidden">
+                  <div
+                    class="h-full rounded-sm"
+                    :class="bar.failCount > 0 ? 'bg-rose-500' : bar.isSlowest ? 'bg-amber-500' : 'bg-emerald-500'"
+                    :style="{ width: `${bar.pct}%` }"
+                  ></div>
+                </div>
+                <span class="w-11 text-right font-mono text-[var(--tg-muted)] shrink-0">{{ formatMs(bar.avgMs) }}</span>
+              </div>
+            </div>
           </div>
 
           <details v-if="item.logs?.length" class="text-xs">

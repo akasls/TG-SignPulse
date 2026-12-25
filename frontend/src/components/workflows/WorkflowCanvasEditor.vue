@@ -26,6 +26,7 @@ import {
   PanelLeft,
   Search,
   ChevronDown,
+  History,
 } from 'lucide-vue-next'
 import WorkflowMobileFlowView from './WorkflowMobileFlowView.vue'
 import WorkflowTriggerInspector from './WorkflowTriggerInspector.vue'
@@ -37,6 +38,7 @@ const ChatPickerModal = defineAsyncComponent(() => import('./ChatPickerModal.vue
 const WorkflowAiGenerateModal = defineAsyncComponent(() => import('./WorkflowAiGenerateModal.vue'))
 const WorkflowStepInspector = defineAsyncComponent(() => import('./WorkflowStepInspector.vue'))
 const WorkflowJsonPreviewModal = defineAsyncComponent(() => import('./WorkflowJsonPreviewModal.vue'))
+const WorkflowVersionsModal = defineAsyncComponent(() => import('./WorkflowVersionsModal.vue'))
 import {
   COL_GAP,
   allNodeMetas,
@@ -116,6 +118,7 @@ const continueOnTargetError = ref(true)
 const autoStartTarget = ref(false)
 const accounts = ref<string[]>([])
 const accountTags = ref<string[]>([])
+const accountTagCounts = ref<Array<{ tag: string; count: number }>>([])
 const selectedAccounts = ref<string[]>([])
 const allAccountsMode = ref(true)
 const accountInterval = ref('2-5')
@@ -215,6 +218,7 @@ const inspectLoading = ref(false)
 const inspectResult = ref<WorkflowInspectTargetResult | null>(null)
 const inspectTargetChoice = ref('')
 const showAiModal = ref(false)
+const showVersionsModal = ref(false)
 
 const conditionBranchTargetOptions = computed(() => [
   { value: '', label: locale.value === 'zh' ? '不跳转（结束或线性）' : 'None / Linear' },
@@ -430,6 +434,9 @@ const templateVarChips = computed(() => {
   }
   if (!seen.has('{var.uid}')) {
     base.push({ labelZh: '+账号变量{var.uid}', labelEn: '+{var.uid}', token: '{var.uid}' })
+  }
+  if (!seen.has('{global.key}')) {
+    base.push({ labelZh: '全局变量', labelEn: 'Global Var', token: '{global.key}' })
   }
   return base
 })
@@ -919,9 +926,11 @@ watch(
 
 const accountOptions = computed(() => {
   const opts: Array<{ label: string; value: string }> = []
+  const countMap = new Map(accountTagCounts.value.map((x) => [x.tag, x.count]))
   for (const tg of accountTags.value) {
+    const cnt = countMap.get(tg) || 0
     opts.push({
-      label: locale.value === 'zh' ? `分组: #${tg}` : `Group: #${tg}`,
+      label: locale.value === 'zh' ? `分组: #${tg} (${cnt})` : `Group: #${tg} (${cnt})`,
       value: `@tag:${tg}`,
     })
   }
@@ -1049,17 +1058,23 @@ const fitView = () => {
   }
   const boxes = [getNodeBox('trigger'), ...nodes.value.map((n) => getNodeBox(n.id))]
   const minX = Math.min(...boxes.map((b) => b.x))
-  const maxX = Math.max(...boxes.map((b) => b.x + b.w)) + 84
+  let maxX = Math.max(...boxes.map((b) => b.x + b.w)) + 84
   const minY = Math.min(...boxes.map((b) => b.y))
-  const maxY = Math.max(...boxes.map((b) => b.y + b.h)) + 28
+  let maxY = Math.max(...boxes.map((b) => b.y + b.h)) + 28
+  if (nodes.value.length === 0) {
+    maxX = Math.max(maxX, triggerPos.value.x + TRIGGER_W + 92 + 348)
+    maxY = Math.max(maxY, Math.max(40, triggerPos.value.y - 36) + 200)
+  }
   const contentW = Math.max(200, maxX - minX)
   const contentH = Math.max(120, maxY - minY)
   const availW = Math.max(320, el.clientWidth - 56)
   const availH = Math.max(220, el.clientHeight - 148)
   const nextZoom = Math.max(0.55, Math.min(1, Number(Math.min(availW / contentW, availH / contentH).toFixed(2))))
   zoom.value = nextZoom
+  const scaledW = contentW * nextZoom
+  const startX = scaledW < availW ? 28 + (availW - scaledW) / 2 : 28
   pan.value = {
-    x: Math.round(28 - minX * nextZoom),
+    x: Math.round(startX - minX * nextZoom),
     y: Math.round(Math.max(72, 60 + (availH - contentH * nextZoom) / 2) - minY * nextZoom),
   }
 }
@@ -1231,13 +1246,17 @@ const refreshCanvasAccounts = async () => {
       return aBad - bBad
     })
     accounts.value = list.map((a) => a.name)
-    const tagSet = new Set<string>()
+    const tagCountMap = new Map<string, number>()
     for (const a of list) {
       for (const tg of a.tags || []) {
-        tagSet.add(tg)
+        tagCountMap.set(tg, (tagCountMap.get(tg) || 0) + 1)
       }
     }
-    accountTags.value = Array.from(tagSet).sort()
+    accountTags.value = Array.from(tagCountMap.keys()).sort()
+    accountTagCounts.value = accountTags.value.map((tag) => ({
+      tag,
+      count: tagCountMap.get(tag) || 0,
+    }))
   } catch {}
 }
 
@@ -2306,6 +2325,22 @@ const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolea
       const cnt = node.count || 1
       return { text: zh ? `表情 ${em} · ×${cnt}` : `React ${em} ×${cnt}`, needsConfig: false }
     }
+    case 'vote_poll': {
+      const kw = (node.option_text || '').trim()
+      const idx = node.option_index || 1
+      return {
+        text: kw ? (zh ? `投票「${kw}」` : `Vote "${kw}"`) : (zh ? `投票 #${idx}` : `Vote #${idx}`),
+        needsConfig: false,
+      }
+    }
+    case 'comment_post': {
+      const txt = (node.text || '').trim()
+      if (node.use_ai) return { text: zh ? 'AI 拟人化评论' : 'AI comment', needsConfig: false }
+      return {
+        text: txt ? txt.slice(0, 26) : (zh ? '未填写评论' : 'No text'),
+        needsConfig: !txt,
+      }
+    }
     case 'loop': {
       const maxI = node.max_iterations || 3
       const brk = (node.break_pattern || '').trim()
@@ -2545,11 +2580,11 @@ watch(
 <template>
   <div class="relative flex flex-col h-full w-full canvas-grid overflow-hidden">
     <!-- ==================== FLAT STUDIO SUB-HEADER (44px) ==================== -->
-    <div class="shrink-0 h-11 px-3 border-b border-[var(--tg-border)] bg-[var(--tg-surface)] flex items-center justify-between gap-2 z-30">
+    <div class="shrink-0 h-11 px-2 sm:px-3 border-b border-[var(--tg-border)] bg-[var(--tg-surface)] flex items-center justify-between gap-1.5 sm:gap-2 z-30">
       <!-- Left: Back + Editable Title + Library Toggle -->
-      <div class="flex items-center gap-2 min-w-0 flex-1">
+      <div class="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
         <slot name="switcher"></slot>
-        <div class="flex items-center gap-1.5 min-w-0 max-w-[260px] sm:max-w-[340px]">
+        <div class="flex items-center gap-1.5 flex-1 min-w-0 sm:max-w-[340px]">
           <span
             class="w-1.5 h-1.5 rounded-full shrink-0"
             :class="isRunning ? 'bg-emerald-400 animate-pulse' : isDirty ? 'bg-amber-400' : 'bg-emerald-400/75'"
@@ -2611,6 +2646,18 @@ watch(
         >
           <Plus class="w-3.5 h-3.5 text-emerald-400" />
           <span>{{ locale === 'zh' ? '节点' : 'Node' }}</span>
+        </button>
+
+        <button
+          v-if="props.workflow?.id"
+          type="button"
+          @click="showVersionsModal = true"
+          class="tg-dock-btn inline-flex items-center justify-center gap-1 h-7.5 w-7.5 sm:w-auto sm:px-2 rounded text-xs font-medium"
+          :title="locale === 'zh' ? '历史版本与一键回滚' : 'Version History & Rollback'"
+          :aria-label="locale === 'zh' ? '历史版本' : 'Versions'"
+        >
+          <History class="w-3.5 h-3.5 text-[var(--tg-muted)]" />
+          <span class="hidden md:inline">{{ locale === 'zh' ? '版本' : 'History' }}</span>
         </button>
 
         <button
@@ -3381,11 +3428,6 @@ watch(
         v-if="selectedNodeId"
         class="fixed inset-x-0 bottom-0 z-50 max-h-[82vh] pb-safe rounded-t border-t tg-glass lg:static lg:inset-auto lg:max-h-none lg:h-full lg:w-[320px] lg:shrink-0 lg:rounded-none lg:pb-0 lg:border-t-0 lg:border-l lg:border-[var(--tg-border)] lg:bg-[var(--tg-surface)] lg:shadow-none flex flex-col overflow-hidden"
       >
-        <!-- Mobile Drag Handle Indicator -->
-        <div class="flex justify-center pt-2 pb-0.5 lg:hidden bg-[var(--tg-surface)]">
-          <div class="w-10 h-1 rounded-full bg-[var(--tg-border)]"></div>
-        </div>
-
         <!-- Trigger Node Inspector (Extracted Component) -->
         <WorkflowTriggerInspector
           v-if="selectedNodeId === 'trigger'"
@@ -3393,6 +3435,7 @@ watch(
           :triggerMode="triggerMode"
           :targetBots="targetBots"
           :accountOptions="accountOptions"
+          :accountTagCounts="accountTagCounts"
           :weekdayOptions="weekdayOptions"
           :webhookTriggerUrl="webhookTriggerUrl"
           :rotatingWebhook="rotatingWebhook"
@@ -3493,6 +3536,16 @@ watch(
       :workflowName="name"
       :jsonPayload="workflowJsonPreview"
       @close="showJsonModal = false"
+    />
+
+    <!-- Workflow Version History & Rollback Modal -->
+    <WorkflowVersionsModal
+      v-if="showVersionsModal && props.workflow?.id"
+      :isOpen="showVersionsModal"
+      :workflowId="props.workflow.id"
+      :workflowName="name || props.workflow.name"
+      @close="showVersionsModal = false"
+      @rolled-back="(wf) => { emit('saved', wf, false); isDirty = false }"
     />
   </div>
 </template>

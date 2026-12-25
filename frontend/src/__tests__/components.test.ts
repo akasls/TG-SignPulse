@@ -17,6 +17,10 @@ import WorkflowStarterCards from '../components/workflows/WorkflowStarterCards.v
 import WorkflowCanvasContextMenu from '../components/workflows/WorkflowCanvasContextMenu.vue'
 import WorkflowStudioSidebar from '../components/workflows/WorkflowStudioSidebar.vue'
 import WorkflowLogDrawer from '../components/workflows/WorkflowLogDrawer.vue'
+import WorkflowVersionsModal from '../components/workflows/WorkflowVersionsModal.vue'
+import WorkflowScheduleTimelineModal from '../components/workflows/WorkflowScheduleTimelineModal.vue'
+import AccountManageModals from '../components/accounts/AccountManageModals.vue'
+import CommandPalette from '../components/CommandPalette.vue'
 import { getStarterScenarios, allNodeMetas } from '../components/workflows/workflowNodeCatalog'
 import SettingsBackupSection from '../components/settings/SettingsBackupSection.vue'
 import SettingsAgentApiSection from '../components/settings/SettingsAgentApiSection.vue'
@@ -438,6 +442,8 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
     expect(html).toContain('转发消息')
     expect(html).toContain('快捷回复')
     expect(html).toContain('表情互动')
+    expect(html).toContain('自动投票')
+    expect(html).toContain('频道评论跟评')
     // Telegram group appears before Flow & Integration
     const idxTg = html.indexOf('Telegram')
     const idxFlow = html.indexOf('流程与集成')
@@ -554,5 +560,118 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
     expect(combined).toContain('已归档')
     expect(combined).not.toContain('Saved Messages')
     expect(combined).not.toContain('收藏夹 (Saved Messages)')
+  })
+
+  it('renders vote_poll and comment_post step inspectors plus versions & timeline modals cleanly', async () => {
+    const pollHtml = await renderToString(
+      createSSRApp({
+        render: () =>
+          h(WorkflowStepInspector, {
+            selectedNode: { id: 'p1', type: 'vote_poll', option_text: 'Yes', option_index: 1, strategy: 'match_or_first', optional: true },
+            nodeIcon: MousePointerClick,
+            targetBots: ['@demo_chan'],
+            showInspectTargetSelector: false,
+            inspectLoading: false,
+            inspectResult: null,
+            templateVarChips: [],
+            regexQuickPresets: [],
+            delayPresets: [],
+            checkResultLivePreview: null,
+            conditionBranchTargetOptions: [],
+            formatTargetChip: (raw: string) => raw,
+            inspectTargetChoice: '',
+            checkResultSampleText: '',
+          }),
+      })
+    )
+    expect(pollHtml).toContain('匹配选项关键词')
+
+    const cmtHtml = await renderToString(
+      createSSRApp({
+        render: () =>
+          h(WorkflowStepInspector, {
+            selectedNode: { id: 'c1', type: 'comment_post', text: 'Nice!', use_ai: false, optional: true },
+            nodeIcon: MousePointerClick,
+            targetBots: ['@demo_chan'],
+            showInspectTargetSelector: false,
+            inspectLoading: false,
+            inspectResult: null,
+            templateVarChips: [],
+            regexQuickPresets: [],
+            delayPresets: [],
+            checkResultLivePreview: null,
+            conditionBranchTargetOptions: [],
+            formatTargetChip: (raw: string) => raw,
+            inspectTargetChoice: '',
+            checkResultSampleText: '',
+          }),
+      })
+    )
+    expect(cmtHtml).toContain('评论口令')
+
+    const verCtx: Record<string, any> = {}
+    await renderToString(
+      createSSRApp({
+        render: () => h(WorkflowVersionsModal, { isOpen: true, workflowId: 'wf1', workflowName: 'Demo' }),
+      }),
+      verCtx
+    )
+    expect(String(verCtx.teleports?.body || '')).toContain('历史版本')
+
+    const tlCtx: Record<string, any> = {}
+    await renderToString(
+      createSSRApp({
+        render: () => h(WorkflowScheduleTimelineModal, { isOpen: true }),
+      }),
+      tlCtx
+    )
+    expect(String(tlCtx.teleports?.body || '')).toContain('24 小时排期时间轴')
+  })
+
+  it('renders AccountManageModals batch import tab and CommandPalette timeline quick action', async () => {
+    const accCtx: Record<string, any> = {}
+    await renderToString(
+      createSSRApp({
+        render: () =>
+          h(AccountManageModals, {
+            importForm: {
+              account_name: '',
+              session_string: '',
+              remark: '',
+              proxy: '',
+              overwrite: false,
+            },
+            batchImportForm: {
+              text: '',
+              overwrite: false,
+              auto_assign_proxy: true,
+            },
+            importLoading: false,
+            varsTargetAccount: 'demo',
+            varsRows: [],
+            varsSaving: false,
+            showImportModal: true,
+            showVarsModal: false,
+          }),
+      }),
+      accCtx
+    )
+    const accHtml = String(accCtx.teleports?.body || '')
+    expect(accHtml).toContain('单个导入')
+    expect(accHtml).toContain('批量导入')
+
+    const cpCtx: Record<string, any> = {}
+    const cpApp = createSSRApp({
+      render: () => h(CommandPalette, { isOpen: true }),
+    })
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/', component: { template: '<div />' } }],
+    })
+    cpApp.use(router)
+    await renderToString(cpApp, cpCtx)
+    const cpHtml = String(cpCtx.teleports?.body || '')
+    expect(cpHtml).toContain('24 小时排期时间轴')
+    expect(cpHtml).toContain('role="listbox"')
   })
 })

@@ -203,6 +203,7 @@ class WorkflowBatchActionRequest(BaseModel):
 
 class StaggerSchedulesRequest(BaseModel):
     gap_minutes: int = Field(5, ge=2, le=60)
+    dry_run: bool = Field(False, description="Preview stagger changes without persisting")
 
 
 class CreateMacroRequest(BaseModel):
@@ -429,8 +430,13 @@ async def stagger_workflow_schedules(
 ):
     del current_user
     gap = payload.gap_minutes if payload else 5
-    res = await asyncio.to_thread(get_workflow_service().stagger_schedules, gap_minutes=gap)
-    if res["updated_count"] > 0:
+    dry_run = bool(payload.dry_run) if payload else False
+    res = await asyncio.to_thread(
+        get_workflow_service().stagger_schedules,
+        gap_minutes=gap,
+        dry_run=dry_run,
+    )
+    if not dry_run and res["updated_count"] > 0:
         await _sync_all_runtime()
     return res
 
@@ -756,6 +762,35 @@ def export_workflow_recipe(
 
 class ApplyHealRequest(BaseModel):
     steps: List[Dict[str, Any]] = Field(..., min_length=1)
+
+
+@router.get("/{workflow_id}/versions")
+def list_workflow_versions_route(
+    workflow_id: str,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    svc = get_workflow_service()
+    if svc.get_workflow(workflow_id) is None:
+        raise HTTPException(status_code=404, detail="工作流不存在")
+    return {"items": svc.list_workflow_versions(workflow_id)}
+
+
+@router.post("/{workflow_id}/versions/{version_id}/rollback")
+async def rollback_workflow_version_route(
+    workflow_id: str,
+    version_id: str,
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    try:
+        wf = get_workflow_service().rollback_workflow_version(workflow_id, version_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if wf is None:
+        raise HTTPException(status_code=404, detail="工作流或历史版本不存在")
+    await _sync_all_runtime()
+    return wf
 
 
 @router.get("/{workflow_id}/heal-snapshot")

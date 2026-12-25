@@ -225,10 +225,10 @@ const handleLogout = async (allSessions = false) => {
 </script>
 
 <template>
-  <div class="w-full pb-4 space-y-3.5">
+  <div class="w-full pb-4 space-y-2.5 sm:space-y-3.5">
     <!-- Compact Identity & Session Control Bar -->
-    <section class="rounded tg-panel px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-      <div class="flex items-center gap-3 min-w-0">
+    <section class="rounded tg-panel px-3 sm:px-5 py-2.5 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
+      <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
         <div class="w-9 h-9 rounded bg-[var(--tg-subtle)] border border-[var(--tg-border)] flex items-center justify-center text-xs font-mono font-semibold text-[var(--tg-text)] shrink-0">
           {{ userInitials }}
         </div>
@@ -247,9 +247,9 @@ const handleLogout = async (allSessions = false) => {
               {{ totpEnabled ? (locale === 'zh' ? '2FA 已开启' : '2FA On') : (locale === 'zh' ? '2FA 未开启' : '2FA Off') }}
             </span>
           </div>
-          <div class="text-[11px] text-[var(--tg-muted)] flex items-center gap-1.5 mt-0.5">
+          <div class="text-[11px] text-[var(--tg-muted)] flex items-center gap-1.5 mt-0.5 min-w-0">
             <User class="w-3 h-3 shrink-0" />
-            <span>{{ locale === 'zh' ? '个人中心 · 管理员凭据与会话安全' : 'Profile · Admin Credentials & Sessions' }}</span>
+            <span class="truncate">{{ locale === 'zh' ? '个人中心 · 管理员凭据与会话安全' : 'Profile · Admin Credentials & Sessions' }}</span>
           </div>
         </div>
       </div>
@@ -283,7 +283,7 @@ const handleLogout = async (allSessions = false) => {
             role="tab"
             :aria-selected="profileTab === 'username'"
             @click="switchProfileTab('username')"
-            class="relative h-9 px-3 text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            class="relative h-8 sm:h-9 px-2.5 sm:px-3 text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             :class="profileTab === 'username' ? 'text-[var(--tg-text)] font-medium' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
           >
             <span>{{ t('profile.changeUsername') }}</span>
@@ -294,7 +294,7 @@ const handleLogout = async (allSessions = false) => {
             role="tab"
             :aria-selected="profileTab === 'password'"
             @click="switchProfileTab('password')"
-            class="relative h-9 px-3 text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            class="relative h-8 sm:h-9 px-2.5 sm:px-3 text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             :class="profileTab === 'password' ? 'text-[var(--tg-text)] font-medium' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
           >
             <span>{{ t('profile.changePassword') }}</span>
@@ -305,7 +305,7 @@ const handleLogout = async (allSessions = false) => {
             role="tab"
             :aria-selected="profileTab === 'totp'"
             @click="switchProfileTab('totp')"
-            class="relative h-9 px-3 text-xs whitespace-nowrap shrink-0 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+            class="relative h-8 sm:h-9 px-2.5 sm:px-3 text-xs whitespace-nowrap shrink-0 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
             :class="profileTab === 'totp' ? 'text-[var(--tg-text)] font-medium' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
           >
             <ShieldCheck class="w-3.5 h-3.5 shrink-0" :class="profileTab === 'totp' ? 'text-[var(--tg-accent)]' : ''" />

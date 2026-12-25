@@ -147,22 +147,22 @@ defineExpose({
       <svg class="animate-spin w-6 h-6 text-emerald-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
     </div>
     <template v-else>
-      <div class="px-3.5 py-3 border-b border-[var(--tg-border)] grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <div class="px-3 py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
-          <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '追踪中' : 'Active' }}</div>
-          <div class="text-base font-semibold font-mono tabular-nums text-sky-400">{{ hygieneSummary.active }}</div>
+      <div class="px-2.5 sm:px-3.5 py-2.5 sm:py-3 border-b border-[var(--tg-border)] grid grid-cols-4 gap-1.5 sm:gap-2.5">
+        <div class="px-2 py-1.5 sm:px-3 sm:py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)] min-w-0">
+          <div class="text-[10px] sm:text-[11px] text-[var(--tg-muted)] truncate">{{ locale === 'zh' ? '追踪中' : 'Active' }}</div>
+          <div class="text-sm sm:text-base font-semibold font-mono tabular-nums text-sky-400">{{ hygieneSummary.active }}</div>
         </div>
-        <div class="px-3 py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
-          <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '待清理到期' : 'Due Now' }}</div>
-          <div class="text-base font-semibold font-mono tabular-nums text-amber-400">{{ hygieneSummary.due }}</div>
+        <div class="px-2 py-1.5 sm:px-3 sm:py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)] min-w-0">
+          <div class="text-[10px] sm:text-[11px] text-[var(--tg-muted)] truncate">{{ locale === 'zh' ? '待清理' : 'Due' }}</div>
+          <div class="text-sm sm:text-base font-semibold font-mono tabular-nums text-amber-400">{{ hygieneSummary.due }}</div>
         </div>
-        <div class="px-3 py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
-          <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '已退群' : 'Left' }}</div>
-          <div class="text-base font-semibold font-mono tabular-nums text-emerald-400">{{ hygieneSummary.left }}</div>
+        <div class="px-2 py-1.5 sm:px-3 sm:py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)] min-w-0">
+          <div class="text-[10px] sm:text-[11px] text-[var(--tg-muted)] truncate">{{ locale === 'zh' ? '已退群' : 'Left' }}</div>
+          <div class="text-sm sm:text-base font-semibold font-mono tabular-nums text-emerald-400">{{ hygieneSummary.left }}</div>
         </div>
-        <div class="px-3 py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)]">
-          <div class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '长期保留' : 'Kept' }}</div>
-          <div class="text-base font-semibold font-mono tabular-nums text-[var(--tg-text)]">{{ hygieneSummary.kept }}</div>
+        <div class="px-2 py-1.5 sm:px-3 sm:py-2 rounded bg-[var(--tg-subtle)]/80 border border-[var(--tg-border)] min-w-0">
+          <div class="text-[10px] sm:text-[11px] text-[var(--tg-muted)] truncate">{{ locale === 'zh' ? '已保留' : 'Kept' }}</div>
+          <div class="text-sm sm:text-base font-semibold font-mono tabular-nums text-[var(--tg-text)]">{{ hygieneSummary.kept }}</div>
         </div>
       </div>
       <div class="px-3.5 py-2.5 border-b border-[var(--tg-border)] flex flex-wrap items-center justify-between gap-2">
@@ -196,7 +196,7 @@ defineExpose({
         <div
           v-for="item in hygieneItems"
           :key="item.id"
-          class="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-[var(--tg-subtle)]/40 transition-colors"
+          class="px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-[var(--tg-subtle)]/40 transition-colors"
         >
           <div class="min-w-0 space-y-1">
             <div class="flex flex-wrap items-center gap-1.5">

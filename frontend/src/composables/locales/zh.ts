@@ -430,6 +430,8 @@ const zh: Record<string, string> = {
     'workflows.step.run_workflow': '子工作流',
     'workflows.step.loop': '循环执行',
     'workflows.step.react_message': '消息互动',
+    'workflows.step.vote_poll': '自动投票',
+    'workflows.step.comment_post': '频道评论跟评',
     'logs.lootVault': '战利品库',
     'logs.joinHygiene': '临时群清理',
     'logs.alphaRadar': '线报雷达',

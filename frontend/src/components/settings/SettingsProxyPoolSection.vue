@@ -7,6 +7,7 @@ import {
   checkAllProxies,
   checkProxyNode,
   autoAssignProxies,
+  reassignDegradedProxies,
   deleteProxyNode,
   type ProxyNodeItem,
   type ProxyPoolSummary,
@@ -18,11 +19,12 @@ const { t, locale } = useI18n()
 const toast = useToast()
 
 const proxyNodes = ref<ProxyNodeItem[]>([])
-const proxySummary = ref<ProxyPoolSummary>({ total: 0, enabled: 0, healthy: 0, dead: 0, unknown: 0 })
+const proxySummary = ref<ProxyPoolSummary>({ total: 0, enabled: 0, healthy: 0, dead: 0, degraded: 0, unknown: 0 })
 const proxyImportText = ref('')
 const proxyPoolLoading = ref(false)
 const proxyCheckingAll = ref(false)
 const proxyAssigning = ref(false)
+const proxyReassigning = ref(false)
 
 const loadProxyPool = async () => {
   const token = getAuthToken()
@@ -106,6 +108,29 @@ const handleAutoAssignProxies = async () => {
   }
 }
 
+const handleReassignDegraded = async () => {
+  const token = getAuthToken()
+  if (!token || proxyReassigning.value) return
+  proxyReassigning.value = true
+  try {
+    const res = await reassignDegradedProxies(token)
+    if (res.reassigned_count === 0) {
+      toast.success(locale.value === 'zh' ? '暂无需要切换的异常代理账号' : 'No accounts on degraded proxies')
+    } else {
+      toast.success(
+        locale.value === 'zh'
+          ? `已将 ${res.reassigned_count} 个受影响账号切换至健康代理`
+          : `Reassigned ${res.reassigned_count} account(s) to healthy proxies`
+      )
+    }
+    await loadProxyPool()
+  } catch (e: any) {
+    toast.error(e.message || (locale.value === 'zh' ? '重分配失败' : 'Reassign failed'))
+  } finally {
+    proxyReassigning.value = false
+  }
+}
+
 const handleDeleteProxyNode = async (nodeId: number) => {
   const token = getAuthToken()
   if (!token) return
@@ -124,8 +149,14 @@ onMounted(() => {
 
 <template>
   <details :open="proxyNodes.length > 0" class="rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] p-3 space-y-2.5">
-    <summary class="text-[11px] font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none flex items-center justify-between">
+    <summary class="text-[11px] font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none flex items-center justify-between gap-2">
       <span>{{ t('settings.proxyPool') }} ({{ proxySummary.healthy }}/{{ proxySummary.total }})</span>
+      <span
+        v-if="(proxySummary.degraded || 0) > 0"
+        class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/30"
+      >
+        {{ locale === 'zh' ? `${proxySummary.degraded} 异常` : `${proxySummary.degraded} degraded` }}
+      </span>
     </summary>
     <div class="mt-2.5 space-y-2.5">
       <div class="flex flex-col sm:flex-row gap-2">
@@ -160,6 +191,15 @@ onMounted(() => {
           >
             {{ locale === 'zh' ? '均衡分配' : 'Auto Assign' }}
           </button>
+          <button
+            v-if="(proxySummary.degraded || 0) > 0 || proxySummary.dead > 0"
+            type="button"
+            :disabled="proxyReassigning"
+            @click="handleReassignDegraded"
+            class="h-7.5 px-2.5 rounded text-[11px] border border-amber-500/35 bg-amber-500/12 text-amber-300 hover:bg-amber-500/20 disabled:opacity-40"
+          >
+            {{ proxyReassigning ? (locale === 'zh' ? '切换中...' : '...') : (locale === 'zh' ? '重分配异常' : 'Reassign Bad') }}
+          </button>
         </div>
       </div>
       <div v-if="proxyNodes.length" class="max-h-48 overflow-y-auto divide-y divide-[var(--tg-divider)] rounded border border-[var(--tg-border)] bg-[var(--tg-surface)]">
@@ -172,12 +212,32 @@ onMounted(() => {
             <div class="flex items-center gap-1.5">
               <span
                 class="w-1.5 h-1.5 rounded-full shrink-0"
-                :class="node.status === 'healthy' ? 'bg-emerald-400' : node.status === 'dead' ? 'bg-rose-400' : 'bg-slate-400'"
+                :class="node.degraded || node.status === 'dead' ? 'bg-rose-400' : node.status === 'healthy' ? 'bg-emerald-400' : 'bg-slate-400'"
               ></span>
               <span class="font-mono text-[var(--tg-text)] truncate">{{ node.masked_url }}</span>
+              <span
+                v-if="node.health_score !== undefined"
+                class="px-1 py-0 rounded text-[10px] font-mono border shrink-0"
+                :class="
+                  node.health_score >= 80
+                    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
+                    : node.health_score >= 60
+                      ? 'bg-amber-500/12 text-amber-300 border-amber-500/25'
+                      : 'bg-rose-500/12 text-rose-400 border-rose-500/25'
+                "
+              >
+                {{ node.health_score }}{{ locale === 'zh' ? '分' : '' }}
+              </span>
+              <span
+                v-if="(node.flood_count || 0) > 0"
+                class="px-1 py-0 rounded text-[10px] font-mono bg-amber-500/12 text-amber-300 shrink-0"
+              >
+                FW×{{ node.flood_count }}
+              </span>
             </div>
             <div class="text-[10px] font-mono text-[var(--tg-muted)] mt-0.5">
               <template v-if="node.latency_ms !== null && node.latency_ms !== undefined">{{ node.latency_ms }}ms · </template>
+              <template v-if="node.success_rate !== null && node.success_rate !== undefined">{{ node.success_rate }}% · </template>
               <template v-if="node.exit_ip">{{ node.exit_ip }} · </template>
               {{ locale === 'zh' ? `绑定 ${node.assigned_count} 号` : `${node.assigned_count} accts` }}
             </div>

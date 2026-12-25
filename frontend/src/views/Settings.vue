@@ -4,6 +4,8 @@ import { ref, computed, watch, onMounted, onUnmounted, defineAsyncComponent } fr
 import {
   getGlobalSettings,
   saveGlobalSettings,
+  getGlobalVars,
+  saveGlobalVars,
   testCaptchaProvider,
   detectTelegramBotChatId,
   testPushNotification,
@@ -73,6 +75,8 @@ const settings = ref({
   dailyCatchupTime: '21:30',
   proxyStrictNoDirect: false,
   proxyAutoFailover: true,
+  proxyHealthCheckEnabled: false,
+  proxyHealthCheckIntervalHours: 6,
   spambotCheckEnabled: false,
   humanizeTyping: false,
   dailyAccountActionBudget: 0,
@@ -115,6 +119,39 @@ const catchupRunning = ref(false)
 const warmupRunning = ref(false)
 const aiConfigured = ref(false)
 const activeTab = ref<'basic' | 'ai' | 'security' | 'developer'>('basic')
+
+const globalVarRows = ref<Array<{ key: string; value: string; show?: boolean }>>([])
+const globalVarsSaving = ref(false)
+const addGlobalVarRow = () => {
+  globalVarRows.value.push({ key: '', value: '', show: true })
+}
+const removeGlobalVarRow = (idx: number) => {
+  globalVarRows.value.splice(idx, 1)
+}
+const handleSaveGlobalVars = async () => {
+  const token = getAuthToken()
+  if (!token) return
+  const payload: Record<string, string> = {}
+  for (const row of globalVarRows.value) {
+    const k = row.key.trim()
+    if (!k) continue
+    payload[k] = row.value
+  }
+  globalVarsSaving.value = true
+  try {
+    const res = await saveGlobalVars(token, payload)
+    globalVarRows.value = Object.entries(res.vars || {}).map(([key, value]) => ({
+      key,
+      value: String(value ?? ''),
+      show: false,
+    }))
+    showToast(locale.value === 'zh' ? `已加密保存 ${res.count} 个全局变量` : `Saved ${res.count} encrypted global vars`)
+  } catch (e: any) {
+    showToast(e?.message || (locale.value === 'zh' ? '保存全局变量失败' : 'Failed to save global vars'), true)
+  } finally {
+    globalVarsSaving.value = false
+  }
+}
 
 const settingsTabs = computed(() => {
   const zh = locale.value === 'zh'
@@ -190,10 +227,11 @@ const loadAllSettings = async (force = false) => {
 
   const run = (async () => {
     try {
-      const [res, tgRes, aiRes] = await Promise.all([
+      const [res, tgRes, aiRes, gvRes] = await Promise.all([
         getGlobalSettings(token),
         getTelegramConfig(token).catch(() => null),
         getAIConfig(token).catch(() => null),
+        getGlobalVars(token).catch(() => null),
       ])
       settings.value.checkInterval = res.sign_interval ? String(res.sign_interval) : ''
       settings.value.logDays = res.log_retention_days || 7
@@ -223,6 +261,8 @@ const loadAllSettings = async (force = false) => {
       settings.value.dailyCatchupTime = res.daily_catchup_time || '21:30'
       settings.value.proxyStrictNoDirect = Boolean(res.proxy_strict_no_direct)
       settings.value.proxyAutoFailover = res.proxy_auto_failover !== false
+      settings.value.proxyHealthCheckEnabled = Boolean(res.proxy_health_check_enabled)
+      settings.value.proxyHealthCheckIntervalHours = Math.max(1, Math.min(168, Number(res.proxy_health_check_interval_hours || 6)))
       settings.value.spambotCheckEnabled = Boolean(res.spambot_check_enabled)
       settings.value.humanizeTyping = Boolean(res.humanize_typing)
       settings.value.dailyAccountActionBudget = Number(res.daily_account_action_budget || 0)
@@ -258,6 +298,14 @@ const loadAllSettings = async (force = false) => {
         aiConfigured.value = false
         aiConfig.value.base_url = ''
         aiConfig.value.model = ''
+      }
+
+      if (gvRes && gvRes.vars) {
+        globalVarRows.value = Object.entries(gvRes.vars).map(([key, value]) => ({
+          key,
+          value: String(value ?? ''),
+          show: false,
+        }))
       }
 
       lastLoadedSnapshot = settingsSnapshot()
@@ -312,6 +360,8 @@ const saveSettings = async () => {
       tg_global_concurrency: Math.max(1, Math.min(10, Number(settings.value.concurrency || 1))),
       proxy_strict_no_direct: settings.value.proxyStrictNoDirect,
       proxy_auto_failover: settings.value.proxyAutoFailover,
+      proxy_health_check_enabled: settings.value.proxyHealthCheckEnabled,
+      proxy_health_check_interval_hours: Math.max(1, Math.min(168, Number(settings.value.proxyHealthCheckIntervalHours || 6))),
       spambot_check_enabled: settings.value.spambotCheckEnabled,
       humanize_typing: settings.value.humanizeTyping,
       daily_account_action_budget: Math.max(0, Number(settings.value.dailyAccountActionBudget || 0)),
@@ -699,8 +749,8 @@ const testAi = async () => {
     <template v-if="activeTab === 'basic'">
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
     <!-- 网络代理与常规 -->
-    <section id="sec-general" class="rounded tg-panel p-4 sm:p-5 flex flex-col scroll-mt-4">
-          <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-2">
+    <section id="sec-general" class="rounded tg-panel p-3 sm:p-5 flex flex-col scroll-mt-4">
+          <div class="mb-3 sm:mb-4 border-b border-[var(--tg-border)] pb-2.5 sm:pb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ locale === 'zh' ? '网络代理' : t('settings.general') }}</h2>
             <button
               type="button"
@@ -711,12 +761,12 @@ const testAi = async () => {
               {{ proxyTesting ? (locale === 'zh' ? '测试中...' : 'Testing...') : (locale === 'zh' ? '测试连通性' : 'Test Proxy') }}
             </button>
           </div>
-          <div class="space-y-3.5 flex-1 flex flex-col">
+          <div class="space-y-2.5 sm:space-y-3.5 flex-1 flex flex-col">
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">{{ locale === 'zh' ? '全局代理地址（直连可留空）' : 'Global Proxy URL (optional)' }}</label>
               <input v-model="settings.proxy" type="text" placeholder="socks5://127.0.0.1:1080" class="tg-input w-full h-9 rounded px-3 text-xs font-mono placeholder:text-[var(--tg-muted)]">
             </div>
-            <div class="flex flex-wrap items-center gap-4 text-xs text-[var(--tg-text)]">
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[var(--tg-text)]">
               <label class="flex items-center gap-2 cursor-pointer select-none">
                 <input v-model="settings.proxyStrictNoDirect" type="checkbox" class="accent-emerald-500" />
                 <span>{{ locale === 'zh' ? '防裸奔熔断（无可用代理禁直连）' : 'Strict No-Direct Breaker' }}</span>
@@ -725,8 +775,77 @@ const testAi = async () => {
                 <input v-model="settings.proxyAutoFailover" type="checkbox" class="accent-emerald-500" />
                 <span>{{ locale === 'zh' ? '代理失效自动切池内健康节点' : 'Auto Failover from Pool' }}</span>
               </label>
+              <label class="flex items-center gap-1.5 cursor-pointer select-none">
+                <input v-model="settings.proxyHealthCheckEnabled" type="checkbox" class="accent-emerald-500" />
+                <span>{{ locale === 'zh' ? '定时静默测活，每' : 'Silent patrol every' }}</span>
+                <input
+                  v-model.number="settings.proxyHealthCheckIntervalHours"
+                  type="number"
+                  min="1"
+                  max="168"
+                  @click.stop
+                  class="tg-input w-12 h-6 px-1.5 rounded text-[11px] font-mono text-center"
+                />
+                <span>h</span>
+              </label>
             </div>
             <SettingsProxyPoolSection />
+            <details class="rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] p-3">
+              <summary class="text-[11px] font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none flex items-center justify-between gap-2">
+                <span>{{ locale === 'zh' ? '全局共享变量（{global.键名}，加密存储）' : 'Global Shared Variables ({global.key}, encrypted)' }}</span>
+                <span class="font-mono text-[10px]">{{ globalVarRows.length }}</span>
+              </summary>
+              <div class="mt-3 space-y-2">
+                <div v-if="globalVarRows.length === 0" class="text-[11px] text-[var(--tg-muted)]">
+                  {{ locale === 'zh' ? '暂无全局变量。保存后可在任意工作流中用 {global.键名} 引用。' : 'No global variables yet. Reference them in workflows via {global.key}.' }}
+                </div>
+                <div v-for="(row, idx) in globalVarRows" :key="idx" class="flex items-center gap-2">
+                  <input
+                    v-model="row.key"
+                    type="text"
+                    placeholder="api_token"
+                    class="tg-input w-28 sm:w-36 h-8 px-2 rounded text-xs font-mono shrink-0"
+                  />
+                  <input
+                    v-model="row.value"
+                    :type="row.show ? 'text' : 'password'"
+                    :placeholder="locale === 'zh' ? '变量值（加密落盘）' : 'Value (encrypted)'"
+                    class="tg-input flex-1 min-w-0 h-8 px-2 rounded text-xs font-mono"
+                  />
+                  <button
+                    type="button"
+                    @click="row.show = !row.show"
+                    class="tg-btn-secondary h-8 px-2 rounded text-[11px] shrink-0"
+                  >
+                    {{ row.show ? (locale === 'zh' ? '隐' : 'Hide') : (locale === 'zh' ? '显' : 'Show') }}
+                  </button>
+                  <button
+                    type="button"
+                    @click="removeGlobalVarRow(idx)"
+                    class="h-8 px-2 rounded text-[11px] text-[var(--tg-muted)] hover:text-rose-400 hover:bg-rose-500/10 shrink-0"
+                  >
+                    {{ locale === 'zh' ? '删' : 'Del' }}
+                  </button>
+                </div>
+                <div class="flex items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    @click="addGlobalVarRow"
+                    class="tg-btn-secondary h-7.5 px-2.5 rounded text-[11px]"
+                  >
+                    + {{ locale === 'zh' ? '添加变量' : 'Add Variable' }}
+                  </button>
+                  <button
+                    type="button"
+                    @click="handleSaveGlobalVars"
+                    :disabled="globalVarsSaving"
+                    class="h-7.5 px-3 rounded text-[11px] tg-accent-btn disabled:opacity-50"
+                  >
+                    {{ globalVarsSaving ? t('settings.saving') : (locale === 'zh' ? '保存全局变量' : 'Save Global Vars') }}
+                  </button>
+                </div>
+              </div>
+            </details>
             <details :open="hasAdvancedGeneralConfig" class="rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] p-3">
               <summary class="text-[11px] font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none">
                 {{ locale === 'zh' ? '日志天数、并发数与数据目录（选填）' : 'Log retention, concurrency & data dir (optional)' }}
@@ -755,8 +874,8 @@ const testAi = async () => {
         </section>
 
         <!-- 小程序人机验证自动过 -->
-        <section id="sec-captcha" class="rounded tg-panel p-4 sm:p-5 flex flex-col scroll-mt-4">
-          <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-2">
+        <section id="sec-captcha" class="rounded tg-panel p-3 sm:p-5 flex flex-col scroll-mt-4">
+          <div class="mb-3 sm:mb-4 border-b border-[var(--tg-border)] pb-2.5 sm:pb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ locale === 'zh' ? '小程序人机验证' : 'Mini App CAPTCHA' }}</h2>
             <button
               type="button"
@@ -821,8 +940,8 @@ const testAi = async () => {
     </div>
 
         <!-- 系统推送通知（Telegram Bot / Bark / Webhook） -->
-        <section id="sec-push" class="rounded tg-panel p-4 sm:p-5 flex-1 scroll-mt-4">
-          <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-2.5">
+        <section id="sec-push" class="rounded tg-panel p-3 sm:p-5 flex-1 scroll-mt-4">
+          <div class="mb-3 sm:mb-4 border-b border-[var(--tg-border)] pb-2.5 sm:pb-3 flex flex-wrap items-center justify-between gap-2.5">
             <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ locale === 'zh' ? '通知推送' : 'Notifications' }}</h2>
             <div class="flex items-center gap-2.5 shrink-0">
               <button
@@ -845,7 +964,7 @@ const testAi = async () => {
             </div>
           </div>
 
-          <div class="space-y-3.5">
+          <div class="space-y-2.5 sm:space-y-3.5">
             <div class="space-y-1.5">
               <label class="text-xs text-[var(--tg-muted)] block">{{ locale === 'zh' ? '推送渠道' : 'Push Channel' }}</label>
               <div class="flex items-center gap-1 border-b border-[var(--tg-border)]">
@@ -1059,7 +1178,7 @@ const testAi = async () => {
                 <!-- Anti-Ban & Alpha Radar Controls -->
                 <div class="rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] p-3 space-y-2.5">
                   <div class="text-[11px] font-medium text-[var(--tg-text)]">{{ t('settings.antiBan') }}</div>
-                  <div class="flex flex-wrap items-center gap-4 text-xs text-[var(--tg-text)]">
+                  <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[var(--tg-text)]">
                     <label class="flex items-center gap-2 cursor-pointer select-none">
                       <input v-model="settings.spambotCheckEnabled" type="checkbox" class="accent-emerald-500" />
                       <span>{{ locale === 'zh' ? '巡检时附带 @SpamBot 探测' : 'Probe @SpamBot during health check' }}</span>
@@ -1195,8 +1314,8 @@ const testAi = async () => {
     <template v-else-if="activeTab === 'ai'">
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5 sm:gap-4">
         <!-- AI 模型配置 -->
-        <section id="sec-ai" class="rounded tg-panel p-4 sm:p-5 flex flex-col scroll-mt-4">
-          <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-2">
+        <section id="sec-ai" class="rounded tg-panel p-3 sm:p-5 flex flex-col scroll-mt-4">
+          <div class="mb-3 sm:mb-4 border-b border-[var(--tg-border)] pb-2.5 sm:pb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.aiConfig') }}</h2>
             <button @click="testAi" :disabled="aiLoading" class="tg-btn-secondary h-7.5 px-3 rounded text-[11px] disabled:opacity-50">{{ t('settings.testConnection') }}</button>
           </div>
@@ -1225,8 +1344,8 @@ const testAi = async () => {
         </section>
 
         <!-- Telegram API（选填） -->
-        <section class="rounded tg-panel p-4 sm:p-5 flex flex-col">
-          <div class="mb-4 border-b border-[var(--tg-border)] pb-3 flex flex-wrap items-center justify-between gap-2">
+        <section class="rounded tg-panel p-3 sm:p-5 flex flex-col">
+          <div class="mb-3 sm:mb-4 border-b border-[var(--tg-border)] pb-2.5 sm:pb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 class="text-xs sm:text-sm font-semibold text-[var(--tg-text)]">{{ t('settings.tgApi') }}</h2>
             <button @click="resetTgConfig" :disabled="tgLoading" class="tg-btn-secondary h-7.5 px-3 rounded text-[11px] disabled:opacity-50">{{ t('settings.resetDefault') }}</button>
           </div>

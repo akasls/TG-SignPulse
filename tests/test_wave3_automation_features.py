@@ -372,10 +372,13 @@ def test_anti_ban_spambot_budget_and_typing(tmp_path: Path):
         assert res["status"] == "clean"
         assert tg_session.get_account_profile("acc1")["spambot_status"] == "clean"
 
+    from datetime import datetime
+
+    today_key = datetime.now().strftime("%Y-%m-%d")
     reset_daily_budgets()
-    assert check_and_consume_daily_budget("acc1", 2, day_key="2026-12-22") == (True, 1)
-    assert check_and_consume_daily_budget("acc1", 2, day_key="2026-12-22") == (True, 2)
-    assert check_and_consume_daily_budget("acc1", 2, day_key="2026-12-22") == (False, 2)
+    assert check_and_consume_daily_budget("acc1", 2, day_key=today_key) == (True, 1)
+    assert check_and_consume_daily_budget("acc1", 2, day_key=today_key) == (True, 2)
+    assert check_and_consume_daily_budget("acc1", 2, day_key=today_key) == (False, 2)
 
     # Graceful no-op when client lacks send_chat_action
     asyncio.run(maybe_humanize_typing(object(), 123, enabled=True))

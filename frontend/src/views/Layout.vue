@@ -238,7 +238,7 @@ onUnmounted(() => {
     <header
       class="shrink-0 h-12 bg-[var(--tg-header-bg)] border-b border-[var(--tg-border)] z-30"
     >
-      <div class="tg-container h-full flex items-center justify-between gap-3">
+      <div class="tg-container h-full flex items-center justify-between gap-2 sm:gap-3">
         <div class="flex items-center gap-4 md:gap-5 min-w-0 h-full">
           <button
             type="button"
@@ -291,7 +291,7 @@ onUnmounted(() => {
         </div>
 
         <!-- Top-Right Utility Icons: Command Palette Trigger + Language + Theme + GitHub + Profile -->
-        <div class="flex items-center gap-1.5 shrink-0">
+        <div class="flex items-center gap-1 sm:gap-1.5 shrink-0">
           <button
             type="button"
             @click="showCommandPalette = true"
@@ -335,7 +335,7 @@ onUnmounted(() => {
             :href="GITHUB_REPO_URL"
             target="_blank"
             rel="noopener noreferrer"
-            class="tg-dock-btn w-8 h-8 rounded inline-flex items-center justify-center"
+            class="hidden sm:inline-flex tg-dock-btn w-8 h-8 rounded items-center justify-center"
             :title="locale === 'zh' ? '访问 GitHub 仓库' : 'GitHub Repository'"
             :aria-label="locale === 'zh' ? '访问 GitHub 仓库' : 'GitHub Repository'"
           >
@@ -347,7 +347,7 @@ onUnmounted(() => {
               />
             </svg>
           </a>
-          <span class="w-px h-4 bg-[var(--tg-border)] mx-1"></span>
+          <span class="hidden sm:block w-px h-4 bg-[var(--tg-border)] mx-1"></span>
           <button
             type="button"
             @mouseenter="prefetchSection('profile')"
@@ -379,7 +379,7 @@ onUnmounted(() => {
 
       <div
         v-if="activeSection === 'accounts'"
-        class="flex-1 min-h-0 overflow-y-auto overscroll-contain tg-page-scroll pt-3.5 pb-6"
+        class="flex-1 min-h-0 overflow-y-auto overscroll-contain tg-page-scroll pt-2.5 sm:pt-3.5 pb-4 sm:pb-6"
       >
         <div class="tg-container">
           <AccountsView />
@@ -388,7 +388,7 @@ onUnmounted(() => {
 
       <div
         v-else-if="activeSection === 'logs'"
-        class="flex-1 min-h-0 overflow-y-auto overscroll-contain tg-page-scroll pt-3.5 pb-6"
+        class="flex-1 min-h-0 overflow-y-auto overscroll-contain tg-page-scroll pt-2.5 sm:pt-3.5 pb-4 sm:pb-6"
       >
         <div class="tg-container">
           <LogsView />
@@ -397,7 +397,7 @@ onUnmounted(() => {
 
       <div
         v-else-if="activeSection === 'settings'"
-        class="flex-1 min-h-0 overflow-y-auto overscroll-contain tg-page-scroll pt-3.5 pb-6"
+        class="flex-1 min-h-0 overflow-y-auto overscroll-contain tg-page-scroll pt-2.5 sm:pt-3.5 pb-4 sm:pb-6"
       >
         <div class="tg-container">
           <SettingsView />
@@ -406,7 +406,7 @@ onUnmounted(() => {
 
       <div
         v-else-if="activeSection === 'profile'"
-        class="flex-1 min-h-0 overflow-y-auto overscroll-contain tg-page-scroll pt-3.5 pb-6"
+        class="flex-1 min-h-0 overflow-y-auto overscroll-contain tg-page-scroll pt-2.5 sm:pt-3.5 pb-4 sm:pb-6"
       >
         <div class="tg-container">
           <ProfileView />
@@ -414,7 +414,7 @@ onUnmounted(() => {
       </div>
     </main>
 
-    <!-- ==================== MOBILE FIXED BOTTOM BAR (< md, pinned outside scrollable main) ==================== -->
+    <!-- ==================== MOBILE FIXED BOTTOM BAR (< md, matches desktop indicator tab style) ==================== -->
     <nav
       class="md:hidden shrink-0 z-40 pb-safe bg-[var(--tg-header-bg)] border-t border-[var(--tg-border)]"
       :aria-label="locale === 'zh' ? '移动端导航' : 'Mobile Navigation'"
@@ -425,30 +425,31 @@ onUnmounted(() => {
           :key="`m_${item.id}`"
           type="button"
           @click="navigateToSection(item.id)"
-          class="relative flex flex-col items-center justify-center gap-0.5 text-[10px] transition-colors"
+          class="relative flex flex-col items-center justify-center gap-1 text-[11px] transition-colors cursor-pointer"
           :class="
             activeSection === item.id
               ? 'text-[var(--tg-text)] font-medium'
-              : 'text-[var(--tg-muted)]'
+              : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)] font-normal'
           "
         >
           <span
-            class="w-9 h-6 rounded inline-flex items-center justify-center transition-colors"
-            :class="activeSection === item.id ? 'bg-[var(--tg-accent-soft)]' : ''"
-          >
+            v-if="activeSection === item.id"
+            class="absolute top-0 inset-x-3 h-[2px] bg-[var(--tg-accent)]"
+          ></span>
+          <span class="relative inline-flex items-center justify-center">
             <component
               :is="item.icon"
-              class="w-[17px] h-[17px] shrink-0"
+              class="w-4 h-4 shrink-0 transition-colors"
               :class="activeSection === item.id ? 'text-[var(--tg-accent)]' : 'text-[var(--tg-muted)]'"
             />
+            <span
+              v-if="item.badge > 0"
+              class="absolute -top-1.5 -right-2.5 min-w-[14px] h-[14px] px-1 rounded text-[9px] font-mono tabular-nums font-semibold bg-rose-500 text-white inline-flex items-center justify-center"
+            >
+              {{ item.badge > 9 ? '9+' : item.badge }}
+            </span>
           </span>
           <span>{{ item.label }}</span>
-          <span
-            v-if="item.badge > 0"
-            class="absolute top-1 right-4 min-w-[14px] h-[14px] px-1 rounded text-[9px] font-mono tabular-nums font-bold bg-rose-500 text-white inline-flex items-center justify-center"
-          >
-            {{ item.badge > 9 ? '9+' : item.badge }}
-          </span>
         </button>
       </div>
     </nav>

@@ -459,6 +459,8 @@ class GlobalSettingsRequest(BaseModel):
     daily_catchup_time: Optional[str] = Field(default=None, max_length=16)
     proxy_strict_no_direct: bool = False
     proxy_auto_failover: bool = True
+    proxy_health_check_enabled: bool = False
+    proxy_health_check_interval_hours: int = Field(default=6, ge=1, le=72)
     spambot_check_enabled: bool = False
     humanize_typing: bool = False
     daily_account_action_budget: int = Field(default=0, ge=0, le=5000)
@@ -511,6 +513,8 @@ class GlobalSettingsResponse(BaseModel):
     daily_catchup_time: str = "21:30"
     proxy_strict_no_direct: bool = False
     proxy_auto_failover: bool = True
+    proxy_health_check_enabled: bool = False
+    proxy_health_check_interval_hours: int = Field(default=6, ge=1, le=72)
     spambot_check_enabled: bool = False
     humanize_typing: bool = False
     daily_account_action_budget: int = Field(default=0, ge=0, le=5000)
@@ -677,6 +681,8 @@ async def save_global_settings(
             "daily_catchup_time",
             "proxy_strict_no_direct",
             "proxy_auto_failover",
+            "proxy_health_check_enabled",
+            "proxy_health_check_interval_hours",
             "spambot_check_enabled",
             "humanize_typing",
             "daily_account_action_budget",
@@ -801,6 +807,8 @@ async def save_global_settings(
             "daily_catchup_time",
             "warmup_enabled",
             "warmup_interval_hours",
+            "proxy_health_check_enabled",
+            "proxy_health_check_interval_hours",
         }:
             try:
                 from backend.scheduler import sync_jobs
@@ -831,6 +839,29 @@ async def save_global_settings(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to save global settings: {redact_sensitive_text(str(e))}",
         )
+
+
+class GlobalVarsUpdateRequest(BaseModel):
+    vars: dict[str, str] = Field(default_factory=dict)
+
+
+@router.get("/global-vars")
+def get_global_vars_route(current_user: User = Depends(get_current_user)):
+    del current_user
+    return {"vars": get_config_service().get_global_vars()}
+
+
+@router.put("/global-vars")
+def save_global_vars_route(
+    payload: GlobalVarsUpdateRequest,
+    current_user: User = Depends(get_current_user),
+):
+    del current_user
+    try:
+        saved = get_config_service().save_global_vars(payload.vars)
+        return {"ok": True, "count": len(saved), "vars": saved}
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.post("/settings/detect-bot-chat-id", response_model=DetectBotChatIdResponse)

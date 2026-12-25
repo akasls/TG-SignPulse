@@ -17,11 +17,14 @@ import {
   Coins,
   Keyboard,
   User,
+  CalendarClock,
+  Play,
 } from 'lucide-vue-next'
 import {
   listWorkflows,
   listAccounts,
   releaseRuntimeResources,
+  startWorkflowRun,
   type WorkflowItem,
 } from '../lib/api'
 import { useI18n } from '../composables/useI18n'
@@ -54,6 +57,21 @@ interface PaletteItem {
   subtitle?: string
   icon: any
   run: () => void | Promise<void>
+  quickRunWorkflowId?: string
+  quickRunLabel?: string
+}
+
+const quickRunWorkflow = async (item: PaletteItem) => {
+  if (!item.quickRunWorkflowId) return
+  const token = getAuthToken()
+  if (!token) return
+  emit('close')
+  try {
+    await startWorkflowRun(token, item.quickRunWorkflowId)
+    toast.success(locale.value === 'zh' ? `已触发运行：${item.title}` : `Started: ${item.title}`)
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '触发运行失败' : 'Failed to start workflow'))
+  }
 }
 
 const loadDynamicItems = async () => {
@@ -95,6 +113,16 @@ const allItems = computed<PaletteItem[]>(() => {
       icon: Sparkles,
       run: () => {
         router.push({ path: '/tasks', query: { action: 'ai' } })
+      },
+    },
+    {
+      id: 'act_timeline',
+      group: actGroup,
+      title: zh ? '24 小时排期时间轴' : '24h Schedule Timeline',
+      subtitle: zh ? '查看全天任务分布与错峰预演' : 'Inspect daily schedule & stagger preview',
+      icon: CalendarClock,
+      run: () => {
+        router.push({ path: '/tasks', query: { action: 'timeline' } })
       },
     },
     {
@@ -196,6 +224,8 @@ const allItems = computed<PaletteItem[]>(() => {
       title: wf.name,
       subtitle: tgt || wf.trigger_mode || '',
       icon: Workflow,
+      quickRunWorkflowId: wf.trigger_mode !== 'monitor' ? wf.id : undefined,
+      quickRunLabel: zh ? '运行' : 'Run',
       run: () => {
         router.push({ path: '/tasks', query: { wf: wf.id } })
       },
@@ -335,14 +365,17 @@ onUnmounted(() => window.removeEventListener('keydown', handleGlobalKeydown))
               {{ locale === 'zh' ? '未找到匹配的命令或任务' : 'No matching commands or tasks' }}
             </div>
 
-            <div v-else class="space-y-0.5">
-              <button
+            <div v-else class="space-y-0.5" role="listbox">
+              <div
                 v-for="(item, idx) in filteredItems"
                 :key="item.id"
-                type="button"
+                role="option"
+                :aria-selected="idx === activeIndex"
+                tabindex="0"
                 @mouseenter="activeIndex = idx"
                 @click="executeItem(item)"
-                class="w-full px-3 py-2 rounded text-left flex items-center justify-between gap-3 transition-colors"
+                @keydown.enter.self="executeItem(item)"
+                class="w-full px-3 py-2 rounded text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
                 :class="
                   idx === activeIndex
                     ? 'bg-[var(--tg-accent-soft)] text-[var(--tg-text)]'
@@ -363,12 +396,22 @@ onUnmounted(() => window.removeEventListener('keydown', handleGlobalKeydown))
                   </div>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
+                  <button
+                    v-if="item.quickRunWorkflowId"
+                    type="button"
+                    @click.stop="quickRunWorkflow(item)"
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-[var(--tg-accent-soft)] text-[var(--tg-accent)] border border-[var(--tg-accent)]/40 hover:bg-[var(--tg-accent)] hover:text-white transition-colors cursor-pointer"
+                    :aria-label="`${item.quickRunLabel || 'Run'} ${item.title}`"
+                  >
+                    <Play class="w-2.5 h-2.5" />
+                    {{ item.quickRunLabel || 'Run' }}
+                  </button>
                   <span class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)]">
                     {{ item.group }}
                   </span>
                   <CornerDownLeft v-if="idx === activeIndex" class="w-3.5 h-3.5 text-[var(--tg-accent)]" />
                 </div>
-              </button>
+              </div>
             </div>
           </div>
 

@@ -190,11 +190,52 @@ def _count_assigned_accounts() -> Dict[str, List[str]]:
     return mapping
 
 
+def compute_proxy_health(node: ProxyNode) -> tuple[int, Optional[int], bool]:
+    """Compute (health_score 0..100, success_rate 0..100|None, degraded) for a ProxyNode."""
+    status = str(node.status or "unknown")
+    check_count = max(0, int(getattr(node, "check_count", 0) or 0))
+    success_count = max(0, min(check_count, int(getattr(node, "success_count", 0) or 0)))
+    flood_count = max(0, int(getattr(node, "flood_count", 0) or 0))
+    fail_count = max(0, int(node.fail_count or 0))
+    latency = node.latency_ms
+
+    success_rate: Optional[int] = (
+        int(round((success_count / check_count) * 100)) if check_count > 0 else None
+    )
+    if status == "unknown" and check_count == 0 and fail_count == 0 and flood_count == 0:
+        return 70, None, False
+
+    score = 100.0
+    if success_rate is not None:
+        score -= (100 - success_rate) * 0.6
+    if latency is not None:
+        if latency > 1500:
+            score -= 25
+        elif latency > 800:
+            score -= 12
+        elif latency > 400:
+            score -= 5
+    score -= fail_count * 15
+    score -= flood_count * 8
+    if status == "dead":
+        score = min(score, 15.0)
+
+    health_score = max(0, min(100, int(round(score))))
+    degraded = (
+        status == "dead"
+        or health_score < 60
+        or fail_count >= 2
+        or flood_count >= 3
+    )
+    return health_score, success_rate, degraded
+
+
 def serialize_proxy_node(
     node: ProxyNode, *, assigned_map: Optional[Dict[str, List[str]]] = None
 ) -> Dict[str, Any]:
     raw_url = decrypt_proxy_url(str(node.url or ""))
     assigned = (assigned_map or {}).get(raw_url, []) if raw_url else []
+    health_score, success_rate, degraded = compute_proxy_health(node)
     return {
         "id": int(node.id),
         "name": str(node.name or ""),
@@ -205,6 +246,12 @@ def serialize_proxy_node(
         "exit_ip": str(node.exit_ip or ""),
         "country": str(node.country or ""),
         "fail_count": int(node.fail_count or 0),
+        "check_count": int(getattr(node, "check_count", 0) or 0),
+        "success_count": int(getattr(node, "success_count", 0) or 0),
+        "flood_count": int(getattr(node, "flood_count", 0) or 0),
+        "success_rate": success_rate,
+        "health_score": health_score,
+        "degraded": degraded,
         "enabled": bool(node.enabled),
         "assigned_accounts": sorted(assigned),
         "assigned_count": len(assigned),
@@ -301,6 +348,7 @@ def list_proxy_nodes(db: Session) -> Dict[str, Any]:
         "enabled": sum(1 for x in items if x["enabled"]),
         "healthy": sum(1 for x in items if x["enabled"] and x["status"] == "healthy"),
         "dead": sum(1 for x in items if x["status"] == "dead"),
+        "degraded": sum(1 for x in items if x["degraded"]),
         "unknown": sum(1 for x in items if x["status"] == "unknown"),
     }
     return {"items": items, "summary": summary}
@@ -381,10 +429,12 @@ async def check_proxy_node(
     node.latency_ms = latency_ms
     node.last_checked_at = now
     node.updated_at = now
+    node.check_count = int(getattr(node, "check_count", 0) or 0) + 1
     if ok:
         node.status = "healthy"
         node.exit_ip = str(exit_ip or "")[:64]
         node.fail_count = 0
+        node.success_count = int(getattr(node, "success_count", 0) or 0) + 1
         node.last_error = ""
     else:
         node.status = "dead"
@@ -433,10 +483,12 @@ async def check_all_proxies(
             node.latency_ms = latency_ms
             node.last_checked_at = now
             node.updated_at = now
+            node.check_count = int(getattr(node, "check_count", 0) or 0) + 1
             if ok:
                 node.status = "healthy"
                 node.exit_ip = str(exit_ip or "")[:64]
                 node.fail_count = 0
+                node.success_count = int(getattr(node, "success_count", 0) or 0) + 1
                 node.last_error = ""
                 healthy += 1
             else:
@@ -498,6 +550,95 @@ def clear_assigned_proxies(account_names: Optional[List[str]] = None) -> Dict[st
             set_account_profile(acc, proxy="")
             cleared_accounts.append(acc)
     return {"cleared_count": len(cleared_accounts), "accounts": cleared_accounts}
+
+
+def record_proxy_runtime_outcome(
+    raw_url: str, *, ok: bool, flood_wait: bool = False
+) -> None:
+    """Safely record runtime outcome / FloodWait hit for a matching pool proxy node."""
+    target = str(raw_url or "").strip()
+    if not target:
+        return
+    try:
+        session_local = get_session_local()
+        db = session_local()
+        try:
+            changed = False
+            for node in db.query(ProxyNode).all():
+                if decrypt_proxy_url(str(node.url or "")) == target:
+                    node.check_count = int(getattr(node, "check_count", 0) or 0) + 1
+                    if ok:
+                        node.success_count = int(getattr(node, "success_count", 0) or 0) + 1
+                        node.fail_count = 0
+                    else:
+                        node.fail_count = int(node.fail_count or 0) + 1
+                    if flood_wait:
+                        node.flood_count = int(getattr(node, "flood_count", 0) or 0) + 1
+                    node.updated_at = _naive_utc_now()
+                    changed = True
+                    break
+            if changed:
+                db.commit()
+                invalidate_proxy_pool_cache()
+        finally:
+            db.close()
+    except Exception:
+        pass
+
+
+def reassign_degraded_proxies(db: Session) -> Dict[str, Any]:
+    """Reassign accounts currently bound to dead/disabled/degraded proxies onto healthy nodes."""
+    all_nodes = db.query(ProxyNode).order_by(ProxyNode.id.asc()).all()
+    node_meta: Dict[str, tuple[ProxyNode, int, bool]] = {}
+    healthy_candidates: List[tuple[int, int, int, str]] = []
+    for node in all_nodes:
+        raw = decrypt_proxy_url(str(node.url or ""))
+        if not raw:
+            continue
+        score, _rate, degraded = compute_proxy_health(node)
+        node_meta[raw] = (node, score, degraded)
+        if node.enabled and node.status == "healthy" and not degraded:
+            lat = int(node.latency_ms) if node.latency_ms is not None else 999999
+            healthy_candidates.append((-score, lat, int(node.id), raw))
+
+    assigned_map = _count_assigned_accounts()
+    affected_accounts: List[str] = []
+    for url, accs in assigned_map.items():
+        info = node_meta.get(url)
+        if info is None:
+            continue
+        node, _score, degraded = info
+        if (not node.enabled) or node.status == "dead" or degraded:
+            for acc in accs:
+                if acc not in affected_accounts:
+                    affected_accounts.append(acc)
+
+    affected_accounts.sort()
+    if not affected_accounts:
+        return {
+            "reassigned_count": 0,
+            "affected_accounts": [],
+            "pool_size": len(healthy_candidates),
+            "assignments": [],
+        }
+
+    healthy_candidates.sort()
+    pool_urls = [item[3] for item in healthy_candidates]
+    if not pool_urls:
+        raise ValueError("代理池中没有健康的备用代理可供切换")
+
+    assignments: List[Dict[str, str]] = []
+    for idx, acc in enumerate(affected_accounts):
+        chosen = pool_urls[idx % len(pool_urls)]
+        set_account_profile(acc, proxy=chosen)
+        assignments.append({"account_name": acc, "masked_url": mask_proxy_url(chosen)})
+
+    return {
+        "reassigned_count": len(assignments),
+        "affected_accounts": affected_accounts,
+        "pool_size": len(pool_urls),
+        "assignments": assignments,
+    }
 
 
 def _find_pool_candidates(db: Session, *, exclude_urls: Optional[set[str]] = None) -> List[str]:

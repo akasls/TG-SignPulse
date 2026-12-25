@@ -306,6 +306,13 @@ class WorkflowExecutorMixin:
                                     ctx["trigger_vars"][f"var.{vk}"] = vv
                             except Exception:
                                 pass
+                            try:
+                                from backend.services.config import get_config_service
+
+                                for gk, gv in get_config_service().get_global_vars().items():
+                                    ctx["trigger_vars"][f"global.{gk}"] = gv
+                            except Exception:
+                                pass
                             if isinstance(extra_vars, dict):
                                 for ek, ev in extra_vars.items():
                                     ctx["trigger_vars"][str(ek)] = str(ev)
@@ -633,6 +640,11 @@ class WorkflowExecutorMixin:
             return f"等待延迟 ({step.get('seconds', '2')}s)"
         if t == "react_message":
             return f"表情互动 ({step.get('emojis', '👍')})"
+        if t == "vote_poll":
+            opt_lbl = step.get("option_text") or f"#{step.get('option_index', 1)}"
+            return f"自动投票 ({opt_lbl})"
+        if t == "comment_post":
+            return "频道评论跟评 (AI)" if step.get("use_ai") else f"频道评论跟评 ({str(step.get('text') or '')[:18]})"
         if t == "loop":
             return f"循环控制 (≤{step.get('max_iterations', 3)}次)"
         return str(t)
@@ -744,6 +756,13 @@ class WorkflowExecutorMixin:
         try:
             for vk, vv in get_account_vars(account_name).items():
                 trigger_vars.setdefault(f"var.{vk}", vv)
+        except Exception:
+            pass
+        try:
+            from backend.services.config import get_config_service
+
+            for gk, gv in get_config_service().get_global_vars().items():
+                trigger_vars.setdefault(f"global.{gk}", gv)
         except Exception:
             pass
 
@@ -3978,6 +3997,189 @@ class WorkflowExecutorMixin:
             except Exception as exc:
                 if optional:
                     log_fn(f"表情互动失败（已按可选跳过）: {exc}")
+                else:
+                    raise
+            return
+
+        if step_type == "vote_poll":
+            import random
+
+            optional = bool(step.get("optional", True))
+            strategy = str(step.get("strategy") or "match_or_first").strip().lower()
+            raw_opt_text = str(step.get("option_text") or "").strip()
+            keywords = [k.lower() for k in _split_lines_or_commas(raw_opt_text)] if raw_opt_text else []
+            option_index = max(1, min(int(step.get("option_index", 1) or 1), 10))
+            trigger_msg = ctx.get("trigger_message")
+
+            try:
+                poll_msg = None
+                chat_id = None
+                if bool(step.get("vote_trigger_message", False)) and trigger_msg is not None and getattr(trigger_msg, "poll", None) is not None:
+                    poll_msg = trigger_msg
+                    chat_id = getattr(getattr(trigger_msg, "chat", None), "id", None) or ctx.get("current_chat_id")
+                else:
+                    chat_id, _ = await self._resolve_step_chat(
+                        client, step.get("target", ""), ctx, log_fn
+                    )
+                    messages = await self._fetch_recent_messages(client, chat_id, limit=10)
+                    for msg in messages:
+                        if getattr(msg, "poll", None) is not None:
+                            poll_msg = msg
+                            break
+
+                if poll_msg is None or chat_id is None:
+                    if optional:
+                        log_fn("未找到可投票的 Poll 消息，已按可选跳过")
+                        return
+                    raise RuntimeError("未找到可投票的 Poll 消息")
+
+                poll = getattr(poll_msg, "poll", None)
+                if getattr(poll, "is_closed", False):
+                    log_fn(f"投票 #{getattr(poll_msg, 'id', '')} 已结束，已跳过")
+                    return
+
+                options = list(getattr(poll, "options", None) or [])
+                if not options:
+                    if optional:
+                        log_fn("投票无可用选项，已跳过")
+                        return
+                    raise RuntimeError("投票无可用选项")
+
+                chosen_idx: Optional[int] = None
+                if keywords:
+                    for idx_opt, opt in enumerate(options):
+                        opt_txt = str(getattr(opt, "text", "") or "").lower()
+                        if any(kw in opt_txt for kw in keywords):
+                            chosen_idx = idx_opt
+                            break
+
+                if chosen_idx is None:
+                    if strategy == "match_only" and keywords:
+                        if optional:
+                            log_fn(f"未匹配到投票选项「{raw_opt_text}」，已跳过")
+                            return
+                        raise RuntimeError(f"未匹配到投票选项「{raw_opt_text}」")
+                    if strategy == "random":
+                        chosen_idx = random.randrange(len(options))
+                    elif strategy == "most_voted":
+                        chosen_idx = max(
+                            range(len(options)),
+                            key=lambda i: int(getattr(options[i], "voter_count", 0) or 0),
+                        )
+                    else:
+                        chosen_idx = max(0, min(option_index - 1, len(options) - 1))
+
+                chosen_label = str(getattr(options[chosen_idx], "text", "") or f"#{chosen_idx + 1}")
+                try:
+                    await self._call_tg_with_flood_retry(
+                        lambda c=chat_id, mid=poll_msg.id, idx=chosen_idx: client.vote_poll(c, mid, [idx]),
+                        log_fn,
+                        "自动投票",
+                    )
+                    ctx["last_reply"] = chosen_label
+                    ctx.setdefault("extracted_values", []).append(chosen_label[:60])
+                    log_fn(f"自动投票完成：选择「{chosen_label}」 ✓")
+                except Exception as v_exc:
+                    msg_l = str(v_exc).lower()
+                    if "already" in msg_l or "voted" in msg_l:
+                        log_fn(f"该投票已参与过，自动跳过 ({chosen_label})")
+                    else:
+                        raise
+            except Exception as exc:
+                if optional:
+                    log_fn(f"自动投票失败（已按可选跳过）: {exc}")
+                else:
+                    raise
+            return
+
+        if step_type == "comment_post":
+            import random
+
+            optional = bool(step.get("optional", True))
+            use_ai = bool(step.get("use_ai", False))
+            raw_text = str(step.get("text") or "").strip()
+            ai_prompt = str(step.get("ai_prompt") or "").strip()
+            trigger_msg = ctx.get("trigger_message")
+            trigger_vars = ctx.get("trigger_vars") or {}
+
+            try:
+                post_msg = None
+                chat_id = None
+                if bool(step.get("comment_trigger_message", False)) and trigger_msg is not None:
+                    post_msg = trigger_msg
+                    chat_id = getattr(getattr(trigger_msg, "chat", None), "id", None) or ctx.get("current_chat_id")
+                else:
+                    chat_id, _ = await self._resolve_step_chat(
+                        client, step.get("target", ""), ctx, log_fn
+                    )
+                    messages = await self._fetch_recent_messages(client, chat_id, limit=5)
+                    if messages:
+                        post_msg = messages[0]
+
+                if post_msg is None or chat_id is None:
+                    if optional:
+                        log_fn("未找到可跟评的频道帖子，已跳过")
+                        return
+                    raise RuntimeError("未找到可跟评的频道帖子")
+
+                if not hasattr(client, "get_discussion_message"):
+                    raise RuntimeError("当前 Telegram 客户端不支持关联讨论组跟评")
+
+                disc_msg = await self._call_tg_with_flood_retry(
+                    lambda c=chat_id, mid=post_msg.id: client.get_discussion_message(c, mid),
+                    log_fn,
+                    "获取频道关联讨论帖",
+                )
+                disc_chat_id = getattr(getattr(disc_msg, "chat", None), "id", None)
+                disc_msg_id = getattr(disc_msg, "id", None)
+                if disc_chat_id is None or disc_msg_id is None:
+                    raise RuntimeError("该帖子未绑定关联讨论组或评论已关闭")
+
+                comment_text = ""
+                if use_ai:
+                    ai_tools = self._get_ai_tools()
+                    if ai_tools is None:
+                        raise RuntimeError("AI 评论需要先在系统设置配置 API Key")
+                    post_content = str(getattr(post_msg, "text", None) or getattr(post_msg, "caption", None) or "").strip()
+                    sys_prompt = ai_prompt or "请根据这条 Telegram 频道帖子写一句简短、自然、友好的中文评论（不超过 30 字）。"
+                    if hasattr(ai_tools, "get_reply"):
+                        import inspect
+
+                        sig = inspect.signature(ai_tools.get_reply)
+                        pos_params = [
+                            p
+                            for p in sig.parameters.values()
+                            if p.name != "self"
+                            and p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                        ]
+                        if len(pos_params) >= 2:
+                            comment_text = str(await ai_tools.get_reply(sys_prompt, post_content or sys_prompt) or "").strip()
+                        else:
+                            full = f"{sys_prompt}\n\n帖子内容：\n{post_content}" if post_content else sys_prompt
+                            comment_text = str(await ai_tools.get_reply(full) or "").strip()
+                    elif hasattr(ai_tools, "chat"):
+                        full = f"{sys_prompt}\n\n帖子内容：\n{post_content}" if post_content else sys_prompt
+                        comment_text = str(await ai_tools.chat(full) or "").strip()
+                else:
+                    rendered = _render_wf_template(raw_text, trigger_vars)
+                    variants = [p.strip() for p in rendered.split("|") if p.strip()]
+                    comment_text = random.choice(variants) if variants else rendered.strip()
+
+                if not comment_text:
+                    raise RuntimeError("评论内容为空")
+
+                await self._call_tg_with_flood_retry(
+                    lambda dc=disc_chat_id, dm=disc_msg_id, txt=comment_text: client.send_message(
+                        dc, txt, reply_to_message_id=dm
+                    ),
+                    log_fn,
+                    "发送频道跟评",
+                )
+                ctx["last_reply"] = comment_text
+                log_fn(f"频道跟评已发送: {comment_text[:60]} ✓")
+            except Exception as exc:
+                if optional:
+                    log_fn(f"频道评论跟评失败（已按可选跳过）: {exc}")
                 else:
                     raise
             return

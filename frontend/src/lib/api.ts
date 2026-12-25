@@ -222,6 +222,8 @@ export interface AccountDiagnosticItem {
   success_rate: number | null;
   has_proxy: boolean;
   proxy_label: string;
+  proxy_health_score?: number | null;
+  proxy_degraded?: boolean;
   session_size_kb: number;
   warnings: string[];
 }
@@ -265,6 +267,45 @@ export const importAccountSessionString = (
     {
       method: "POST",
       body: JSON.stringify(payload),
+    },
+    token
+  );
+
+export const importAccountSessionsBatch = (
+  token: string,
+  payload: {
+    text: string;
+    overwrite?: boolean;
+    auto_assign_proxy?: boolean;
+  }
+) =>
+  request<{
+    imported_count: number;
+    skipped_count: number;
+    error_count: number;
+    imported: string[];
+    skipped: string[];
+    errors: string[];
+    proxy_assigned_count: number;
+    proxy_note: string;
+  }>(
+    "/accounts/import-sessions-batch",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+
+export const getGlobalVars = (token: string) =>
+  request<{ vars: Record<string, string> }>("/config/global-vars", {}, token);
+
+export const saveGlobalVars = (token: string, vars: Record<string, string>) =>
+  request<{ ok: boolean; vars: Record<string, string>; count: number }>(
+    "/config/global-vars",
+    {
+      method: "PUT",
+      body: JSON.stringify({ vars }),
     },
     token
   );
@@ -479,6 +520,8 @@ export interface GlobalSettings {
   daily_catchup_time?: string | null;
   proxy_strict_no_direct?: boolean;
   proxy_auto_failover?: boolean;
+  proxy_health_check_enabled?: boolean;
+  proxy_health_check_interval_hours?: number;
   spambot_check_enabled?: boolean;
   humanize_typing?: boolean;
   daily_account_action_budget?: number;
@@ -1019,6 +1062,8 @@ export type WorkflowStepType =
   | "set_var"
   | "run_workflow"
   | "react_message"
+  | "vote_poll"
+  | "comment_post"
   | "loop";
 
 export type WorkflowCategory = "scheduled" | "monitor" | "workflow";
@@ -1063,6 +1108,11 @@ export interface WorkflowStep {
   count?: number;
   mark_read?: boolean;
   react_trigger_message?: boolean;
+  option_text?: string;
+  option_index?: number;
+  strategy?: "match_or_first" | "match_only" | "first" | "random" | "most_voted";
+  vote_trigger_message?: boolean;
+  comment_trigger_message?: boolean;
   max_iterations?: number;
   target_step_id?: string;
   break_pattern?: string;
@@ -1264,6 +1314,7 @@ export interface WorkflowAccountResult {
   finished_at?: string | null;
   duration_ms?: number | null;
   failed_step_id?: string | null;
+  step_timings?: Array<{ step_id: string; status: string; duration_ms: number }>;
 }
 
 export interface WorkflowRunStatus {
@@ -1599,6 +1650,9 @@ export interface ScheduleOverviewResponse {
   total_scheduled: number;
   daily_count: number;
   range_count: number;
+  interval_count?: number;
+  global_quiet_hours?: string;
+  cooldown_slots?: Array<{ workflow_id: string; workflow_name: string; run_at: string }>;
   peak_hour: number | null;
   peak_count: number;
   hours: ScheduleHourBucket[];
@@ -1608,6 +1662,7 @@ export interface ScheduleOverviewResponse {
 
 export interface StaggerSchedulesResponse {
   gap_minutes: number;
+  dry_run?: boolean;
   updated_count: number;
   changes: { id: string; name: string; before: string; after: string }[];
 }
@@ -1615,13 +1670,46 @@ export interface StaggerSchedulesResponse {
 export const getWorkflowScheduleOverview = (token: string) =>
   request<ScheduleOverviewResponse>("/workflows/schedule-overview", {}, token);
 
-export const staggerWorkflowSchedules = (token: string, gapMinutes: number = 5) =>
+export const staggerWorkflowSchedules = (
+  token: string,
+  gapMinutes: number = 5,
+  dryRun: boolean = false
+) =>
   request<StaggerSchedulesResponse>(
     "/workflows/stagger-schedules",
     {
       method: "POST",
-      body: JSON.stringify({ gap_minutes: gapMinutes }),
+      body: JSON.stringify({ gap_minutes: gapMinutes, dry_run: dryRun }),
     },
+    token
+  );
+
+export interface WorkflowVersionItem {
+  version_id: string;
+  created_at: string;
+  reason: string;
+  summary: string;
+  name: string;
+  trigger_mode: string;
+  steps_count: number;
+  step_types: string[];
+}
+
+export const listWorkflowVersions = (token: string, workflowId: string) =>
+  request<{ items: WorkflowVersionItem[] }>(
+    `/workflows/${encodeURIComponent(workflowId)}/versions`,
+    {},
+    token
+  );
+
+export const rollbackWorkflowVersion = (
+  token: string,
+  workflowId: string,
+  versionId: string
+) =>
+  request<WorkflowItem>(
+    `/workflows/${encodeURIComponent(workflowId)}/versions/${encodeURIComponent(versionId)}/rollback`,
+    { method: "POST" },
     token
   );
 
@@ -2168,6 +2256,12 @@ export interface ProxyNodeItem {
   exit_ip: string;
   country: string;
   fail_count: number;
+  check_count?: number;
+  success_count?: number;
+  flood_count?: number;
+  success_rate?: number | null;
+  health_score?: number;
+  degraded?: boolean;
   enabled: boolean;
   assigned_accounts: string[];
   assigned_count: number;
@@ -2182,6 +2276,7 @@ export interface ProxyPoolSummary {
   enabled: number;
   healthy: number;
   dead: number;
+  degraded?: number;
   unknown: number;
 }
 
@@ -2221,6 +2316,14 @@ export const clearAssignedProxies = (token: string, accountNames?: string[]) =>
     { method: "POST", body: JSON.stringify({ account_names: accountNames || null }) },
     token
   );
+
+export const reassignDegradedProxies = (token: string) =>
+  request<{
+    reassigned_count: number;
+    affected_accounts: string[];
+    pool_size: number;
+    assignments: Array<{ account_name: string; masked_url: string }>;
+  }>("/proxies/reassign-degraded", { method: "POST" }, token);
 
 export const updateProxyNode = (token: string, nodeId: number, payload: { name?: string; enabled?: boolean }) =>
   request<ProxyNodeItem>(`/proxies/${nodeId}`, { method: "PATCH", body: JSON.stringify(payload) }, token);

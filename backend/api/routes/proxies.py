@@ -20,6 +20,7 @@ from backend.services.proxy_pool import (
     clear_assigned_proxies,
     delete_proxy_node,
     list_proxy_nodes,
+    reassign_degraded_proxies,
     serialize_proxy_node,
     update_proxy_node,
 )
@@ -108,6 +109,18 @@ def trigger_clear_assigned_proxies(
 ):
     del current_user
     return clear_assigned_proxies(account_names=payload.account_names)
+
+
+@router.post("/reassign-degraded")
+def trigger_reassign_degraded_proxies(
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    del current_user
+    try:
+        return reassign_degraded_proxies(db)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/{node_id}/check")

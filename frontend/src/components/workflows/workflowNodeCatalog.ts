@@ -18,6 +18,8 @@ import {
   Workflow,
   SmilePlus,
   Repeat,
+  CheckSquare,
+  MessageSquarePlus,
 } from 'lucide-vue-next'
 import type { WorkflowCategory, WorkflowStep, WorkflowStepType, WorkflowTriggerMode } from '../../lib/api'
 
@@ -109,6 +111,30 @@ export const allNodeMetas: NodeMeta[] = [
     iconClass: 'rounded-md text-amber-400 bg-amber-500/15 border border-amber-500/30',
     hintZh: '给最新消息或触发消息点表情互动并标记已读',
     hintEn: 'Send emoji reaction and mark chat read',
+  },
+  {
+    type: 'vote_poll',
+    group: 'telegram',
+    icon: CheckSquare,
+    badge: '投票',
+    badgeEn: 'Poll',
+    hex: '#14B8A6',
+    colorBar: 'bg-teal-500',
+    iconClass: 'rounded-md text-teal-400 bg-teal-500/15 border border-teal-500/30',
+    hintZh: '自动参与最新或触发消息的 Poll 投票（支持关键词/随机/热门选项）',
+    hintEn: 'Auto-vote in Telegram polls (keyword, index, random or most voted)',
+  },
+  {
+    type: 'comment_post',
+    group: 'telegram',
+    icon: MessageSquarePlus,
+    badge: '跟评',
+    badgeEn: 'Comment',
+    hex: '#6366F1',
+    colorBar: 'bg-indigo-500',
+    iconClass: 'rounded-md text-indigo-400 bg-indigo-500/15 border border-indigo-500/30',
+    hintZh: '在频道帖子关联的讨论组自动抢评（支持口令模板或 AI 拟人评论）',
+    hintEn: 'Auto-comment on channel posts via linked discussion group (template or AI)',
   },
   {
     type: 'loop',
@@ -503,6 +529,26 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140, loc:
         count: 1,
         mark_read: true,
         react_trigger_message: false,
+        optional: true,
+      }
+    case 'vote_poll':
+      return {
+        ...base,
+        target: '',
+        option_text: '',
+        option_index: 1,
+        strategy: 'match_or_first',
+        vote_trigger_message: false,
+        optional: true,
+      }
+    case 'comment_post':
+      return {
+        ...base,
+        target: '',
+        text: '支持一下！| 不错的分享',
+        use_ai: false,
+        ai_prompt: '',
+        comment_trigger_message: false,
         optional: true,
       }
     case 'loop':

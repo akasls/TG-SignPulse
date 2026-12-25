@@ -55,6 +55,8 @@ const telegramNodes = computed<NodeMeta[]>(() =>
     'forward_message',
     'reply_message',
     'react_message',
+    'vote_poll',
+    'comment_post',
   ]
     .map((tp) => findNode(tp))
     .filter((n): n is NodeMeta => Boolean(n && matchesNodeQuery(n)))

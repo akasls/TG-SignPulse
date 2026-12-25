@@ -99,23 +99,25 @@ summary:focus-visible,
   background: rgba(139, 148, 158, 0.48);
 }
 
-/* Full-Width Fluid Container (edge-aligned with top nav across every view) */
+/* Unified Centered Container (1440px max-width across desktop, 2K, and 4K) */
 .tg-container {
   width: 100%;
-  max-width: none;
-  padding-left: 1rem;
-  padding-right: 1rem;
+  max-width: 1440px;
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
 }
 @media (min-width: 640px) {
   .tg-container {
-    padding-left: 1.25rem;
-    padding-right: 1.25rem;
+    padding-left: 1.5rem;
+    padding-right: 1.5rem;
   }
 }
 @media (min-width: 1024px) {
   .tg-container {
-    padding-left: 1.5rem;
-    padding-right: 1.5rem;
+    padding-left: 2rem;
+    padding-right: 2rem;
   }
 }
 @media (min-width: 1536px) {

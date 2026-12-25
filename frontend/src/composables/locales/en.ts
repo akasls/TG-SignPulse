@@ -430,6 +430,8 @@ const en: Record<string, string> = {
     'workflows.step.run_workflow': 'Sub-Workflow',
     'workflows.step.loop': 'Loop',
     'workflows.step.react_message': 'React Message',
+    'workflows.step.vote_poll': 'Vote Poll',
+    'workflows.step.comment_post': 'Channel Comment',
     'logs.lootVault': 'Loot Vault',
     'logs.joinHygiene': 'Join Hygiene',
     'logs.alphaRadar': 'Alpha Radar',

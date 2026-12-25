@@ -13,6 +13,7 @@ const props = defineProps<{
   triggerMode: WorkflowTriggerMode
   targetBots: string[]
   accountOptions: Array<{ label: string; value: string }>
+  accountTagCounts?: Array<{ tag: string; count: number }>
   weekdayOptions: Array<{ id: number; zh: string; en: string }>
   webhookTriggerUrl: string
   rotatingWebhook: boolean
@@ -58,6 +59,28 @@ const autoRescheduleCooldown = defineModel<boolean>('autoRescheduleCooldown', { 
 const snipeEnabled = defineModel<boolean>('snipeEnabled', { required: false, default: false })
 const snipeTime = defineModel<string>('snipeTime', { required: false, default: '' })
 const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true })
+
+const toggleTagGroup = (tag: string) => {
+  const token = `@tag:${tag}`
+  if (allAccountsMode.value) {
+    allAccountsMode.value = false
+    selectedAccounts.value = [token]
+    return
+  }
+  const idx = selectedAccounts.value.findIndex((x) => x.toLowerCase() === token.toLowerCase())
+  if (idx >= 0) {
+    const next = [...selectedAccounts.value]
+    next.splice(idx, 1)
+    selectedAccounts.value = next
+    if (next.length === 0) allAccountsMode.value = true
+  } else {
+    selectedAccounts.value = [...selectedAccounts.value, token]
+  }
+}
+
+const isTagSelected = (tag: string) =>
+  !allAccountsMode.value &&
+  selectedAccounts.value.some((x) => x.toLowerCase() === `@tag:${tag}`.toLowerCase())
 </script>
 
 <template>
@@ -282,6 +305,27 @@ const webhookEnabled = defineModel<boolean>('webhookEnabled', { required: true }
         :allMode="allAccountsMode"
         @update:allMode="allAccountsMode = $event"
       />
+      <div v-if="accountTagCounts?.length" class="pt-1 space-y-1">
+        <div class="flex flex-wrap items-center gap-1">
+          <button
+            v-for="tg in accountTagCounts"
+            :key="`dyn_tag_${tg.tag}`"
+            type="button"
+            @click="toggleTagGroup(tg.tag)"
+            class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-colors cursor-pointer"
+            :class="
+              isTagSelected(tg.tag)
+                ? 'border-[var(--tg-accent)] bg-[var(--tg-accent-soft)] text-[var(--tg-accent)] font-medium'
+                : 'border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+            "
+          >
+            #{{ tg.tag }} ({{ tg.count }})
+          </button>
+        </div>
+        <p class="text-[10px] text-[var(--tg-muted)]">
+          {{ locale === 'zh' ? '点击标签可动态绑定，新号打标签后自动纳入调度。' : 'Click a #tag for dynamic binding; newly tagged accounts join automatically.' }}
+        </p>
+      </div>
     </div>
 
     <!-- Enable Toggle (Top-Level, Clean) -->
