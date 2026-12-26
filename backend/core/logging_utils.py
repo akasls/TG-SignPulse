@@ -26,9 +26,9 @@ _REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     # CAPTCHA / API key / token query parameters
     (re.compile(r"([?&](?:key|api_key|apikey|clientKey|token|access_token|bot_token|secret|password|auth)=)[^&#\s\"']+", re.IGNORECASE), r"\1[REDACTED]"),
     # Sensitive header values in logs (preserve already-specific redacted markers)
-    (re.compile(r"((?:X-API-Key|Proxy-Authorization)\s*:\s*)(?!(?:tgsp_|sk-)?\[REDACTED)[^\s,;\"']+", re.IGNORECASE), r"\1[REDACTED]"),
-    # JSON credential / secret fields (preserve already-specific redacted markers)
-    (re.compile(r'("(?:clientKey|apiKey|api_key|api_hash|session_string|telegram_bot_token|webhook_secret|totp_secret|password|phone_code_hash)"\s*:\s*")(?!(?:tgsp_|sk-|enc:v1:)?\[REDACTED)[^"]+(")', re.IGNORECASE), r"\1[REDACTED]\2"),
+    (re.compile(r"((?:Authorization\s*:\s*Basic|X-API-Key\s*:|Proxy-Authorization\s*:|Cookie\s*:)\s*)(?!(?:tgsp_|sk-)?\[REDACTED)[^\s,;\"']+", re.IGNORECASE), r"\1[REDACTED]"),
+    # JSON / Python-dict credential / secret fields (preserve already-specific redacted markers)
+    (re.compile(r"([\"'](?:clientKey|apiKey|api_key|api_hash|session_string|telegram_bot_token|webhook_secret|totp_secret|password|phone_code_hash)[\"']\s*:\s*[\"'])(?!(?:tgsp_|sk-|enc:v1:)?\[REDACTED)[^\"']+([\"'])", re.IGNORECASE), r"\1[REDACTED]\2"),
 )
 
 

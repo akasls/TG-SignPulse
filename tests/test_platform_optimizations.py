@@ -1200,11 +1200,16 @@ async def test_security_hardening_totp_jwt_revocation_media_ssrf_and_ratelimit(t
         old_tok = auth_core.create_access_token(data={"sub": "secadmin"}, password_hash=old_hash)
         old_headers = {"Authorization": f"Bearer {old_tok}"}
 
-        # Disable TOTP must return 200 with DisableTOTPResponse
+        # Disable TOTP must return 200 with DisableTOTPResponse and rotate token
         code = pyotp.TOTP(totp_secret).now()
         dis = real_client.post("/api/user/totp/disable", json={"totp_code": code}, headers=old_headers)
         assert dis.status_code == 200
         assert dis.json()["success"] is True
+        rotated_tok = dis.json().get("access_token")
+        assert rotated_tok and rotated_tok != old_tok
+        assert real_client.get("/api/auth/me", headers=old_headers).status_code == 401
+        old_tok = rotated_tok
+        old_headers = {"Authorization": f"Bearer {old_tok}"}
 
         # Change password -> returns fresh token and invalidates old token immediately
         chg = real_client.put(
@@ -1935,6 +1940,7 @@ async def test_http_request_node_ssrf_guard_and_variable_passing(tmp_path, monke
     thread.start()
 
     try:
+        monkeypatch.setenv("APP_BLOCK_PRIVATE_WEBHOOKS", "false")
         wf_service = WorkflowService(ai_tools_factory=lambda: None)
         monkeypatch.setattr(wf_service, "_workflows_dir", lambda: (tmp_path / "wf_http"))
         (tmp_path / "wf_http").mkdir(parents=True, exist_ok=True)

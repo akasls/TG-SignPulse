@@ -168,7 +168,7 @@ def test_workflow_tags_crud_and_control_bot(tmp_path: Path, monkeypatch):
     assert normalize_workflow_tags("#机场签到, 空投  机场签到 #运维") == ["机场签到", "空投", "运维"]
 
     fake_settings = SimpleNamespace(
-        resolve_data_dir=lambda: tmp_path,
+        resolve_base_dir=lambda: tmp_path,
         resolve_workdir=lambda: tmp_path,
         resolve_session_dir=lambda: tmp_path / "sessions",
     )

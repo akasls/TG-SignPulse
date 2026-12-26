@@ -486,6 +486,15 @@ async def authenticate_websocket(
         except Exception:
             pass
 
+    origin = str(websocket.headers.get("origin") or "").strip().rstrip("/")
+    if origin:
+        allowed_origins = {
+            str(o).strip().rstrip("/") for o in get_settings().cors_allow_origins if str(o).strip()
+        }
+        if allowed_origins and "*" not in allowed_origins and origin not in allowed_origins:
+            await _safe_close()
+            return None
+
     if ticket:
         username = consume_ws_ticket(ticket)
         if not username:

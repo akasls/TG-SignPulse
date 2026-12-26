@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { getAuthToken } from '../lib/jwt'
+import { ChevronRight } from 'lucide-vue-next'
 import { ref, computed, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import {
   getGlobalSettings,
@@ -790,9 +791,12 @@ const testAi = async () => {
               </label>
             </div>
             <SettingsProxyPoolSection />
-            <details class="rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] p-3">
-              <summary class="text-[11px] font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none flex items-center justify-between gap-2">
-                <span>{{ locale === 'zh' ? '全局共享变量（{global.键名}，加密存储）' : 'Global Shared Variables ({global.key}, encrypted)' }}</span>
+            <details class="group rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] p-3">
+              <summary class="text-[11px] font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none flex items-center justify-between gap-2 list-none">
+                <span class="inline-flex items-center gap-1.5">
+                  <ChevronRight class="w-3.5 h-3.5 shrink-0 transition-transform group-open:rotate-90" />
+                  <span>{{ locale === 'zh' ? '全局共享变量（{global.键名}，加密存储）' : 'Global Shared Variables ({global.key}, encrypted)' }}</span>
+                </span>
                 <span class="font-mono text-[10px]">{{ globalVarRows.length }}</span>
               </summary>
               <div class="mt-3 space-y-2">

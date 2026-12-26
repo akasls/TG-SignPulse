@@ -57,9 +57,9 @@ _ALLOWED_PROXY_SCHEMES = frozenset({"http", "https", "socks4", "socks4a", "socks
 
 _SAFE_VAR_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,31}$")
 
-# Detects classic nested-quantifier ReDoS patterns like (a+)+, (.*)*, (\w+)+, (a|aa)+
+# Detects nested-quantifier and overlapping-alternation ReDoS patterns like (a+)+, (.*)*, (\d{1,9}){1,9}, (a|aa)+
 _REDOS_NESTED_QUANTIFIER_RE = re.compile(
-    r"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\s*\d+\s*,)"
+    r"\((?:[^()\\]|\\.)*(?:[+*]|\{\s*\d+\s*,\s*\d*\s*\}|\|)(?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\s*\d+\s*,)"
 )
 
 
@@ -172,11 +172,12 @@ def _is_disallowed_ip(
 
 
 def _resolve_strict_private(block_private: Optional[bool]) -> bool:
-    return (
-        block_private
-        if block_private is not None
-        else os.getenv("APP_BLOCK_PRIVATE_WEBHOOKS", "").strip().lower() in ("1", "true", "yes")
-    )
+    if block_private is not None:
+        return block_private
+    raw = os.getenv("APP_BLOCK_PRIVATE_WEBHOOKS", "").strip().lower()
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return True
 
 
 def _has_backslash_in_authority(url_str: str) -> bool:

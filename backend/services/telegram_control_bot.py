@@ -325,6 +325,10 @@ class TelegramControlBotService:
                 ]
                 if not group_wfs:
                     return f"标签 #{tag_key} 下没有可运行的启用任务。", None
+                total_matched = len(group_wfs)
+                max_batch = 10
+                if total_matched > max_batch:
+                    group_wfs = group_wfs[:max_batch]
                 ok_names: list[str] = []
                 err_names: list[str] = []
                 for w in group_wfs:
@@ -334,6 +338,8 @@ class TelegramControlBotService:
                     except Exception as exc:
                         err_names.append(f"{w.get('name') or w['id']}({redact_sensitive_text(str(exc))[:30]})")
                 msg = f"标签 #{tag_key} 批量启动：成功 {len(ok_names)}/{len(group_wfs)}"
+                if total_matched > max_batch:
+                    msg += f"（已按单批上限截断，共 {total_matched} 个）"
                 if ok_names:
                     msg += "\n• 已触发: " + ", ".join(ok_names[:8])
                 if err_names:

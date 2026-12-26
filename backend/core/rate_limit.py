@@ -278,7 +278,9 @@ def _is_trusted_proxy_peer(peer_host: str) -> bool:
     if os.getenv("APP_TRUST_PROXY_HEADERS", "").strip().lower() not in ("1", "true", "yes"):
         return False
     host = (peer_host or "").strip()
-    if not host or host in ("testclient", "localhost"):
+    if not host:
+        return False
+    if host in ("testclient", "localhost"):
         return True
     return _is_trusted_proxy_ip(host)
 

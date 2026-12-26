@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
+import { ChevronRight } from 'lucide-vue-next'
 import { getAuthToken } from '../../lib/jwt'
 import {
   listProxyNodes,
@@ -148,9 +149,12 @@ onMounted(() => {
 </script>
 
 <template>
-  <details :open="proxyNodes.length > 0" class="rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] p-3 space-y-2.5">
-    <summary class="text-[11px] font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none flex items-center justify-between gap-2">
-      <span>{{ t('settings.proxyPool') }} ({{ proxySummary.healthy }}/{{ proxySummary.total }})</span>
+  <details :open="proxyNodes.length > 0" class="group rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] p-3 space-y-2.5">
+    <summary class="text-[11px] font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none flex items-center justify-between gap-2 list-none">
+      <span class="inline-flex items-center gap-1.5">
+        <ChevronRight class="w-3.5 h-3.5 shrink-0 transition-transform group-open:rotate-90" />
+        <span>{{ t('settings.proxyPool') }} ({{ proxySummary.healthy }}/{{ proxySummary.total }})</span>
+      </span>
       <span
         v-if="(proxySummary.degraded || 0) > 0"
         class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/30"

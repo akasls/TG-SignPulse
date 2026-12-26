@@ -170,18 +170,50 @@ def list_account_names() -> list[str]:
     return sorted(accounts.keys())
 
 
+def _encrypt_account_proxy(plaintext: str) -> str:
+    cleaned = str(plaintext or "").strip()
+    if not cleaned:
+        return ""
+    if cleaned.startswith(_SESSION_ENC_PREFIX):
+        return cleaned
+    from backend.utils.secret_box import encrypt_secret
+
+    return encrypt_secret(cleaned, purpose="tg-account-proxy")
+
+
+def _decrypt_account_proxy(raw: Any) -> Optional[str]:
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return ""
+    if not cleaned.startswith(_SESSION_ENC_PREFIX):
+        return cleaned
+    from backend.utils.secret_box import decrypt_secret
+
+    return decrypt_secret(cleaned, purpose="tg-account-proxy")
+
+
 def get_account_session_string(account_name: str) -> Optional[str]:
     data = _load_account_store()
     entry = data.get("accounts", {}).get(account_name)
     if not isinstance(entry, dict):
         return None
     session_string = entry.get("session_string")
-    if isinstance(session_string, str) and session_string.strip():
-        return session_string.strip()
-    return None
+    if not (isinstance(session_string, str) and session_string.strip()):
+        return None
+    raw = session_string.strip()
+    if raw.startswith(_SESSION_ENC_PREFIX):
+        return _decrypt_session_string(raw)
+    try:
+        set_account_session_string(account_name, raw)
+    except Exception:
+        pass
+    return raw
 
 
 def set_account_session_string(account_name: str, session_string: str) -> None:
+    cleaned = session_string.strip()
     with _ACCOUNT_STORE_LOCK:
         data = _load_account_store_unlocked()
         accounts = data.get("accounts")
@@ -191,7 +223,7 @@ def set_account_session_string(account_name: str, session_string: str) -> None:
         entry = accounts.get(account_name)
         if not isinstance(entry, dict):
             entry = {}
-        entry["session_string"] = session_string.strip()
+        entry["session_string"] = _encrypt_session_string(cleaned) if cleaned else ""
         entry["updated_at"] = utc_now_iso()
         accounts[account_name] = entry
         _save_account_store_unlocked(data)
@@ -280,7 +312,7 @@ def get_account_profile(account_name: str) -> dict[str, Any]:
         return {"tags": [], "vars": {}}
     return {
         "remark": entry.get("remark"),
-        "proxy": entry.get("proxy"),
+        "proxy": _decrypt_account_proxy(entry.get("proxy")),
         "tags": normalize_account_tags(entry.get("tags")),
         "vars": normalize_account_vars(entry.get("vars")),
         "status": entry.get("status"),
@@ -382,7 +414,7 @@ def set_account_profile(
         if remark is not None:
             entry["remark"] = remark.strip() if isinstance(remark, str) else remark
         if proxy is not None:
-            entry["proxy"] = proxy.strip() if isinstance(proxy, str) else proxy
+            entry["proxy"] = _encrypt_account_proxy(proxy) if isinstance(proxy, str) else proxy
         if tags is not None:
             entry["tags"] = normalize_account_tags(tags)
         if vars is not None:

@@ -30,7 +30,7 @@ def _make_memory_db():
 
 def test_global_vars_encryption_validation_and_routes(tmp_path: Path, monkeypatch):
     fake_settings = SimpleNamespace(
-        resolve_data_dir=lambda: tmp_path,
+        resolve_base_dir=lambda: tmp_path,
         resolve_workdir=lambda: tmp_path,
         resolve_session_dir=lambda: tmp_path / "sessions",
     )
@@ -115,7 +115,7 @@ def test_proxy_patrol_settings_and_control_bot_proxies(tmp_path: Path, monkeypat
 
         # Verify default settings include patrol fields
         fake_settings = SimpleNamespace(
-            resolve_data_dir=lambda: tmp_path,
+            resolve_base_dir=lambda: tmp_path,
             resolve_workdir=lambda: tmp_path,
             resolve_session_dir=lambda: tmp_path / "sessions",
         )

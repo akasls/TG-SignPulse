@@ -2271,6 +2271,9 @@ class WorkflowExecutorMixin(WorkflowChatActionsMixin):
             if not raw_text:
                 return
             try:
+                from backend.utils.url_safety import validate_safe_regex
+
+                validate_safe_regex(extract_pattern)
                 m = re.search(extract_pattern, raw_text)
                 if m:
                     val = (m.group(1) if m.groups() else m.group(0)).strip()
@@ -2726,12 +2729,15 @@ class WorkflowExecutorMixin(WorkflowChatActionsMixin):
                 else:
                     matched = abs(lhs - rhs) < 1e-9
             elif operator == "regex":
+                from backend.utils.url_safety import validate_safe_regex
+
                 for pat in _split_lines_or_commas(raw_kws, split_commas=False):
                     try:
+                        validate_safe_regex(pat)
                         if re.search(pat, haystack, re.IGNORECASE):
                             matched = True
                             break
-                    except re.error:
+                    except (re.error, ValueError):
                         continue
             else:
                 kw_list = _split_lines_or_commas(raw_kws, split_commas=True)
@@ -3094,6 +3100,9 @@ class WorkflowExecutorMixin(WorkflowChatActionsMixin):
                     if not extract_pattern or not raw_text:
                         return
                     try:
+                        from backend.utils.url_safety import validate_safe_regex
+
+                        validate_safe_regex(extract_pattern)
                         m = re.search(extract_pattern, raw_text)
                         if m:
                             val = (m.group(1) if m.groups() else m.group(0)).strip()
@@ -3522,22 +3531,35 @@ class WorkflowExecutorMixin(WorkflowChatActionsMixin):
             method = str(step.get("method") or "POST").strip().upper()
             url = _render_wf_template(str(step.get("url") or "").strip(), trigger_vars)
 
-            headers_raw = _render_wf_template(str(step.get("headers") or "").strip(), trigger_vars)
+            raw_headers_tpl = str(step.get("headers") or "").strip()
             req_headers: Dict[str, str] = {}
-            if headers_raw:
-                if headers_raw.startswith("{"):
+            if raw_headers_tpl:
+                if raw_headers_tpl.startswith("{"):
+                    headers_rendered = _render_wf_template(raw_headers_tpl, trigger_vars)
                     try:
-                        parsed_h = json.loads(headers_raw)
+                        parsed_h = json.loads(headers_rendered)
                         if isinstance(parsed_h, dict):
-                            req_headers = {str(k): str(v) for k, v in parsed_h.items()}
+                            for k, v in parsed_h.items():
+                                hk = str(k).strip()
+                                hv = str(v).strip()
+                                if "\r" in hk or "\n" in hk or "\r" in hv or "\n" in hv:
+                                    raise ValueError("HTTP 请求头包含非法换行符，已拒绝发送")
+                                if hk:
+                                    req_headers[hk] = hv
+                    except ValueError:
+                        raise
                     except Exception:
                         pass
                 else:
-                    for line in headers_raw.splitlines():
+                    for line in raw_headers_tpl.splitlines():
                         if ":" in line:
-                            k, v = line.split(":", 1)
-                            if k.strip():
-                                req_headers[k.strip()] = v.strip()
+                            k_tpl, v_tpl = line.split(":", 1)
+                            hk = _render_wf_template(k_tpl, trigger_vars).strip()
+                            hv = _render_wf_template(v_tpl, trigger_vars).strip()
+                            if "\r" in hk or "\n" in hk or "\r" in hv or "\n" in hv:
+                                raise ValueError("HTTP 请求头包含非法换行符，已拒绝发送")
+                            if hk:
+                                req_headers[hk] = hv
 
             body_raw = _render_wf_template(str(step.get("body") or "").strip(), trigger_vars)
             timeout = max(1, min(int(step.get("timeout", 10) or 10), 30))
@@ -4104,8 +4126,11 @@ class WorkflowExecutorMixin(WorkflowChatActionsMixin):
             if break_pat and done_iters > 0:
                 if break_mode == "regex":
                     try:
+                        from backend.utils.url_safety import validate_safe_regex
+
+                        validate_safe_regex(break_pat)
                         should_break = bool(re.search(break_pat, last_text, flags=re.I))
-                    except re.error:
+                    except (re.error, ValueError):
                         should_break = False
                 else:
                     should_break = break_pat.lower() in last_text.lower()

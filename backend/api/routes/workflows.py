@@ -231,9 +231,24 @@ class ImportRecipeRequest(BaseModel):
 
 
 @router.get("")
-async def list_workflows(current_user=Depends(get_current_user)):
+async def list_workflows(
+    tag: Optional[str] = Query(default=None, max_length=64),
+    current_user=Depends(get_current_user),
+):
     del current_user
-    return await asyncio.to_thread(get_workflow_service().list_workflows)
+    workflows = await asyncio.to_thread(get_workflow_service().list_workflows)
+    if tag is not None and tag.strip():
+        needle = tag.strip().lstrip("#").lower()
+        if needle:
+            workflows = [
+                wf
+                for wf in workflows
+                if any(
+                    str(t).strip().lstrip("#").lower() == needle
+                    for t in (wf.get("tags") or [])
+                )
+            ]
+    return workflows
 
 
 @router.get("/templates")
@@ -1146,6 +1161,13 @@ async def workflow_logs_ws(
     with get_session_local()() as db:
         user = await authenticate_websocket(websocket, db, ticket=ticket)
     if not user:
+        return
+    try:
+        from backend.utils.names import validate_storage_name
+
+        workflow_id = validate_storage_name(workflow_id, field_name="workflow_id")
+    except ValueError:
+        await websocket.close(code=1008, reason="Invalid workflow_id")
         return
     ws_id = id(websocket)
     _ACTIVE_WS_CONNECTIONS.add(ws_id)

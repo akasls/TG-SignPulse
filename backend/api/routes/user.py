@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 import pyotp
 from backend.core.auth import (
     clear_totp_replay_state,
+    consume_totp_recovery_code,
     count_totp_recovery_codes,
     create_access_token,
     encrypt_totp_secret,
@@ -127,6 +128,7 @@ class EnableTOTPResponse(BaseModel):
     success: bool
     message: str
     recovery_codes: list[str] = []
+    access_token: Optional[str] = None
 
 
 class DisableTOTPRequest(BaseModel):
@@ -136,6 +138,7 @@ class DisableTOTPRequest(BaseModel):
 class DisableTOTPResponse(BaseModel):
     success: bool
     message: str
+    access_token: Optional[str] = None
 
 
 class TOTPStatusResponse(BaseModel):
@@ -371,11 +374,17 @@ def enable_totp(
     clear_pending_totp_secret(current_user.id)
     clear_totp_replay_state(current_user.id)
     rate_limiter.reset("user.totp.enable", limit_key)
+    revoke_all_user_tokens(current_user.username)
+    new_token = create_access_token(
+        data={"sub": current_user.username},
+        password_hash=current_user.password_hash,
+    )
 
     return EnableTOTPResponse(
         success=True,
         message="两步验证已启用",
         recovery_codes=recovery_codes,
+        access_token=new_token,
     )
 
 
@@ -423,10 +432,21 @@ def disable_totp(
     clear_pending_totp_secret(current_user.id)
     clear_totp_replay_state(current_user.id)
     rate_limiter.reset("user.totp.disable", limit_key)
-    return DisableTOTPResponse(success=True, message="两步验证已关闭")
+    revoke_all_user_tokens(current_user.username)
+    new_token = create_access_token(
+        data={"sub": current_user.username},
+        password_hash=current_user.password_hash,
+    )
+    return DisableTOTPResponse(
+        success=True,
+        message="两步验证已关闭",
+        access_token=new_token,
+    )
 
 class ResetUserTOTPRequest(BaseModel):
     password: str
+    totp_code: Optional[str] = None
+    recovery_code: Optional[str] = None
 
 
 @router.post("/totp/reset", response_model=DisableTOTPResponse)
@@ -450,13 +470,42 @@ def reset_totp(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="密码错误",
         )
+    if current_user.totp_secret:
+        totp_ok = False
+        code_input = (request.totp_code or "").strip()
+        rec_input = (request.recovery_code or "").strip()
+        if code_input:
+            totp_ok = verify_totp(
+                current_user.totp_secret,
+                code_input,
+                replay_key=f"disable:{current_user.id}",
+            )
+        if not totp_ok and rec_input:
+            matched, _remaining = consume_totp_recovery_code(
+                current_user.totp_recovery_codes, rec_input
+            )
+            totp_ok = matched
+        if not totp_ok:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="重置两步验证需提供有效的动态验证码或恢复码",
+            )
     current_user.totp_secret = None
     current_user.totp_recovery_codes = None
     db.commit()
     clear_pending_totp_secret(current_user.id)
     clear_totp_replay_state(current_user.id)
     rate_limiter.reset("user.totp.reset", limit_key)
-    return DisableTOTPResponse(success=True, message="两步验证已重置")
+    revoke_all_user_tokens(current_user.username)
+    new_token = create_access_token(
+        data={"sub": current_user.username},
+        password_hash=current_user.password_hash,
+    )
+    return DisableTOTPResponse(
+        success=True,
+        message="两步验证已重置",
+        access_token=new_token,
+    )
 
 
 @router.post("/totp/recovery-codes/regenerate", response_model=EnableTOTPResponse)

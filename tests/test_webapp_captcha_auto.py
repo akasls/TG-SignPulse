@@ -330,7 +330,11 @@ window.onImplicit = function (token) {
 async def test_auto_pass_webapp_browser_auto_and_solver_injection(monkeypatch):
     from backend.services.workflow_modules import webapp_browser
 
+    async def _allow_local(_url: str, **_kwargs) -> bool:
+        return True
+
     monkeypatch.setattr(webapp_browser, "is_safe_outbound_url", lambda _url: True)
+    monkeypatch.setattr(webapp_browser, "is_safe_outbound_url_async", _allow_local)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), _FakeTurnstileHandler)
     port = server.server_address[1]
@@ -779,7 +783,11 @@ class _FakeChallengeHandler(BaseHTTPRequestHandler):
 async def test_auto_pass_webapp_browser_challenge_cookie_with_captcharun(monkeypatch):
     from backend.services.workflow_modules import webapp_browser
 
+    async def _allow_local(_url: str, **_kwargs) -> bool:
+        return True
+
     monkeypatch.setattr(webapp_browser, "is_safe_outbound_url", lambda _url: True)
+    monkeypatch.setattr(webapp_browser, "is_safe_outbound_url_async", _allow_local)
     monkeypatch.setattr(webapp_browser, "_playwright_proxy", lambda _proxy: None)
 
     captured: dict = {}
@@ -875,7 +883,11 @@ setTimeout(function () {
 async def test_spa_turnstile_delayed_mount_execute_hook_and_no_initdata_leak(monkeypatch):
     from backend.services.workflow_modules import webapp_browser
 
+    async def _allow_local(_url: str, **_kwargs) -> bool:
+        return True
+
     monkeypatch.setattr(webapp_browser, "is_safe_outbound_url", lambda _url: True)
+    monkeypatch.setattr(webapp_browser, "is_safe_outbound_url_async", _allow_local)
 
     captured: dict = {}
 
@@ -1274,7 +1286,11 @@ window.onHcDone = function (tok) {
 async def test_webapp_browser_recaptcha_hcaptcha_post_click_and_page_text(monkeypatch):
     from backend.services.workflow_modules import webapp_browser
 
+    async def _allow_local(_url: str, **_kwargs) -> bool:
+        return True
+
     monkeypatch.setattr(webapp_browser, "is_safe_outbound_url", lambda _url: True)
+    monkeypatch.setattr(webapp_browser, "is_safe_outbound_url_async", _allow_local)
 
     rc_calls: list[dict] = []
     hc_calls: list[dict] = []
@@ -1478,7 +1494,11 @@ async def test_security_verify_gate_flow_confirm_button_and_optional_skip(monkey
     assert norm0["captcha_auto_solve"] is True
 
     # 2. Browser waits for /api/verify-pass fetch + Telegram.WebApp.close()
+    async def _allow_local(_url: str, **_kwargs) -> bool:
+        return True
+
     monkeypatch.setattr(webapp_browser, "is_safe_outbound_url", lambda _url: True)
+    monkeypatch.setattr(webapp_browser, "is_safe_outbound_url_async", _allow_local)
     _FakeSecurityVerifyMiniAppHandler.verified_hits = 0
 
     async def fake_ts(provider, api_key, **kwargs):

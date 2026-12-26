@@ -855,7 +855,7 @@ const goTasks = (name: string) => {
               : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
           "
         >
-          <span>{{ locale === 'zh' ? sf.zh : sf.en }}<template v-if="sf.count > 0"> <span class="font-mono tabular-nums text-[11px] opacity-70">{{ sf.count }}</span></template></span>
+          <span>{{ locale === 'zh' ? sf.zh : sf.en }}<span v-if="sf.count > 0" class="ml-1 font-mono tabular-nums text-[11px] opacity-70">{{ sf.count }}</span></span>
           <span
             v-if="statusFilter === sf.id"
             class="absolute bottom-0 inset-x-1.5 h-[2px]"

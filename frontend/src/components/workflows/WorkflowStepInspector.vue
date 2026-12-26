@@ -5,9 +5,11 @@ import CustomSelect from '../CustomSelect.vue'
 import WorkflowInspectorTgSocial from './WorkflowInspectorTgSocial.vue'
 import WorkflowInspectorIntegrations from './WorkflowInspectorIntegrations.vue'
 import { useI18n } from '../../composables/useI18n'
+import { useToast } from '../../composables/useToast'
 import type { WorkflowInspectTargetResult } from '../../lib/api'
 
 const { t, locale } = useI18n()
+const toast = useToast()
 
 const props = defineProps<{
   selectedNode: Record<string, any>
@@ -47,22 +49,32 @@ const inspectorTitle = computed(() => t(`workflows.step.${props.selectedNode.typ
 
 const inspectTargetChoice = defineModel<string>('inspectTargetChoice', { required: true })
 const checkResultSampleText = defineModel<string>('checkResultSampleText', { required: true })
+const MAX_TXT_IMPORT_BYTES = 1024 * 1024
+const MAX_TXT_IMPORT_TARGETS = 2000
+
 const importTxtIntoJoinTargets = async (ev: Event) => {
   const input = ev.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file) return
   try {
+    if (file.size > MAX_TXT_IMPORT_BYTES) {
+      toast.error(locale.value === 'zh' ? '文件过大，请限制在 1MB 以内' : 'File too large (max 1MB)')
+      return
+    }
     const text = await file.text()
     const incoming = text
       .split(/[\r\n,，]+/)
       .map((s) => s.trim())
       .filter((s) => s && !s.startsWith('#'))
+      .slice(0, MAX_TXT_IMPORT_TARGETS)
     if (incoming.length > 0) {
       const existing = String(props.selectedNode.targets || '')
         .split(/[\r\n,，]+/)
         .map((s) => s.trim())
         .filter(Boolean)
-      props.selectedNode.targets = Array.from(new Set([...existing, ...incoming])).join('\n')
+      props.selectedNode.targets = Array.from(new Set([...existing, ...incoming]))
+        .slice(0, MAX_TXT_IMPORT_TARGETS)
+        .join('\n')
       emit('mark-dirty')
     }
   } finally {

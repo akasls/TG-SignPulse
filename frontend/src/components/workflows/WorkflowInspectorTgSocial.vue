@@ -2,8 +2,10 @@
 import { ListChecks, Upload } from 'lucide-vue-next'
 import CustomSelect from '../CustomSelect.vue'
 import { useI18n } from '../../composables/useI18n'
+import { useToast } from '../../composables/useToast'
 
 const { locale } = useI18n()
+const toast = useToast()
 
 const props = defineProps<{
   selectedNode: Record<string, any>
@@ -15,16 +17,24 @@ const emit = defineEmits<{
   (e: 'append-var', field: 'text' | 'copy_prefix' | 'title' | 'body' | 'prompt' | 'value_template', token: string): void
 }>()
 
+const MAX_TXT_IMPORT_BYTES = 1024 * 1024
+const MAX_TXT_IMPORT_TARGETS = 2000
+
 const importTxtTargets = async (ev: Event) => {
   const input = ev.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file) return
   try {
+    if (file.size > MAX_TXT_IMPORT_BYTES) {
+      toast.error(locale.value === 'zh' ? '文件过大，请限制在 1MB 以内' : 'File too large (max 1MB)')
+      return
+    }
     const text = await file.text()
     const incoming = text
       .split(/[\r\n,，]+/)
       .map((s) => s.trim())
       .filter((s) => s && !s.startsWith('#'))
+      .slice(0, MAX_TXT_IMPORT_TARGETS)
     if (incoming.length === 0) return
     const seed = props.selectedNode.type === 'start_bot'
       ? String(props.selectedNode.targets || props.selectedNode.bot_url || '')
@@ -33,7 +43,7 @@ const importTxtTargets = async (ev: Event) => {
       .split(/[\r\n,，]+/)
       .map((s) => s.trim())
       .filter(Boolean)
-    const merged = Array.from(new Set([...existing, ...incoming]))
+    const merged = Array.from(new Set([...existing, ...incoming])).slice(0, MAX_TXT_IMPORT_TARGETS)
     props.selectedNode.targets = merged.join('\n')
     if (props.selectedNode.type === 'start_bot') {
       props.selectedNode.bot_url = merged[0] || ''

@@ -64,7 +64,10 @@ const handleUseTemplate = async (tpl: WorkflowTemplate) => {
   try {
     const cleanTarget = targetInput.value.trim()
     const payload: Record<string, any> = {
-      name: locale.value === 'zh' ? tpl.name_zh : tpl.name_en,
+      name:
+        (locale.value === 'zh'
+          ? tpl.name_zh || (tpl as any).name
+          : tpl.name_en || tpl.name_zh || (tpl as any).name) || tpl.id,
       enabled: false,
     }
     if (cleanTarget) {
@@ -140,10 +143,10 @@ const handleUseTemplate = async (tpl: WorkflowTemplate) => {
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
               <div class="text-[12.5px] font-medium text-[var(--tg-text)] leading-snug">
-                {{ locale === 'zh' ? tpl.name_zh : tpl.name_en }}
+                {{ locale === 'zh' ? (tpl.name_zh || (tpl as any).name) : (tpl.name_en || tpl.name_zh || (tpl as any).name) }}
               </div>
               <p class="mt-1 text-[11px] text-[var(--tg-muted)] leading-relaxed">
-                {{ locale === 'zh' ? tpl.description_zh : tpl.description_en }}
+                {{ locale === 'zh' ? (tpl.description_zh || (tpl as any).description) : (tpl.description_en || tpl.description_zh || (tpl as any).description) }}
               </p>
             </div>
             <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--tg-subtle)] border border-[var(--tg-border)] text-[var(--tg-muted)] shrink-0">

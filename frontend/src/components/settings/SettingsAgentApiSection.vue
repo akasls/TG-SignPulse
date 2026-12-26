@@ -379,14 +379,14 @@ onMounted(() => {
     <!-- Collapsible Quick Config Snippet -->
     <details class="rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)]/50 px-3 py-2">
       <summary class="text-[11px] text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none">
-        {{ locale === 'zh' ? '查看 MCP 配置示例与 20 个内置工具清单' : 'View MCP Config Snippet & 20 Built-in Tools' }}
+        {{ locale === 'zh' ? '查看 MCP 配置示例与 31 个内置工具清单' : 'View MCP Config Snippet & 31 Built-in Tools' }}
       </summary>
       <div class="mt-2.5 space-y-2.5">
         <pre class="p-2.5 rounded bg-[var(--tg-bg)] border border-[var(--tg-border)] text-[11px] font-mono text-[var(--tg-text)] overflow-x-auto leading-relaxed">{{ mcpConfigJson }}</pre>
         <div class="text-[11px] text-[var(--tg-muted)] leading-relaxed space-y-1">
-          <div><span class="text-emerald-400 font-mono">read</span>{{ locale === 'zh' ? '：' : ': ' }}<code>get_system_overview</code> · <code>get_daily_briefing</code> · <code>list_workflows</code> · <code>get_workflow</code> · <code>get_workflow_run_status</code> · <code>get_workflow_history</code> · <code>list_accounts</code> · <code>get_recent_logs</code> · <code>get_points_ledger</code> · <code>validate_workflow</code> · <code>dry_run_workflow</code></div>
-          <div><span class="text-blue-300 font-mono">control</span>{{ locale === 'zh' ? '：' : ': ' }}<code>run_workflow</code> · <code>stop_workflow</code> · <code>retry_failed_accounts</code> · <code>toggle_workflow</code> · <code>diagnose_workflow</code></div>
-          <div><span class="text-amber-300 font-mono">write</span>{{ locale === 'zh' ? '：' : ': ' }}<code>create_workflow</code> · <code>update_workflow</code> · <code>delete_workflow</code></div>
+          <div><span class="text-emerald-400 font-mono">read (16)</span>{{ locale === 'zh' ? '：' : ': ' }}<code>get_system_overview</code> · <code>get_daily_briefing</code> · <code>list_workflows</code> · <code>get_workflow</code> · <code>get_workflow_run_status</code> · <code>get_workflow_history</code> · <code>list_accounts</code> · <code>get_recent_logs</code> · <code>get_points_ledger</code> · <code>validate_workflow</code> · <code>dry_run_workflow</code> · <code>list_loot_items</code> · <code>list_ephemeral_joins</code> · <code>list_proxy_pool</code> · <code>list_alpha_drops</code> · <code>propose_workflow_heal</code></div>
+          <div><span class="text-blue-300 font-mono">control (5)</span>{{ locale === 'zh' ? '：' : ': ' }}<code>run_workflow</code> · <code>stop_workflow</code> · <code>retry_failed_accounts</code> · <code>toggle_workflow</code> · <code>diagnose_workflow</code></div>
+          <div><span class="text-amber-300 font-mono">write (10)</span>{{ locale === 'zh' ? '：' : ': ' }}<code>create_workflow</code> · <code>update_workflow</code> · <code>delete_workflow</code> · <code>apply_workflow_heal</code> · <code>cleanup_ephemeral_joins</code> · <code>check_proxy_pool</code> · <code>trigger_daily_catchup</code> · <code>unquarantine_accounts</code> · <code>batch_update_account_tags</code> · <code>trigger_account_warmup</code></div>
         </div>
       </div>
     </details>

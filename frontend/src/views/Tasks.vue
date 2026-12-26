@@ -2112,7 +2112,7 @@ onUnmounted(() => {
                     : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
                 "
               >
-                <span>{{ locale === 'zh' ? tab.zh : tab.en }}<template v-if="tab.count > 0"> <span class="font-mono tabular-nums text-[11px] opacity-70">{{ tab.count }}</span></template></span>
+                <span>{{ locale === 'zh' ? tab.zh : tab.en }}<span v-if="tab.count > 0" class="ml-1 font-mono tabular-nums text-[11px] opacity-70">{{ tab.count }}</span></span>
                 <span
                   v-if="taskStatusFilter === tab.id"
                   class="absolute bottom-0 inset-x-1.5 h-[2px]"

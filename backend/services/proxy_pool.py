@@ -174,6 +174,8 @@ def parse_proxy_line(raw_line: str) -> Optional[tuple[str, str]]:
 
 
 def _count_assigned_accounts() -> Dict[str, List[str]]:
+    from backend.utils.tg_session import _decrypt_account_proxy
+
     mapping: Dict[str, List[str]] = {}
     try:
         data = _load_account_store()
@@ -182,7 +184,7 @@ def _count_assigned_accounts() -> Dict[str, List[str]]:
             for acc_name, entry in accounts.items():
                 if not isinstance(entry, dict):
                     continue
-                px = str(entry.get("proxy") or "").strip()
+                px = str(_decrypt_account_proxy(entry.get("proxy")) or "").strip()
                 if px:
                     mapping.setdefault(px, []).append(str(acc_name))
     except Exception:
@@ -256,10 +258,35 @@ def serialize_proxy_node(
         "assigned_accounts": sorted(assigned),
         "assigned_count": len(assigned),
         "last_checked_at": _as_utc_iso(node.last_checked_at),
-        "last_error": str(node.last_error or ""),
+        "last_error": _redact_proxy_error(str(node.last_error or "")),
         "created_at": _as_utc_iso(node.created_at),
         "updated_at": _as_utc_iso(node.updated_at),
     }
+
+
+def _redact_proxy_error(message: str) -> str:
+    try:
+        from backend.core.logging_utils import redact_sensitive_text
+
+        return redact_sensitive_text(str(message or ""))[:240]
+    except Exception:
+        return str(message or "")[:240]
+
+
+def _assert_safe_proxy_host(canonical_url: str) -> None:
+    from backend.utils.url_safety import (
+        _BLOCKED_METADATA_HOSTS,
+        _is_disallowed_ip,
+        _parse_obfuscated_ip,
+    )
+
+    u = urlparse(canonical_url)
+    p_host = (u.hostname or "").strip().lower()
+    if not p_host or p_host in _BLOCKED_METADATA_HOSTS:
+        raise ValueError("禁止添加云服务元数据或无效代理主机")
+    lit_ip = _parse_obfuscated_ip(p_host)
+    if lit_ip is not None and _is_disallowed_ip(lit_ip, strict_private=False):
+        raise ValueError("禁止添加链路本地或元数据地址作为代理")
 
 
 def add_proxy_node(db: Session, *, url: str, name: str = "", enabled: bool = True) -> ProxyNode:
@@ -267,6 +294,7 @@ def add_proxy_node(db: Session, *, url: str, name: str = "", enabled: bool = Tru
     if parsed is None:
         raise ValueError("代理地址不能为空")
     protocol, canonical = parsed
+    _assert_safe_proxy_host(canonical)
     existing_rows = db.query(ProxyNode).all()
     for row in existing_rows:
         if decrypt_proxy_url(str(row.url or "")) == canonical:
@@ -313,6 +341,7 @@ def bulk_import_proxies(db: Session, raw_text: str) -> Dict[str, Any]:
             if parsed is None:
                 continue
             protocol, canonical = parsed
+            _assert_safe_proxy_host(canonical)
             if canonical in existing_urls:
                 skipped += 1
                 continue
@@ -390,7 +419,7 @@ async def _default_probe_proxy(raw_url: str) -> tuple[bool, int, str, str]:
 
     start = time.monotonic()
     try:
-        async with httpx.AsyncClient(proxy=raw_url, timeout=8.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(proxy=raw_url, timeout=8.0, follow_redirects=False) as client:
             resp = await client.get("https://api.ipify.org?format=json")
             latency_ms = int((time.monotonic() - start) * 1000)
             if resp.status_code != 200:
@@ -400,7 +429,7 @@ async def _default_probe_proxy(raw_url: str) -> tuple[bool, int, str, str]:
             return True, latency_ms, exit_ip, ""
     except Exception as exc:
         latency_ms = int((time.monotonic() - start) * 1000)
-        return False, latency_ms, "", str(exc)[:200]
+        return False, latency_ms, "", _redact_proxy_error(str(exc))[:200]
 
 
 async def check_proxy_node(
@@ -439,7 +468,7 @@ async def check_proxy_node(
     else:
         node.status = "dead"
         node.fail_count = int(node.fail_count or 0) + 1
-        node.last_error = str(err or "连接失败")[:240]
+        node.last_error = _redact_proxy_error(str(err or "连接失败"))
     db.commit()
     db.refresh(node)
     invalidate_proxy_pool_cache()
@@ -494,7 +523,7 @@ async def check_all_proxies(
             else:
                 node.status = "dead"
                 node.fail_count = int(node.fail_count or 0) + 1
-                node.last_error = str(err or "连接失败")[:240]
+                node.last_error = _redact_proxy_error(str(err or "连接失败"))
                 dead += 1
         db2.commit()
         invalidate_proxy_pool_cache()

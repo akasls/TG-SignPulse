@@ -637,7 +637,8 @@ onUnmounted(() => {
     <!-- Single Integrated Panel: Top Tabs + Actions inside the Logs component -->
     <div class="rounded tg-panel overflow-hidden">
       <div class="px-2.5 sm:px-3.5 py-1.5 sm:py-2 border-b border-[var(--tg-border)] flex items-center justify-between gap-2">
-        <div class="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar">
+        <div class="relative flex-1 min-w-0">
+        <div class="flex items-center gap-1 overflow-x-auto no-scrollbar pr-4">
           <button
             type="button"
             @click="activeTab = 'tasks'"
@@ -703,6 +704,8 @@ onUnmounted(() => {
             <span v-if="loginLogs.length > 0" class="font-mono tabular-nums text-[11px] opacity-65">{{ loginLogs.length }}</span>
             <span v-if="activeTab === 'login'" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-[var(--tg-accent)]"></span>
           </button>
+        </div>
+        <div class="pointer-events-none absolute inset-y-0 right-0 w-5 bg-gradient-to-l from-[var(--tg-surface)] to-transparent sm:hidden"></div>
         </div>
 
         <div class="flex items-center gap-1.5 shrink-0">

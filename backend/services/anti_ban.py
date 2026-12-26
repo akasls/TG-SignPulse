@@ -66,28 +66,9 @@ async def check_account_spambot(
     if client_factory is not None:
         client = client_factory(clean_acc)
     else:
-        from backend.core.config import get_settings
         from backend.services.workflows import get_workflow_service
-        from backend.utils.tg_session import (
-            build_pyrogram_client,
-            get_account_session_string,
-            load_session_string_file,
-        )
 
-        settings = get_settings()
-        session_dir = settings.resolve_session_dir()
-        proxy = get_workflow_service()._get_effective_proxy(clean_acc)
-        session_str = get_account_session_string(clean_acc) or load_session_string_file(
-            session_dir, clean_acc
-        )
-        client = build_pyrogram_client(
-            account_name=clean_acc,
-            api_id=settings.tg_api_id,
-            api_hash=settings.tg_api_hash,
-            session_dir=session_dir,
-            session_string=session_str,
-            proxy=proxy,
-        )
+        client = get_workflow_service()._build_client(clean_acc)
 
     started_here = False
     reply_text = ""

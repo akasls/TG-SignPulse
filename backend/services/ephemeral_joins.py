@@ -352,29 +352,9 @@ def _peer_for_leave(chat_id: str, chat_username: str) -> Any:
 
 async def _default_open_client(account_name: str):
     """Build a short-lived Pyrogram client using existing workflow session/proxy resolution."""
-    from backend.core.config import get_settings
     from backend.services.workflows import get_workflow_service
-    from backend.utils.tg_session import (
-        build_pyrogram_client,
-        get_account_session_string,
-        load_session_string_file,
-    )
 
-    settings = get_settings()
-    session_dir = settings.resolve_session_dir()
-    wf_svc = get_workflow_service()
-    proxy = wf_svc._get_effective_proxy(account_name)
-    session_str = get_account_session_string(account_name) or load_session_string_file(
-        session_dir, account_name
-    )
-    return build_pyrogram_client(
-        account_name=account_name,
-        api_id=settings.tg_api_id,
-        api_hash=settings.tg_api_hash,
-        session_dir=session_dir,
-        session_string=session_str,
-        proxy=proxy,
-    )
+    return get_workflow_service()._build_client(account_name)
 
 
 async def cleanup_due_ephemeral_joins(

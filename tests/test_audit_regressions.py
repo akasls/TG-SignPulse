@@ -1419,7 +1419,7 @@ async def test_turnstile_stub_captures_action_and_callback_when_script_missing(m
         captured_calls.append({"provider": provider, **kwargs})
         return {"token": "tok_with_action_ok", "user_agent": "ua"}
 
-    async def fake_safe_url(url: str) -> bool:
+    async def fake_safe_url(url: str, **_kwargs) -> bool:
         return True
 
     html = """<!doctype html>
@@ -1547,7 +1547,7 @@ async def test_webapp_browser_fast_fails_custom_graphic_captcha_before_solver(mo
         solver_called = True
         return {"token": "should_not_be_called", "user_agent": "ua"}
 
-    async def fake_safe_url(url: str) -> bool:
+    async def fake_safe_url(url: str, **_kwargs) -> bool:
         return True
 
     html = """<!doctype html>

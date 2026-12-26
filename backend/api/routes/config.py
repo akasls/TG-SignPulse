@@ -1580,14 +1580,18 @@ async def test_proxy_connectivity(
         )
     if not host or not (1 <= int(port) <= 65535):
         return ProxyTestResponse(ok=False, message="代理主机或端口格式无效")
-    from backend.utils.url_safety import is_safe_proxy_host_async
+    from backend.utils.url_safety import _resolve_pinned_safe_ip
 
-    if not await is_safe_proxy_host_async(host, port):
+    try:
+        pinned_ip = await asyncio.to_thread(
+            _resolve_pinned_safe_ip, host, int(port), strict_private=False
+        )
+    except ValueError:
         return ProxyTestResponse(ok=False, message="禁止探测云服务元数据或链路本地地址")
 
     start = time.monotonic()
     try:
-        reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=6.0)
+        reader, writer = await asyncio.wait_for(asyncio.open_connection(pinned_ip, port), timeout=6.0)
         try:
             if scheme in ("socks5", "socks5h"):
                 writer.write(b"\x05\x02\x00\x02")
@@ -1994,6 +1998,10 @@ def _build_disaster_backup_zip_bytes() -> tuple[str, bytes]:
             with tempfile.NamedTemporaryFile(suffix=".sqlite3", delete=False) as tmp:
                 tmp_path = Path(tmp.name)
             try:
+                try:
+                    os.chmod(tmp_path, 0o600)
+                except OSError:
+                    pass
                 src = sqlite3.connect(str(db_path))
                 dst = sqlite3.connect(str(tmp_path))
                 try:
@@ -2014,18 +2022,28 @@ def _build_disaster_backup_zip_bytes() -> tuple[str, bytes]:
         if wf_path.exists() and wf_path.is_file():
             try:
                 raw_wfs = json.loads(wf_path.read_text(encoding="utf-8"))
-                if isinstance(raw_wfs, list):
-                    scrubbed_wfs = []
-                    for wf in raw_wfs:
+
+                def _scrub_wf_list(items: list) -> list:
+                    out = []
+                    for wf in items:
                         if isinstance(wf, dict):
                             item = dict(wf)
                             item.pop("webhook_secret", None)
-                            scrubbed_wfs.append(item)
+                            out.append(item)
                         else:
-                            scrubbed_wfs.append(wf)
+                            out.append(wf)
+                    return out
+
+                scrubbed_payload = None
+                if isinstance(raw_wfs, dict) and isinstance(raw_wfs.get("workflows"), list):
+                    scrubbed_payload = dict(raw_wfs)
+                    scrubbed_payload["workflows"] = _scrub_wf_list(raw_wfs["workflows"])
+                elif isinstance(raw_wfs, list):
+                    scrubbed_payload = _scrub_wf_list(raw_wfs)
+                if scrubbed_payload is not None:
                     zf.writestr(
                         "workflows.json",
-                        json.dumps(scrubbed_wfs, ensure_ascii=False, indent=2),
+                        json.dumps(scrubbed_payload, ensure_ascii=False, indent=2),
                     )
                     included.append("workflows.json")
             except (OSError, json.JSONDecodeError):
@@ -2041,7 +2059,10 @@ def _build_disaster_backup_zip_bytes() -> tuple[str, bytes]:
             "version": __version__,
             "created_at": datetime.now(timezone.utc).isoformat(),
             "files": included,
-            "redacted": True,
+            "redacted": False,
+            "contains_db_snapshot": "db.sqlite" in included,
+            "workflows_redacted": "workflows.json" in included,
+            "config_export_redacted": "config_export.json" in included,
             "excludes_sessions": True,
         }
         zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))

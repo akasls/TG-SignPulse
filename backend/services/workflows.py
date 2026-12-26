@@ -2942,6 +2942,7 @@ class WorkflowService(WorkflowAIGeneratorMixin, WorkflowExecutorMixin):
                 common_kwargs: Dict[str, Any] = {
                     "description": str(raw.get("description") or "").strip(),
                     "category": raw.get("category"),
+                    "tags": normalize_workflow_tags(raw.get("tags")) if raw.get("tags") is not None else [],
                     "account_names": raw.get("account_names") if isinstance(raw.get("account_names"), list) and raw.get("account_names") else ["*"],
                     "account_interval": str(raw.get("account_interval") or "2-5"),
                     "shuffle_accounts": bool(raw.get("shuffle_accounts", False)),

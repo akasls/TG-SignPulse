@@ -123,7 +123,7 @@ def test_proxy_health_scoring_and_reassign_degraded(monkeypatch):
 
 def test_workflow_versioning_rollback_and_schedule_dry_run(tmp_path: Path, monkeypatch):
     fake_settings = SimpleNamespace(
-        resolve_data_dir=lambda: tmp_path,
+        resolve_base_dir=lambda: tmp_path,
         resolve_workdir=lambda: tmp_path,
         resolve_session_dir=lambda: tmp_path / "sessions",
     )
@@ -278,7 +278,7 @@ def test_vote_poll_and_comment_post_normalization_and_execution():
 
 def test_workflow_run_records_step_timings(tmp_path: Path, monkeypatch):
     fake_settings = SimpleNamespace(
-        resolve_data_dir=lambda: tmp_path,
+        resolve_base_dir=lambda: tmp_path,
         resolve_workdir=lambda: tmp_path,
         resolve_session_dir=lambda: tmp_path / "sessions",
     )

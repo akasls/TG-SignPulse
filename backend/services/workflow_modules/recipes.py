@@ -16,18 +16,23 @@ MAX_RECIPE_LENGTH = 32768
 MAX_DECOMPRESSED_BYTES = 131072
 
 _SENSITIVE_HEADER_RE = re.compile(
-    r"^(\s*(?:authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token|x-access-token|x-secret|token)\s*:\s*)(.+)$",
+    r"^(\s*(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token|x-access-token|x-csrf-token|x-auth|x-api-token|x-telegram-bot-api-secret-token|x-secret|token)\s*:\s*)(.+)$",
     flags=re.I | re.M,
 )
 _SENSITIVE_HEADER_KEYS = frozenset(
     {
         "authorization",
+        "proxy-authorization",
         "cookie",
         "set-cookie",
         "x-api-key",
         "api-key",
         "x-auth-token",
         "x-access-token",
+        "x-csrf-token",
+        "x-auth",
+        "x-api-token",
+        "x-telegram-bot-api-secret-token",
         "x-secret",
         "token",
     }
@@ -41,6 +46,7 @@ _PORTABLE_FIELDS = (
     "name",
     "description",
     "category",
+    "tags",
     "target_bot",
     "target_bots",
     "target_interval",
@@ -216,6 +222,16 @@ def encode_workflow_recipe(wf: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _exceeds_json_depth(value: Any, max_depth: int = 12, _depth: int = 0) -> bool:
+    if _depth > max_depth:
+        return True
+    if isinstance(value, dict):
+        return any(_exceeds_json_depth(v, max_depth, _depth + 1) for v in value.values())
+    if isinstance(value, list):
+        return any(_exceeds_json_depth(v, max_depth, _depth + 1) for v in value)
+    return False
+
+
 def decode_workflow_recipe(code: str) -> Dict[str, Any]:
     """Parse and validate a single-line shareable workflow recipe string."""
     raw = str(code or "").strip()
@@ -256,17 +272,27 @@ def decode_workflow_recipe(code: str) -> Dict[str, Any]:
 
     if not isinstance(data, dict):
         raise ValueError("分享口令数据结构无效")
+    if _exceeds_json_depth(data, max_depth=12):
+        raise ValueError("分享口令 JSON 嵌套过深")
     steps = data.get("steps")
     if not isinstance(steps, list) or not steps:
         raise ValueError("分享口令缺少有效的工作流节点 (steps)")
+    if len(steps) > 100:
+        raise ValueError("分享口令节点数量超过安全上限")
+    if "name" in data and data["name"] is not None and not isinstance(data["name"], str):
+        raise ValueError("分享口令 name 字段类型无效")
+    if "tags" in data and data["tags"] is not None and not isinstance(data["tags"], (list, str)):
+        raise ValueError("分享口令 tags 字段类型无效")
 
-    from backend.services.workflows import normalize_step
+    from backend.services.workflows import normalize_step, normalize_workflow_tags
 
     normalized_steps = [normalize_step(step) for step in steps]
     out: Dict[str, Any] = {}
     for key in _PORTABLE_FIELDS:
         if key in data:
             out[key] = data[key]
+    if "tags" in out:
+        out["tags"] = normalize_workflow_tags(out.get("tags"))
     out["steps"] = normalized_steps
     out["account_names"] = ["*"]
     out["webhook_enabled"] = False

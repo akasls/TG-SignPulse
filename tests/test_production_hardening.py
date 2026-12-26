@@ -561,6 +561,11 @@ def test_totp_encrypted_at_rest_and_single_use_recovery_codes(auth_client):
     assert enable_res.status_code == 200
     recovery_codes = enable_res.json().get("recovery_codes") or []
     assert len(recovery_codes) == 8
+    new_tok = enable_res.json().get("access_token")
+    assert new_tok
+    # Old pre-2FA JWT must be revoked
+    assert client.get("/api/user/totp/status", headers=headers).status_code == 401
+    headers = {"Authorization": f"Bearer {new_tok}"}
 
     db.refresh(user)
     assert user.totp_secret and user.totp_secret.startswith("enc:v1:")
@@ -760,11 +765,13 @@ def test_rate_limit_blocks_persist_across_restarts(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_bounded_push_request_handles_oversized_response():
+async def test_bounded_push_request_handles_oversized_response(monkeypatch):
     import threading
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
     from backend.services.push_notifications import _bounded_push_request
+
+    monkeypatch.setenv("APP_BLOCK_PRIVATE_WEBHOOKS", "false")
 
     class HugeHandler(BaseHTTPRequestHandler):
         def do_POST(self):

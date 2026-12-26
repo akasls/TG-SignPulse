@@ -225,7 +225,8 @@ def test_rebuild_workflow_history_index_and_disaster_backup_zip(tmp_path):
         assert "config_export.json" in names
         assert not any(n.endswith(".session") for n in names)
         manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-        assert manifest["redacted"] is True
+        assert manifest["redacted"] is False
+        assert manifest["contains_db_snapshot"] is ("db.sqlite" in names)
         assert manifest["excludes_sessions"] is True
 
     reb_res = client.post(

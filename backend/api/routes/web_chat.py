@@ -24,10 +24,10 @@ class DisconnectRequest(BaseModel):
 
 def _raise_http(exc: Exception) -> None:
     if isinstance(exc, ValueError):
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(str(exc)))
     raise HTTPException(
         status_code=500,
-        detail=redact_sensitive_text(str(exc) or type(exc).__name__),
+        detail="服务器内部错误，请稍后重试",
     )
 
 

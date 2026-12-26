@@ -143,6 +143,7 @@ const handleEnableTOTP = async () => {
   profileLoading.value = true
   try {
     const res = await enableTOTP(token, totpCode.value.trim())
+    if (res.access_token) authStore.setToken(res.access_token)
     totpCode.value = ''
     revokeTotpQrUrl()
     totpSecret.value = ''
@@ -161,7 +162,8 @@ const handleDisableTOTP = async () => {
   if (!token || !totpCode.value.trim()) return
   profileLoading.value = true
   try {
-    await disableTOTP(token, totpCode.value.trim())
+    const res = await disableTOTP(token, totpCode.value.trim())
+    if (res.access_token) authStore.setToken(res.access_token)
     totpCode.value = ''
     newlyIssuedRecoveryCodes.value = []
     toast.success(t('profile.totpDisableSuccess'))

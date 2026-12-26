@@ -412,7 +412,7 @@ export const fetchTOTPQRCode = async (token: string) => {
 };
 
 export const enableTOTP = (token: string, totpCode: string) =>
-  request<{ success: boolean; message: string; recovery_codes?: string[] }>("/user/totp/enable", {
+  request<{ success: boolean; message: string; recovery_codes?: string[]; access_token?: string }>("/user/totp/enable", {
     method: "POST",
     body: JSON.stringify({ totp_code: totpCode }),
   }, token);
@@ -428,7 +428,7 @@ export const regenerateTOTPRecoveryCodes = (token: string, password: string) =>
   );
 
 export const disableTOTP = (token: string, totpCode: string) =>
-  request<{ success: boolean; message: string }>("/user/totp/disable", {
+  request<{ success: boolean; message: string; access_token?: string }>("/user/totp/disable", {
     method: "POST",
     body: JSON.stringify({ totp_code: totpCode }),
   }, token);

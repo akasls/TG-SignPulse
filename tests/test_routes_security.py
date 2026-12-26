@@ -99,15 +99,25 @@ def test_totp_reset_requires_password(client_with_user):
     user.totp_secret = "JBSWY3DPEHPK3PXP"
     db.commit()
 
-    # Attempt reset with wrong password
+    # 1. Attempt reset with wrong password
     res = client.post("/api/user/totp/reset", json={"password": "WrongPassword"}, headers=headers)
     assert res.status_code == 400
     assert res.json()["detail"] == "密码错误"
 
-    # Attempt reset with correct password
+    # 2. Attempt reset with password only (no TOTP / recovery code) must be rejected
     res = client.post("/api/user/totp/reset", json={"password": "ValidPassword123!"}, headers=headers)
+    assert res.status_code == 400
+
+    # 3. Attempt reset with correct password + valid TOTP code succeeds and rotates JWT
+    import pyotp
+    res = client.post(
+        "/api/user/totp/reset",
+        json={"password": "ValidPassword123!", "totp_code": pyotp.TOTP(user.totp_secret).now()},
+        headers=headers,
+    )
     assert res.status_code == 200
     assert res.json()["success"] is True
+    assert res.json().get("access_token")
 
     db.refresh(user)
     assert user.totp_secret is None

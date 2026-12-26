@@ -1115,7 +1115,7 @@ def _log_failure_diagnostics(
     page_errors: Optional[list[str]] = None,
     cf_failed_errors: Optional[list[str]] = None,
 ) -> None:
-    raw_url = str(state.get("url") or fallback_url).split("#", 1)[0]
+    raw_url = str(state.get("url") or fallback_url).split("#", 1)[0].split("?", 1)[0]
     title = str(state.get("title") or "").strip()[:80] or "(空)"
     kind = str(state.get("captchaKind") or "").strip() or "unknown"
     key = ""
@@ -1498,13 +1498,42 @@ async def auto_pass_webapp_captcha(
                         except Exception:
                             pass
 
+                    async def _ssrf_guard_route(route: Any) -> None:
+                        try:
+                            req = getattr(route, "request", None)
+                            req_url = str(getattr(req, "url", "") or "").strip()
+                            if not req_url or _BLOCKED_TELEMETRY_RE.search(req_url):
+                                await route.abort()
+                                return
+                            low_url = req_url.lower()
+                            if low_url.startswith(("data:", "blob:", "about:")):
+                                await route.continue_()
+                                return
+                            if not low_url.startswith(("http://", "https://")):
+                                await route.abort()
+                                return
+                            safe = await is_safe_outbound_url_async(req_url, block_private=True)
+                            if not safe:
+                                log_fn(f"内置浏览器已拦截非安全请求目标: {req_url.split('?', 1)[0][:120]}")
+                                await route.abort()
+                                return
+                            await route.continue_()
+                        except Exception:
+                            try:
+                                await route.abort()
+                            except Exception:
+                                pass
+
                     try:
-                        await page.route(
-                            _BLOCKED_TELEMETRY_RE,
-                            lambda route: asyncio.create_task(route.abort()),
-                        )
+                        await page.route("**/*", _ssrf_guard_route)
                     except Exception:
-                        pass
+                        try:
+                            await page.route(
+                                _BLOCKED_TELEMETRY_RE,
+                                lambda route: asyncio.create_task(route.abort()),
+                            )
+                        except Exception:
+                            pass
 
                     try:
                         page.on("requestfailed", _on_request_failed)

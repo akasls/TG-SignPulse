@@ -1495,7 +1495,7 @@ class ConfigService:
         return True
 
     def _global_vars_path(self) -> Path:
-        return Path(get_settings().resolve_data_dir()) / "global_vars.json"
+        return Path(get_settings().resolve_base_dir()) / "global_vars.json"
 
     def get_global_vars(self) -> Dict[str, str]:
         """Load and decrypt global shared variables ({global.<key>}) with stat-based caching."""

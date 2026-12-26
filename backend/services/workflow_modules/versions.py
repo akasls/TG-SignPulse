@@ -56,7 +56,7 @@ SNAPSHOT_FIELDS: tuple[str, ...] = (
 
 def _versions_file(workflow_id: str, *, ensure_dir: bool = False) -> Path:
     safe_id = validate_storage_name(workflow_id, field_name="workflow_id")
-    base = Path(get_settings().resolve_data_dir()) / "workflow_versions"
+    base = Path(get_settings().resolve_base_dir()) / "workflow_versions"
     if ensure_dir:
         base.mkdir(parents=True, exist_ok=True)
     return base / f"{safe_id}.json"
