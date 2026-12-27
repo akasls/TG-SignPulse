@@ -688,7 +688,12 @@ async def send_login_notification(
     if not settings.get("telegram_bot_login_notify_enabled"):
         return
 
-    method_label = "Telegram 数字审批" if login_method == "telegram" else "账号密码"
+    if login_method == "telegram":
+        method_label = "Telegram 数字审批"
+    elif login_method == "passkey":
+        method_label = "Passkey 密钥"
+    else:
+        method_label = "账号密码"
     session_label = f"临时会话 ({int(temp_minutes)} 分钟)" if is_temporary else "标准会话"
     lines = [f"用户: {username}"]
     if device_name:

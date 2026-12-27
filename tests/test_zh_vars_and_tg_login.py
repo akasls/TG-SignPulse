@@ -168,7 +168,7 @@ def test_tg_login_end_to_end_and_security():
         # 1. Public login-methods reflects disabled state
         r = client.get("/api/auth/login-methods")
         assert r.status_code == 200
-        assert r.json() == {"telegram_login_enabled": False, "preferred_login_method": "password"}
+        assert r.json() == {"telegram_login_enabled": False, "passkey_enabled": False, "preferred_login_method": "password"}
 
         # 2. Enabling telegram_login_enabled without Bot Token / Chat ID fails with 400
         admin_tok = create_access_token(data={"sub": "tgadmin"})
@@ -186,7 +186,7 @@ def test_tg_login_end_to_end_and_security():
 
         r = client.get("/api/auth/login-methods")
         assert r.status_code == 200
-        assert r.json() == {"telegram_login_enabled": True, "preferred_login_method": "password"}
+        assert r.json() == {"telegram_login_enabled": True, "passkey_enabled": False, "preferred_login_method": "password"}
 
         # 4. Anti-enumeration: nonexistent user returns 200 dummy ticket and sends NO message
         send_mock = AsyncMock()
@@ -385,6 +385,7 @@ def test_preferred_login_sessions_and_emergency_kickall():
         assert r_ok_pref.status_code == 200
         assert client.get("/api/auth/login-methods").json() == {
             "telegram_login_enabled": True,
+            "passkey_enabled": False,
             "preferred_login_method": "telegram",
         }
 

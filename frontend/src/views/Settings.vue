@@ -67,7 +67,7 @@ const settings = ref({
   controlBotEnabled: false,
   telegramLoginEnabled: false,
   telegramLoginTempMinutes: 120,
-  preferredLoginMethod: 'password' as 'password' | 'telegram',
+  preferredLoginMethod: 'password' as 'password' | 'passkey' | 'telegram',
   botToken: '',
   botChatId: '',
   botThreadId: '',
@@ -257,7 +257,10 @@ const loadAllSettings = async (force = false) => {
       settings.value.controlBotEnabled = Boolean(res.control_bot_enabled)
       settings.value.telegramLoginEnabled = Boolean(res.telegram_login_enabled)
       settings.value.telegramLoginTempMinutes = Number(res.telegram_login_temp_minutes || 120)
-      settings.value.preferredLoginMethod = res.preferred_login_method === 'telegram' ? 'telegram' : 'password'
+      settings.value.preferredLoginMethod =
+        res.preferred_login_method === 'telegram' || res.preferred_login_method === 'passkey'
+          ? res.preferred_login_method
+          : 'password'
       settings.value.botToken = res.telegram_bot_token || ''
       settings.value.botChatId = res.telegram_bot_chat_id || ''
       settings.value.botThreadId = res.telegram_bot_message_thread_id ? String(res.telegram_bot_message_thread_id) : ''
@@ -417,7 +420,10 @@ const saveBotSettings = async () => {
       control_bot_enabled: settings.value.controlBotEnabled,
       telegram_login_enabled: settings.value.telegramLoginEnabled,
       telegram_login_temp_minutes: Math.max(5, Math.min(Number(settings.value.telegramLoginTempMinutes || 120), 10080)),
-      preferred_login_method: settings.value.telegramLoginEnabled ? settings.value.preferredLoginMethod : 'password',
+      preferred_login_method:
+        settings.value.preferredLoginMethod === 'telegram' && !settings.value.telegramLoginEnabled
+          ? 'password'
+          : settings.value.preferredLoginMethod,
       telegram_bot_token: settings.value.botToken || null,
       telegram_bot_chat_id: settings.value.botChatId || null,
       telegram_bot_message_thread_id: settings.value.botThreadId ? parseInt(settings.value.botThreadId) : null,
@@ -1121,49 +1127,60 @@ const testAi = async () => {
                   <p class="text-[11px] text-[var(--tg-muted)]">
                     {{ locale === 'zh' ? '需先配置上方 Telegram Bot Token 与 Chat ID；开启后登录页将显示「Telegram 数字审批登录」入口。' : 'Requires Telegram Bot Token and Chat ID above; adds approval login button to the sign-in screen.' }}
                   </p>
-                  <div v-if="settings.telegramLoginEnabled" class="space-y-2 pt-1">
-                    <div class="flex items-center justify-between gap-3">
-                      <label class="text-[11px] text-[var(--tg-muted)]">
-                        {{ locale === 'zh' ? '临时会话有效期（分钟，5-10080）' : 'Temporary session TTL (min, 5-10080)' }}
-                      </label>
-                      <input
-                        v-model.number="settings.telegramLoginTempMinutes"
-                        type="number"
-                        min="5"
-                        max="10080"
-                        class="tg-input h-7.5 w-24 rounded px-2 text-xs font-mono text-right"
-                      />
-                    </div>
-                    <div class="flex items-center justify-between gap-3">
-                      <span class="text-[11px] text-[var(--tg-muted)]">
-                        {{ locale === 'zh' ? '默认登录方式' : 'Default sign-in method' }}
-                      </span>
-                      <div class="inline-flex rounded border border-[var(--tg-border)] overflow-hidden">
-                        <button
-                          type="button"
-                          @click="settings.preferredLoginMethod = 'password'"
-                          class="h-7 px-2.5 text-[11px] transition-colors cursor-pointer"
-                          :class="
-                            settings.preferredLoginMethod === 'password'
-                              ? 'bg-[var(--tg-accent)] text-white font-medium'
-                              : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
-                          "
-                        >
-                          {{ locale === 'zh' ? '账号密码' : 'Password' }}
-                        </button>
-                        <button
-                          type="button"
-                          @click="settings.preferredLoginMethod = 'telegram'"
-                          class="h-7 px-2.5 text-[11px] border-l border-[var(--tg-border)] transition-colors cursor-pointer"
-                          :class="
-                            settings.preferredLoginMethod === 'telegram'
-                              ? 'bg-[var(--tg-accent)] text-white font-medium'
-                              : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
-                          "
-                        >
-                          {{ locale === 'zh' ? 'TG 审批' : 'TG Approval' }}
-                        </button>
-                      </div>
+                  <div v-if="settings.telegramLoginEnabled" class="flex items-center justify-between gap-3 pt-1">
+                    <label class="text-[11px] text-[var(--tg-muted)]">
+                      {{ locale === 'zh' ? '临时会话有效期（分钟，5-10080）' : 'Temporary session TTL (min, 5-10080)' }}
+                    </label>
+                    <input
+                      v-model.number="settings.telegramLoginTempMinutes"
+                      type="number"
+                      min="5"
+                      max="10080"
+                      class="tg-input h-7.5 w-24 rounded px-2 text-xs font-mono text-right"
+                    />
+                  </div>
+                  <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[var(--tg-border)]/70">
+                    <span class="text-[11px] text-[var(--tg-muted)]">
+                      {{ locale === 'zh' ? '默认登录方式' : 'Default sign-in method' }}
+                    </span>
+                    <div class="inline-flex rounded border border-[var(--tg-border)] overflow-hidden">
+                      <button
+                        type="button"
+                        @click="settings.preferredLoginMethod = 'password'"
+                        class="h-7 px-2.5 text-[11px] transition-colors cursor-pointer"
+                        :class="
+                          settings.preferredLoginMethod === 'password'
+                            ? 'bg-[var(--tg-accent)] text-white font-medium'
+                            : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+                        "
+                      >
+                        {{ locale === 'zh' ? '账号密码' : 'Password' }}
+                      </button>
+                      <button
+                        type="button"
+                        @click="settings.preferredLoginMethod = 'passkey'"
+                        class="h-7 px-2.5 text-[11px] border-l border-[var(--tg-border)] transition-colors cursor-pointer"
+                        :class="
+                          settings.preferredLoginMethod === 'passkey'
+                            ? 'bg-[var(--tg-accent)] text-white font-medium'
+                            : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+                        "
+                      >
+                        Passkey
+                      </button>
+                      <button
+                        v-if="settings.telegramLoginEnabled"
+                        type="button"
+                        @click="settings.preferredLoginMethod = 'telegram'"
+                        class="h-7 px-2.5 text-[11px] border-l border-[var(--tg-border)] transition-colors cursor-pointer"
+                        :class="
+                          settings.preferredLoginMethod === 'telegram'
+                            ? 'bg-[var(--tg-accent)] text-white font-medium'
+                            : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+                        "
+                      >
+                        {{ locale === 'zh' ? 'TG 审批' : 'TG Approval' }}
+                      </button>
                     </div>
                   </div>
                 </div>

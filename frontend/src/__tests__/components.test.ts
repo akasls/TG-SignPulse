@@ -28,6 +28,7 @@ import SettingsBackupSection from '../components/settings/SettingsBackupSection.
 import SettingsAgentApiSection from '../components/settings/SettingsAgentApiSection.vue'
 import { redactDiagnosticText } from '../lib/redact'
 import { decodeJwtPayload, isJwtTokenValid } from '../lib/jwt'
+import { base64urlToBytes, bytesToBase64url } from '../lib/webauthn'
 import {
   buildLinearEdges,
   getOrderedWorkflowNodes,
@@ -832,5 +833,25 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
     expect(html).toContain('管理员用户名')
     expect(html).toContain('发送 Telegram 审批请求')
     expect(html).toContain('临时会话登录')
+  })
+
+  it('round-trips WebAuthn base64url helpers and renders Profile Passkey & Sessions tabs', async () => {
+    const sample = new Uint8Array([0, 1, 2, 250, 251, 252, 253, 254, 255])
+    const encoded = bytesToBase64url(sample)
+    expect(encoded).not.toMatch(/[+/=]/)
+    expect(Array.from(base64urlToBytes(encoded))).toEqual(Array.from(sample))
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/', component: Profile }],
+    })
+    const app = createSSRApp(Profile)
+    app.use(createPinia())
+    await router.push('/')
+    await router.isReady()
+    app.use(router)
+    const html = await renderToString(app)
+    expect(html).toContain('Passkey')
+    expect(html).toContain('活跃设备')
   })
 })

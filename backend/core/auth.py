@@ -237,7 +237,9 @@ def register_active_session(
             "username": str(username or "").strip(),
             "ip_address": (str(ip_address or "").strip() or "unknown")[:64],
             "device_name": (str(device_name or "").strip() or "未知设备")[:80],
-            "login_method": "telegram" if login_method == "telegram" else "password",
+            "login_method": (
+                login_method if login_method in ("telegram", "passkey") else "password"
+            ),
             "is_temporary": bool(is_temporary),
             "created_at": created_at,
             "expires_at": expires_at,

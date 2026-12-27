@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { Copy, KeyRound, LogOut, MonitorSmartphone, RefreshCw, ShieldCheck, User } from 'lucide-vue-next'
+import { Copy, Fingerprint, KeyRound, LogOut, MonitorSmartphone, RefreshCw, ShieldCheck, Trash2, User } from 'lucide-vue-next'
 import { decodeJwtPayload, getAuthToken } from '../lib/jwt'
+import { formatWebAuthnError, isWebAuthnSupported, runPasskeyRegistration } from '../lib/webauthn'
 import {
   changePassword,
   changeUsername,
@@ -10,6 +11,10 @@ import {
   clearReadCache,
   listAuthSessions,
   revokeAuthSession,
+  listPasskeys,
+  getPasskeyRegisterOptions,
+  verifyPasskeyRegister,
+  deletePasskey,
   getTOTPStatus,
   setupTOTP,
   fetchTOTPQRCode,
@@ -17,6 +22,7 @@ import {
   disableTOTP,
   regenerateTOTPRecoveryCodes,
   type ActiveSessionItem,
+  type PasskeyItem,
 } from '../lib/api'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
@@ -30,8 +36,13 @@ const { ask } = useConfirm()
 const authStore = useAuthStore()
 
 const currentUsername = ref('')
-const profileTab = ref<'username' | 'password' | 'totp' | 'sessions'>('username')
+const profileTab = ref<'username' | 'password' | 'totp' | 'passkeys' | 'sessions'>('username')
 const profileLoading = ref(false)
+const passkeys = ref<PasskeyItem[]>([])
+const passkeysLoading = ref(false)
+const passkeyRegistering = ref(false)
+const newPasskeyName = ref('')
+const passkeySupported = computed(() => isWebAuthnSupported())
 const sessions = ref<ActiveSessionItem[]>([])
 const sessionsLoading = ref(false)
 const revokingJti = ref('')
@@ -159,10 +170,80 @@ const handleRevokeSingleSession = async (s: ActiveSessionItem) => {
   }
 }
 
-const switchProfileTab = async (tab: 'username' | 'password' | 'totp' | 'sessions') => {
+const loadPasskeys = async () => {
+  const token = getAuthToken()
+  if (!token) return
+  passkeysLoading.value = true
+  try {
+    const res = await listPasskeys(token)
+    if (!unmounted) passkeys.value = Array.isArray(res?.passkeys) ? res.passkeys : []
+  } catch (e: any) {
+    if (!unmounted) {
+      toast.error(e?.message || (locale.value === 'zh' ? '读取 Passkey 失败' : 'Failed to load passkeys'))
+    }
+  } finally {
+    if (!unmounted) passkeysLoading.value = false
+  }
+}
+
+const handleRegisterPasskey = async () => {
+  const token = getAuthToken()
+  if (!token || passkeyRegistering.value) return
+  passkeyRegistering.value = true
+  try {
+    const opts = await getPasskeyRegisterOptions(token)
+    const attest = await runPasskeyRegistration(opts.publicKey)
+    await verifyPasskeyRegister(token, {
+      challenge_id: opts.challenge_id,
+      name: newPasskeyName.value.trim() || undefined,
+      ...attest,
+    })
+    newPasskeyName.value = ''
+    toast.success(locale.value === 'zh' ? 'Passkey 已绑定' : 'Passkey added')
+    await loadPasskeys()
+  } catch (e: any) {
+    toast.error(formatWebAuthnError(e, locale.value === 'zh' ? 'zh' : 'en'))
+  } finally {
+    passkeyRegistering.value = false
+  }
+}
+
+const handleDeletePasskey = async (pk: PasskeyItem) => {
+  const ok = await ask({
+    title: locale.value === 'zh' ? '删除 Passkey？' : 'Delete Passkey?',
+    message:
+      locale.value === 'zh'
+        ? `删除「${pk.name}」后将无法再使用该密钥免密登录。`
+        : `Remove "${pk.name}" from your account?`,
+    danger: true,
+    confirmText: locale.value === 'zh' ? '确认删除' : 'Delete',
+  })
+  if (!ok) return
+  const token = getAuthToken()
+  if (!token) return
+  try {
+    await deletePasskey(token, pk.id)
+    toast.success(locale.value === 'zh' ? 'Passkey 已删除' : 'Passkey removed')
+    await loadPasskeys()
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '删除失败' : 'Delete failed'))
+  }
+}
+
+const formatIsoTime = (iso?: string | null) => {
+  if (!iso) return '-'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+const switchProfileTab = async (tab: 'username' | 'password' | 'totp' | 'passkeys' | 'sessions') => {
   profileTab.value = tab
   if (tab === 'totp') {
     await loadTotpStatus()
+  } else if (tab === 'passkeys') {
+    await loadPasskeys()
   } else if (tab === 'sessions') {
     await loadSessions()
   }
@@ -382,6 +463,18 @@ const handleLogout = async (allSessions = false) => {
           <button
             type="button"
             role="tab"
+            :aria-selected="profileTab === 'passkeys'"
+            @click="switchProfileTab('passkeys')"
+            class="relative h-8 sm:h-9 px-2.5 sm:px-3 text-xs whitespace-nowrap shrink-0 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+            :class="profileTab === 'passkeys' ? 'text-[var(--tg-text)] font-medium' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
+          >
+            <Fingerprint class="w-3.5 h-3.5 shrink-0" :class="profileTab === 'passkeys' ? 'text-[var(--tg-accent)]' : ''" />
+            <span>Passkey</span>
+            <span v-if="profileTab === 'passkeys'" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-[var(--tg-accent)]"></span>
+          </button>
+          <button
+            type="button"
+            role="tab"
             :aria-selected="profileTab === 'sessions'"
             @click="switchProfileTab('sessions')"
             class="relative h-8 sm:h-9 px-2.5 sm:px-3 text-xs whitespace-nowrap shrink-0 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
@@ -453,6 +546,70 @@ const handleLogout = async (allSessions = false) => {
           </button>
         </div>
 
+        <!-- Passkey (WebAuthn) -->
+        <div v-else-if="profileTab === 'passkeys'" class="space-y-3.5 max-w-2xl">
+          <div
+            v-if="!passkeySupported"
+            class="p-2.5 rounded border border-amber-500/30 bg-amber-500/10 text-xs text-amber-300 leading-relaxed"
+          >
+            {{
+              locale === 'zh'
+                ? '当前浏览器或非 HTTPS 访问环境不支持 Passkey（请通过 HTTPS 域名或 localhost 访问）。'
+                : 'Passkey requires a supported browser over HTTPS or localhost.'
+            }}
+          </div>
+
+          <div class="flex flex-col sm:flex-row gap-2">
+            <input
+              v-model="newPasskeyName"
+              type="text"
+              maxlength="80"
+              :placeholder="locale === 'zh' ? '密钥备注（如：MacBook Touch ID / iPhone）' : 'Key label (e.g. MacBook Touch ID)'"
+              class="tg-input flex-1 h-9 rounded px-3 text-xs"
+            />
+            <button
+              type="button"
+              @click="handleRegisterPasskey"
+              :disabled="!passkeySupported || passkeyRegistering"
+              class="h-9 px-4 rounded text-xs font-medium tg-accent-btn inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50"
+            >
+              <Fingerprint class="w-3.5 h-3.5" />
+              <span>{{ passkeyRegistering ? (locale === 'zh' ? '等待验证...' : 'Waiting...') : (locale === 'zh' ? '添加 Passkey' : 'Add Passkey') }}</span>
+            </button>
+          </div>
+
+          <div v-if="passkeysLoading && passkeys.length === 0" class="py-8 text-center text-xs text-[var(--tg-muted)]">
+            {{ locale === 'zh' ? '正在加载已绑定密钥...' : 'Loading passkeys...' }}
+          </div>
+          <div v-else-if="passkeys.length === 0" class="py-8 text-center text-xs text-[var(--tg-muted)] rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)]/40">
+            {{ locale === 'zh' ? '暂未绑定 Passkey。绑定后可在登录页使用指纹 / 面容 / Windows Hello 免密登录。' : 'No passkeys registered yet.' }}
+          </div>
+          <div v-else class="space-y-2">
+            <div
+              v-for="pk in passkeys"
+              :key="pk.id"
+              class="p-3 rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)]/50 flex items-center justify-between gap-3"
+            >
+              <div class="min-w-0 space-y-0.5">
+                <div class="text-xs font-medium text-[var(--tg-text)] truncate">{{ pk.name }}</div>
+                <div class="text-[11px] text-[var(--tg-muted)] font-mono flex flex-wrap gap-x-3 gap-y-0.5">
+                  <span>{{ pk.device_name }}</span>
+                  <span>{{ locale === 'zh' ? '绑定' : 'Added' }}: {{ formatIsoTime(pk.created_at) }}</span>
+                  <span v-if="pk.last_used_at">{{ locale === 'zh' ? '上次使用' : 'Used' }}: {{ formatIsoTime(pk.last_used_at) }}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                @click="handleDeletePasskey(pk)"
+                class="h-7.5 px-2.5 rounded text-[11px] text-rose-400 bg-rose-500/10 border border-rose-500/25 hover:bg-rose-500/20 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+              >
+                <Trash2 class="w-3 h-3" />
+                <span>{{ locale === 'zh' ? '删除' : 'Delete' }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
         <!-- Active Device Sessions -->
         <div v-else-if="profileTab === 'sessions'" class="space-y-3">
           <div class="flex items-center justify-between gap-2">
@@ -493,7 +650,13 @@ const handleLogout = async (allSessions = false) => {
                     {{ locale === 'zh' ? '当前设备' : 'Current' }}
                   </span>
                   <span class="px-1.5 py-0.5 rounded text-[10px] border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-muted)]">
-                    {{ s.login_method === 'telegram' ? (locale === 'zh' ? 'TG 审批' : 'TG Approval') : (locale === 'zh' ? '密码' : 'Password') }}
+                    {{
+                      s.login_method === 'telegram'
+                        ? (locale === 'zh' ? 'TG 审批' : 'TG Approval')
+                        : s.login_method === 'passkey'
+                          ? 'Passkey'
+                          : (locale === 'zh' ? '密码' : 'Password')
+                    }}
                   </span>
                   <span
                     v-if="s.is_temporary"

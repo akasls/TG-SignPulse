@@ -820,10 +820,21 @@ async def save_global_settings(
                 raise ValueError("请先配置 Telegram Bot Token 与 Chat ID 再开启 Telegram 审批登录")
             if "preferred_login_method" in settings and settings["preferred_login_method"] is not None:
                 pref = str(settings["preferred_login_method"]).strip().lower()
-                if pref not in ("password", "telegram"):
+                if pref not in ("password", "passkey", "telegram"):
                     raise ValueError("不支持的默认登录方式")
                 if pref == "telegram" and not eff_enabled:
                     raise ValueError("请先开启 Telegram 审批登录再设为默认登录方式")
+                if pref == "passkey":
+                    from backend.core.database import get_session_local
+                    from backend.models.passkey_credential import PasskeyCredential
+
+                    db_chk = get_session_local()()
+                    try:
+                        has_pk = db_chk.query(PasskeyCredential.id).first() is not None
+                    finally:
+                        db_chk.close()
+                    if not has_pk:
+                        raise ValueError("请先在「个人中心 → Passkey」绑定至少一个密钥再设为默认登录方式")
                 settings["preferred_login_method"] = pref
             elif not eff_enabled and str(existing_cfg.get("preferred_login_method") or "password") == "telegram":
                 settings["preferred_login_method"] = "password"

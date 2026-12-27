@@ -45,14 +45,77 @@ export const resetTOTP = (payload: { username: string; password: string }) =>
 export const getLoginMethods = () =>
   request<{
     telegram_login_enabled: boolean;
-    preferred_login_method: "password" | "telegram";
+    passkey_enabled: boolean;
+    preferred_login_method: "password" | "passkey" | "telegram";
   }>("/auth/login-methods", {});
+
+export interface PasskeyItem {
+  id: number;
+  name: string;
+  device_name: string;
+  alg: number;
+  created_at: string;
+  last_used_at?: string | null;
+}
+
+export const listPasskeys = (token: string) =>
+  request<{ passkeys: PasskeyItem[] }>("/auth/passkeys", {}, token);
+
+export const getPasskeyRegisterOptions = (token: string) =>
+  request<{ challenge_id: string; publicKey: Record<string, any> }>(
+    "/auth/passkey/register/options",
+    { method: "POST" },
+    token
+  );
+
+export const verifyPasskeyRegister = (
+  token: string,
+  payload: {
+    challenge_id: string;
+    name?: string;
+    id: string;
+    clientDataJSON: string;
+    attestationObject: string;
+    transports?: string[];
+  }
+) =>
+  request<PasskeyItem>(
+    "/auth/passkey/register/verify",
+    { method: "POST", body: JSON.stringify(payload) },
+    token
+  );
+
+export const deletePasskey = (token: string, credId: number) =>
+  request<{ success: boolean; message: string }>(
+    `/auth/passkeys/${credId}`,
+    { method: "DELETE" },
+    token
+  );
+
+export const getPasskeyLoginOptions = (payload: { username?: string } = {}) =>
+  request<{ challenge_id: string; publicKey: Record<string, any> }>(
+    "/auth/passkey/login/options",
+    { method: "POST", body: JSON.stringify(payload) }
+  );
+
+export const verifyPasskeyLogin = (payload: {
+  challenge_id: string;
+  id: string;
+  clientDataJSON: string;
+  authenticatorData: string;
+  signature: string;
+  temporary?: boolean;
+}) =>
+  request<TokenResponse>("/auth/passkey/login/verify", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 
 export interface ActiveSessionItem {
   jti: string;
   ip_address: string;
   device_name: string;
-  login_method: "password" | "telegram";
+  login_method: "password" | "passkey" | "telegram";
   is_temporary: boolean;
   created_at: number;
   expires_at: number;
@@ -571,7 +634,7 @@ export interface GlobalSettings {
   control_bot_enabled?: boolean;
   telegram_login_enabled?: boolean;
   telegram_login_temp_minutes?: number;
-  preferred_login_method?: "password" | "telegram";
+  preferred_login_method?: "password" | "passkey" | "telegram";
   daily_digest_enabled?: boolean;
   daily_digest_time?: string | null;
   account_health_check_enabled?: boolean;

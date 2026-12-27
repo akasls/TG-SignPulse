@@ -99,7 +99,48 @@ class ResetTOTPResponse(BaseModel):
 
 class LoginMethodsResponse(BaseModel):
     telegram_login_enabled: bool = False
+    passkey_enabled: bool = False
     preferred_login_method: str = "password"
+
+
+class PasskeyItemResponse(BaseModel):
+    id: int
+    name: str
+    device_name: str
+    alg: int
+    created_at: str
+    last_used_at: Optional[str] = None
+
+
+class PasskeyListResponse(BaseModel):
+    passkeys: list[PasskeyItemResponse]
+
+
+class PasskeyRegisterOptionsResponse(BaseModel):
+    challenge_id: str
+    publicKey: dict
+
+
+class PasskeyRegisterVerifyBody(BaseModel):
+    challenge_id: str = Field(..., pattern=r"^[0-9a-fA-F]{32}$")
+    name: Optional[str] = Field(default="", max_length=80)
+    id: str = Field(..., min_length=1, max_length=512)
+    clientDataJSON: str = Field(..., min_length=1, max_length=8192)
+    attestationObject: str = Field(..., min_length=1, max_length=32768)
+    transports: Optional[list[str]] = None
+
+
+class PasskeyLoginOptionsBody(BaseModel):
+    username: Optional[str] = Field(default=None, max_length=100)
+
+
+class PasskeyLoginVerifyBody(BaseModel):
+    challenge_id: str = Field(..., pattern=r"^[0-9a-fA-F]{32}$")
+    id: str = Field(..., min_length=1, max_length=512)
+    clientDataJSON: str = Field(..., min_length=1, max_length=8192)
+    authenticatorData: str = Field(..., min_length=1, max_length=8192)
+    signature: str = Field(..., min_length=1, max_length=4096)
+    temporary: bool = False
 
 
 class TelegramLoginRequestBody(BaseModel):
@@ -132,19 +173,237 @@ class TelegramLoginCancelResponse(BaseModel):
 
 
 @router.get("/login-methods", response_model=LoginMethodsResponse)
-def get_login_methods():
+def get_login_methods(db: Session = Depends(get_db)):
     """公开查询当前启用的免密登录能力（不含任何凭据）。"""
+    from backend.models.passkey_credential import PasskeyCredential
     from backend.services.config import get_config_service
     from backend.services.tg_login import get_tg_login_service
 
     tg_enabled = get_tg_login_service().is_telegram_login_available()
+    passkey_enabled = db.query(PasskeyCredential.id).first() is not None
     pref = str(get_config_service().get_global_settings().get("preferred_login_method") or "password").strip().lower()
-    if pref != "telegram" or not tg_enabled:
+    if pref == "telegram" and not tg_enabled:
+        pref = "password"
+    elif pref == "passkey" and not passkey_enabled:
+        pref = "password"
+    elif pref not in ("password", "passkey", "telegram"):
         pref = "password"
     return LoginMethodsResponse(
         telegram_login_enabled=tg_enabled,
+        passkey_enabled=passkey_enabled,
         preferred_login_method=pref,
     )
+
+
+@router.post("/passkey/login/options", response_model=PasskeyRegisterOptionsResponse)
+def passkey_login_options(
+    payload: Optional[PasskeyLoginOptionsBody] = None,
+    request: Request = None,  # type: ignore[assignment]
+    db: Session = Depends(get_db),
+):
+    from backend.services.passkey import get_passkey_service, resolve_webauthn_origin_and_rp_id
+
+    rate_limiter.hit(
+        scope="auth.passkey.options",
+        key=_resolve_request_ip(request) or "unknown",
+        max_attempts=20,
+        window_seconds=300,
+        block_seconds=300,
+        detail=LOGIN_RATE_LIMIT_DETAIL,
+    )
+    try:
+        origin, rp_id = resolve_webauthn_origin_and_rp_id(request)
+        opts = get_passkey_service().create_authentication_options(
+            db,
+            username=payload.username if payload else None,
+            origin=origin,
+            rp_id=rp_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return PasskeyRegisterOptionsResponse(**opts)
+
+
+@router.post("/passkey/login/verify", response_model=TokenResponse)
+def passkey_login_verify(
+    payload: PasskeyLoginVerifyBody,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    from backend.services.config import get_config_service
+    from backend.services.passkey import get_passkey_service
+    from backend.services.tg_login import clamp_temp_session_minutes, parse_device_name
+
+    ip_key = _resolve_request_ip(request) or "unknown"
+    try:
+        rate_limiter.hit(
+            scope="auth.passkey.login",
+            key=ip_key,
+            max_attempts=10,
+            window_seconds=300,
+            block_seconds=600,
+            detail=LOGIN_RATE_LIMIT_DETAIL,
+        )
+    except HTTPException:
+        _append_login_log(db, username="passkey", request=request, success=False, detail="PASSKEY_RATE_LIMITED")
+        raise
+
+    try:
+        user, _cred = get_passkey_service().verify_authentication(
+            db,
+            challenge_id=payload.challenge_id,
+            credential_id=payload.id,
+            client_data_b64=payload.clientDataJSON,
+            authenticator_data_b64=payload.authenticatorData,
+            signature_b64=payload.signature,
+        )
+    except ValueError as exc:
+        _append_login_log(db, username="passkey", request=request, success=False, detail="PASSKEY_INVALID")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+
+    rate_limiter.reset("auth.passkey.login", ip_key)
+    config_settings = get_config_service().get_global_settings()
+    is_temp = bool(payload.temporary)
+    temp_minutes = clamp_temp_session_minutes(config_settings.get("telegram_login_temp_minutes"))
+    access_token = create_access_token(
+        data={"sub": user.username},
+        expires_delta=timedelta(minutes=temp_minutes) if is_temp else None,
+        password_hash=user.password_hash,
+    )
+    device_name = parse_device_name(request.headers.get("user-agent", ""))
+    register_active_session(
+        access_token,
+        username=user.username,
+        ip_address=ip_key,
+        device_name=device_name,
+        login_method="passkey",
+        is_temporary=is_temp,
+    )
+    try:
+        from backend.services.push_notifications import send_login_notification
+
+        background_tasks.add_task(
+            send_login_notification,
+            config_settings,
+            username=user.username,
+            ip_address=ip_key,
+            device_name=device_name,
+            login_method="passkey",
+            is_temporary=is_temp,
+            temp_minutes=temp_minutes,
+        )
+    except Exception as exc:
+        logger.warning("Failed to queue Passkey login notification: %s", exc)
+    _append_login_log(
+        db,
+        username=user.username,
+        request=request,
+        success=True,
+        detail="PASSKEY_LOGIN_SUCCESS_TEMP" if is_temp else "PASSKEY_LOGIN_SUCCESS",
+    )
+    return TokenResponse(access_token=access_token)
+
+
+@router.get("/passkeys", response_model=PasskeyListResponse)
+def list_user_passkeys(
+    current_user: User = Depends(auth_core.get_current_user),
+    db: Session = Depends(get_db),
+):
+    from backend.services.passkey import get_passkey_service
+
+    rows = get_passkey_service().list_credentials(db, int(current_user.id))
+    return PasskeyListResponse(
+        passkeys=[
+            PasskeyItemResponse(
+                id=int(r.id),
+                name=str(r.name),
+                device_name=str(r.device_name),
+                alg=int(r.alg),
+                created_at=r.created_at.isoformat() if r.created_at else "",
+                last_used_at=r.last_used_at.isoformat() if r.last_used_at else None,
+            )
+            for r in rows
+        ]
+    )
+
+
+@router.post("/passkey/register/options", response_model=PasskeyRegisterOptionsResponse)
+def passkey_register_options(
+    request: Request,
+    current_user: User = Depends(auth_core.get_current_user),
+    db: Session = Depends(get_db),
+):
+    from backend.services.passkey import get_passkey_service, resolve_webauthn_origin_and_rp_id
+
+    try:
+        origin, rp_id = resolve_webauthn_origin_and_rp_id(request)
+        opts = get_passkey_service().create_registration_options(
+            db, current_user, origin=origin, rp_id=rp_id
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return PasskeyRegisterOptionsResponse(**opts)
+
+
+@router.post("/passkey/register/verify", response_model=PasskeyItemResponse)
+def passkey_register_verify(
+    payload: PasskeyRegisterVerifyBody,
+    request: Request,
+    current_user: User = Depends(auth_core.get_current_user),
+    db: Session = Depends(get_db),
+):
+    from backend.services.passkey import get_passkey_service
+    from backend.services.tg_login import parse_device_name
+
+    try:
+        row = get_passkey_service().verify_and_save_registration(
+            db,
+            current_user,
+            challenge_id=payload.challenge_id,
+            name=str(payload.name or "").strip(),
+            device_name=parse_device_name(request.headers.get("user-agent", "")),
+            credential_id=payload.id,
+            client_data_b64=payload.clientDataJSON,
+            attestation_obj_b64=payload.attestationObject,
+            transports=payload.transports,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return PasskeyItemResponse(
+        id=int(row.id),
+        name=str(row.name),
+        device_name=str(row.device_name),
+        alg=int(row.alg),
+        created_at=row.created_at.isoformat() if row.created_at else "",
+        last_used_at=row.last_used_at.isoformat() if row.last_used_at else None,
+    )
+
+
+@router.delete("/passkeys/{cred_id}")
+def delete_user_passkey(
+    cred_id: int,
+    current_user: User = Depends(auth_core.get_current_user),
+    db: Session = Depends(get_db),
+):
+    from backend.models.passkey_credential import PasskeyCredential
+    from backend.services.config import get_config_service
+
+    row = (
+        db.query(PasskeyCredential)
+        .filter(PasskeyCredential.id == int(cred_id), PasskeyCredential.user_id == int(current_user.id))
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Passkey 不存在")
+    db.delete(row)
+    db.commit()
+
+    if db.query(PasskeyCredential.id).first() is None:
+        cfg_svc = get_config_service()
+        if str(cfg_svc.get_global_settings().get("preferred_login_method") or "password") == "passkey":
+            cfg_svc.save_global_settings({"preferred_login_method": "password"})
+    return {"success": True, "message": "Passkey 已删除"}
 
 
 @router.post("/telegram/request", response_model=TelegramLoginRequestResponse)
