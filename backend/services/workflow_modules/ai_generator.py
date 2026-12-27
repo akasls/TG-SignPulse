@@ -48,7 +48,7 @@ class WorkflowAIGeneratorMixin:
                 else ""
             )
             system_prompt = (
-                "你是 TG-SignPulse 的通用自动化工作流编排专家（支持 Telegram 动作 + 本地 Python/JS/Shell 脚本 + HTTP/AI 混编）。"
+                "你是 TG-SignPulse 的 Telegram 自动化工作流编排专家（支持 Telegram 动作 + HTTP/AI 混编）。"
                 "请把用户的白话需求转换成严格合法的 JSON 对象（不要输出任何 Markdown 代码块或额外解释）。\n"
                 f"{scripts_hint}"
                 "JSON 结构如下：\n"
@@ -87,14 +87,14 @@ class WorkflowAIGeneratorMixin:
                 '    // 6. check_result: {"type":"check_result","success_keywords":"签到成功,已签到","failure_keywords":"失败,错误","extract_regex":""}\n'
                 '    // 7. condition: {"type":"condition","operator":"contains","keywords":"已签到","on_match":"stop_success"}\n'
                 '    // 8. forward_message: {"type":"forward_message","target_chat":"me","mode":"forward"}\n'
-                '    // 9. push_notify: {"type":"push_notify","channel":"default","title":"监控命中","body":"{chat_title}: {text}","include_url":true}\n'
-                '    // 10. reply_message: {"type":"reply_message","text":"{group1}","quote_trigger":true}\n'
+                '    // 9. push_notify: {"type":"push_notify","channel":"default","title":"监控命中","body":"{群名}: {消息内容}","include_url":true}\n'
+                '    // 10. reply_message: {"type":"reply_message","text":"{正则提取}","quote_trigger":true}\n'
                 '    // 11. ai_reply: {"type":"ai_reply","prompt":"总结重点","action":"push","target_chat":"me"}\n'
                 '    // 12. open_webapp: {"type":"open_webapp","button_text":"立即验证, 安全验证","captcha_auto_solve":true,"confirm_button_text":"已验证，继续, 已验证","optional":true,"actions":[]}\n'
-                '    // 13. http_request: {"type":"http_request","method":"POST","url":"https://api.example.com/sign","headers":"Authorization: {webapp.init_data}"}\n'
+                '    // 13. http_request: {"type":"http_request","method":"POST","url":"https://api.example.com/sign","headers":"Authorization: {小程序凭证}"}\n'
                 '    // 14. react_message: {"type":"react_message","target":"","emojis":"👍,🔥,🎉","count":1,"mark_read":true,"react_trigger_message":false,"optional":true}\n'
                 '    // 15. loop: {"type":"loop","max_iterations":3,"target_step_id":"","break_pattern":"今日次数已用完","break_match_mode":"contains","iteration_delay":"1"}\n'
-                '    // 16. set_var: {"type":"set_var","var_name":"points_total","value_template":"{extracted}","persist_to_account":true,"increment":false}\n'
+                '    // 16. set_var: {"type":"set_var","var_name":"累计积分","value_template":"{提取值}","persist_to_account":true,"increment":false}\n'
                 '    // 17. run_workflow: {"type":"run_workflow","target_workflow_id":"wf_xxx","pass_vars":"*","wait_completion":true}\n'
                 '    // 18. start_bot（批量启动/加入 Bot，支持多行链接与 ?start= 参数）: {"type":"start_bot","targets":"@bot1\\nhttps://t.me/bot2?start=ref","wait_reply_seconds":2,"join_interval":"1-3","auto_mute":false,"auto_archive":false}\n'
                 '    // 19. leave_chat（批量退群/取消订阅）: {"type":"leave_chat","targets":"@group1\\n@chan2","delete_history":false,"interval":"1-3","ignore_errors":true}\n'
@@ -110,6 +110,7 @@ class WorkflowAIGeneratorMixin:
                 "2. 说到定时/每天/每周几 -> category=scheduled，trigger_mode=daily 或 range；schedule_days 中 0=周一..6=周日，每天为空数组 []。\n"
                 "3. 说到监听/监控/关键词/抢口令/转发提醒 -> category=monitor，trigger_mode=monitor，把关键词填入 monitor_config.keywords。\n"
                 "4. 如果需要点击按钮且可能是首次打开机器人，可把 auto_start_target 设为 true。\n"
+                "5. 模板变量优先使用易懂的中文占位符：{账号}、{目标}、{提取值}、{最新回复}、{关键词}、{正则提取}、{群名}、{发送者}、{消息内容}、{小程序凭证}、{账号变量.名称}、{全局变量.键名}。\n"
             )
             user_prompt = clean_prompt
             if preferred_category in {"scheduled", "monitor", "workflow"}:
@@ -320,13 +321,13 @@ class WorkflowAIGeneratorMixin:
                         "type": "push_notify",
                         "channel": ch,
                         "title": "TG-SignPulse 监控命中",
-                        "body": "命中关键词「{keyword}」\n来源：{chat_title}\n内容：{text}",
+                        "body": "命中关键词「{关键词}」\n来源：{群名}\n内容：{消息内容}",
                         "include_url": True,
                     }
                 )
             if any(w in text for w in ("回复", "抢楼", "跟发", "抢口令")):
                 rep_m = re.search(r"(?:回复|跟发)\s*[「\"“]?([^，。；\n」\"”]{1,40})[」\"”]?", text)
-                rep_txt = rep_m.group(1).strip() if rep_m else "{group1}"
+                rep_txt = rep_m.group(1).strip() if rep_m else "{正则提取}"
                 steps.append({"type": "reply_message", "text": rep_txt, "quote_trigger": True})
             if "ai" in lower or "总结" in text:
                 steps.append(
@@ -344,7 +345,7 @@ class WorkflowAIGeneratorMixin:
                         "type": "push_notify",
                         "channel": "default",
                         "title": "TG-SignPulse 监控命中",
-                        "body": "命中关键词「{keyword}」\n来源：{chat_title}\n内容：{text}",
+                        "body": "命中关键词「{关键词}」\n来源：{群名}\n内容：{消息内容}",
                         "include_url": True,
                     }
                 )
@@ -505,7 +506,7 @@ class WorkflowAIGeneratorMixin:
                     "type": "push_notify",
                     "channel": "default",
                     "title": "TG-SignPulse 任务通知",
-                    "body": "任务执行完成：{text}",
+                    "body": "任务执行完成：{最新回复}",
                     "include_url": False,
                 }
             )
@@ -634,7 +635,7 @@ class WorkflowAIGeneratorMixin:
             elif st_type == "forward_message" and not str(st_copy.get("target_chat") or "").strip():
                 st_copy["target_chat"] = "me"
             elif st_type == "reply_message" and not str(st_copy.get("text") or "").strip():
-                st_copy["text"] = "{group1}"
+                st_copy["text"] = "{正则提取}"
             elif st_type == "ai_reply" and not str(st_copy.get("prompt") or "").strip():
                 st_copy["prompt"] = "请总结该消息的核心信息"
             elif st_type == "condition" and not str(st_copy.get("keywords") or "").strip():
@@ -988,7 +989,7 @@ class WorkflowAIGeneratorMixin:
                         "type": "push_notify",
                         "channel": ch,
                         "title": f"{wf.get('name', '任务')} 通知",
-                        "body": "执行结果：{text}",
+                        "body": "执行结果：{最新回复}",
                         "include_url": False,
                     }
                 )

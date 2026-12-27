@@ -438,7 +438,7 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140, loc:
         channel: 'default',
         title: isZh ? 'TG-SignPulse 监控命中' : 'TG-SignPulse Monitor Alert',
         body: isZh
-          ? '命中关键词「{keyword}」\n来源：{chat_title} / {sender}\n内容：{text}'
+          ? '命中关键词「{关键词}」\n来源：{群名} / {发送者}\n内容：{消息内容}'
           : 'Matched "{keyword}"\nChat: {chat_title} / {sender}\nMessage: {text}',
         include_url: true,
       }
@@ -502,7 +502,9 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140, loc:
         method: 'POST',
         url: '',
         headers: '',
-        body: '{"account": "{account}", "result": "{extracted}"}',
+        body: isZh
+          ? '{"account": "{账号}", "result": "{提取值}"}'
+          : '{"account": "{account}", "result": "{extracted}"}',
         timeout: 10,
         extract_path: '',
         save_as: 'http_value',
@@ -591,8 +593,8 @@ export const createDefaultNode = (type: WorkflowStepType, x = 296, y = 140, loc:
     case 'set_var':
       return {
         ...base,
-        var_name: 'points_total',
-        value_template: '{extracted}',
+        var_name: isZh ? '累计积分' : 'points_total',
+        value_template: isZh ? '{提取值}' : '{extracted}',
         persist_to_account: true,
         increment: false,
       }
@@ -696,7 +698,7 @@ export function getStarterScenarios(
         descZh: '命中关键词或正则后直接在群内快捷回复',
         descEn: 'Quickly reply in triggered chat using {group1}',
         buildSteps: () => [
-          { ...createDefaultNode('reply_message', 296, 140, loc), text: '{group1}', quote_trigger: true },
+          { ...createDefaultNode('reply_message', 296, 140, loc), text: isZh ? '{正则提取}' : '{group1}', quote_trigger: true },
         ],
       },
     ]

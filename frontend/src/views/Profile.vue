@@ -1,19 +1,22 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { Copy, KeyRound, LogOut, ShieldCheck, User } from 'lucide-vue-next'
+import { Copy, KeyRound, LogOut, MonitorSmartphone, RefreshCw, ShieldCheck, User } from 'lucide-vue-next'
 import { decodeJwtPayload, getAuthToken } from '../lib/jwt'
 import {
   changePassword,
   changeUsername,
   logoutSession,
   clearReadCache,
+  listAuthSessions,
+  revokeAuthSession,
   getTOTPStatus,
   setupTOTP,
   fetchTOTPQRCode,
   enableTOTP,
   disableTOTP,
   regenerateTOTPRecoveryCodes,
+  type ActiveSessionItem,
 } from '../lib/api'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
@@ -27,8 +30,11 @@ const { ask } = useConfirm()
 const authStore = useAuthStore()
 
 const currentUsername = ref('')
-const profileTab = ref<'username' | 'password' | 'totp'>('username')
+const profileTab = ref<'username' | 'password' | 'totp' | 'sessions'>('username')
 const profileLoading = ref(false)
+const sessions = ref<ActiveSessionItem[]>([])
+const sessionsLoading = ref(false)
+const revokingJti = ref('')
 const usernameForm = ref({ new_username: '', password: '' })
 const passwordForm = ref({ old_password: '', new_password: '' })
 const totpEnabled = ref(false)
@@ -96,10 +102,69 @@ onUnmounted(() => {
   revokeTotpQrUrl()
 })
 
-const switchProfileTab = async (tab: 'username' | 'password' | 'totp') => {
+const loadSessions = async () => {
+  const token = getAuthToken()
+  if (!token) return
+  sessionsLoading.value = true
+  try {
+    const res = await listAuthSessions(token)
+    if (!unmounted) {
+      sessions.value = Array.isArray(res?.sessions) ? res.sessions : []
+    }
+  } catch (e: any) {
+    if (!unmounted) {
+      toast.error(e?.message || (locale.value === 'zh' ? '读取活跃设备失败' : 'Failed to load sessions'))
+    }
+  } finally {
+    if (!unmounted) sessionsLoading.value = false
+  }
+}
+
+const formatEpoch = (sec: number) => {
+  if (!sec) return '-'
+  const d = new Date(sec * 1000)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+const handleRevokeSingleSession = async (s: ActiveSessionItem) => {
+  const ok = await ask({
+    title: s.is_current
+      ? (locale.value === 'zh' ? '踢下线当前设备？' : 'Sign out current device?')
+      : (locale.value === 'zh' ? '强制踢下线该设备？' : 'Revoke this device session?'),
+    message: s.is_current
+      ? (locale.value === 'zh' ? '将注销本机登录状态并返回登录页。' : 'You will be signed out of this device.')
+      : (locale.value === 'zh' ? `将立即吊销 ${s.device_name}（${s.ip_address}）的登录凭据。` : `Revokes access for ${s.device_name} (${s.ip_address}).`),
+    danger: true,
+    confirmText: locale.value === 'zh' ? '确认踢下线' : 'Revoke',
+  })
+  if (!ok) return
+  const token = getAuthToken()
+  if (!token) return
+  revokingJti.value = s.jti
+  try {
+    await revokeAuthSession(token, s.jti)
+    if (s.is_current) {
+      clearReadCache()
+      authStore.clearToken()
+      router.push('/login')
+      return
+    }
+    toast.success(locale.value === 'zh' ? '已强制踢下线该设备' : 'Device session revoked')
+    await loadSessions()
+  } catch (e: any) {
+    toast.error(e?.message || (locale.value === 'zh' ? '操作失败' : 'Revoke failed'))
+  } finally {
+    revokingJti.value = ''
+  }
+}
+
+const switchProfileTab = async (tab: 'username' | 'password' | 'totp' | 'sessions') => {
   profileTab.value = tab
   if (tab === 'totp') {
     await loadTotpStatus()
+  } else if (tab === 'sessions') {
+    await loadSessions()
   }
 }
 
@@ -314,6 +379,18 @@ const handleLogout = async (allSessions = false) => {
             <span>{{ t('profile.totp') }}</span>
             <span v-if="profileTab === 'totp'" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-[var(--tg-accent)]"></span>
           </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="profileTab === 'sessions'"
+            @click="switchProfileTab('sessions')"
+            class="relative h-8 sm:h-9 px-2.5 sm:px-3 text-xs whitespace-nowrap shrink-0 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+            :class="profileTab === 'sessions' ? 'text-[var(--tg-text)] font-medium' : 'text-[var(--tg-muted)] hover:text-[var(--tg-text)]'"
+          >
+            <MonitorSmartphone class="w-3.5 h-3.5 shrink-0" :class="profileTab === 'sessions' ? 'text-[var(--tg-accent)]' : ''" />
+            <span>{{ locale === 'zh' ? '活跃设备' : 'Sessions' }}</span>
+            <span v-if="profileTab === 'sessions'" class="absolute bottom-0 inset-x-1.5 h-[2px] bg-[var(--tg-accent)]"></span>
+          </button>
         </div>
       </div>
 
@@ -374,6 +451,73 @@ const handleLogout = async (allSessions = false) => {
           >
             {{ profileLoading ? t('profile.changing') : t('profile.confirmChangePassword') }}
           </button>
+        </div>
+
+        <!-- Active Device Sessions -->
+        <div v-else-if="profileTab === 'sessions'" class="space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-xs text-[var(--tg-muted)]">
+              {{ locale === 'zh' ? '查看当前已登录的 Web 会话，可按单台设备强制踢下线。' : 'Inspect active web sessions and revoke individual devices.' }}
+            </p>
+            <button
+              type="button"
+              @click="loadSessions"
+              :disabled="sessionsLoading"
+              class="tg-btn-secondary h-7.5 px-2.5 rounded text-[11px] inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw class="w-3 h-3" :class="sessionsLoading ? 'animate-spin' : ''" />
+              <span>{{ locale === 'zh' ? '刷新' : 'Refresh' }}</span>
+            </button>
+          </div>
+
+          <div v-if="sessionsLoading && sessions.length === 0" class="py-8 text-center text-xs text-[var(--tg-muted)]">
+            {{ locale === 'zh' ? '正在加载活跃设备...' : 'Loading sessions...' }}
+          </div>
+          <div v-else-if="sessions.length === 0" class="py-8 text-center text-xs text-[var(--tg-muted)] rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)]/40">
+            {{ locale === 'zh' ? '暂无已记录的活跃会话（重新登录后自动记录）。' : 'No tracked sessions yet. Sign in again to record devices.' }}
+          </div>
+          <div v-else class="space-y-2">
+            <div
+              v-for="s in sessions"
+              :key="s.jti"
+              class="p-3 rounded border bg-[var(--tg-subtle)]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+              :class="s.is_current ? 'border-emerald-500/40' : 'border-[var(--tg-border)]'"
+            >
+              <div class="min-w-0 space-y-1">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="text-xs font-medium text-[var(--tg-text)]">{{ s.device_name }}</span>
+                  <span
+                    v-if="s.is_current"
+                    class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/12 text-emerald-400 border border-emerald-500/25"
+                  >
+                    {{ locale === 'zh' ? '当前设备' : 'Current' }}
+                  </span>
+                  <span class="px-1.5 py-0.5 rounded text-[10px] border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[var(--tg-muted)]">
+                    {{ s.login_method === 'telegram' ? (locale === 'zh' ? 'TG 审批' : 'TG Approval') : (locale === 'zh' ? '密码' : 'Password') }}
+                  </span>
+                  <span
+                    v-if="s.is_temporary"
+                    class="px-1.5 py-0.5 rounded text-[10px] border border-amber-500/30 bg-amber-500/10 text-amber-400"
+                  >
+                    {{ locale === 'zh' ? '临时会话' : 'Temp' }}
+                  </span>
+                </div>
+                <div class="text-[11px] text-[var(--tg-muted)] font-mono flex flex-wrap gap-x-3 gap-y-0.5">
+                  <span>IP: {{ s.ip_address }}</span>
+                  <span>{{ locale === 'zh' ? '登录' : 'In' }}: {{ formatEpoch(s.created_at) }}</span>
+                  <span>{{ locale === 'zh' ? '到期' : 'Exp' }}: {{ formatEpoch(s.expires_at) }}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                @click="handleRevokeSingleSession(s)"
+                :disabled="revokingJti === s.jti"
+                class="h-7.5 px-3 rounded text-[11px] font-medium text-rose-400 bg-rose-500/10 border border-rose-500/25 hover:bg-rose-500/20 disabled:opacity-50 shrink-0 cursor-pointer self-start sm:self-center"
+              >
+                {{ revokingJti === s.jti ? '...' : (locale === 'zh' ? '踢下线' : 'Revoke') }}
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- TOTP 2FA -->

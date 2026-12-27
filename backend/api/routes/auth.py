@@ -3,10 +3,11 @@ from __future__ import annotations
 import hmac
 import logging
 import os
+from datetime import timedelta
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from backend.core import auth as auth_core
@@ -16,9 +17,13 @@ from backend.core.auth import (
     consume_totp_recovery_code,
     create_access_token,
     encrypt_totp_secret,
+    get_token_jti,
     issue_ws_ticket,
+    list_active_sessions,
     oauth2_scheme,
+    register_active_session,
     revoke_all_user_tokens,
+    revoke_session_by_jti,
     revoke_token,
     verify_totp,
 )
@@ -90,6 +95,188 @@ class ResetTOTPResponse(BaseModel):
 
     success: bool
     message: str
+
+
+class LoginMethodsResponse(BaseModel):
+    telegram_login_enabled: bool = False
+    preferred_login_method: str = "password"
+
+
+class TelegramLoginRequestBody(BaseModel):
+    username: str = Field(..., min_length=1, max_length=100)
+    temporary: bool = True
+
+
+class TelegramLoginRequestResponse(BaseModel):
+    request_id: str
+    poll_secret: str
+    verify_code: str
+    expires_in: int
+    message: str
+
+
+class TelegramLoginPollBody(BaseModel):
+    request_id: str = Field(..., pattern=r"^[0-9a-fA-F]{32}$")
+    poll_secret: str = Field(..., pattern=r"^[0-9a-fA-F]{64}$")
+
+
+class TelegramLoginPollResponse(BaseModel):
+    status: str
+    remaining_seconds: int = 0
+    access_token: Optional[str] = None
+    token_type: Optional[str] = None
+
+
+class TelegramLoginCancelResponse(BaseModel):
+    success: bool = True
+
+
+@router.get("/login-methods", response_model=LoginMethodsResponse)
+def get_login_methods():
+    """公开查询当前启用的免密登录能力（不含任何凭据）。"""
+    from backend.services.config import get_config_service
+    from backend.services.tg_login import get_tg_login_service
+
+    tg_enabled = get_tg_login_service().is_telegram_login_available()
+    pref = str(get_config_service().get_global_settings().get("preferred_login_method") or "password").strip().lower()
+    if pref != "telegram" or not tg_enabled:
+        pref = "password"
+    return LoginMethodsResponse(
+        telegram_login_enabled=tg_enabled,
+        preferred_login_method=pref,
+    )
+
+
+@router.post("/telegram/request", response_model=TelegramLoginRequestResponse)
+async def telegram_login_request(
+    payload: TelegramLoginRequestBody,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    from backend.services.tg_login import get_tg_login_service
+
+    res = await get_tg_login_service().create_request(
+        db,
+        username=payload.username,
+        ip=_resolve_request_ip(request) or "unknown",
+        user_agent=request.headers.get("user-agent", "") or "",
+        temporary=payload.temporary,
+    )
+    if res.get("rate_limited"):
+        wait_min = max(1, (int(res.get("wait_seconds") or 60) + 59) // 60)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"请求过于频繁，请 {wait_min} 分钟后再试",
+        )
+    return TelegramLoginRequestResponse(
+        request_id=str(res["request_id"]),
+        poll_secret=str(res["poll_secret"]),
+        verify_code=str(res["verify_code"]),
+        expires_in=int(res["expires_in"]),
+        message="若账号匹配且已开启 Telegram 审批登录，请在 Telegram 通知中点击对应数字确认",
+    )
+
+
+@router.post("/telegram/poll", response_model=TelegramLoginPollResponse)
+async def telegram_login_poll(
+    payload: TelegramLoginPollBody,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    from backend.services.config import get_config_service
+    from backend.services.tg_login import clamp_temp_session_minutes, get_tg_login_service
+
+    svc = get_tg_login_service()
+    state = svc.poll_request(payload.request_id, payload.poll_secret)
+    if not state.get("valid"):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="登录请求不存在或已失效",
+        )
+
+    if state.get("status") == "pending" and state.get("is_real"):
+        await svc.poll_callbacks_on_demand_if_needed(1.5)
+        state = svc.poll_request(payload.request_id, payload.poll_secret)
+
+    cur_status = str(state.get("status") or "expired")
+    if cur_status == "rejected":
+        _append_login_log(
+            db,
+            username=str(state.get("username") or "unknown"),
+            request=request,
+            success=False,
+            detail="TG_LOGIN_REJECTED",
+        )
+        return TelegramLoginPollResponse(status="rejected", remaining_seconds=0)
+
+    if cur_status == "approved" and state.get("user_id") is not None:
+        user = db.query(User).filter(User.id == int(state["user_id"])).first()
+        if not user:
+            return TelegramLoginPollResponse(status="rejected", remaining_seconds=0)
+        is_temp = bool(state.get("temporary"))
+        config_settings = get_config_service().get_global_settings()
+        temp_minutes = clamp_temp_session_minutes(
+            config_settings.get("telegram_login_temp_minutes")
+        )
+        access_token = create_access_token(
+            data={"sub": user.username},
+            expires_delta=timedelta(minutes=temp_minutes) if is_temp else None,
+            password_hash=user.password_hash,
+        )
+        ip_address = _resolve_request_ip(request)
+        from backend.services.tg_login import parse_device_name
+
+        device_name = parse_device_name(request.headers.get("user-agent", ""))
+        register_active_session(
+            access_token,
+            username=user.username,
+            ip_address=ip_address,
+            device_name=device_name,
+            login_method="telegram",
+            is_temporary=is_temp,
+        )
+        try:
+            from backend.services.push_notifications import send_login_notification
+
+            background_tasks.add_task(
+                send_login_notification,
+                config_settings,
+                username=user.username,
+                ip_address=ip_address,
+                device_name=device_name,
+                login_method="telegram",
+                is_temporary=is_temp,
+                temp_minutes=temp_minutes,
+            )
+        except Exception as exc:
+            logger.warning("Failed to queue TG login notification: %s", exc)
+        _append_login_log(
+            db,
+            username=user.username,
+            request=request,
+            success=True,
+            detail="TG_LOGIN_SUCCESS_TEMP" if is_temp else "TG_LOGIN_SUCCESS",
+        )
+        return TelegramLoginPollResponse(
+            status="approved",
+            remaining_seconds=0,
+            access_token=access_token,
+            token_type="bearer",
+        )
+
+    return TelegramLoginPollResponse(
+        status=cur_status,
+        remaining_seconds=int(state.get("remaining_seconds") or 0),
+    )
+
+
+@router.post("/telegram/cancel", response_model=TelegramLoginCancelResponse)
+def telegram_login_cancel(payload: TelegramLoginPollBody):
+    from backend.services.tg_login import get_tg_login_service
+
+    get_tg_login_service().cancel_request(payload.request_id, payload.poll_secret)
+    return TelegramLoginCancelResponse(success=True)
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -214,21 +401,39 @@ def login(
             db.commit()
     rate_limiter.reset("auth.login", login_key)
     rate_limiter.reset("auth.login.user", username_key)
+    from backend.services.config import get_config_service
+    from backend.services.tg_login import clamp_temp_session_minutes, parse_device_name
+
+    config_settings = get_config_service().get_global_settings()
+    is_temp = bool(payload.temporary)
+    temp_minutes = clamp_temp_session_minutes(config_settings.get("telegram_login_temp_minutes"))
     access_token = create_access_token(
         data={"sub": user.username},
+        expires_delta=timedelta(minutes=temp_minutes) if is_temp else None,
         password_hash=user.password_hash,
     )
+    ip_address = _resolve_request_ip(request)
+    device_name = parse_device_name(request.headers.get("user-agent", ""))
+    register_active_session(
+        access_token,
+        username=user.username,
+        ip_address=ip_address,
+        device_name=device_name,
+        login_method="password",
+        is_temporary=is_temp,
+    )
     try:
-        from backend.services.config import get_config_service
         from backend.services.push_notifications import send_login_notification
 
-        ip_address = _resolve_request_ip(request)
-        config_settings = get_config_service().get_global_settings()
         background_tasks.add_task(
             send_login_notification,
             config_settings,
             username=user.username,
             ip_address=ip_address,
+            device_name=device_name,
+            login_method="password",
+            is_temporary=is_temp,
+            temp_minutes=temp_minutes,
         )
     except Exception as exc:
         logger.warning("Failed to queue login notification: %s", exc)
@@ -259,6 +464,33 @@ class WsTicketResponse(BaseModel):
 @router.get("/me", response_model=UserOut)
 def me(current_user: User = Depends(auth_core.get_current_user)):
     return current_user
+
+
+@router.get("/sessions")
+def get_active_sessions(
+    token: str = Depends(oauth2_scheme),
+    current_user: User = Depends(auth_core.get_current_user),
+):
+    return {
+        "sessions": list_active_sessions(
+            current_user.username, current_jti=get_token_jti(token)
+        )
+    }
+
+
+@router.delete("/sessions/{jti}")
+def revoke_single_session(
+    jti: str,
+    current_user: User = Depends(auth_core.get_current_user),
+):
+    import re as _re
+
+    clean_jti = str(jti or "").strip().lower()
+    if not _re.match(r"^[0-9a-f]{16,64}$", clean_jti):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="无效的会话标识")
+    if not revoke_session_by_jti(current_user.username, clean_jti):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="会话不存在或已失效")
+    return {"success": True, "message": "已强制踢下线该设备"}
 
 
 @router.post("/logout", response_model=LogoutResponse)

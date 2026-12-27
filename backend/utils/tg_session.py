@@ -287,7 +287,7 @@ def normalize_account_tags(raw: Any) -> list[str]:
     return cleaned
 
 
-_ACCOUNT_VAR_KEY_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,31}$")
+_ACCOUNT_VAR_KEY_RE = re.compile(r"^[a-zA-Z_\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]{0,31}$")
 
 
 def normalize_account_vars(raw: Any) -> dict[str, str]:

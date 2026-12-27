@@ -9,6 +9,7 @@ export const login = (payload: {
   username: string;
   password: string;
   totp_code?: string;
+  temporary?: boolean;
 }) =>
   request<TokenResponse>("/auth/login", {
     method: "POST",
@@ -37,6 +38,62 @@ export const createWsTicket = (token: string) =>
 
 export const resetTOTP = (payload: { username: string; password: string }) =>
   request<{ success: boolean; message: string }>("/auth/reset-totp", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const getLoginMethods = () =>
+  request<{
+    telegram_login_enabled: boolean;
+    preferred_login_method: "password" | "telegram";
+  }>("/auth/login-methods", {});
+
+export interface ActiveSessionItem {
+  jti: string;
+  ip_address: string;
+  device_name: string;
+  login_method: "password" | "telegram";
+  is_temporary: boolean;
+  created_at: number;
+  expires_at: number;
+  is_current: boolean;
+}
+
+export const listAuthSessions = (token: string) =>
+  request<{ sessions: ActiveSessionItem[] }>("/auth/sessions", {}, token);
+
+export const revokeAuthSession = (token: string, jti: string) =>
+  request<{ success: boolean; message: string }>(
+    `/auth/sessions/${encodeURIComponent(jti)}`,
+    { method: "DELETE" },
+    token
+  );
+
+export const requestTelegramLogin = (payload: { username: string; temporary?: boolean }) =>
+  request<{
+    request_id: string;
+    poll_secret: string;
+    verify_code: string;
+    expires_in: number;
+    message: string;
+  }>("/auth/telegram/request", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const pollTelegramLogin = (payload: { request_id: string; poll_secret: string }) =>
+  request<{
+    status: "pending" | "approved" | "rejected" | "expired";
+    remaining_seconds: number;
+    access_token?: string | null;
+    token_type?: string | null;
+  }>("/auth/telegram/poll", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const cancelTelegramLogin = (payload: { request_id: string; poll_secret: string }) =>
+  request<{ success: boolean }>("/auth/telegram/cancel", {
     method: "POST",
     body: JSON.stringify(payload),
   });
@@ -512,6 +569,9 @@ export interface GlobalSettings {
   captcha_proxy?: string | null;
   captcha_base_url?: string | null;
   control_bot_enabled?: boolean;
+  telegram_login_enabled?: boolean;
+  telegram_login_temp_minutes?: number;
+  preferred_login_method?: "password" | "telegram";
   daily_digest_enabled?: boolean;
   daily_digest_time?: string | null;
   account_health_check_enabled?: boolean;

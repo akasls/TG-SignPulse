@@ -1077,6 +1077,9 @@ class ConfigService:
                 "notify_quiet_hours": "",
                 "notify_title_prefix": "",
                 "control_bot_enabled": False,
+                "telegram_login_enabled": False,
+                "telegram_login_temp_minutes": 120,
+                "preferred_login_method": "password",
                 "daily_digest_enabled": False,
                 "daily_digest_time": "22:00",
                 "account_health_check_enabled": False,
@@ -1520,7 +1523,7 @@ class ConfigService:
         out: Dict[str, str] = {}
         for k, v in src.items():
             key = str(k or "").strip()
-            if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]{0,31}$", key):
+            if not re.match(r"^[a-zA-Z_\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]{0,31}$", key):
                 continue
             val_str = str(v if v is not None else "")
             if is_encrypted_secret(val_str):
@@ -1541,8 +1544,8 @@ class ConfigService:
             key = str(raw_k or "").strip()
             if not key:
                 continue
-            if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]{0,31}$", key):
-                raise ValueError(f"变量名「{key}」仅支持字母、数字与下划线且以字母或下划线开头")
+            if not re.match(r"^[a-zA-Z_\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]{0,31}$", key):
+                raise ValueError(f"变量名「{key}」仅支持中文、字母、数字与下划线（不超过 32 字）")
             val = str(raw_v if raw_v is not None else "").strip()[:1000]
             cleaned[key] = val
             encrypted[key] = encrypt_secret(val, purpose="tg-global-vars") if val else ""

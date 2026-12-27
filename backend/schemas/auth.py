@@ -17,6 +17,7 @@ class LoginRequest(BaseModel):
     username: str
     password: str
     totp_code: Optional[str] = None
+    temporary: bool = False
 
 
 class TokenResponse(BaseModel):

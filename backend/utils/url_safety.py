@@ -55,7 +55,7 @@ _IPV4_COMPAT_NET = ipaddress.ip_network("::/96")
 
 _ALLOWED_PROXY_SCHEMES = frozenset({"http", "https", "socks4", "socks4a", "socks5", "socks5h"})
 
-_SAFE_VAR_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,31}$")
+_SAFE_VAR_NAME_RE = re.compile(r"^[a-zA-Z_\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]{0,31}$")
 
 # Detects nested-quantifier and overlapping-alternation ReDoS patterns like (a+)+, (.*)*, (\d{1,9}){1,9}, (a|aa)+
 _REDOS_NESTED_QUANTIFIER_RE = re.compile(

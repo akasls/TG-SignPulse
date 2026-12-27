@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { ref, nextTick } from 'vue'
+import { onMounted, ref, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
-import { Github, Globe, ShieldCheck, Eye, EyeOff, Sun, Moon } from 'lucide-vue-next'
-import { login } from '../lib/api'
+import { Github, Globe, ShieldCheck, Eye, EyeOff, Sun, Moon, Send } from 'lucide-vue-next'
+import { getLoginMethods, login } from '../lib/api'
 import { useAuthStore } from '../stores/auth'
 import { useI18n } from '../composables/useI18n'
 import { useTheme } from '../composables/useTheme'
 import BrandLogo from '../components/BrandLogo.vue'
+import TelegramLoginForm from '../components/TelegramLoginForm.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -21,6 +22,25 @@ const showTotp = ref(false)
 const totpInputRef = ref<HTMLInputElement | null>(null)
 const errorMsg = ref('')
 const loading = ref(false)
+const loginMode = ref<'password' | 'telegram'>('password')
+const tgLoginAvailable = ref(false)
+const temporary = ref(false)
+const hasUserSwitchedMode = ref(false)
+
+onMounted(() => {
+  getLoginMethods()
+    .then((res) => {
+      tgLoginAvailable.value = Boolean(res?.telegram_login_enabled)
+      if (
+        res?.telegram_login_enabled &&
+        res?.preferred_login_method === 'telegram' &&
+        !hasUserSwitchedMode.value
+      ) {
+        loginMode.value = 'telegram'
+      }
+    })
+    .catch(() => {})
+})
 
 const revealTotpInput = async () => {
   showTotp.value = true
@@ -33,9 +53,10 @@ const handleLogin = async () => {
   try {
     loading.value = true
     errorMsg.value = ''
-    const payload: { username: string; password: string; totp_code?: string } = {
+    const payload: { username: string; password: string; totp_code?: string; temporary?: boolean } = {
       username: username.value,
       password: password.value,
+      temporary: temporary.value,
     }
     if (totpCode.value.trim()) {
       payload.totp_code = totpCode.value.trim()
@@ -78,7 +99,14 @@ const openGithub = () => {
         </h1>
       </div>
 
-      <form @submit.prevent="handleLogin" class="space-y-3.5">
+      <TelegramLoginForm
+        v-if="loginMode === 'telegram'"
+        :initial-username="username"
+        @back="hasUserSwitchedMode = true; loginMode = 'password'"
+        @success="router.push('/tasks')"
+      />
+
+      <form v-else @submit.prevent="handleLogin" class="space-y-3.5">
         <div>
           <label class="block text-xs font-medium text-[var(--tg-muted)] mb-1.5">{{ t('login.username') }}</label>
           <input
@@ -137,6 +165,11 @@ const openGithub = () => {
           </button>
         </div>
 
+        <label class="flex items-center gap-2 text-xs text-[var(--tg-muted)] cursor-pointer select-none">
+          <input v-model="temporary" type="checkbox" class="h-3.5 w-3.5 accent-emerald-500 rounded cursor-pointer" />
+          <span>{{ locale === 'zh' ? '临时会话登录（短期自动失效）' : 'Temporary session (auto-expires quickly)' }}</span>
+        </label>
+
         <div v-if="errorMsg" class="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded px-3 py-2">
           {{ errorMsg }}
         </div>
@@ -148,6 +181,24 @@ const openGithub = () => {
         >
           {{ loading ? t('login.authenticating') : t('login.signIn') }}
         </button>
+
+        <template v-if="tgLoginAvailable">
+          <div class="pt-1 flex items-center gap-2.5">
+            <span class="h-px flex-1 bg-[var(--tg-border)]" />
+            <span class="text-[11px] text-[var(--tg-muted)] shrink-0">
+              {{ locale === 'zh' ? '或使用免密方式登录' : 'Or sign in passwordless' }}
+            </span>
+            <span class="h-px flex-1 bg-[var(--tg-border)]" />
+          </div>
+          <button
+            type="button"
+            @click="hasUserSwitchedMode = true; loginMode = 'telegram'; errorMsg = ''"
+            class="w-full h-9.5 rounded text-xs font-medium tg-btn-secondary inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Send class="w-3.5 h-3.5" />
+            <span>{{ locale === 'zh' ? 'Telegram 数字审批登录' : 'Sign in with Telegram Approval' }}</span>
+          </button>
+        </template>
       </form>
 
       <!-- Footer icons -->

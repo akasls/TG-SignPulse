@@ -65,6 +65,9 @@ const settings = ref({
   notifyQuietHours: '',
   notifyTitlePrefix: '',
   controlBotEnabled: false,
+  telegramLoginEnabled: false,
+  telegramLoginTempMinutes: 120,
+  preferredLoginMethod: 'password' as 'password' | 'telegram',
   botToken: '',
   botChatId: '',
   botThreadId: '',
@@ -190,6 +193,7 @@ const hasAdvancedPushConfig = computed(() =>
       settings.value.notifyChannels.length > 0 ||
       Number(settings.value.notifyCooldownMinutes || 0) > 0 ||
       settings.value.controlBotEnabled ||
+      settings.value.telegramLoginEnabled ||
       settings.value.dailyDigestEnabled ||
       settings.value.accountHealthCheckEnabled ||
       settings.value.dailyCatchupEnabled ||
@@ -251,6 +255,9 @@ const loadAllSettings = async (force = false) => {
       settings.value.notifyQuietHours = res.notify_quiet_hours || ''
       settings.value.notifyTitlePrefix = res.notify_title_prefix || ''
       settings.value.controlBotEnabled = Boolean(res.control_bot_enabled)
+      settings.value.telegramLoginEnabled = Boolean(res.telegram_login_enabled)
+      settings.value.telegramLoginTempMinutes = Number(res.telegram_login_temp_minutes || 120)
+      settings.value.preferredLoginMethod = res.preferred_login_method === 'telegram' ? 'telegram' : 'password'
       settings.value.botToken = res.telegram_bot_token || ''
       settings.value.botChatId = res.telegram_bot_chat_id || ''
       settings.value.botThreadId = res.telegram_bot_message_thread_id ? String(res.telegram_bot_message_thread_id) : ''
@@ -408,6 +415,9 @@ const saveBotSettings = async () => {
       notify_quiet_hours: settings.value.notifyQuietHours.trim(),
       notify_title_prefix: settings.value.notifyTitlePrefix.trim(),
       control_bot_enabled: settings.value.controlBotEnabled,
+      telegram_login_enabled: settings.value.telegramLoginEnabled,
+      telegram_login_temp_minutes: Math.max(5, Math.min(Number(settings.value.telegramLoginTempMinutes || 120), 10080)),
+      preferred_login_method: settings.value.telegramLoginEnabled ? settings.value.preferredLoginMethod : 'password',
       telegram_bot_token: settings.value.botToken || null,
       telegram_bot_chat_id: settings.value.botChatId || null,
       telegram_bot_message_thread_id: settings.value.botThreadId ? parseInt(settings.value.botThreadId) : null,
@@ -795,13 +805,13 @@ const testAi = async () => {
               <summary class="text-[11px] font-medium text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer select-none flex items-center justify-between gap-2 list-none">
                 <span class="inline-flex items-center gap-1.5">
                   <ChevronRight class="w-3.5 h-3.5 shrink-0 transition-transform group-open:rotate-90" />
-                  <span>{{ locale === 'zh' ? '全局共享变量（{global.键名}，加密存储）' : 'Global Shared Variables ({global.key}, encrypted)' }}</span>
+                  <span>{{ locale === 'zh' ? '全局共享变量（{全局变量.键名}，加密存储）' : 'Global Shared Variables ({global.key}, encrypted)' }}</span>
                 </span>
                 <span class="font-mono text-[10px]">{{ globalVarRows.length }}</span>
               </summary>
               <div class="mt-3 space-y-2">
                 <div v-if="globalVarRows.length === 0" class="text-[11px] text-[var(--tg-muted)]">
-                  {{ locale === 'zh' ? '暂无全局变量。保存后可在任意工作流中用 {global.键名} 引用。' : 'No global variables yet. Reference them in workflows via {global.key}.' }}
+                  {{ locale === 'zh' ? '暂无全局变量。保存后可在任意工作流中用 {全局变量.键名} 引用（也兼容 {global.键名}）。' : 'No global variables yet. Reference them in workflows via {global.key}.' }}
                 </div>
                 <div v-for="(row, idx) in globalVarRows" :key="idx" class="flex items-center gap-2">
                   <input
@@ -1098,6 +1108,64 @@ const testAi = async () => {
                   <p class="text-[11px] text-[var(--tg-muted)] font-mono">
                     {{ locale === 'zh' ? '支持指令：/status · /brief · /tasks · /run 任务名 · /ok · /pause · /resume · /ram（关闭时零内存占用）' : 'Commands: /status · /brief · /tasks · /run · /ok · /pause · /resume · /ram (0 RAM when off)' }}
                   </p>
+                </div>
+
+                <!-- Optional Telegram Number-Matching Approval Login -->
+                <div class="p-3 rounded bg-[var(--tg-subtle)]/75 border border-[var(--tg-border)] space-y-2">
+                  <label class="flex items-center justify-between gap-2 cursor-pointer">
+                    <span class="text-xs font-medium text-[var(--tg-text)]">
+                      {{ locale === 'zh' ? '启用 Telegram 数字匹配审批登录（免输密码，在 TG 点 2 位数字放行）' : 'Enable Telegram Approval Login (2-digit number matching)' }}
+                    </span>
+                    <input v-model="settings.telegramLoginEnabled" type="checkbox" class="w-4 h-4 accent-emerald-500 rounded" />
+                  </label>
+                  <p class="text-[11px] text-[var(--tg-muted)]">
+                    {{ locale === 'zh' ? '需先配置上方 Telegram Bot Token 与 Chat ID；开启后登录页将显示「Telegram 数字审批登录」入口。' : 'Requires Telegram Bot Token and Chat ID above; adds approval login button to the sign-in screen.' }}
+                  </p>
+                  <div v-if="settings.telegramLoginEnabled" class="space-y-2 pt-1">
+                    <div class="flex items-center justify-between gap-3">
+                      <label class="text-[11px] text-[var(--tg-muted)]">
+                        {{ locale === 'zh' ? '临时会话有效期（分钟，5-10080）' : 'Temporary session TTL (min, 5-10080)' }}
+                      </label>
+                      <input
+                        v-model.number="settings.telegramLoginTempMinutes"
+                        type="number"
+                        min="5"
+                        max="10080"
+                        class="tg-input h-7.5 w-24 rounded px-2 text-xs font-mono text-right"
+                      />
+                    </div>
+                    <div class="flex items-center justify-between gap-3">
+                      <span class="text-[11px] text-[var(--tg-muted)]">
+                        {{ locale === 'zh' ? '默认登录方式' : 'Default sign-in method' }}
+                      </span>
+                      <div class="inline-flex rounded border border-[var(--tg-border)] overflow-hidden">
+                        <button
+                          type="button"
+                          @click="settings.preferredLoginMethod = 'password'"
+                          class="h-7 px-2.5 text-[11px] transition-colors cursor-pointer"
+                          :class="
+                            settings.preferredLoginMethod === 'password'
+                              ? 'bg-[var(--tg-accent)] text-white font-medium'
+                              : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+                          "
+                        >
+                          {{ locale === 'zh' ? '账号密码' : 'Password' }}
+                        </button>
+                        <button
+                          type="button"
+                          @click="settings.preferredLoginMethod = 'telegram'"
+                          class="h-7 px-2.5 text-[11px] border-l border-[var(--tg-border)] transition-colors cursor-pointer"
+                          :class="
+                            settings.preferredLoginMethod === 'telegram'
+                              ? 'bg-[var(--tg-accent)] text-white font-medium'
+                              : 'bg-[var(--tg-surface)] text-[var(--tg-muted)] hover:text-[var(--tg-text)]'
+                          "
+                        >
+                          {{ locale === 'zh' ? 'TG 审批' : 'TG Approval' }}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 <div class="flex flex-wrap gap-x-5 gap-y-2.5 pt-1">

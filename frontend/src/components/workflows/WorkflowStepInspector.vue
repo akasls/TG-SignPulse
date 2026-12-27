@@ -2,6 +2,7 @@
 import { computed, type Component } from 'vue'
 import { Clock, Copy, Eye, ListChecks, Loader2, Trash2, Upload, X } from 'lucide-vue-next'
 import CustomSelect from '../CustomSelect.vue'
+import WorkflowVarPicker, { type WorkflowVarChip } from './WorkflowVarPicker.vue'
 import WorkflowInspectorTgSocial from './WorkflowInspectorTgSocial.vue'
 import WorkflowInspectorIntegrations from './WorkflowInspectorIntegrations.vue'
 import { useI18n } from '../../composables/useI18n'
@@ -18,7 +19,7 @@ const props = defineProps<{
   showInspectTargetSelector: boolean
   inspectLoading: boolean
   inspectResult: WorkflowInspectTargetResult | null
-  templateVarChips: Array<{ token: string; labelZh: string; labelEn: string }>
+  templateVarChips: WorkflowVarChip[]
   regexQuickPresets: Array<{ labelZh: string; labelEn: string; pattern: string }>
   delayPresets: Array<{ label: string; labelEn?: string; value: string }>
   checkResultLivePreview: {
@@ -41,7 +42,7 @@ const emit = defineEmits<{
   (e: 'inspect-target'): void
   (e: 'clear-inspect-result'): void
   (e: 'open-chat-picker', field: string, opts: { multi?: boolean; allowMe?: boolean; title: string }): void
-  (e: 'append-var', field: 'text' | 'copy_prefix' | 'title' | 'body' | 'prompt' | 'value_template', token: string): void
+  (e: 'append-var', field: 'text' | 'copy_prefix' | 'title' | 'body' | 'prompt' | 'value_template' | 'source_template', token: string): void
   (e: 'sync-condition-branch', node: any, branch: 'true' | 'false', targetId: string): void
 }>()
 
@@ -387,17 +388,7 @@ const importTxtIntoJoinTargets = async (ev: Event) => {
           :placeholder="t('workflows.field.messageTextPlaceholder')"
           class="w-full p-2.5 text-xs rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
         ></textarea>
-        <div class="flex flex-wrap gap-1">
-          <button
-            v-for="chip in templateVarChips"
-            :key="chip.token"
-            type="button"
-            @click="emit('append-var', 'text', chip.token)"
-            class="px-1.5 py-0.5 rounded text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600 hover:text-emerald-400 transition-colors"
-          >
-            {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
-          </button>
-        </div>
+        <WorkflowVarPicker :chips="templateVarChips" :templateText="selectedNode.text" @select="emit('append-var', 'text', $event)" />
       </div>
       <details class="pt-2 border-t border-[var(--tg-border)]">
         <summary class="text-[11px] text-[var(--tg-muted)] cursor-pointer select-none">{{ t('workflows.canvas.advanced') }}</summary>
@@ -697,7 +688,7 @@ const importTxtIntoJoinTargets = async (ev: Event) => {
         <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '存为变量名（选填，供后续节点 {变量名} 引用）' : 'Save Extracted As Variable (Optional)' }}</label>
         <input
           v-model="selectedNode.save_as"
-          placeholder="points"
+          :placeholder="locale === 'zh' ? '例如：今日积分' : 'points'"
           class="w-full h-9 px-2.5 text-xs font-mono rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
         />
       </div>
@@ -853,9 +844,10 @@ const importTxtIntoJoinTargets = async (ev: Event) => {
         <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '比较来源变量（留空取最近提取值）' : 'Left Value Template (optional)' }}</label>
         <input
           v-model="selectedNode.source_template"
-          placeholder="{var.points_total} / {extracted}"
+          :placeholder="locale === 'zh' ? '{账号变量.累计积分} 或 {提取值}' : '{var.points_total} / {extracted}'"
           class="w-full h-8 px-2.5 text-xs font-mono rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
         />
+        <WorkflowVarPicker :chips="templateVarChips" :templateText="selectedNode.source_template" @select="emit('append-var', 'source_template', $event)" />
       </div>
       <div class="space-y-1.5">
         <label class="text-xs font-medium text-[var(--tg-muted)]">
@@ -921,10 +913,10 @@ const importTxtIntoJoinTargets = async (ev: Event) => {
     <!-- 10.5 set_var (Persistent Account Variable) -->
     <template v-else-if="selectedNode.type === 'set_var'">
       <div class="space-y-1.5">
-        <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '变量名（引用为 {var.变量名}）' : 'Variable Name ({var.name})' }}</label>
+        <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '变量名（后续用 {账号变量.变量名} 引用）' : 'Variable Name ({var.name})' }}</label>
         <input
           v-model="selectedNode.var_name"
-          placeholder="points_total"
+          :placeholder="locale === 'zh' ? '例如：累计积分' : 'points_total'"
           class="w-full h-9 px-2.5 text-xs font-mono rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
         />
       </div>
@@ -932,20 +924,10 @@ const importTxtIntoJoinTargets = async (ev: Event) => {
         <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '写入值模板（或累加增量）' : 'Value / Increment Template' }}</label>
         <input
           v-model="selectedNode.value_template"
-          placeholder="{extracted}"
+          :placeholder="locale === 'zh' ? '{提取值}' : '{extracted}'"
           class="w-full h-9 px-2.5 text-xs font-mono rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
         />
-        <div class="flex flex-wrap gap-1">
-          <button
-            v-for="chip in templateVarChips"
-            :key="`sv_${chip.token}`"
-            type="button"
-            @click="emit('append-var', 'value_template', chip.token)"
-            class="px-1.5 py-0.5 rounded text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-emerald-500/60"
-          >
-            {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
-          </button>
-        </div>
+        <WorkflowVarPicker :chips="templateVarChips" :templateText="selectedNode.value_template" @select="emit('append-var', 'value_template', $event)" />
       </div>
       <label class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer">
         <input type="checkbox" v-model="selectedNode.persist_to_account" class="accent-emerald-500" />

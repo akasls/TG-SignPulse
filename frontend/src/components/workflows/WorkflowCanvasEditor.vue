@@ -23,7 +23,6 @@ import {
   Code2,
   Copy,
   Compass,
-  PanelLeft,
   Search,
   ChevronDown,
   History,
@@ -33,6 +32,7 @@ import WorkflowTriggerInspector from './WorkflowTriggerInspector.vue'
 import WorkflowStarterCards from './WorkflowStarterCards.vue'
 import WorkflowCanvasContextMenu from './WorkflowCanvasContextMenu.vue'
 import WorkflowStudioSidebar from './WorkflowStudioSidebar.vue'
+import type { WorkflowVarChip } from './WorkflowVarPicker.vue'
 
 const ChatPickerModal = defineAsyncComponent(() => import('./ChatPickerModal.vue'))
 const WorkflowAiGenerateModal = defineAsyncComponent(() => import('./WorkflowAiGenerateModal.vue'))
@@ -63,6 +63,7 @@ import {
   listAccounts,
   inspectWorkflowTarget,
   rotateWorkflowWebhookSecret,
+  getGlobalVars,
   type WorkflowCategory,
   type WorkflowEdge,
   type WorkflowInspectTargetResult,
@@ -375,71 +376,161 @@ const weekdayOptions = [
   { id: 6, zh: '日', en: 'Sun' },
 ]
 
-const baseMonitorVarChips = [
-  { labelZh: '+关键词', labelEn: '+keyword', token: '{keyword}' },
-  { labelZh: '+提取值', labelEn: '+group1', token: '{group1}' },
-  { labelZh: '+原文', labelEn: '+text', token: '{text}' },
-  { labelZh: '+群名', labelEn: '+chat', token: '{chat_title}' },
-  { labelZh: '+发送者', labelEn: '+sender', token: '{sender}' },
-  { labelZh: '+链接', labelEn: '+url', token: '{url}' },
+const globalVarKeys = ref<string[]>([])
+const accountVarKeys = ref<string[]>([])
+
+const baseMonitorVarChips: WorkflowVarChip[] = [
+  { labelZh: '关键词', labelEn: 'keyword', token: '{keyword}', tokenZh: '{关键词}', descZh: '本次命中的监听关键词', descEn: 'Matched monitor keyword', group: 'common', quick: true },
+  { labelZh: '正则提取', labelEn: 'group1', token: '{group1}', tokenZh: '{正则提取}', descZh: '正则匹配捕获到的第 1 组内容（如口令/兑换码）', descEn: 'First regex capture group (e.g. code)', group: 'common', quick: true },
+  { labelZh: '消息内容', labelEn: 'text', token: '{text}', tokenZh: '{消息内容}', descZh: '触发监控的完整消息正文', descEn: 'Full triggered message text', group: 'common', quick: true },
+  { labelZh: '群名', labelEn: 'chat', token: '{chat_title}', tokenZh: '{群名}', descZh: '触发消息所在的群组或频道名称', descEn: 'Source group or channel title', group: 'common', quick: true },
+  { labelZh: '发送者', labelEn: 'sender', token: '{sender}', tokenZh: '{发送者}', descZh: '发送触发消息的用户或 Bot', descEn: 'Sender name or username', group: 'common', quick: true },
+  { labelZh: '原消息链接', labelEn: 'url', token: '{url}', tokenZh: '{原消息链接}', descZh: '原消息跳转链接（私密群可能为空）', descEn: 'Direct link to the triggered message', group: 'common', quick: true },
+  { labelZh: '账号', labelEn: 'account', token: '{account}', tokenZh: '{账号}', descZh: '当前执行此任务的 TG 账号名', descEn: 'Current Telegram account name', group: 'common', quick: false },
+  { labelZh: '日期', labelEn: 'date', token: '{date}', tokenZh: '{日期}', descZh: '当前执行日期（如 2026-12-27）', descEn: 'Execution date (YYYY-MM-DD)', group: 'common', quick: false },
+  { labelZh: '时间', labelEn: 'time', token: '{time}', tokenZh: '{时间}', descZh: '当前执行时间（如 08:30:00）', descEn: 'Execution time (HH:MM:SS)', group: 'common', quick: false },
 ]
 
-const baseScheduledVarChips = [
-  { labelZh: '+账号', labelEn: '+account', token: '{account}' },
-  { labelZh: '+目标', labelEn: '+target', token: '{target}' },
-  { labelZh: '+提取值', labelEn: '+extracted', token: '{extracted}' },
-  { labelZh: '+最新回复', labelEn: '+last_reply', token: '{last_reply}' },
+const baseScheduledVarChips: WorkflowVarChip[] = [
+  { labelZh: '账号', labelEn: 'account', token: '{account}', tokenZh: '{账号}', descZh: '当前执行此任务的 TG 账号名', descEn: 'Current Telegram account name', group: 'common', quick: true },
+  { labelZh: '目标', labelEn: 'target', token: '{target}', tokenZh: '{目标}', descZh: '当前执行的机器人 / 群组目标', descEn: 'Current target bot or chat', group: 'common', quick: true },
+  { labelZh: '提取值', labelEn: 'extracted', token: '{extracted}', tokenZh: '{提取值}', descZh: '前面步骤提取到的积分、兑换码等结果', descEn: 'Value extracted by previous steps', group: 'common', quick: true },
+  { labelZh: '最新回复', labelEn: 'last_reply', token: '{last_reply}', tokenZh: '{最新回复}', descZh: '机器人或会话返回的最新一条消息文本', descEn: 'Latest reply text from bot or chat', group: 'common', quick: true },
+  { labelZh: '任务名', labelEn: 'workflow', token: '{workflow}', tokenZh: '{任务名}', descZh: '当前工作流的名称', descEn: 'Current workflow name', group: 'common', quick: false },
+  { labelZh: '日期', labelEn: 'date', token: '{date}', tokenZh: '{日期}', descZh: '当前执行日期（如 2026-12-27）', descEn: 'Execution date (YYYY-MM-DD)', group: 'common', quick: false },
+  { labelZh: '时间', labelEn: 'time', token: '{time}', tokenZh: '{时间}', descZh: '当前执行时间（如 08:30:00）', descEn: 'Execution time (HH:MM:SS)', group: 'common', quick: false },
 ]
 
-const templateVarChips = computed(() => {
-  const base = isMonitorMode.value ? [...baseMonitorVarChips] : [...baseScheduledVarChips]
-  const seen = new Set(base.map((b) => b.token))
-  if (referralMode.value !== 'off') {
-    for (const [tok, zh, en] of [
-      ['{referral_code}', '助力码', 'Referral Code'],
-      ['{referral_source}', '助力来源', 'Referral Source'],
-    ] as const) {
-      if (!seen.has(tok)) {
-        seen.add(tok)
-        base.push({ labelZh: zh, labelEn: en, token: tok })
-      }
-    }
+const templateVarChips = computed<WorkflowVarChip[]>(() => {
+  const list: WorkflowVarChip[] = isMonitorMode.value ? [...baseMonitorVarChips] : [...baseScheduledVarChips]
+  const seen = new Set(list.map((b) => b.token))
+  const pushUnique = (chip: WorkflowVarChip) => {
+    if (seen.has(chip.token)) return
+    seen.add(chip.token)
+    list.push(chip)
   }
+
+  if (referralMode.value !== 'off') {
+    pushUnique({
+      labelZh: '助力码',
+      labelEn: 'Referral Code',
+      token: '{referral_code}',
+      tokenZh: '{助力码}',
+      descZh: '多号互助编排时分配到的助力码/邀请码',
+      descEn: 'Assigned referral code in referral matrix',
+      group: 'step',
+      quick: true,
+    })
+    pushUnique({
+      labelZh: '助力来源',
+      labelEn: 'Referral Source',
+      token: '{referral_source}',
+      tokenZh: '{助力来源}',
+      descZh: '提供本次助力码的账号名称',
+      descEn: 'Source account providing the referral code',
+      group: 'step',
+      quick: false,
+    })
+  }
+
   for (const n of nodes.value) {
     if (n.type === 'open_webapp') {
+      pushUnique({ labelZh: '小程序链接', labelEn: 'webapp.url', token: '{webapp.url}', tokenZh: '{小程序链接}', descZh: '打开后的签名小程序完整 URL', descEn: 'Signed Mini App URL', group: 'advanced', quick: false })
+      pushUnique({ labelZh: '小程序凭证', labelEn: 'webapp.init_data', token: '{webapp.init_data}', tokenZh: '{小程序凭证}', descZh: 'Telegram 小程序登录校验 initData（调接口常用）', descEn: 'Telegram Mini App initData string', group: 'advanced', quick: false })
       if (n.captcha_auto_solve) {
-        for (const tok of ['{webapp.page_text}', '{webapp.turnstile_token}', '{webapp.user_agent}', '{webapp.cf_clearance}', '{webapp.cookies}']) {
-          if (!seen.has(tok)) {
-            seen.add(tok)
-            base.unshift({ labelZh: `+${tok}`, labelEn: `+${tok}`, token: tok })
-          }
-        }
-      }
-      if (!seen.has('{webapp.init_data}')) {
-        seen.add('{webapp.init_data}')
-        base.unshift({ labelZh: '+{webapp.init_data}', labelEn: '+{webapp.init_data}', token: '{webapp.init_data}' })
-      }
-      if (!seen.has('{webapp.url}')) {
-        seen.add('{webapp.url}')
-        base.unshift({ labelZh: '+{webapp.url}', labelEn: '+{webapp.url}', token: '{webapp.url}' })
+        pushUnique({ labelZh: '小程序正文', labelEn: 'webapp.page_text', token: '{webapp.page_text}', tokenZh: '{小程序正文}', descZh: '过验证后小程序页面上的可见文本', descEn: 'Visible text from verified Mini App page', group: 'advanced', quick: false })
+        pushUnique({ labelZh: '小程序Cookie', labelEn: 'webapp.cookies', token: '{webapp.cookies}', tokenZh: '{小程序Cookie}', descZh: '浏览器过验证后保存的 Cookie', descEn: 'Cookies captured after verification', group: 'advanced', quick: false })
+        pushUnique({ labelZh: 'CF通行证', labelEn: 'webapp.cf_clearance', token: '{webapp.cf_clearance}', tokenZh: '{CF通行证}', descZh: 'Cloudflare 验证通过后获取的 cf_clearance', descEn: 'Cloudflare cf_clearance cookie', group: 'advanced', quick: false })
+        pushUnique({ labelZh: '人机令牌', labelEn: 'webapp.turnstile_token', token: '{webapp.turnstile_token}', tokenZh: '{人机令牌}', descZh: 'Turnstile / 人机验证返回的 Token', descEn: 'Turnstile/CAPTCHA response token', group: 'advanced', quick: false })
+        pushUnique({ labelZh: '浏览器标识', labelEn: 'webapp.user_agent', token: '{webapp.user_agent}', tokenZh: '{浏览器标识}', descZh: '过验证时使用的 User-Agent', descEn: 'Browser User-Agent used during verification', group: 'advanced', quick: false })
       }
     }
-    const varName = String(n.save_as || '').trim().replace(/[^A-Za-z0-9_]/g, '')
-    if (varName) {
-      const token = `{${varName}}`
-      if (!seen.has(token)) {
-        seen.add(token)
-        base.unshift({ labelZh: `+${token}`, labelEn: `+${token}`, token })
+    if (n.type === 'http_request') {
+      pushUnique({ labelZh: '接口响应', labelEn: 'http_body', token: '{http_body}', tokenZh: '{接口响应}', descZh: '上一步 HTTP 接口返回的响应正文（前 1000 字）', descEn: 'HTTP response body preview', group: 'advanced', quick: false })
+      pushUnique({ labelZh: '接口状态码', labelEn: 'http_status', token: '{http_status}', tokenZh: '{接口状态码}', descZh: '上一步 HTTP 接口返回的状态码（如 200）', descEn: 'HTTP response status code', group: 'advanced', quick: false })
+      pushUnique({ labelZh: '接口Cookie', labelEn: 'http_cookies', token: '{http_cookies}', tokenZh: '{接口Cookie}', descZh: '接口响应头 Set-Cookie 自动保存的值', descEn: 'Cookies parsed from Set-Cookie header', group: 'advanced', quick: false })
+    }
+    if (n.type === 'set_var') {
+      const vn = String(n.var_name || '').trim().replace(/[^A-Za-z0-9_\u4e00-\u9fff]/g, '')
+      if (vn) {
+        pushUnique({
+          labelZh: `账号变量·${vn}`,
+          labelEn: `var.${vn}`,
+          token: `{var.${vn}}`,
+          tokenZh: `{账号变量.${vn}}`,
+          descZh: '本工作流中写入的账号变量',
+          descEn: 'Account variable set in this workflow',
+          group: 'stored',
+          quick: true,
+        })
       }
     }
+    const varName = String(n.save_as || '').trim().replace(/[^A-Za-z0-9_\u4e00-\u9fff]/g, '')
+    if (varName && !(n.type === 'open_webapp' && varName === 'webapp')) {
+      pushUnique({
+        labelZh: varName,
+        labelEn: varName,
+        token: `{${varName}}`,
+        tokenZh: `{${varName}}`,
+        descZh: '前面步骤提取并保存的自定义变量',
+        descEn: 'Custom variable saved by an earlier step',
+        group: 'step',
+        quick: true,
+      })
+    }
   }
-  if (!seen.has('{var.uid}')) {
-    base.push({ labelZh: '+账号变量{var.uid}', labelEn: '+{var.uid}', token: '{var.uid}' })
+
+  if (globalVarKeys.value.length > 0) {
+    for (const k of globalVarKeys.value) {
+      pushUnique({
+        labelZh: `全局变量·${k}`,
+        labelEn: `global.${k}`,
+        token: `{global.${k}}`,
+        tokenZh: `{全局变量.${k}}`,
+        descZh: '在「系统设置 → 全局共享变量」中配置',
+        descEn: 'Configured in Settings → Global Shared Variables',
+        group: 'stored',
+        quick: false,
+      })
+    }
+  } else {
+    pushUnique({
+      labelZh: '全局变量',
+      labelEn: 'Global Var',
+      token: '{global.key}',
+      tokenZh: '{全局变量.键名}',
+      descZh: '在「系统设置 → 全局共享变量」里配置并加密存储',
+      descEn: 'Configured in Settings → Global Shared Variables',
+      group: 'stored',
+      quick: false,
+    })
   }
-  if (!seen.has('{global.key}')) {
-    base.push({ labelZh: '全局变量', labelEn: 'Global Var', token: '{global.key}' })
+  if (accountVarKeys.value.length > 0) {
+    for (const k of accountVarKeys.value) {
+      pushUnique({
+        labelZh: `账号变量·${k}`,
+        labelEn: `var.${k}`,
+        token: `{var.${k}}`,
+        tokenZh: `{账号变量.${k}}`,
+        descZh: '在「账号 → 变量」中已配置的账号变量',
+        descEn: 'Configured per-account variable',
+        group: 'stored',
+        quick: false,
+      })
+    }
+  } else {
+    pushUnique({
+      labelZh: '账号变量',
+      labelEn: 'Account Var',
+      token: '{var.uid}',
+      tokenZh: '{账号变量.名称}',
+      descZh: '在「账号 → 变量」或「设置变量」节点中配置',
+      descEn: 'Configured per account or via Set Variable node',
+      group: 'stored',
+      quick: false,
+    })
   }
-  return base
+  return list
 })
 
 const regexQuickPresets = [
@@ -509,13 +600,13 @@ const checkResultLivePreview = computed(() => {
     }
   }
 
-  const varName = String(node.save_as || '').trim().replace(/[^A-Za-z0-9_]/g, '')
+  const varName = String(node.save_as || '').trim().replace(/[^A-Za-z0-9_\u4e00-\u9fff]/g, '')
   return {
     verdict,
     verdictText,
     extracted,
     regexError,
-    varToken: varName ? `{${varName}}` : '{extracted}',
+    varToken: varName ? `{${varName}}` : (locale.value === 'zh' ? '{提取值}' : '{extracted}'),
   }
 })
 
@@ -623,7 +714,10 @@ const handleChatPicked = (values: string[]) => {
   isDirty.value = true
 }
 
-const appendVarToSelectedField = (field: 'text' | 'copy_prefix' | 'title' | 'body' | 'prompt' | 'value_template', token: string) => {
+const appendVarToSelectedField = (
+  field: 'text' | 'copy_prefix' | 'title' | 'body' | 'prompt' | 'value_template' | 'source_template',
+  token: string,
+) => {
   if (!selectedNode.value) return
   const cur = String((selectedNode.value as any)[field] || '')
   ;(selectedNode.value as any)[field] = cur ? `${cur}${token}` : token
@@ -1258,11 +1352,17 @@ const refreshCanvasAccounts = async () => {
     })
     accounts.value = list.map((a) => a.name)
     const tagCountMap = new Map<string, number>()
+    const accVarKeySet = new Set<string>()
     for (const a of list) {
       for (const tg of a.tags || []) {
         tagCountMap.set(tg, (tagCountMap.get(tg) || 0) + 1)
       }
+      for (const vk of Object.keys(a.vars || {})) {
+        const cleanVk = String(vk || '').trim()
+        if (cleanVk) accVarKeySet.add(cleanVk)
+      }
     }
+    accountVarKeys.value = Array.from(accVarKeySet).sort()
     accountTags.value = Array.from(tagCountMap.keys()).sort()
     accountTagCounts.value = accountTags.value.map((tag) => ({
       tag,
@@ -1485,15 +1585,7 @@ const handleEditorKeydown = (e: KeyboardEvent) => {
   if (e.key === '/' && !mod && !e.altKey && !isTyping) {
     if (window.innerWidth >= 1024) {
       e.preventDefault()
-      if (!showStudioSidebar.value) {
-        showStudioSidebar.value = true
-        nextTick(() => {
-          requestAnimationFrame(fitView)
-          studioSidebarRef.value?.focusSearch()
-        })
-      } else {
-        studioSidebarRef.value?.focusSearch()
-      }
+      studioSidebarRef.value?.focusSearch()
     }
     return
   }
@@ -1589,6 +1681,14 @@ const handleWindowBlur = () => {
 onMounted(() => {
   hydrating.value = true
   initCanvas()
+  const authTok = getAuthToken()
+  if (authTok) {
+    getGlobalVars(authTok)
+      .then((res) => {
+        globalVarKeys.value = Object.keys(res?.vars || {})
+      })
+      .catch(() => {})
+  }
   if (props.openAiOnMount) {
     showAiModal.value = true
   }
@@ -1921,7 +2021,6 @@ const openInsertPicker = (edge: WorkflowEdge, midX: number, midY: number, e: Mou
 
 // Canvas-First Flat Studio
 const studioSidebarRef = ref<InstanceType<typeof WorkflowStudioSidebar> | null>(null)
-const showStudioSidebar = ref(true)
 const isCanvasDragOver = ref(false)
 const spacePanning = ref(false)
 
@@ -1937,11 +2036,6 @@ const getCanvasNodeLine2 = (node: WorkflowStep): string =>
 
 const handleNodeDblClick = (node: WorkflowStep) => {
   selectedNodeId.value = node.id
-}
-
-const toggleStudioSidebar = () => {
-  showStudioSidebar.value = !showStudioSidebar.value
-  nextTick(() => requestAnimationFrame(fitView))
 }
 
 const onCanvasDragOver = (e: DragEvent) => {
@@ -2325,7 +2419,7 @@ const getNodeSummary = (node: WorkflowStep): { text: string; needsConfig: boolea
       const vn = (node.var_name || '').trim()
       if (!vn) return { text: t('workflows.canvas.clickToConfig'), needsConfig: true }
       const op = node.increment ? '+=' : '='
-      return { text: `${vn} ${op} ${node.value_template || '{extracted}'}`, needsConfig: false }
+      return { text: `${vn} ${op} ${node.value_template || (zh ? '{提取值}' : '{extracted}')}`, needsConfig: false }
     }
     case 'run_workflow': {
       const tid = (node.target_workflow_id || '').trim()
@@ -2660,20 +2754,6 @@ watch(
             :title="locale === 'zh' ? '点击直接重命名任务' : 'Click to rename'"
           />
         </div>
-        <button
-          type="button"
-          @click="toggleStudioSidebar"
-          class="hidden lg:inline-flex items-center gap-1 h-7 px-2 rounded text-xs border transition-colors shrink-0 cursor-pointer"
-          :class="
-            showStudioSidebar
-              ? 'bg-[var(--tg-subtle)] text-[var(--tg-text)] border-[var(--tg-border-strong)]'
-              : 'tg-dock-btn border-transparent'
-          "
-          :title="showStudioSidebar ? (locale === 'zh' ? '折叠组件库 (/)' : 'Hide library (/)') : (locale === 'zh' ? '展开组件库 (/)' : 'Show library (/)')"
-        >
-          <PanelLeft class="w-3.5 h-3.5" />
-          <span>{{ locale === 'zh' ? '组件库' : 'Library' }}</span>
-        </button>
       </div>
 
       <!-- Right: Undo/Redo + AI + Save + Debug -->
@@ -2829,7 +2909,6 @@ watch(
     <div class="relative flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
       <!-- Left Persistent Node Studio Sidebar (lg+) -->
       <WorkflowStudioSidebar
-        v-if="showStudioSidebar"
         ref="studioSidebarRef"
         :nodePalette="nodePalette"
         @append-node="quickAppendStep($event)"

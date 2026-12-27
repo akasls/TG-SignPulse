@@ -317,6 +317,34 @@ async def clear_telegram_message_reply_markup(
         logger.debug("editMessageReplyMarkup failed: %s", redact_sensitive_text(str(exc)))
 
 
+async def edit_telegram_bot_message_text(
+    *,
+    bot_token: str,
+    chat_id: str,
+    message_id: int,
+    text: str,
+    reply_markup: Optional[Dict[str, Any]] = None,
+) -> None:
+    clean_token = str(bot_token or "").strip()
+    if not _BOT_TOKEN_RE.match(clean_token) or not chat_id or not message_id:
+        return
+    client = _get_http_client()
+    payload: Dict[str, Any] = {
+        "chat_id": chat_id,
+        "message_id": int(message_id),
+        "text": str(text or "")[:3900],
+    }
+    if isinstance(reply_markup, dict):
+        payload["reply_markup"] = reply_markup
+    try:
+        await client.post(
+            f"https://api.telegram.org/bot{clean_token}/editMessageText",
+            json=payload,
+        )
+    except Exception as exc:
+        logger.debug("editMessageText failed: %s", redact_sensitive_text(str(exc)))
+
+
 async def send_keyword_push(settings: Dict[str, Any], payload: Dict[str, Any]) -> None:
     channel = (settings.get("keyword_monitor_push_channel") or "telegram").strip()
     title = str(payload.get("title") or "TG-SignPulse 关键词命中")
@@ -650,18 +678,45 @@ async def send_login_notification(
     *,
     username: str,
     ip_address: str,
+    device_name: str = "",
+    login_method: str = "password",
+    is_temporary: bool = False,
+    temp_minutes: int = 120,
 ) -> None:
     if not settings.get("telegram_bot_notify_enabled"):
         return
     if not settings.get("telegram_bot_login_notify_enabled"):
         return
 
-    body = f"用户: {username}\nIP: {ip_address or 'unknown'}"
+    method_label = "Telegram 数字审批" if login_method == "telegram" else "账号密码"
+    session_label = f"临时会话 ({int(temp_minutes)} 分钟)" if is_temporary else "标准会话"
+    lines = [f"用户: {username}"]
+    if device_name:
+        lines.append(f"设备: {device_name}")
+    lines.extend(
+        [
+            f"来源 IP: {ip_address or 'unknown'}",
+            f"登录方式: {method_label}",
+            f"会话类型: {session_label}",
+            f"时间: {_app_now().strftime('%Y-%m-%d %H:%M:%S')}",
+        ]
+    )
+    markup = {
+        "inline_keyboard": [
+            [
+                {
+                    "text": "🚨 异常？一键踢下线全部设备",
+                    "callback_data": f"cb:kickall:{username}",
+                }
+            ]
+        ]
+    }
     try:
         await send_system_notification(
             settings,
             title="TG-SignPulse 登录通知",
-            body=body,
+            body="\n".join(lines),
+            telegram_reply_markup=markup,
         )
     except Exception as exc:
         logger.warning("Login notification skipped/failed: %s", exc)

@@ -33,8 +33,13 @@ describe('workflowNodeCatalog', () => {
   it('includes set_var node with persistent account defaults', () => {
     const node = createDefaultNode('set_var', 200, 180)
     expect(node.type).toBe('set_var')
-    expect(node.var_name).toBeTruthy()
+    expect(node.var_name).toBe('累计积分')
+    expect(node.value_template).toBe('{提取值}')
     expect(node.persist_to_account).toBe(true)
+
+    const enNode = createDefaultNode('set_var', 200, 180, 'en')
+    expect(enNode.var_name).toBe('points_total')
+    expect(enNode.value_template).toBe('{extracted}')
   })
 
   it('includes run_workflow node with sane chaining defaults', () => {

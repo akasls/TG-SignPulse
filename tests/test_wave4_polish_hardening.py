@@ -210,21 +210,22 @@ def test_alpha_draft_workflow_persists_paused_workflow():
 def test_anti_ban_daily_budget_persists_across_restart(tmp_path):
     fake_settings = MagicMock()
     fake_settings.resolve_workdir.return_value = tmp_path
+    today_key = datetime.now().strftime("%Y-%m-%d")
 
     with patch("backend.core.config.get_settings", return_value=fake_settings):
         reset_daily_budgets(clear_disk=True)
-        allowed1, c1 = check_and_consume_daily_budget("acct1", limit=3, day_key="2026-12-23")
-        allowed2, c2 = check_and_consume_daily_budget("acct1", limit=3, day_key="2026-12-23")
+        allowed1, c1 = check_and_consume_daily_budget("acct1", limit=3, day_key=today_key)
+        allowed2, c2 = check_and_consume_daily_budget("acct1", limit=3, day_key=today_key)
         assert (allowed1, c1) == (True, 1)
         assert (allowed2, c2) == (True, 2)
         assert (tmp_path / "daily_action_budget.json").exists()
 
         # Simulate container restart (clear in-memory cache only, keep disk JSON)
         reset_daily_budgets(clear_disk=False)
-        assert get_daily_action_count("acct1", day_key="2026-12-23") == 2
+        assert get_daily_action_count("acct1", day_key=today_key) == 2
 
-        allowed3, c3 = check_and_consume_daily_budget("acct1", limit=3, day_key="2026-12-23")
-        allowed4, c4 = check_and_consume_daily_budget("acct1", limit=3, day_key="2026-12-23")
+        allowed3, c3 = check_and_consume_daily_budget("acct1", limit=3, day_key=today_key)
+        allowed4, c4 = check_and_consume_daily_budget("acct1", limit=3, day_key=today_key)
         assert (allowed3, c3) == (True, 3)
         assert (allowed4, c4) == (False, 3)
         reset_daily_budgets(clear_disk=True)

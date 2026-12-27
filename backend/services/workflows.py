@@ -129,7 +129,41 @@ SUPPORTED_STEP_TYPES = {
 }
 
 SUPPORTED_CATEGORIES = {"scheduled", "monitor", "workflow"}
-_WF_TEMPLATE_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_.]*)(?:\|(url|json))?\}")
+_WF_TEMPLATE_RE = re.compile(
+    r"\{([a-zA-Z_\u4e00-\u9fff][a-zA-Z0-9_.\u4e00-\u9fff]{0,63})(?:\|(url|json))?\}"
+)
+_ZH_VAR_ALIASES: Dict[str, str] = {
+    "账号": "account",
+    "任务名": "workflow",
+    "工作流": "workflow",
+    "目标": "target",
+    "日期": "date",
+    "时间": "time",
+    "最新回复": "last_reply",
+    "消息内容": "text",
+    "原文": "text",
+    "提取值": "extracted",
+    "关键词": "keyword",
+    "正则提取": "group1",
+    "口令": "group1",
+    "群名": "chat_title",
+    "会话名": "chat_title",
+    "发送者": "sender",
+    "链接": "url",
+    "原消息链接": "url",
+    "助力码": "referral_code",
+    "助力来源": "referral_source",
+    "接口状态码": "http_status",
+    "接口响应": "http_body",
+    "接口Cookie": "http_cookies",
+    "小程序链接": "webapp.url",
+    "小程序凭证": "webapp.init_data",
+    "小程序正文": "webapp.page_text",
+    "小程序Cookie": "webapp.cookies",
+    "CF通行证": "webapp.cf_clearance",
+    "浏览器标识": "webapp.user_agent",
+    "人机令牌": "webapp.turnstile_token",
+}
 _WEEKDAY_CRON_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
@@ -244,6 +278,24 @@ def compute_next_run_text(
     )
 
 
+def _resolve_wf_var_key(key: str, variables: Dict[str, str]) -> Optional[str]:
+    if key in variables:
+        return key
+    if key.startswith("账号变量."):
+        mapped = f"var.{key[5:]}"
+        if mapped in variables:
+            return mapped
+    if key.startswith("全局变量."):
+        mapped = f"global.{key[5:]}"
+        if mapped in variables:
+            return mapped
+    if key in _ZH_VAR_ALIASES:
+        mapped = _ZH_VAR_ALIASES[key]
+        if mapped in variables:
+            return mapped
+    return None
+
+
 def _render_wf_template(text: str, variables: Optional[Dict[str, str]]) -> str:
     if not text or not variables:
         return text
@@ -252,8 +304,9 @@ def _render_wf_template(text: str, variables: Optional[Dict[str, str]]) -> str:
     def _replace(match: re.Match[str]) -> str:
         key = match.group(1)
         filt = match.group(2)
-        if key in variables:
-            val = str(variables.get(key) or "")
+        resolved_key = _resolve_wf_var_key(key, variables)
+        if resolved_key is not None:
+            val = str(variables.get(resolved_key) or "")
             if filt == "url":
                 return quote(val, safe="")
             if filt == "json":

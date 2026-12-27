@@ -13,6 +13,7 @@ import httpx
 from backend.core.logging_utils import redact_sensitive_text
 from backend.services.push_notifications import (
     answer_telegram_callback_query,
+    edit_telegram_bot_message_text,
     send_telegram_bot_message,
 )
 from backend.utils.url_safety import is_safe_proxy_host_async
@@ -26,7 +27,7 @@ class TelegramControlBotService:
 
     def __init__(self) -> None:
         self._task: Optional[asyncio.Task] = None
-        self._signature: Optional[tuple[str, str, str]] = None
+        self._signature: Optional[tuple[str, str, str, bool]] = None
         self._offset: int = 0
         self._lock: Optional[asyncio.Lock] = None
         self._lock_loop: Optional[asyncio.AbstractEventLoop] = None
@@ -75,6 +76,7 @@ class TelegramControlBotService:
                 "/heal <任务名或ID> - 生成 AI 自愈修复方案并一键应用\n"
                 "/spambot [账号名] - 查看或探测 @SpamBot 双向状态\n"
                 "/proxies - 查看代理池健康度并一键测活或重分配\n"
+                "/kickall [用户名] - 强制踢下线全部已登录 Web 设备\n"
                 "/ram - 立即释放空闲会话与内存",
                 None,
             )
@@ -292,6 +294,24 @@ class TelegramControlBotService:
                 kb_row.append({"text": "🔀 重分配异常账号", "callback_data": "cb:proxy_reassign"})
             return "\n".join(lines), {"inline_keyboard": [kb_row]}
 
+        if cmd == "/kickall":
+            from backend.core.auth import revoke_all_user_tokens
+
+            if arg:
+                revoke_all_user_tokens(arg)
+                return f"🚨 已强制踢下线账号「{arg}」的全部 Web 登录设备。", None
+            from backend.core.database import get_session_local
+            from backend.models.user import User
+
+            db = get_session_local()()
+            try:
+                names = [str(u.username) for u in db.query(User).all() if u.username]
+            finally:
+                db.close()
+            for uname in names:
+                revoke_all_user_tokens(uname)
+            return f"🚨 已强制踢下线全部管理员账号（共 {len(names)} 个）的所有 Web 设备。", None
+
         if cmd == "/ram":
             from backend.api.routes.config import _get_process_rss_mb
             from backend.services.web_chat import get_web_chat_service
@@ -411,7 +431,12 @@ class TelegramControlBotService:
         return "未识别的命令，发送 /help 查看可用指令。", None
 
     async def _handle_callback_query(
-        self, cbq: Dict[str, Any], *, bot_token: str, allowed_chat_id: str
+        self,
+        cbq: Dict[str, Any],
+        *,
+        bot_token: str,
+        allowed_chat_id: str,
+        commands_enabled: bool = True,
     ) -> bool:
         cbq_id = str(cbq.get("id") or "").strip()
         cb_msg = cbq.get("message") or {}
@@ -421,10 +446,75 @@ class TelegramControlBotService:
             logger.debug("ControlBot ignored callback from unauthorized chat_id=%s", chat_id)
             return False
         data = str(cbq.get("data") or "").strip()
+        if not commands_enabled and not (
+            data.startswith("tglogin:") or data.startswith("cb:kickall:")
+        ):
+            logger.debug("ControlBot callback-only mode ignored callback=%s", data[:32])
+            return False
         reply = ""
         toast = "已处理"
 
         try:
+            if data.startswith("tglogin:"):
+                from backend.services.tg_login import get_tg_login_service
+
+                res = get_tg_login_service().handle_callback(data)
+                toast = str(res.get("toast") or "已处理")
+                if cbq_id:
+                    await answer_telegram_callback_query(
+                        bot_token=bot_token,
+                        callback_query_id=cbq_id,
+                        text=toast,
+                    )
+                raw_msg_id = cb_msg.get("message_id")
+                orig_text = str(cb_msg.get("text") or "").strip()
+                if raw_msg_id is not None and res.get("verdict_line"):
+                    try:
+                        msg_id = int(raw_msg_id)
+                        next_text = (
+                            f"{orig_text}\n\n{res['verdict_line']}"
+                            if orig_text
+                            else str(res["verdict_line"])
+                        )
+                        await edit_telegram_bot_message_text(
+                            bot_token=bot_token,
+                            chat_id=chat_id,
+                            message_id=msg_id,
+                            text=next_text,
+                            reply_markup={"inline_keyboard": []},
+                        )
+                    except (TypeError, ValueError):
+                        pass
+                return True
+            if data.startswith("cb:kickall:"):
+                from backend.core.auth import revoke_all_user_tokens
+
+                target_user = data.split(":", 2)[2].strip()[:100]
+                if not target_user:
+                    return False
+                revoke_all_user_tokens(target_user)
+                toast = "已强制踢下线全部设备"
+                if cbq_id:
+                    await answer_telegram_callback_query(
+                        bot_token=bot_token,
+                        callback_query_id=cbq_id,
+                        text=toast,
+                    )
+                raw_msg_id = cb_msg.get("message_id")
+                orig_text = str(cb_msg.get("text") or "").strip()
+                verdict = f"🚨 已强制踢下线账号「{target_user}」的全部设备"
+                if raw_msg_id is not None:
+                    try:
+                        await edit_telegram_bot_message_text(
+                            bot_token=bot_token,
+                            chat_id=chat_id,
+                            message_id=int(raw_msg_id),
+                            text=f"{orig_text}\n\n{verdict}" if orig_text else verdict,
+                            reply_markup={"inline_keyboard": []},
+                        )
+                    except (TypeError, ValueError):
+                        pass
+                return True
             if data.startswith("cb:loot_used:"):
                 item_id = int(data.split(":", 2)[2])
                 from backend.core.database import get_session_local
@@ -571,15 +661,27 @@ class TelegramControlBotService:
             )
         return True
 
-    async def process_update(self, update: Dict[str, Any], *, bot_token: str, allowed_chat_id: str) -> bool:
+    async def process_update(
+        self,
+        update: Dict[str, Any],
+        *,
+        bot_token: str,
+        allowed_chat_id: str,
+        commands_enabled: bool = True,
+    ) -> bool:
         """Process a single Telegram getUpdates payload; strictly rejects non-whitelisted chat_ids."""
         if not isinstance(update, dict):
             return False
         cbq = update.get("callback_query")
         if isinstance(cbq, dict):
             return await self._handle_callback_query(
-                cbq, bot_token=bot_token, allowed_chat_id=allowed_chat_id
+                cbq,
+                bot_token=bot_token,
+                allowed_chat_id=allowed_chat_id,
+                commands_enabled=commands_enabled,
             )
+        if not commands_enabled:
+            return False
         msg = update.get("message") or update.get("edited_message")
         if not isinstance(msg, dict):
             return False
@@ -617,10 +719,17 @@ class TelegramControlBotService:
         return True
 
     async def _poll_loop(
-        self, bot_token: str, allowed_chat_id: str, proxy_url: Optional[str] = None
+        self,
+        bot_token: str,
+        allowed_chat_id: str,
+        proxy_url: Optional[str] = None,
+        *,
+        commands_enabled: bool = True,
     ) -> None:
         url = f"https://api.telegram.org/bot{bot_token}/getUpdates"
-        allowed_updates = '["message","callback_query"]'
+        allowed_updates = (
+            '["message","callback_query"]' if commands_enabled else '["callback_query"]'
+        )
         client_kwargs: Dict[str, Any] = {
             "timeout": httpx.Timeout(35.0, connect=10.0),
             "follow_redirects": False,
@@ -694,6 +803,7 @@ class TelegramControlBotService:
                                     upd,
                                     bot_token=bot_token,
                                     allowed_chat_id=allowed_chat_id,
+                                    commands_enabled=commands_enabled,
                                 )
                             except Exception as exc:
                                 logger.warning(
@@ -726,7 +836,12 @@ class TelegramControlBotService:
             from backend.services.config import get_config_service
 
             settings = get_config_service().get_global_settings()
-        enabled = bool(settings.get("control_bot_enabled", False))
+        commands_enabled = bool(settings.get("control_bot_enabled", False))
+        callbacks_needed = bool(settings.get("telegram_login_enabled", False)) or (
+            bool(settings.get("telegram_bot_notify_enabled", False))
+            and bool(settings.get("telegram_bot_login_notify_enabled", False))
+        )
+        should_run = commands_enabled or callbacks_needed
         token = str(settings.get("telegram_bot_token") or "").strip()
         chat_id = str(settings.get("telegram_bot_chat_id") or "").strip()
         raw_proxy = str(settings.get("global_proxy") or "").strip()
@@ -746,11 +861,11 @@ class TelegramControlBotService:
                 proxy_url = None
 
         async with self._get_lock():
-            if not enabled or not token or not chat_id:
+            if not should_run or not token or not chat_id:
                 await self._stop_unlocked()
                 return
 
-            sig = (token, chat_id, proxy_url or "")
+            sig = (token, chat_id, proxy_url or "", commands_enabled)
             if self._signature == sig and self.is_running():
                 return
 
@@ -759,12 +874,22 @@ class TelegramControlBotService:
             if prev_token != token:
                 self._offset = 0
             self._signature = sig
+            mode_desc = "full control" if commands_enabled else "callback-only"
             self._task = create_logged_task(
-                self._poll_loop(token, chat_id, proxy_url=proxy_url),
+                self._poll_loop(
+                    token,
+                    chat_id,
+                    proxy_url=proxy_url,
+                    commands_enabled=commands_enabled,
+                ),
                 logger=logger,
-                description="telegram control bot poll loop",
+                description=f"telegram control bot poll loop ({mode_desc})",
             )
-            logger.info("Telegram Control Bot started (whitelisted chat_id=%s)", chat_id)
+            logger.info(
+                "Telegram Control Bot started in %s mode (whitelisted chat_id=%s)",
+                mode_desc,
+                chat_id,
+            )
 
     async def stop(self) -> None:
         async with self._get_lock():

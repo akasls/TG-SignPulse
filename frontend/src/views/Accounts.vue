@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   Globe,
   MoreHorizontal,
+  Check,
 } from 'lucide-vue-next'
 import {
   listAccounts,
@@ -91,8 +92,8 @@ const handleSaveAccountVars = async () => {
   for (const row of varsRows.value) {
     const k = row.key.trim()
     if (!k) continue
-    if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,31}$/.test(k)) {
-      toast.error(locale.value === 'zh' ? `变量名「${k}」仅支持字母、数字与下划线` : `Invalid variable key: ${k}`)
+    if (!/^[a-zA-Z_\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]{0,31}$/.test(k)) {
+      toast.error(locale.value === 'zh' ? `变量名「${k}」仅支持中文、字母、数字与下划线` : `Invalid variable key: ${k}`)
       return
     }
     payload[k] = row.value.trim()
@@ -127,11 +128,52 @@ const batchTagSaving = ref(false)
 const showBatchProxyPanel = ref(false)
 const batchProxyBusy = ref(false)
 const batchReleasing = ref(false)
+const selectedAccountNames = ref<string[]>([])
+
+const isAccountSelected = (name: string) => selectedAccountNames.value.includes(name)
+
+const toggleAccountSelection = (name: string) => {
+  const idx = selectedAccountNames.value.indexOf(name)
+  if (idx >= 0) {
+    selectedAccountNames.value.splice(idx, 1)
+  } else {
+    selectedAccountNames.value.push(name)
+  }
+}
+
+const allFilteredAccountsSelected = computed(
+  () =>
+    filteredAccounts.value.length > 0 &&
+    filteredAccounts.value.every((a) => selectedAccountNames.value.includes(a.name))
+)
+
+const toggleSelectAllFilteredAccounts = () => {
+  if (allFilteredAccountsSelected.value) {
+    const visibleSet = new Set(filteredAccounts.value.map((a) => a.name))
+    selectedAccountNames.value = selectedAccountNames.value.filter((n) => !visibleSet.has(n))
+  } else {
+    const merged = new Set([...selectedAccountNames.value, ...filteredAccounts.value.map((a) => a.name)])
+    selectedAccountNames.value = Array.from(merged)
+  }
+}
+
+const clearAccountSelection = () => {
+  selectedAccountNames.value = []
+}
+
+watch(accounts, (list) => {
+  const valid = new Set(list.map((a) => a.name))
+  selectedAccountNames.value = selectedAccountNames.value.filter((n) => valid.has(n))
+})
 
 const handleBatchAssignProxies = async () => {
   const token = getAuthToken()
-  const targets = filteredAccounts.value.map((a) => a.name)
-  if (!token || targets.length === 0 || batchProxyBusy.value) return
+  const targets = [...selectedAccountNames.value]
+  if (!token || batchProxyBusy.value) return
+  if (targets.length === 0) {
+    toast.error(locale.value === 'zh' ? '请先勾选要操作的账号（或点「全选当前」）' : 'Select account(s) first')
+    return
+  }
   batchProxyBusy.value = true
   try {
     const res = await autoAssignProxies(token, targets)
@@ -151,14 +193,18 @@ const handleBatchAssignProxies = async () => {
 
 const handleBatchClearProxies = async () => {
   const token = getAuthToken()
-  const targets = filteredAccounts.value.map((a) => a.name)
-  if (!token || targets.length === 0 || batchProxyBusy.value) return
+  const targets = [...selectedAccountNames.value]
+  if (!token || batchProxyBusy.value) return
+  if (targets.length === 0) {
+    toast.error(locale.value === 'zh' ? '请先勾选要操作的账号（或点「全选当前」）' : 'Select account(s) first')
+    return
+  }
   const ok = await ask({
     title: locale.value === 'zh' ? '清空绑定代理？' : 'Clear bound proxies?',
     message:
       locale.value === 'zh'
-        ? `将解除当前筛选的 ${targets.length} 个账号的独立代理绑定（全局代理配置不受影响）。`
-        : `Unbind dedicated proxies from ${targets.length} filtered account(s).`,
+        ? `将解除已勾选的 ${targets.length} 个账号的独立代理绑定（全局代理配置不受影响）。`
+        : `Unbind dedicated proxies from ${targets.length} selected account(s).`,
     confirmText: locale.value === 'zh' ? '确认清空' : 'Clear',
     danger: true,
   })
@@ -193,10 +239,13 @@ const parseTagInput = (raw: string): string[] =>
 const handleBatchUpdateTags = async () => {
   const token = getAuthToken()
   if (!token || batchTagSaving.value) return
-  const targetNames = filteredAccounts.value.map((a) => a.name)
+  const targetNames = [...selectedAccountNames.value]
   const addTags = parseTagInput(batchTagAdd.value)
   const removeTags = parseTagInput(batchTagRemove.value)
-  if (!targetNames.length) return
+  if (!targetNames.length) {
+    toast.error(locale.value === 'zh' ? '请先勾选要操作的账号（或点「全选当前」）' : 'Select account(s) first')
+    return
+  }
   if (!addTags.length && !removeTags.length) {
     toast.error(locale.value === 'zh' ? '请至少填写要添加或移除的标签' : 'Enter tags to add or remove')
     return
@@ -1013,34 +1062,103 @@ const goTasks = (name: string) => {
       </div>
     </div>
 
-    <!-- Compact Batch Proxy Inline Panel -->
+    <!-- Compact Selection Action Bar (shown when accounts are checked and no batch panel is open) -->
     <div
-      v-if="showBatchProxyPanel"
-      class="rounded tg-panel px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+      v-if="selectedAccountNames.length > 0 && !showBatchProxyPanel && !showBatchTagPanel"
+      class="rounded tg-panel px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs !border-[var(--tg-accent)]/45 bg-[var(--tg-accent)]/[0.04]"
     >
-      <span class="text-[var(--tg-muted)]">
-        {{
-          locale === 'zh'
-            ? `作用于当前筛选的 ${filteredAccounts.length} 个账号：`
-            : `Apply to ${filteredAccounts.length} filtered account(s):`
-        }}
-      </span>
-      <div class="flex items-center gap-2 shrink-0">
+      <div class="flex items-center gap-2.5">
+        <span class="font-medium text-[var(--tg-text)]">
+          {{ locale === 'zh' ? `已勾选 ${selectedAccountNames.length} 个账号` : `${selectedAccountNames.length} selected` }}
+        </span>
         <button
           type="button"
-          :disabled="batchProxyBusy || filteredAccounts.length === 0"
-          @click="handleBatchAssignProxies"
-          class="h-8 px-3 rounded text-xs font-medium tg-accent-btn disabled:opacity-50"
+          @click="toggleSelectAllFilteredAccounts"
+          class="text-[11px] text-[var(--tg-accent)] hover:underline cursor-pointer"
         >
-          {{ locale === 'zh' ? (batchProxyBusy ? '处理中...' : '从代理池均衡分配') : (batchProxyBusy ? 'Working...' : 'Auto-Assign Pool') }}
+          {{ allFilteredAccountsSelected ? (locale === 'zh' ? '取消全选' : 'Deselect all') : (locale === 'zh' ? '全选当前' : 'Select all') }}
+        </button>
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          @click="showBatchTagPanel = true; showBatchProxyPanel = false"
+          class="h-7 px-2.5 rounded text-xs tg-btn-secondary inline-flex items-center gap-1 cursor-pointer"
+        >
+          <Tag class="w-3 h-3 text-[var(--tg-muted)]" />
+          <span>{{ t('accounts.batchTag') }}</span>
         </button>
         <button
           type="button"
-          :disabled="batchProxyBusy || filteredAccounts.length === 0"
+          @click="showBatchProxyPanel = true; showBatchTagPanel = false"
+          class="h-7 px-2.5 rounded text-xs tg-btn-secondary inline-flex items-center gap-1 cursor-pointer"
+        >
+          <Globe class="w-3 h-3 text-[var(--tg-muted)]" />
+          <span>{{ locale === 'zh' ? '批量代理' : 'Batch Proxy' }}</span>
+        </button>
+        <button
+          type="button"
+          @click="clearAccountSelection"
+          class="h-7 px-2.5 rounded text-xs tg-dock-btn cursor-pointer"
+        >
+          {{ locale === 'zh' ? '清空勾选' : 'Clear' }}
+        </button>
+      </div>
+    </div>
+
+    <!-- Compact Batch Proxy Inline Panel -->
+    <div
+      v-if="showBatchProxyPanel"
+      class="rounded tg-panel px-3 py-2.5 space-y-2.5 text-xs"
+    >
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <div class="space-y-0.5 min-w-0">
+          <div class="font-medium text-[var(--tg-text)]">
+            {{ locale === 'zh' ? '批量分配独立代理' : 'Batch Assign Dedicated Proxies' }}
+          </div>
+          <div class="text-[11px] text-[var(--tg-muted)]">
+            {{
+              locale === 'zh'
+                ? '从「系统设置 → 代理池」为勾选账号均衡分配独立代理，降低多号同 IP 关联风险；清空后恢复使用全局代理。'
+                : 'Evenly assign proxies from Settings -> Proxy Pool to selected accounts to avoid same-IP correlation.'
+            }}
+          </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0 text-[11px]">
+          <span class="font-mono text-[var(--tg-muted)]">
+            {{ locale === 'zh' ? `已选 ${selectedAccountNames.length}/${filteredAccounts.length}` : `${selectedAccountNames.length}/${filteredAccounts.length}` }}
+          </span>
+          <button type="button" @click="toggleSelectAllFilteredAccounts" class="text-[var(--tg-accent)] hover:underline cursor-pointer">
+            {{ allFilteredAccountsSelected ? (locale === 'zh' ? '取消全选' : 'None') : (locale === 'zh' ? '全选当前' : 'All') }}
+          </button>
+          <button v-if="selectedAccountNames.length > 0" type="button" @click="clearAccountSelection" class="text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer">
+            {{ locale === 'zh' ? '清空' : 'Clear' }}
+          </button>
+          <button type="button" @click="router.push('/settings')" class="text-[var(--tg-muted)] hover:text-[var(--tg-accent)] underline cursor-pointer">
+            {{ locale === 'zh' ? '去配代理池' : 'Proxy Pool' }}
+          </button>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[var(--tg-divider)]">
+        <button
+          type="button"
+          :disabled="batchProxyBusy || selectedAccountNames.length === 0"
+          @click="handleBatchAssignProxies"
+          class="h-8 px-3 rounded text-xs font-medium tg-accent-btn disabled:opacity-50"
+        >
+          {{
+            locale === 'zh'
+              ? (batchProxyBusy ? '处理中...' : `均衡分配代理 (${selectedAccountNames.length})`)
+              : (batchProxyBusy ? 'Working...' : `Auto-Assign (${selectedAccountNames.length})`)
+          }}
+        </button>
+        <button
+          type="button"
+          :disabled="batchProxyBusy || selectedAccountNames.length === 0"
           @click="handleBatchClearProxies"
           class="h-8 px-3 rounded text-xs tg-btn-secondary !text-rose-400 hover:!border-rose-500/45 disabled:opacity-50"
         >
-          {{ locale === 'zh' ? '清空绑定代理' : 'Clear Proxies' }}
+          {{ locale === 'zh' ? `清空绑定代理 (${selectedAccountNames.length})` : `Clear Proxies (${selectedAccountNames.length})` }}
         </button>
         <button
           type="button"
@@ -1055,43 +1173,67 @@ const goTasks = (name: string) => {
     <!-- Compact Batch Tagging Inline Panel -->
     <div
       v-if="showBatchTagPanel"
-      class="rounded tg-panel px-3 py-2.5 flex flex-col sm:flex-row sm:items-center gap-2 text-xs"
+      class="rounded tg-panel px-3 py-2.5 space-y-2.5 text-xs"
     >
-      <span class="text-[var(--tg-muted)] shrink-0">
-        {{
-          locale === 'zh'
-            ? `作用于当前筛选的 ${filteredAccounts.length} 个账号：`
-            : `Apply to ${filteredAccounts.length} filtered account(s):`
-        }}
-      </span>
-      <input
-        v-model="batchTagAdd"
-        type="text"
-        :placeholder="locale === 'zh' ? '添加标签（逗号分隔）' : 'Add tags (comma-separated)'"
-        class="tg-input h-8 px-2.5 rounded text-xs flex-1 min-w-0"
-      />
-      <input
-        v-model="batchTagRemove"
-        type="text"
-        :placeholder="locale === 'zh' ? '移除标签（逗号分隔）' : 'Remove tags (comma-separated)'"
-        class="tg-input h-8 px-2.5 rounded text-xs flex-1 min-w-0"
-      />
-      <div class="flex items-center gap-1.5 shrink-0">
-        <button
-          type="button"
-          @click="handleBatchUpdateTags"
-          :disabled="batchTagSaving"
-          class="h-8 px-3 rounded text-xs font-medium tg-accent-btn disabled:opacity-50"
-        >
-          {{ locale === 'zh' ? (batchTagSaving ? '应用中...' : '应用') : (batchTagSaving ? 'Applying...' : 'Apply') }}
-        </button>
-        <button
-          type="button"
-          @click="showBatchTagPanel = false"
-          class="h-8 px-2.5 rounded text-xs tg-btn-secondary"
-        >
-          {{ locale === 'zh' ? '收起' : 'Close' }}
-        </button>
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <div class="space-y-0.5 min-w-0">
+          <div class="font-medium text-[var(--tg-text)]">
+            {{ locale === 'zh' ? '批量管理分组标签' : 'Batch Manage Account Tags' }}
+          </div>
+          <div class="text-[11px] text-[var(--tg-muted)]">
+            {{
+              locale === 'zh'
+                ? '给勾选账号打 #分组标签（如 主力、美区），方便在工作流中直接按 #标签 批量绑定执行账号。'
+                : 'Group selected accounts with #tags (e.g. main, us) to bind them in workflows at once.'
+            }}
+          </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0 text-[11px]">
+          <span class="font-mono text-[var(--tg-muted)]">
+            {{ locale === 'zh' ? `已选 ${selectedAccountNames.length}/${filteredAccounts.length}` : `${selectedAccountNames.length}/${filteredAccounts.length}` }}
+          </span>
+          <button type="button" @click="toggleSelectAllFilteredAccounts" class="text-[var(--tg-accent)] hover:underline cursor-pointer">
+            {{ allFilteredAccountsSelected ? (locale === 'zh' ? '取消全选' : 'None') : (locale === 'zh' ? '全选当前' : 'All') }}
+          </button>
+          <button v-if="selectedAccountNames.length > 0" type="button" @click="clearAccountSelection" class="text-[var(--tg-muted)] hover:text-[var(--tg-text)] cursor-pointer">
+            {{ locale === 'zh' ? '清空' : 'Clear' }}
+          </button>
+        </div>
+      </div>
+      <div class="flex flex-col sm:flex-row sm:items-center gap-2 pt-2 border-t border-[var(--tg-divider)]">
+        <input
+          v-model="batchTagAdd"
+          type="text"
+          :placeholder="locale === 'zh' ? '添加标签（逗号分隔，如：主力, 美区）' : 'Add tags (comma-separated)'"
+          class="tg-input h-8 px-2.5 rounded text-xs flex-1 min-w-0"
+        />
+        <input
+          v-model="batchTagRemove"
+          type="text"
+          :placeholder="locale === 'zh' ? '移除标签（逗号分隔，选填）' : 'Remove tags (optional)'"
+          class="tg-input h-8 px-2.5 rounded text-xs flex-1 min-w-0"
+        />
+        <div class="flex items-center justify-end gap-1.5 shrink-0">
+          <button
+            type="button"
+            @click="handleBatchUpdateTags"
+            :disabled="batchTagSaving || selectedAccountNames.length === 0"
+            class="h-8 px-3 rounded text-xs font-medium tg-accent-btn disabled:opacity-50"
+          >
+            {{
+              locale === 'zh'
+                ? (batchTagSaving ? '应用中...' : `应用到 ${selectedAccountNames.length} 个账号`)
+                : (batchTagSaving ? 'Applying...' : `Apply (${selectedAccountNames.length})`)
+            }}
+          </button>
+          <button
+            type="button"
+            @click="showBatchTagPanel = false"
+            class="h-8 px-2.5 rounded text-xs tg-btn-secondary"
+          >
+            {{ locale === 'zh' ? '收起' : 'Close' }}
+          </button>
+        </div>
       </div>
     </div>
 
@@ -1149,10 +1291,30 @@ const goTasks = (name: string) => {
       <div
         v-for="acc in filteredAccounts" :key="acc.id"
         class="group relative flex flex-col p-3 sm:p-4 rounded tg-panel hover:border-[var(--tg-border-strong)] transition-all"
-        :class="acc.status === 'error' ? '!border-rose-500/40' : ''"
+        :class="[
+          isAccountSelected(acc.name)
+            ? '!border-[var(--tg-accent)] bg-[var(--tg-accent)]/[0.03]'
+            : acc.status === 'error' ? '!border-rose-500/40' : ''
+        ]"
       >
         <div class="flex justify-between items-start gap-2 mb-2 sm:mb-3">
           <div class="flex items-center gap-2.5 min-w-0 flex-1">
+            <button
+              type="button"
+              @click.stop="toggleAccountSelection(acc.name)"
+              class="w-4 h-4 rounded border flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+              :class="
+                isAccountSelected(acc.name)
+                  ? 'bg-emerald-500 border-emerald-500 text-slate-950 opacity-100'
+                  : (showBatchTagPanel || showBatchProxyPanel || selectedAccountNames.length > 0)
+                    ? 'border-[var(--tg-border-strong)] opacity-100 hover:border-emerald-400'
+                    : 'border-[var(--tg-border-strong)] opacity-45 group-hover:opacity-100 hover:border-emerald-400'
+              "
+              :aria-label="locale === 'zh' ? `选择账号 ${acc.name}` : `Select account ${acc.name}`"
+              :aria-pressed="isAccountSelected(acc.name)"
+            >
+              <Check v-if="isAccountSelected(acc.name)" class="w-3 h-3 stroke-[3]" />
+            </button>
             <div class="w-9 h-9 shrink-0 rounded bg-[var(--tg-subtle)] flex items-center justify-center text-xs text-emerald-400 font-semibold font-mono border border-[var(--tg-border)] overflow-hidden">
               <img 
                 v-if="acc.avatarUrl" 

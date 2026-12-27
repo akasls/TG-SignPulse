@@ -1,19 +1,20 @@
 <script setup lang="ts">
 import { ListChecks, X } from 'lucide-vue-next'
 import CustomSelect from '../CustomSelect.vue'
+import WorkflowVarPicker, { type WorkflowVarChip } from './WorkflowVarPicker.vue'
 import { useI18n } from '../../composables/useI18n'
 
 const { t, locale } = useI18n()
 
 defineProps<{
   selectedNode: Record<string, any>
-  templateVarChips: Array<{ token: string; labelZh: string; labelEn: string }>
+  templateVarChips: WorkflowVarChip[]
 }>()
 
 const emit = defineEmits<{
   (e: 'mark-dirty'): void
   (e: 'open-chat-picker', field: string, opts: { multi?: boolean; allowMe?: boolean; title: string }): void
-  (e: 'append-var', field: 'text' | 'copy_prefix' | 'title' | 'body' | 'prompt' | 'value_template', token: string): void
+  (e: 'append-var', field: 'text' | 'copy_prefix' | 'title' | 'body' | 'prompt' | 'value_template' | 'source_template', token: string): void
 }>()
 
 const addWebappAction = (node: any) => {
@@ -64,20 +65,10 @@ const removeWebappAction = (node: any, idx: number) => {
       <textarea
         v-model="selectedNode.body"
         rows="3"
-        placeholder='{"account": "{account}", "extracted": "{extracted}"}'
+        :placeholder="locale === 'zh' ? '{&quot;account&quot;: &quot;{账号}&quot;, &quot;result&quot;: &quot;{提取值}&quot;}' : '{&quot;account&quot;: &quot;{account}&quot;, &quot;extracted&quot;: &quot;{extracted}&quot;}'"
         class="w-full p-2.5 text-xs font-mono rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
       ></textarea>
-      <div class="flex flex-wrap gap-1">
-        <button
-          v-for="chip in templateVarChips"
-          :key="`http_${chip.token}`"
-          type="button"
-          @click="emit('append-var', 'body', chip.token)"
-          class="px-1.5 py-0.5 rounded text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-emerald-500/60"
-        >
-          {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
-        </button>
-      </div>
+      <WorkflowVarPicker :chips="templateVarChips" :templateText="selectedNode.body" @select="emit('append-var', 'body', $event)" />
     </div>
 
     <div class="grid grid-cols-2 gap-2 items-end">
@@ -93,7 +84,7 @@ const removeWebappAction = (node: any, idx: number) => {
         <label class="text-[11px] text-[var(--tg-muted)] block truncate">{{ locale === 'zh' ? '存入变量名' : 'Save As Var' }}</label>
         <input
           v-model="selectedNode.save_as"
-          placeholder="http_value"
+          :placeholder="locale === 'zh' ? '例如：接口结果' : 'http_value'"
           class="w-full h-8 px-2.5 text-xs font-mono rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
         />
       </div>
@@ -107,13 +98,13 @@ const removeWebappAction = (node: any, idx: number) => {
           <textarea
             v-model="selectedNode.headers"
             rows="2"
-            placeholder="Authorization: Bearer xxx&#10;Cookie: {http_cookies}"
+            :placeholder="locale === 'zh' ? 'Authorization: Bearer xxx\nCookie: {接口Cookie}' : 'Authorization: Bearer xxx\nCookie: {http_cookies}'"
             class="w-full p-2 text-xs font-mono rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
           ></textarea>
           <p class="text-[10px] text-[var(--tg-muted)] leading-relaxed">
             {{
               locale === 'zh'
-                ? '支持安全转义：URL 参数用 {webapp.init_data|url}，JSON 体内用 {webapp.init_data|json}；响应 Set-Cookie 会自动存入 {http_cookies}。'
+                ? '支持安全转义：URL 参数用 {小程序凭证|url}，JSON 体内用 {小程序凭证|json}；响应 Set-Cookie 会自动存入 {接口Cookie}。'
                 : 'Safe filters: use {var|url} in query strings and {var|json} inside JSON strings. Set-Cookie is saved to {http_cookies}.'
             }}
           </p>
@@ -171,17 +162,7 @@ const removeWebappAction = (node: any, idx: number) => {
         rows="3"
         class="w-full p-2.5 text-xs font-mono rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
       ></textarea>
-      <div class="flex flex-wrap gap-1">
-        <button
-          v-for="chip in templateVarChips"
-          :key="chip.token"
-          type="button"
-          @click="emit('append-var', 'body', chip.token)"
-          class="px-1.5 py-0.5 rounded text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600 hover:text-emerald-400 transition-colors"
-        >
-          {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
-        </button>
-      </div>
+      <WorkflowVarPicker :chips="templateVarChips" :templateText="selectedNode.body" @select="emit('append-var', 'body', $event)" />
     </div>
     <label class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer">
       <input type="checkbox" v-model="selectedNode.include_url" class="accent-emerald-500" />
@@ -198,17 +179,7 @@ const removeWebappAction = (node: any, idx: number) => {
         rows="3"
         class="w-full p-2.5 text-xs rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
       ></textarea>
-      <div class="flex flex-wrap gap-1">
-        <button
-          v-for="chip in templateVarChips"
-          :key="chip.token"
-          type="button"
-          @click="emit('append-var', 'prompt', chip.token)"
-          class="px-1.5 py-0.5 rounded text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600 hover:text-emerald-400 transition-colors"
-        >
-          {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
-        </button>
-      </div>
+      <WorkflowVarPicker :chips="templateVarChips" :templateText="selectedNode.prompt" @select="emit('append-var', 'prompt', $event)" />
     </div>
     <div class="space-y-1.5">
       <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? 'AI 结果输出方式' : 'Output Action' }}</label>
@@ -398,7 +369,7 @@ const removeWebappAction = (node: any, idx: number) => {
                 <input
                   v-model="act.save_as"
                   :class="act.type === 'extract_text' ? 'col-span-2' : ''"
-                  placeholder="save_as var"
+                  :placeholder="locale === 'zh' ? '存入变量名' : 'save_as var'"
                   class="w-full h-7 px-2 text-[11px] font-mono rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none"
                 />
               </div>
@@ -410,7 +381,7 @@ const removeWebappAction = (node: any, idx: number) => {
           </div>
           <p class="text-[10px] text-[var(--tg-muted)] leading-relaxed">
             {{ locale === 'zh'
-              ? '同时自动写入 {webapp.init_data} / {webapp.cookies} / {webapp.cf_clearance} / {webapp.user_agent} / {webapp.turnstile_token} / {webapp.page_text}，可供后续 Webhook 节点使用。'
+              ? '验证后会自动生成 {小程序凭证} / {小程序Cookie} / {CF通行证} / {浏览器标识} / {人机令牌} / {小程序正文}，可在后续节点「更多变量 → 小程序 / 接口高级」中直接点选插入。'
               : 'Also populates {webapp.init_data} / {webapp.cookies} / {webapp.cf_clearance} / {webapp.user_agent} / {webapp.turnstile_token} / {webapp.page_text}.' }}
           </p>
         </div>

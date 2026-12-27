@@ -16,6 +16,8 @@ import WorkflowMobileFlowView from '../components/workflows/WorkflowMobileFlowVi
 import WorkflowStarterCards from '../components/workflows/WorkflowStarterCards.vue'
 import WorkflowCanvasContextMenu from '../components/workflows/WorkflowCanvasContextMenu.vue'
 import WorkflowStudioSidebar from '../components/workflows/WorkflowStudioSidebar.vue'
+import WorkflowVarPicker from '../components/workflows/WorkflowVarPicker.vue'
+import TelegramLoginForm from '../components/TelegramLoginForm.vue'
 import WorkflowLogDrawer from '../components/workflows/WorkflowLogDrawer.vue'
 import WorkflowVersionsModal from '../components/workflows/WorkflowVersionsModal.vue'
 import WorkflowScheduleTimelineModal from '../components/workflows/WorkflowScheduleTimelineModal.vue'
@@ -231,7 +233,7 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
     )
     expect(webappHtml).toContain('匹配小程序按钮文字')
     expect(webappHtml).toContain('验证通过后点击机器人确认按钮')
-    expect(webappHtml).toContain('{webapp.init_data}')
+    expect(webappHtml).toContain('{小程序凭证}')
     expect(webappHtml).not.toContain('人工接管')
   })
 
@@ -799,5 +801,36 @@ describe('Core UI Component SSR Smoke & Contract Tests', () => {
       })
     )
     expect(trigHtml).toContain('任务分组标签')
+  })
+
+  it('renders WorkflowVarPicker with quick Chinese labels, live preview, and typo warning', async () => {
+    const html = await renderToString(
+      createSSRApp({
+        render: () =>
+          h(WorkflowVarPicker, {
+            templateText: '账号={账号}，异常={拼错变量}',
+            chips: [
+              { token: '{account}', tokenZh: '{账号}', labelZh: '账号', labelEn: 'account', descZh: '当前账号名', group: 'common', quick: true },
+              { token: '{webapp.cf_clearance}', tokenZh: '{CF通行证}', labelZh: 'CF通行证', labelEn: 'cf_clearance', descZh: 'Cloudflare 通行证', group: 'advanced', quick: false },
+            ],
+          }),
+      })
+    )
+    expect(html).toContain('+账号')
+    expect(html).toContain('更多变量')
+    expect(html).toContain('账号=acc_1')
+    expect(html).toContain('未识别变量：{拼错变量}')
+    expect(html).not.toContain('webapp.cf_clearance')
+  })
+
+  it('renders TelegramLoginForm initial request form cleanly', async () => {
+    const app = createSSRApp({
+      render: () => h(TelegramLoginForm, { initialUsername: 'admin' }),
+    })
+    app.use(createPinia())
+    const html = await renderToString(app)
+    expect(html).toContain('管理员用户名')
+    expect(html).toContain('发送 Telegram 审批请求')
+    expect(html).toContain('临时会话登录')
   })
 })

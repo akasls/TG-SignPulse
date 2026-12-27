@@ -524,7 +524,7 @@ const isTagSelected = (tag: string) =>
               <label class="text-[10px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '助力码变量名' : 'Referral Var' }}</label>
               <input
                 v-model="referralVar"
-                placeholder="ref_link"
+                :placeholder="locale === 'zh' ? '例如：助力码' : 'ref_link'"
                 class="w-full h-8 px-2 text-xs font-mono rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
               />
             </div>

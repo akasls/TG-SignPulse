@@ -39,7 +39,9 @@ _revocation_lock = Lock()
 _revocation_loaded = False
 _revoked_jtis: Dict[str, float] = {}
 _user_revoked_before: Dict[str, float] = {}
+_active_sessions: Dict[str, Dict[str, Any]] = {}
 _MAX_REVOKED_JTIS = 10_000
+_MAX_ACTIVE_SESSIONS = 100
 _JWT_DECODE_OPTIONS = {"require_exp": True, "verify_exp": True}
 
 # Short-lived single-use opaque WebSocket auth tickets (30s TTL, in-memory)
@@ -82,6 +84,17 @@ def _load_revocations_locked() -> None:
                     _user_revoked_before[str(uname)] = float(ts)
                 except (TypeError, ValueError):
                     pass
+            raw_sessions = raw.get("sessions")
+            if isinstance(raw_sessions, dict):
+                for jti, info in raw_sessions.items():
+                    if not isinstance(info, dict):
+                        continue
+                    try:
+                        exp_f = float(info.get("expires_at") or 0)
+                        if exp_f > now:
+                            _active_sessions[str(jti)] = dict(info)
+                    except (TypeError, ValueError):
+                        pass
     except Exception:
         pass
 
@@ -96,12 +109,31 @@ def _save_revocations_locked() -> None:
         soonest = sorted(_revoked_jtis.items(), key=lambda kv: kv[1])[:overflow]
         for jti, _ in soonest:
             _revoked_jtis.pop(jti, None)
+    expired_sessions = [
+        jti
+        for jti, info in _active_sessions.items()
+        if float(info.get("expires_at") or 0) <= now or jti in _revoked_jtis
+    ]
+    for jti in expired_sessions:
+        _active_sessions.pop(jti, None)
+    if len(_active_sessions) > _MAX_ACTIVE_SESSIONS:
+        overflow_s = len(_active_sessions) - _MAX_ACTIVE_SESSIONS
+        oldest_s = sorted(
+            _active_sessions.items(),
+            key=lambda kv: float(kv[1].get("created_at") or 0),
+        )[:overflow_s]
+        for jti, _ in oldest_s:
+            _active_sessions.pop(jti, None)
     try:
         path = _revocation_file_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_json(
             path,
-            {"jtis": _revoked_jtis, "users": _user_revoked_before},
+            {
+                "jtis": _revoked_jtis,
+                "users": _user_revoked_before,
+                "sessions": _active_sessions,
+            },
             indent=2,
         )
         chmod_private(path)
@@ -144,9 +176,12 @@ def revoke_token(token: str) -> bool:
         _load_revocations_locked()
         if jti:
             _revoked_jtis[jti] = exp_ts
+            _active_sessions.pop(jti, None)
         elif username:
             # Legacy token without jti: bump user revocation timestamp
             _user_revoked_before[username] = time.time()
+            for sk in [k for k, v in _active_sessions.items() if v.get("username") == username]:
+                _active_sessions.pop(sk, None)
         _save_revocations_locked()
     return True
 
@@ -161,7 +196,102 @@ def revoke_all_user_tokens(username: str) -> None:
         now = time.time()
         prev = _user_revoked_before.get(uname, 0.0)
         _user_revoked_before[uname] = max(now, prev)
+        for sk in [k for k, v in _active_sessions.items() if v.get("username") == uname]:
+            _active_sessions.pop(sk, None)
         _save_revocations_locked()
+
+
+def get_token_jti(token: str) -> str:
+    try:
+        payload = _decode_jwt(token)
+        return str(payload.get("jti") or "").strip()
+    except JWTError:
+        return ""
+
+
+def register_active_session(
+    token: str,
+    *,
+    username: str,
+    ip_address: str = "",
+    device_name: str = "",
+    login_method: str = "password",
+    is_temporary: bool = False,
+) -> None:
+    """Track an issued JWT session for active device listing & single-device revocation."""
+    try:
+        payload = _decode_jwt(token)
+    except JWTError:
+        return
+    jti = str(payload.get("jti") or "").strip()
+    if not jti:
+        return
+    iat = payload.get("iat")
+    exp = payload.get("exp")
+    created_at = float(iat) if isinstance(iat, (int, float)) else time.time()
+    expires_at = float(exp) if isinstance(exp, (int, float)) else (created_at + 43200)
+    with _revocation_lock:
+        _load_revocations_locked()
+        _active_sessions[jti] = {
+            "jti": jti,
+            "username": str(username or "").strip(),
+            "ip_address": (str(ip_address or "").strip() or "unknown")[:64],
+            "device_name": (str(device_name or "").strip() or "未知设备")[:80],
+            "login_method": "telegram" if login_method == "telegram" else "password",
+            "is_temporary": bool(is_temporary),
+            "created_at": created_at,
+            "expires_at": expires_at,
+        }
+        _save_revocations_locked()
+
+
+def list_active_sessions(username: str, *, current_jti: str = "") -> list[dict]:
+    """List live non-revoked sessions for the given user, newest first."""
+    uname = str(username or "").strip()
+    now = time.time()
+    out: list[dict] = []
+    with _revocation_lock:
+        _load_revocations_locked()
+        revoked_before = _user_revoked_before.get(uname, 0.0)
+        for jti, info in _active_sessions.items():
+            if info.get("username") != uname:
+                continue
+            exp_f = float(info.get("expires_at") or 0)
+            iat_f = float(info.get("created_at") or 0)
+            if exp_f <= now or jti in _revoked_jtis or iat_f <= revoked_before:
+                continue
+            out.append(
+                {
+                    "jti": jti,
+                    "ip_address": str(info.get("ip_address") or "unknown"),
+                    "device_name": str(info.get("device_name") or "未知设备"),
+                    "login_method": str(info.get("login_method") or "password"),
+                    "is_temporary": bool(info.get("is_temporary")),
+                    "created_at": iat_f,
+                    "expires_at": exp_f,
+                    "is_current": bool(current_jti and jti == current_jti),
+                }
+            )
+    out.sort(key=lambda item: float(item["created_at"]), reverse=True)
+    return out
+
+
+def revoke_session_by_jti(username: str, jti: str) -> bool:
+    """Revoke a single active session owned by username."""
+    uname = str(username or "").strip()
+    target_jti = str(jti or "").strip()
+    if not uname or not target_jti:
+        return False
+    with _revocation_lock:
+        _load_revocations_locked()
+        info = _active_sessions.get(target_jti)
+        if not info or info.get("username") != uname:
+            return False
+        exp_f = float(info.get("expires_at") or (time.time() + 43200))
+        _revoked_jtis[target_jti] = exp_f
+        _active_sessions.pop(target_jti, None)
+        _save_revocations_locked()
+    return True
 
 
 def is_token_revoked(payload: dict) -> bool:

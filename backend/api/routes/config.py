@@ -451,6 +451,9 @@ class GlobalSettingsRequest(BaseModel):
     captcha_proxy: Optional[str] = Field(default=None, max_length=512)
     captcha_base_url: Optional[str] = Field(default=None, max_length=512)
     control_bot_enabled: Optional[bool] = None
+    telegram_login_enabled: Optional[bool] = None
+    telegram_login_temp_minutes: Optional[int] = Field(default=None, ge=5, le=10080)
+    preferred_login_method: Optional[str] = Field(default=None, max_length=16)
     daily_digest_enabled: bool = False
     daily_digest_time: Optional[str] = Field(default=None, max_length=16)
     account_health_check_enabled: bool = False
@@ -505,6 +508,9 @@ class GlobalSettingsResponse(BaseModel):
     captcha_proxy: Optional[str] = None
     captcha_base_url: Optional[str] = None
     control_bot_enabled: bool = False
+    telegram_login_enabled: bool = False
+    telegram_login_temp_minutes: int = 120
+    preferred_login_method: str = "password"
     daily_digest_enabled: bool = False
     daily_digest_time: str = "22:00"
     account_health_check_enabled: bool = False
@@ -673,6 +679,9 @@ async def save_global_settings(
             "captcha_proxy",
             "captcha_base_url",
             "control_bot_enabled",
+            "telegram_login_enabled",
+            "telegram_login_temp_minutes",
+            "preferred_login_method",
             "daily_digest_enabled",
             "daily_digest_time",
             "account_health_check_enabled",
@@ -785,9 +794,46 @@ async def save_global_settings(
         if "web_chat_idle_ttl_seconds" in fields_set and request.web_chat_idle_ttl_seconds is not None:
             settings["web_chat_idle_ttl_seconds"] = max(15, min(int(request.web_chat_idle_ttl_seconds), 1800))
 
+        if (
+            "telegram_login_enabled" in settings
+            or "preferred_login_method" in settings
+            or "telegram_bot_token" in settings
+            or "telegram_bot_chat_id" in settings
+        ):
+            existing_cfg = await asyncio.to_thread(get_config_service().get_global_settings)
+            eff_enabled = (
+                bool(settings["telegram_login_enabled"])
+                if "telegram_login_enabled" in settings and settings["telegram_login_enabled"] is not None
+                else bool(existing_cfg.get("telegram_login_enabled", False))
+            )
+            eff_token = str(
+                settings["telegram_bot_token"]
+                if "telegram_bot_token" in settings
+                else existing_cfg.get("telegram_bot_token") or ""
+            ).strip()
+            eff_chat_id = str(
+                settings["telegram_bot_chat_id"]
+                if "telegram_bot_chat_id" in settings
+                else existing_cfg.get("telegram_bot_chat_id") or ""
+            ).strip()
+            if eff_enabled and (not eff_token or not eff_chat_id):
+                raise ValueError("请先配置 Telegram Bot Token 与 Chat ID 再开启 Telegram 审批登录")
+            if "preferred_login_method" in settings and settings["preferred_login_method"] is not None:
+                pref = str(settings["preferred_login_method"]).strip().lower()
+                if pref not in ("password", "telegram"):
+                    raise ValueError("不支持的默认登录方式")
+                if pref == "telegram" and not eff_enabled:
+                    raise ValueError("请先开启 Telegram 审批登录再设为默认登录方式")
+                settings["preferred_login_method"] = pref
+            elif not eff_enabled and str(existing_cfg.get("preferred_login_method") or "password") == "telegram":
+                settings["preferred_login_method"] = "password"
+
         await asyncio.to_thread(get_config_service().save_global_settings, settings)
         if fields_set & {
             "control_bot_enabled",
+            "telegram_login_enabled",
+            "telegram_bot_notify_enabled",
+            "telegram_bot_login_notify_enabled",
             "telegram_bot_token",
             "telegram_bot_chat_id",
             "global_proxy",

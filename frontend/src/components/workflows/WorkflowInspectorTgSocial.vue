@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ListChecks, Upload } from 'lucide-vue-next'
 import CustomSelect from '../CustomSelect.vue'
+import WorkflowVarPicker, { type WorkflowVarChip } from './WorkflowVarPicker.vue'
 import { useI18n } from '../../composables/useI18n'
 import { useToast } from '../../composables/useToast'
 
@@ -9,12 +10,12 @@ const toast = useToast()
 
 const props = defineProps<{
   selectedNode: Record<string, any>
-  templateVarChips: Array<{ token: string; labelZh: string; labelEn: string }>
+  templateVarChips: WorkflowVarChip[]
 }>()
 
 const emit = defineEmits<{
   (e: 'open-chat-picker', field: string, opts: { multi?: boolean; allowMe?: boolean; title: string }): void
-  (e: 'append-var', field: 'text' | 'copy_prefix' | 'title' | 'body' | 'prompt' | 'value_template', token: string): void
+  (e: 'append-var', field: 'text' | 'copy_prefix' | 'title' | 'body' | 'prompt' | 'value_template' | 'source_template', token: string): void
 }>()
 
 const MAX_TXT_IMPORT_BYTES = 1024 * 1024
@@ -111,20 +112,10 @@ const toggleCleanupType = (id: string) => {
       <label class="text-xs font-medium text-[var(--tg-muted)]">{{ locale === 'zh' ? '自定义前缀（选填）' : 'Prefix (Optional)' }}</label>
       <input
         v-model="selectedNode.copy_prefix"
-        :placeholder="locale === 'zh' ? '【{chat_title}】{sender}:' : '[{chat_title}] {sender}:'"
+        :placeholder="locale === 'zh' ? '【{群名}】{发送者}:' : '[{chat_title}] {sender}:'"
         class="w-full h-9 px-2.5 text-xs font-mono rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
       />
-      <div class="flex flex-wrap gap-1">
-        <button
-          v-for="chip in templateVarChips"
-          :key="chip.token"
-          type="button"
-          @click="emit('append-var', 'copy_prefix', chip.token)"
-          class="px-1.5 py-0.5 rounded text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600 hover:text-emerald-400 transition-colors"
-        >
-          {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
-        </button>
-      </div>
+      <WorkflowVarPicker :chips="templateVarChips" :templateText="selectedNode.copy_prefix" @select="emit('append-var', 'copy_prefix', $event)" />
     </div>
   </template>
 
@@ -135,20 +126,10 @@ const toggleCleanupType = (id: string) => {
       <textarea
         v-model="selectedNode.text"
         rows="3"
-        :placeholder="locale === 'zh' ? '如：参与抽奖 或 {group1}' : 'e.g. Join or {group1}'"
+        :placeholder="locale === 'zh' ? '如：参与抽奖 或 {正则提取}' : 'e.g. Join or {group1}'"
         class="w-full p-2.5 text-xs rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
       ></textarea>
-      <div class="flex flex-wrap gap-1">
-        <button
-          v-for="chip in templateVarChips"
-          :key="chip.token"
-          type="button"
-          @click="emit('append-var', 'text', chip.token)"
-          class="px-1.5 py-0.5 rounded text-[10px] font-mono border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-muted)] hover:border-blue-600 hover:text-emerald-400 transition-colors"
-        >
-          {{ locale === 'zh' ? chip.labelZh : chip.labelEn }}
-        </button>
-      </div>
+      <WorkflowVarPicker :chips="templateVarChips" :templateText="selectedNode.text" @select="emit('append-var', 'text', $event)" />
     </div>
     <label class="flex items-center gap-2 text-xs text-[var(--tg-text)] cursor-pointer">
       <input type="checkbox" v-model="selectedNode.quote_trigger" class="accent-emerald-500" />
@@ -264,7 +245,7 @@ const toggleCleanupType = (id: string) => {
           class="w-full p-2 text-xs rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
         ></textarea>
       </div>
-      <div v-else class="space-y-1">
+      <div v-else class="space-y-1.5">
         <label class="text-[11px] text-[var(--tg-muted)]">{{ locale === 'zh' ? '评论口令（支持 | 分隔多条随机选）' : 'Comment text (| separated random)' }}</label>
         <textarea
           v-model="selectedNode.text"
@@ -272,6 +253,7 @@ const toggleCleanupType = (id: string) => {
           :placeholder="locale === 'zh' ? '支持一下！| 不错的分享 | 感谢整理' : 'Nice! | Thanks for sharing'"
           class="w-full p-2 text-xs rounded border border-[var(--tg-border)] bg-[var(--tg-subtle)] text-[var(--tg-text)] outline-none focus:border-emerald-500/60"
         ></textarea>
+        <WorkflowVarPicker :chips="templateVarChips" :templateText="selectedNode.text" @select="emit('append-var', 'text', $event)" />
       </div>
       <label class="flex items-center gap-2 cursor-pointer">
         <input type="checkbox" v-model="selectedNode.comment_trigger_message" class="accent-emerald-500" />
